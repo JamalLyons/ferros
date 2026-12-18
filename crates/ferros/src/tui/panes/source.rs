@@ -35,10 +35,25 @@
 //!   (`super::disasm`) once the listing arrives; until then, or when it cannot be decoded,
 //!   the function, the address and how to reach a frame with source. `D` switches any frame
 //!   between its source and its disassembly.
+//! - At the stop a launch starts in (before `main`, in the loader's entry code, without
+//!   source), a one-row banner above the disassembly says how to get to the program's code:
+//!   `:break main` then `c`, or `o` to open a file. The next stop, or a frame with source,
+//!   clears it.
 //! - `b`/`F9` (a global key, `tui::gutter`) toggles a breakpoint on the cursor line
 //!   ([`Pane::breakpoint_line`]). A click in the gutter (the mark, pointer and line number
 //!   columns) toggles one on the clicked line; a click on the text moves the cursor there. Lines that can take a breakpoint show a dim `·` in the mark
 //!   column, asked for the lines on screen at a stop ([`Pane::wants`]) and cached per file.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Types ----`: `TAB_WIDTH`, `HELP`, `Place`, `SourcePane`.
+//! - `---- Pane ----`: `SourcePane`'s drawing, keys and clicks, and its `Pane` impl.
+//! - `---- Paths ----`: `roots`, `display_path`, `frame_image_modified`, `image_at`, `newer_than`.
+//! - `---- Gutter ----`: `gutter_marks`, `mark_rank`, `same_file`, `digits`, `is_rust`.
+//! - `---- Text ----`: `cell_width`, `fit`, `paint`, `push_piece`, `push_shown`, `spans`.
+//! - `---- Search ----`: `tests`, then `SourcePane`'s `Searchable` impl.
 
 use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
@@ -61,9 +76,12 @@ use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use super::super::search::Searchable;
 use super::super::source_cache::{SourceCache, SourceFile};
 use super::super::state::{Model, RunState};
+use super::super::statusbar;
 use super::super::syntax::{self, Token};
 use super::super::theme::Role;
 use super::disasm::DisasmView;
+
+// ---- Types ----
 
 /// Columns a tab advances to the next multiple of.
 pub const TAB_WIDTH: usize = 4;
@@ -128,6 +146,8 @@ pub struct SourcePane
     /// it asks for the code lines of the window drawn.
     drew_disasm: Cell<bool>,
 }
+
+// ---- Pane ----
 
 impl SourcePane
 {
@@ -208,6 +228,25 @@ impl SourcePane
             Some(place) if place.line.is_some() => self.cache.get(&Self::resolve(model, &place.file)).is_none(),
             _ => true,
         }
+    }
+
+    /// Rows the entry banner takes at the top of the pane: one at the stop a launch starts in
+    /// while the selected frame has no source, else none.
+    fn banner_rows(&self, model: &Model) -> u16
+    {
+        u16::from(statusbar::at_entry(model) && model.task.is_none() && self.source_missing(model))
+    }
+
+    /// Draw the entry banner on the first row of `area` and return the rows below it.
+    fn render_banner(view: &View<'_>, area: Rect, buf: &mut Buffer) -> Rect
+    {
+        let text = format!(
+            " stopped at program entry, before main {} :break main then c, or o to open a source file",
+            view.glyphs.separator
+        );
+        let line = fit(&text, usize::from(area.width), view.glyphs.ellipsis);
+        Line::styled(line, view.style(Role::CurrentLine)).render(Rect::new(area.x, area.y, area.width, 1), buf);
+        Rect::new(area.x, area.y + 1, area.width, area.height - 1)
     }
 
     /// Whether the disassembly is wanted for the selected frame: `D` is on, or the frame has
@@ -449,6 +488,15 @@ impl Pane for SourcePane
             return;
         }
         self.drew_disasm.set(self.wants_disasm(model));
+        let area = if self.banner_rows(model) > 0 {
+            let below = Self::render_banner(view, area, buf);
+            if below.height == 0 {
+                return;
+            }
+            below
+        } else {
+            area
+        };
         if self.shows_disasm(model) {
             self.disasm.render(view, area, buf);
             return;
@@ -595,6 +643,12 @@ impl Pane for SourcePane
     fn click(&mut self, at: Position, model: &Model) -> KeyOutcome
     {
         self.sync(model);
+        // The entry banner's row is not a line: rows below it count from it.
+        let banner = self.banner_rows(model);
+        if at.y < banner {
+            return KeyOutcome::Handled(Vec::new());
+        }
+        let at = Position::new(at.x, at.y - banner);
         if self.shows_disasm(model) {
             return self.disasm.click(at, model);
         }
@@ -660,6 +714,8 @@ impl Pane for SourcePane
         true
     }
 }
+
+// ---- Paths ----
 
 /// The directories a short path is relative to: the launched program's working directory,
 /// then the Cargo workspace above the program (`<root>/target/<profile>/<program>`). An
@@ -742,6 +798,8 @@ fn newer_than(source: Option<SystemTime>, binary: Option<SystemTime>) -> bool
     matches!((source, binary), (Some(source), Some(binary)) if source > binary)
 }
 
+// ---- Gutter ----
+
 /// The gutter mark of each line of `file` that has a breakpoint: `(line, glyph, role)`.
 fn gutter_marks(
     breakpoints: &[LogicalBreakpoint],
@@ -823,6 +881,8 @@ fn is_rust(file: &str) -> bool
 {
     Path::new(file).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
 }
+
+// ---- Text ----
 
 /// How many columns `ch` takes when the cursor is already at `column`.
 fn cell_width(ch: char, column: usize) -> usize
@@ -945,6 +1005,8 @@ fn spans(pieces: Vec<(String, Style)>) -> Vec<Span<'static>>
 {
     pieces.into_iter().map(|(text, style)| Span::styled(text, style)).collect()
 }
+
+// ---- Search ----
 
 #[cfg(test)]
 pub(crate) mod tests;

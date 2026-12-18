@@ -929,3 +929,103 @@ fn a_new_stop_asks_again_and_moves_the_pc_marker()
     assert!(screen.contains("▶ 0x1004  "), "{screen}");
     assert!(!screen.contains("▶ 0x1000"), "{screen}");
 }
+
+// ---- Entry banner ----
+
+/// The stop a launch starts in: no event, no stop details, frame 0 in the loader's entry
+/// code without source.
+fn entry_stop(workspace: &Workspace, generation: u64) -> Update
+{
+    let Update::Stopped(mut snapshot) = workspace.stop(generation) else {
+        unreachable!()
+    };
+    snapshot.event = None;
+    snapshot.details = ferros_controller::StopDetails::default();
+    snapshot.breakpoints = Vec::new();
+    snapshot.frames.truncate(1);
+    snapshot.frames[0].location = None;
+    Update::Stopped(snapshot)
+}
+
+const BANNER: &str = "stopped at program entry, before main · :break main then c, or o to open a source file";
+
+#[test]
+fn the_entry_stop_shows_an_onboarding_banner_above_the_disassembly()
+{
+    let workspace = Workspace::new();
+    let mut app = AppState::new("");
+    app.update(Msg::Engine(entry_stop(&workspace, 1)));
+    // Until the listing arrives: the banner over the no-source view.
+    let buf = draw(&app, Theme::color(), &UNICODE, 100, 12);
+    let screen = text(&buf);
+    let first = screen.lines().nth(1).expect("first inner row");
+    assert!(first.contains(BANNER), "{screen}");
+    assert!(screen.contains("no source for this frame"), "{screen}");
+    let row = find(&buf, "stopped at program entry").expect("banner row");
+    assert_style(&buf, row, 2, Theme::color().style(Role::CurrentLine));
+    assert_monochrome_reads_the_same(&app, &buf);
+
+    // The disassembly arrives: it scrolls below the banner.
+    assert!(app.wants().contains(&Cmd::Disassemble { pc: 0x1000 }));
+    app.update(Msg::Engine(listing(1, 0x1000)));
+    let screen = text(&draw(&app, Theme::color(), &UNICODE, 100, 12));
+    let rows: Vec<&str> = screen.lines().collect();
+    assert!(rows[1].contains(BANNER), "{screen}");
+    assert!(rows[2].contains("0xff8"), "{screen}");
+    assert!(screen.contains("▶ 0x1000  "), "{screen}");
+    // A click on the banner does nothing; the row under it is the first instruction.
+    let pane = app.panes.get_mut(PaneId::Source);
+    assert_eq!(pane.click(Position::new(0, 0), &app.model), KeyOutcome::Handled(Vec::new()));
+    assert_eq!(
+        pane.click(Position::new(0, 1), &app.model),
+        KeyOutcome::Handled(vec![Cmd::ToggleAddressBreakpoint { address: 0xff8 }])
+    );
+
+    // A narrow pane cuts the banner with an ellipsis.
+    let screen = text(&draw(&app, Theme::color(), &ASCII, 40, 12));
+    assert!(screen.contains("stopped at program entry"), "{screen}");
+    assert!(screen.contains(&format!("before mai{}", ASCII.ellipsis)), "{screen}");
+}
+
+#[test]
+fn the_entry_banner_clears_once_the_program_runs_or_stops_in_source()
+{
+    let workspace = Workspace::new();
+    let mut app = AppState::new("");
+    app.update(Msg::Engine(entry_stop(&workspace, 1)));
+    assert!(text(&draw(&app, Theme::color(), &UNICODE, 100, 12)).contains(BANNER));
+
+    app.update(Msg::Engine(Update::Running { thread: None }));
+    let screen = text(&draw(&app, Theme::color(), &UNICODE, 100, 12));
+    assert!(!screen.contains("program entry"), "{screen}");
+
+    app.update(Msg::Engine(workspace.stop(2)));
+    let screen = text(&draw(&app, Theme::color(), &UNICODE, 100, 12));
+    assert!(!screen.contains("program entry"), "{screen}");
+    assert!(screen.contains(&format!("▶ {}  ", stop_line())), "{screen}");
+}
+
+#[test]
+fn an_entry_frame_with_source_or_an_attach_shows_no_banner()
+{
+    let workspace = Workspace::new();
+    // A launch's first stop whose frame has source: the source, no banner.
+    let Update::Stopped(mut snapshot) = workspace.stop(1) else {
+        unreachable!()
+    };
+    snapshot.event = None;
+    let mut app = AppState::new("");
+    app.update(Msg::Engine(Update::Stopped(snapshot)));
+    let screen = text(&draw(&app, Theme::color(), &UNICODE, 100, 12));
+    assert!(!screen.contains("program entry"), "{screen}");
+
+    // An attach stops wherever the program was: not at its entry.
+    let Update::Stopped(mut snapshot) = entry_stop(&workspace, 2) else {
+        unreachable!()
+    };
+    snapshot.status.ownership = Some(ferros_controller::ProcessOwnership::Attached);
+    app.update(Msg::Engine(Update::Stopped(snapshot)));
+    let screen = text(&draw(&app, Theme::color(), &UNICODE, 100, 12));
+    assert!(!screen.contains("program entry"), "{screen}");
+    assert!(screen.contains("no source for this frame"), "{screen}");
+}

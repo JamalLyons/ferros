@@ -298,6 +298,15 @@ pub fn reason(model: &Model, signals: SignalNames) -> Option<String>
     }
 }
 
+/// Whether the model is at the stop a launch starts in: stopped with no event (#781) and not
+/// attached. The program has not reached `main` yet, so the frame is the loader's entry
+/// point, without source; the Source pane shows an onboarding banner there.
+#[must_use]
+pub fn at_entry(model: &Model) -> bool
+{
+    model.run == RunState::Stopped && model.event.is_none() && !model.attached()
+}
+
 fn event_reason(model: &Model, signals: SignalNames, event: &StopEvent) -> String
 {
     match event {

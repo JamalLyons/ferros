@@ -3,7 +3,9 @@
 //!
 //! Commands come from one of three [`Input`] sources:
 //!
-//! - [`Input::Editor`]: an interactive terminal (rustyline). The history file is
+//! - [`Input::Editor`]: an interactive terminal (rustyline, [`mod@editor`]). Tab completes
+//!   command names; Enter on a blank line runs the last `next`, `step`, `finish`,
+//!   `stepi`, `continue`, `up`, or `down` again ([`commands::REPEATABLE`]). The history file is
 //!   `$FERROS_HISTORY` when that is set and not empty, otherwise the config file's
 //!   `repl.history`, otherwise `~/.ferros_history` (see [`crate::config::history`]).
 //! - [`Input::Reader`]: plain lines from a reader (stdin that is not a terminal). The
@@ -12,7 +14,7 @@
 //! - [`Input::Lines`]: a fixed list (`--batch` and `--command`). Each command is printed
 //!   as `(ferros) <command>` before its output; stdin is not read.
 //!
-//! Empty lines and lines starting with `#` are skipped. A failed command prints
+//! Otherwise empty lines and lines starting with `#` are skipped. A failed command prints
 //! `error: <message>` on the error stream and the loop continues; [`run`] reports
 //! whether any command failed. At `quit` or the end of input a launched process is
 //! killed and an attached one is detached; `detach [--suspended]` detaches either (left
@@ -33,6 +35,7 @@
 //! [`Ctx::out`].
 
 pub mod commands;
+pub mod editor;
 pub mod interrupt;
 pub mod jobs;
 pub mod json;
@@ -581,7 +584,7 @@ pub enum Input<R>
     /// Lines read from a reader, with prompt and echo.
     Reader(R),
     /// An interactive line editor and its history file.
-    Editor(Box<rustyline::DefaultEditor>, Option<PathBuf>),
+    Editor(Box<editor::LineEditor>, Option<PathBuf>),
 }
 
 impl<R: BufRead> Input<R>
@@ -616,12 +619,7 @@ impl<R: BufRead> Input<R>
             }
             Self::Editor(editor, _) => loop {
                 match editor.readline(PROMPT) {
-                    Ok(line) => {
-                        if !line.trim().is_empty() {
-                            let _ = editor.add_history_entry(line.as_str());
-                        }
-                        return Ok(Some(line));
-                    }
+                    Ok(line) => return Ok(Some(line)),
                     // Ctrl-C at the prompt discards the line.
                     Err(rustyline::error::ReadlineError::Interrupted) => {}
                     Err(rustyline::error::ReadlineError::Eof) => return Ok(None),
@@ -650,10 +648,7 @@ impl<R: BufRead> Input<R>
 /// The editor's initialisation error.
 pub fn editor<R>(history: Option<PathBuf>) -> rustyline::Result<Input<R>>
 {
-    let mut editor = rustyline::DefaultEditor::new()?;
-    if let Some(path) = &history {
-        let _ = editor.load_history(path);
-    }
+    let editor = editor::LineEditor::new(history.as_deref())?;
     Ok(Input::Editor(Box::new(editor), history))
 }
 

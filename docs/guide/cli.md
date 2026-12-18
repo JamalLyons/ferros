@@ -193,6 +193,8 @@ While the program runs, you can still send `status` and edit breakpoints (`break
 
 These are the commands you type at the `(ferros)` prompt or put in a batch file, in the order `help` prints them. [Breakpoints](/docs/breakpoints/), [Stepping](/docs/stepping/) and [Inspecting values](/docs/values/) explain them in more depth.
 
+At an interactive prompt, Tab completes a command name or alias, and Enter on a blank line runs the last `next`, `step`, `finish`, `stepi`, `continue`, `up` or `down` again, with the same arguments. No other command repeats. Batch files and piped stdin skip blank lines.
+
 <!-- BEGIN GENERATED: repl-commands -->
 | Command | Aliases | What it does |
 | --- | --- | --- |

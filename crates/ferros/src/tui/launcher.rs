@@ -47,7 +47,7 @@ use ratatui::layout::Rect;
 
 use self::attach::{resignable, score_process};
 use self::complete::{PathCompletion, complete_path, expand_tilde, split_shell_words};
-pub use self::event_loop::{Started, run};
+pub use self::event_loop::{StartOutput, StartResult, Started, run};
 use self::field::TextField;
 use self::recent::{RecentEntry, RecentStore};
 use self::starting::Starting;

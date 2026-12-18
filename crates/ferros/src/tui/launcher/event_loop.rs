@@ -27,13 +27,25 @@ pub struct Started
     pub debugger: Debugger,
     /// The start line (`launched process <pid>`).
     pub message: String,
+    /// Per-start notices to log in the TUI Console (such as a `--resign` copy path).
+    pub notices: Vec<String>,
     pub tui: Tui,
     /// The program runs on a terminal of its own (`Interactive stdin`, `--stdin tty`).
     pub program_input: bool,
 }
 
+/// What [`run`]'s `start_target` produces when a chosen target starts.
+pub struct StartOutput
+{
+    pub debugger: Debugger,
+    /// The start line (`launched process <pid>`).
+    pub message: String,
+    /// Per-start notices to log in the TUI Console (such as a `--resign` copy path).
+    pub notices: Vec<String>,
+}
+
 /// What [`run`]'s `start_target` returns for one choice.
-type StartResult = Result<(Debugger, String), StartError>;
+pub type StartResult = Result<StartOutput, StartError>;
 
 /// Run the launcher dialog until the user starts a target or cancels.
 ///
@@ -102,11 +114,12 @@ where
 
     input.stop();
     match outcome {
-        Ok(Some((debugger, message, program_input))) => {
+        Ok(Some((output, program_input))) => {
             tui.clear()?;
             Ok(Some(Started {
-                debugger,
-                message,
+                debugger: output.debugger,
+                message: output.message,
+                notices: output.notices,
                 tui,
                 program_input,
             }))
@@ -136,14 +149,14 @@ struct Loop<'a>
 
 impl Loop<'_>
 {
-    /// Handle input and start results until a target starts (with its start line and
-    /// whether it has program input) or the user quits.
+    /// Handle input and start results until a target starts (with its start line,
+    /// per-start notices, and whether it has program input) or the user quits.
     fn run<P>(
         &mut self,
         rx: &mpsc::Receiver<Msg>,
         done: &mpsc::Receiver<StartResult>,
         mut list_processes: P,
-    ) -> io::Result<Option<(Debugger, String, bool)>>
+    ) -> io::Result<Option<(StartOutput, bool)>>
     where
         P: FnMut() -> io::Result<Vec<ProcessEntry>>,
     {
@@ -162,15 +175,15 @@ impl Loop<'_>
                     Ok(result) => {
                         let quit = state.finish_starting();
                         match result {
-                            Ok((debugger, started)) if quit => {
-                                drop((debugger, started));
+                            Ok(output) if quit => {
+                                drop(output);
                                 return Ok(None);
                             }
-                            Ok((debugger, started)) => {
+                            Ok(output) => {
                                 if record {
                                     state.record_launch();
                                 }
-                                return Ok(Some((debugger, started, self.program_input)));
+                                return Ok(Some((output, self.program_input)));
                             }
                             Err(_) if quit => return Ok(None),
                             Err(error) => state.set_start_error(error),

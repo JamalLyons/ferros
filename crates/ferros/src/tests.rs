@@ -449,3 +449,12 @@ ferros dap";
     printed.push("note: printed at once".to_owned());
     assert!(printed.take().is_empty(), "nothing is held outside the TUI");
 }
+
+#[test]
+fn resigned_copy_notice_matches_cli_format()
+{
+    assert_eq!(
+        resigned_copy_notice(Path::new("/bin/echo"), Path::new("/tmp/ferros-resign/echo")),
+        "note: debugging a re-signed copy of /bin/echo: /tmp/ferros-resign/echo"
+    );
+}

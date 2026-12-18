@@ -1,7 +1,7 @@
 //! Real-process pty tests for `ferros tui` launch dialog and attach process picker (#872).
 
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
-use ferros_tests::{fixture, harness};
+use ferros_tests::{fixture, harness, scratch};
 
 use super::{COOKED, run};
 
@@ -153,5 +153,51 @@ fn the_interactive_stdin_toggle_launches_the_program_on_a_terminal_of_its_own()
         tui.wait_for(r"follow ━*┛", TIMEOUT);
         tui.send_keys(b"q");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}
+
+#[test]
+fn the_resign_copy_toggle_logs_the_copy_path_notice_in_the_console()
+{
+    run(|t| {
+        let fixture = fixture!("loop_counter");
+        let cache = scratch::create_dir("ferros-tui-resign-cache");
+        t.remove_on_cleanup(cache.clone());
+        let cache_str = cache.display().to_string();
+        let tag = t.tag();
+        let mut tui = TuiScreen::tui_launcher(&tag, &[], &[("FERROS_RESIGN_DIR", &cache_str)]);
+
+        tui.wait_for(r"\[1 Launch\]", TIMEOUT);
+        tui.send_keys(fixture.path().display().to_string().as_bytes());
+        // Args: the harness tag, so cleanup tracks the launched fixture.
+        tui.send_keys(b"\x1b[B");
+        tui.send_keys(tag.as_str().as_bytes());
+        // Cwd, Env, then Resign copy; Space turns it on.
+        tui.send_keys(b"\x1b[B\x1b[B\x1b[B");
+        tui.wait_for(r"Space toggle", TIMEOUT);
+        tui.send_keys(b" ");
+        tui.wait_for(r"\[x\] Resign copy", TIMEOUT);
+        tui.send_keys(b"\r");
+        tui.wait_for(r"STOPPED", TIMEOUT);
+
+        // Focus Console and check that the re-signed copy notice is logged there.
+        tui.send_keys(b"7");
+        tui.wait_for(r"\[7 Console\]", TIMEOUT);
+        tui.wait_for(r"note: debugging a re-signed copy of ", TIMEOUT);
+        let dump = tui.dump();
+        assert!(
+            dump.contains("ferros-tui-resign-cache"),
+            "expected resign cache path in Console notice\n{dump}"
+        );
+
+        tui.send_keys(b"qy");
+        let status = tui.wait_exit();
+        assert!(status.success(), "ferros exited with {status:?}\n{}", tui.dump());
+        tui.wait_for(r"^killed process \d+$", TIMEOUT);
+        assert!(
+            harness::tagged_pids(tag.as_str()).is_empty(),
+            "a tagged process outlived the quit\n{}",
+            tui.dump()
+        );
     });
 }

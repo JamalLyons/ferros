@@ -57,6 +57,9 @@ pub(crate) fn controlling_terminal(spec: &LaunchSpec) -> Option<&Path>
     file.is_terminal().then_some(path.as_path())
 }
 
+/// The step [`spawn`] reports when the program's own `posix_spawn` failed.
+pub(crate) const SPAWN_STEP: &str = "spawn the program";
+
 /// Fork a child that leads a new session with `terminal` as its controlling terminal,
 /// then becomes the program (`attr` carries `POSIX_SPAWN_SETEXEC`). Returns its pid
 /// once the exec happened, or the failed step and its errno (the child reaped).
@@ -79,7 +82,7 @@ pub(crate) unsafe fn spawn(
     use std::os::fd::AsRawFd as _;
 
     /// Steps the child reports, by index.
-    static STEPS: [&str; 3] = ["lead a new session", "open the terminal", "spawn the program"];
+    static STEPS: [&str; 3] = ["lead a new session", "open the terminal", SPAWN_STEP];
 
     let errno = |error: &Error| error.raw_os_error().unwrap_or(libc::EIO);
     // Close-on-exec, and closed at the exec by `POSIX_SPAWN_CLOEXEC_DEFAULT` anyway.

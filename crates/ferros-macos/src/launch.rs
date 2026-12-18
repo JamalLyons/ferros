@@ -55,7 +55,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::ptr;
 
-use ferros_core::backend::{Environment, LaunchSpec, ProcessGroup, StdioSpec};
+use ferros_core::backend::{BackendError, Environment, LaunchSpec, ProcessGroup, StdioSpec};
 use ferros_core::error::{DebuggerError, Result};
 use libc::c_int;
 
@@ -104,6 +104,48 @@ fn spawn_error(desc: &str, errno: c_int) -> DebuggerError
 {
     let err = Error::from_raw_os_error(errno);
     DebuggerError::Io(Error::new(err.kind(), format!("Failed to {desc}: {err}")))
+}
+
+/// Turn a failed `posix_spawn` of `program` (an errno value) into an error that says
+/// what is wrong with the file.
+///
+/// The kernel answers a directory or a file without execute permission with `EACCES` and
+/// a file it cannot load with `ENOEXEC` or `EBADARCH`. Those are file-system and format
+/// failures, not a refusal of debugger access, so they are `Os` errors carrying the errno
+/// and a plain description, never `PermissionDenied` (whose remedy is about signing). An
+/// `EACCES` with an executable program (a working directory or stdio path the debugger
+/// may not open) is `Os` too, with the system's text. Any other errno keeps its kind.
+fn launch_failure(program: &Path, shown: &Path, errno: c_int) -> DebuggerError
+{
+    let reason = match errno {
+        libc::EACCES if program.is_dir() => Some("it is a directory, not an executable file".to_string()),
+        libc::EACCES if !is_executable(program) => {
+            Some("it does not have execute permission (`chmod +x` it, or launch the executable)".to_string())
+        }
+        libc::ENOEXEC => {
+            Some("it is not a Mach-O executable (or a script starting with `#!`); launch the built binary".to_string())
+        }
+        libc::EBADARCH => Some("it is not built for this CPU architecture".to_string()),
+        libc::EACCES => Some(Error::from_raw_os_error(errno).to_string()),
+        _ => None,
+    };
+    match reason {
+        Some(reason) => DebuggerError::Backend(BackendError::Os {
+            code: i64::from(errno),
+            message: format!("cannot launch '{}': {reason}", shown.display()),
+        }),
+        None => spawn_error(&format!("spawn process '{}'", shown.display()), errno),
+    }
+}
+
+/// Whether the debugger may execute `path` (`access(2)` with `X_OK`).
+fn is_executable(path: &Path) -> bool
+{
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a NUL-terminated C string that outlives the call.
+    unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
 }
 
 impl LaunchManager
@@ -205,7 +247,9 @@ impl LaunchManager
     ///
     /// - `DebuggerError::Io` with kind `NotFound` if the program does not exist, or
     ///   `posix_spawn()` reports a missing working directory or stdio path
-    /// - `DebuggerError::Io` with kind `PermissionDenied` if it may not be executed
+    /// - `DebuggerError::Backend` with `BackendError::Os` (the errno and a plain
+    ///   description) if the program is a directory, lacks execute permission, or is not
+    ///   an executable the kernel can load, or another `EACCES` from the spawn
     /// - `DebuggerError::InvalidArgument` if a string contains a NUL byte
     /// - `DebuggerError::Io` with the errno for any other spawn failure
     pub(crate) fn launch(spec: &LaunchSpec) -> Result<libc::pid_t>
@@ -332,7 +376,10 @@ impl LaunchManager
                     &argv,
                     &env_ptrs,
                 )
-                .map_err(|(step, errno)| spawn_error(&format!("{step} for '{}'", spec.program.display()), errno))?;
+                .map_err(|(step, errno)| match step {
+                    launch_terminal::SPAWN_STEP => launch_failure(&program, &spec.program, errno),
+                    _ => spawn_error(&format!("{step} for '{}'", spec.program.display()), errno),
+                })?;
                 info!("Successfully spawned process with PID: {} on its controlling terminal", pid);
                 return Ok(pid);
             }
@@ -349,10 +396,7 @@ impl LaunchManager
             );
 
             if spawn_result != 0 {
-                return Err(spawn_error(
-                    &format!("spawn process '{}'", spec.program.display()),
-                    spawn_result,
-                ));
+                return Err(launch_failure(&program, &spec.program, spawn_result));
             }
 
             info!("Successfully spawned process with PID: {}", pid);

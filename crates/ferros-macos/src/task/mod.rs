@@ -255,6 +255,25 @@ pub fn target_arch(architecture: Architecture) -> BackendResult<Arc<dyn Arch>>
     }
 }
 
+/// Why `proc_pidinfo` answered `ESRCH` for `pid`: a zombie (exited, not yet reaped by
+/// its parent) still answers `kill(pid, 0)`, so it "has exited"; a pid that answers
+/// neither is "not found" (it never existed, or exited and was reaped).
+fn missing_process_message(pid: ProcessId) -> String
+{
+    // A pid that does not fit a positive `pid_t` would name a process group (or every
+    // process) to `kill`, so it is never probed.
+    let zombie = libc::pid_t::try_from(pid.raw()).is_ok_and(|raw| {
+        // SAFETY: signal 0 only checks that the process exists; nothing is delivered.
+        raw > 0
+            && (unsafe { libc::kill(raw, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+    });
+    if zombie {
+        format!("process {pid} has exited")
+    } else {
+        format!("process {pid} not found")
+    }
+}
+
 /// Ask the kernel for the CPU type of the running executable slice. This is
 /// available even for a suspended spawn, before dyld publishes its image list.
 fn process_cpu_type(pid: ProcessId) -> BackendResult<u32>
@@ -272,7 +291,7 @@ fn process_cpu_type(pid: ProcessId) -> BackendResult<u32>
     if written <= 0 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() == Some(libc::ESRCH) {
-            return Err(BackendError::NotFound(format!("process {pid} has exited")));
+            return Err(BackendError::NotFound(missing_process_message(pid)));
         }
         return Err(backend_error(error.into()));
     }
@@ -773,6 +792,21 @@ mod tests
 
     use super::MacOSBackend;
     use crate::diagnostics::send_right_count;
+
+    /// A pid no process can have (above `kern.maxproc`'s ceiling) is "not found"; one that
+    /// does not fit a positive `pid_t` is never probed with `kill` and is "not found" too.
+    #[test]
+    fn a_missing_pid_is_not_found_not_exited()
+    {
+        use ferros_core::ProcessId;
+
+        use super::missing_process_message;
+        assert_eq!(missing_process_message(ProcessId::from(999_999)), "process 999999 not found");
+        assert_eq!(
+            missing_process_message(ProcessId::from(u32::MAX)),
+            format!("process {} not found", u32::MAX)
+        );
+    }
 
     /// `task_for_pid` on the calling process returns the name it already holds for its
     /// own task port, adding a user reference. Several probes must leave that count where

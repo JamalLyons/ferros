@@ -1,4 +1,4 @@
-//! Unit tests of [`crate::launch`]: pipe capture and child cleanup.
+//! Unit tests of [`crate::launch`]: pipe capture, child cleanup, and spawn failures.
 
 mod pipe_tests
 {
@@ -162,5 +162,77 @@ mod cleanup_tests
         // Even after detach, a reaped child cannot authorize a wait on its old pid.
         assert!(!child.reap().expect("already reaped"));
         assert!(!child.reap().expect("clone shares consumption"));
+    }
+}
+
+mod launch_failure_tests
+{
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
+
+    use ferros_core::backend::BackendError;
+    use ferros_core::error::DebuggerError;
+
+    use crate::launch::launch_failure;
+
+    /// The `Os` code and message of `launch_failure(program, errno)`.
+    fn os(program: &Path, errno: libc::c_int) -> (i64, String)
+    {
+        match launch_failure(program, program, errno) {
+            DebuggerError::Backend(BackendError::Os { code, message }) => (code, message),
+            other => panic!("expected Backend(Os), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn eacces_on_a_directory_names_the_directory()
+    {
+        let dir = std::env::temp_dir();
+        let (code, message) = os(&dir, libc::EACCES);
+        assert_eq!(code, i64::from(libc::EACCES));
+        assert!(message.contains("is a directory"), "{message}");
+    }
+
+    #[test]
+    fn eacces_on_a_file_without_execute_bits_names_the_permission()
+    {
+        let path = std::env::temp_dir().join(format!("ferros-launch-unit-nox-{}", std::process::id()));
+        fs::write(&path, b"x").expect("write");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+        let (code, message) = os(&path, libc::EACCES);
+        let _ = fs::remove_file(&path);
+        assert_eq!(code, i64::from(libc::EACCES));
+        assert!(message.contains("execute permission"), "{message}");
+    }
+
+    #[test]
+    fn eacces_on_an_executable_is_not_a_permission_denial()
+    {
+        // `/bin/sh` is executable, so the `EACCES` came from elsewhere (a working
+        // directory or stdio path); it still never maps to `PermissionDenied`.
+        let (code, message) = os(Path::new("/bin/sh"), libc::EACCES);
+        assert_eq!(code, i64::from(libc::EACCES));
+        assert!(message.contains("Permission denied"), "{message}");
+    }
+
+    #[test]
+    fn enoexec_and_ebadarch_name_the_format()
+    {
+        let (code, message) = os(Path::new("/etc/hosts"), libc::ENOEXEC);
+        assert_eq!(code, i64::from(libc::ENOEXEC));
+        assert!(message.contains("not a Mach-O executable"), "{message}");
+        let (code, message) = os(Path::new("/etc/hosts"), libc::EBADARCH);
+        assert_eq!(code, i64::from(libc::EBADARCH));
+        assert!(message.contains("CPU architecture"), "{message}");
+    }
+
+    #[test]
+    fn other_errnos_keep_their_kind()
+    {
+        match launch_failure(Path::new("/x"), Path::new("/x"), libc::ENOENT) {
+            DebuggerError::Io(io) => assert_eq!(io.kind(), std::io::ErrorKind::NotFound),
+            other => panic!("expected Io, got {other:?}"),
+        }
     }
 }

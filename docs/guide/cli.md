@@ -24,6 +24,9 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 | `ferros rpc attach <PID>` | Attach to a running process by PID |
 | `ferros find-logs` | Print the directory that holds the Ferros log files |
 | `ferros clean [options]` | Remove Ferros logs, caches, and saved session state |
+| `ferros config path` | Print the config file's path, from `XDG_CONFIG_HOME` or `HOME`, whether or not it exists |
+| `ferros config init [options]` | Write a commented `config.toml` with every key at its default, if there is none |
+| `ferros config check` | Validate the config file: print each error with its key path and exit non-zero on any |
 | `ferros report [options] [<CODE>]` | Print system and permission diagnostics for bug reports |
 <!-- END GENERATED: cli-subcommands -->
 
@@ -70,6 +73,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
 | `--dry-run`, `-n` | `clean` | Print what would be removed without deleting anything |
 | `--include-config` | `clean` | Also remove `config.toml` (kept by default) |
+| `--force` | `config init` | Replace an existing config file |
 | `--issue-url` | `report` | End the text output with a GitHub issue URL prefilled with the report |
 | `--target <BINARY>` | `report` | Also inspect the target executable you were trying to debug |
 <!-- END GENERATED: cli-subcommand-options -->

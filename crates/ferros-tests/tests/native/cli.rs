@@ -487,7 +487,7 @@ fn help_lists_no_stub_subcommands()
         .collect();
     assert_eq!(
         commands.join(" "),
-        "launch attach tui dap rpc find-logs clean report help",
+        "launch attach tui dap rpc find-logs clean config report help",
         "{help}"
     );
 }
@@ -1182,4 +1182,47 @@ fn async_tasks_task_selection_and_bt_async_on_tokio()
         let _ = ferros.send("kill");
         let _ = ferros.finish();
     });
+}
+
+/// Issue #1140: `ferros config path` resolves the file from `XDG_CONFIG_HOME` (else `HOME`),
+/// `init` writes a file `check` accepts and refuses to overwrite it, and `check` names each
+/// bad key and exits non-zero. Launches no fixture, so it does not need the harness.
+#[test]
+fn config_path_init_and_check_use_the_environment()
+{
+    let dir = std::env::temp_dir().join(format!("ferros-config-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("ferros/config.toml");
+    let run = |args: &[&str], xdg: Option<&std::path::Path>, home: &std::path::Path| {
+        let mut command = transcript::ferros_command();
+        command.args(args).env("HOME", home).env_remove("XDG_CONFIG_HOME");
+        if let Some(xdg) = xdg {
+            command.env("XDG_CONFIG_HOME", xdg);
+        }
+        command.output().expect("run ferros config")
+    };
+
+    let output = run(&["config", "path"], Some(&dir), std::path::Path::new("/nonexistent-home"));
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{}\n", file.display()));
+    let output = run(&["config", "path"], None, &dir);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{}\n", dir.join(".config/ferros/config.toml").display())
+    );
+
+    let output = run(&["config", "init"], Some(&dir), &dir);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let output = run(&["config", "check"], Some(&dir), &dir);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let output = run(&["config", "init"], Some(&dir), &dir);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--force"));
+
+    std::fs::write(&file, "[session]\nstep_filter = \"all\"\n").expect("write config");
+    let output = run(&["config", "check"], Some(&dir), &dir);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("  session.step_filter: unknown value 'all'"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

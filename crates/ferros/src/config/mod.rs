@@ -53,6 +53,8 @@ use toml::{Table, Value};
 use crate::tui;
 use crate::tui::ColorChoice;
 
+pub mod cli;
+
 /// The file under the config directory.
 const FILE: &str = "ferros/config.toml";
 
@@ -262,11 +264,17 @@ fn directory(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Optio
 
 /// Where the config file is: `$XDG_CONFIG_HOME/ferros/config.toml` when that is set to an
 /// absolute path, otherwise `$HOME/.config/ferros/config.toml`; `None` without either.
-#[cfg(test)]
 #[must_use]
 pub fn path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf>
 {
     directory(xdg_config_home, home).map(|dir| dir.join(FILE))
+}
+
+/// [`path`] for this process's environment.
+#[must_use]
+pub fn path_from_env() -> Option<PathBuf>
+{
+    path(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
 }
 
 /// This process's `HOME`, when set and not empty; `~/` in a path value is read under it.

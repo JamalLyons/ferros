@@ -479,3 +479,145 @@ fn the_reference_page_example_is_a_valid_file_that_sets_every_key()
         }
     }
 }
+
+// ---- `ferros config path|init|check` ----
+
+/// Run a `config::cli` command: its exit code, stdout and stderr.
+fn run_cli(
+    command: impl FnOnce(&mut Vec<u8>, &mut Vec<u8>) -> std::process::ExitCode,
+) -> (std::process::ExitCode, String, String)
+{
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = command(&mut out, &mut err);
+    (
+        code,
+        String::from_utf8(out).expect("stdout utf-8"),
+        String::from_utf8(err).expect("stderr utf-8"),
+    )
+}
+
+#[test]
+fn config_path_prints_the_resolved_file()
+{
+    let file = path(Some(OsString::from("/xdg")), Some(OsString::from(HOME))).expect("path");
+    assert_eq!(file, PathBuf::from("/xdg/ferros/config.toml"));
+    let (code, out, err) = run_cli(|out, err| cli::path(Some(&file), out, err));
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+    assert_eq!(out, "/xdg/ferros/config.toml\n");
+    assert_eq!(err, "");
+
+    let home = path(None, Some(OsString::from(HOME))).expect("path");
+    let (_, out, _) = run_cli(|out, err| cli::path(Some(&home), out, err));
+    assert_eq!(out, "/Users/me/.config/ferros/config.toml\n");
+}
+
+#[test]
+fn config_path_without_a_directory_fails()
+{
+    let (code, out, err) = run_cli(|out, err| cli::path(None, out, err));
+    assert_eq!(code, std::process::ExitCode::FAILURE);
+    assert_eq!(out, "");
+    assert!(err.contains("XDG_CONFIG_HOME"), "{err}");
+}
+
+#[test]
+fn config_template_sets_nothing_and_names_every_key()
+{
+    let config = parse_ok(cli::TEMPLATE);
+    assert_eq!(config, Config::default());
+    for key in keys() {
+        let name = key.rsplit('.').next().expect("key name");
+        let header = key.rsplit_once('.').map(|(table, _)| format!("[{table}]"));
+        let named = matches!(name, "keys" | "theme") && cli::TEMPLATE.contains(&format!("[{key}]"))
+            || cli::TEMPLATE.contains(&format!("# {name} = "));
+        assert!(named, "template is missing `{key}`");
+        if let Some(header) = header {
+            assert!(cli::TEMPLATE.contains(&header), "template is missing `{header}`");
+        }
+    }
+}
+
+#[test]
+fn config_init_writes_a_template_that_checks_ok()
+{
+    let dir = Dir::new("init", None);
+    let _ = std::fs::remove_dir_all(dir.0.join("ferros"));
+    let file = dir.0.join(FILE);
+    let (code, out, err) = run_cli(|out, err| cli::init(Some(&file), false, out, err));
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, format!("wrote {}\n", file.display()));
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), cli::TEMPLATE);
+
+    let (code, out, err) = run_cli(|out, err| cli::check(Some(&file), Some(Path::new(HOME)), out, err));
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, format!("{}: ok\n", file.display()));
+}
+
+#[test]
+fn config_init_refuses_to_overwrite_without_force()
+{
+    let dir = Dir::new("init-exists", Some("default_ui = \"repl\"\n"));
+    let file = dir.0.join(FILE);
+    let (code, out, err) = run_cli(|out, err| cli::init(Some(&file), false, out, err));
+    assert_eq!(code, std::process::ExitCode::FAILURE);
+    assert_eq!(out, "");
+    assert_eq!(
+        err,
+        format!("error: {} already exists; pass --force to replace it\n", file.display())
+    );
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), "default_ui = \"repl\"\n");
+}
+
+#[test]
+fn config_init_force_replaces_the_file()
+{
+    let dir = Dir::new("init-force", Some("default_ui = \"repl\"\n"));
+    let file = dir.0.join(FILE);
+    let (code, _, err) = run_cli(|out, err| cli::init(Some(&file), true, out, err));
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{err}");
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), cli::TEMPLATE);
+}
+
+#[test]
+fn config_check_passes_a_valid_or_missing_file()
+{
+    let dir = Dir::new("check-ok", Some("default_ui = \"repl\"\n[values]\nmax_depth = 4\n"));
+    let file = dir.0.join(FILE);
+    let (code, out, err) = run_cli(|out, err| cli::check(Some(&file), Some(Path::new(HOME)), out, err));
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, format!("{}: ok\n", file.display()));
+
+    let missing = Dir::new("check-missing", None);
+    let file = missing.0.join(FILE);
+    let (code, out, _) = run_cli(|out, err| cli::check(Some(&file), Some(Path::new(HOME)), out, err));
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+    assert_eq!(out, format!("{}: no file; the built-in defaults apply\n", file.display()));
+}
+
+#[test]
+fn config_check_reports_each_key_error_and_fails()
+{
+    let dir = Dir::new("check-bad", Some("colours = 1\n[values]\nmax_depth = 0\n"));
+    let file = dir.0.join(FILE);
+    let (code, out, err) = run_cli(|out, err| cli::check(Some(&file), Some(Path::new(HOME)), out, err));
+    assert_eq!(code, std::process::ExitCode::FAILURE);
+    assert_eq!(out, "");
+    assert_eq!(
+        err,
+        format!(
+            "error: config {}:\n  colours: unknown key; the top-level keys are default_ui, tui, log, repl, launch, \
+             session, values\n  values.max_depth: 0 is out of range: use 1 or more\n",
+            file.display()
+        )
+    );
+}
+
+#[test]
+fn config_check_reports_invalid_toml()
+{
+    let dir = Dir::new("check-toml", Some("[values\n"));
+    let file = dir.0.join(FILE);
+    let (code, _, err) = run_cli(|out, err| cli::check(Some(&file), Some(Path::new(HOME)), out, err));
+    assert_eq!(code, std::process::ExitCode::FAILURE);
+    assert!(err.contains("TOML parse error"), "{err}");
+}

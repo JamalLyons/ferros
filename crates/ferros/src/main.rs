@@ -151,6 +151,12 @@ enum Commands
         #[arg(long)]
         include_config: bool,
     },
+    /// Print, create, or validate the config file (`config.toml`)
+    Config
+    {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
     /// Print system and permission diagnostics for bug reports
     ///
     /// Collects version, OS, toolchain, code-signature, entitlement, Developer Tools,
@@ -174,6 +180,25 @@ enum Commands
         #[arg(value_name = "CODE")]
         code: Option<String>,
     },
+}
+
+/// What `ferros config` does.
+#[derive(Subcommand, Debug, Clone, Copy)]
+enum ConfigAction
+{
+    /// Print the config file's path, from `XDG_CONFIG_HOME` or `HOME`, whether or not it exists
+    Path,
+    /// Write a commented `config.toml` with every key at its default, if there is none
+    Init
+    {
+        /// Replace an existing config file
+        #[arg(long)]
+        force: bool,
+    },
+    /// Validate the config file: print each error with its key path and exit non-zero on any
+    ///
+    /// A missing file passes: the built-in defaults apply.
+    Check,
 }
 
 /// What `ferros rpc` debugs.
@@ -359,6 +384,7 @@ fn choose_ui(command: &mut Commands, terminals: bool, default_ui: Option<config:
         | Commands::Dap { .. }
         | Commands::FindLogs
         | Commands::Clean { .. }
+        | Commands::Config { .. }
         | Commands::Report { .. } => {}
     }
 }
@@ -422,12 +448,30 @@ fn main() -> ExitCode
     if let Commands::Clean { dry_run, include_config } = cli.command {
         return clean::run(clean::Options { dry_run, include_config });
     }
+    if let Commands::Config { action } = cli.command {
+        return run_config(action);
+    }
     // The logging session owns the log worker. It lives until `main` returns, so the
     // records written just before exit (the last one is below) reach the file.
     let mut logging = None;
     let code = run(cli, &mut logging);
     info!("ferros exiting");
     code
+}
+
+/// Run `ferros config <action>` on this process's config file.
+fn run_config(action: ConfigAction) -> ExitCode
+{
+    let file = config::path_from_env();
+    let (mut out, mut err) = (io::stdout().lock(), io::stderr().lock());
+    match action {
+        ConfigAction::Path => config::cli::path(file.as_deref(), &mut out, &mut err),
+        ConfigAction::Init { force } => config::cli::init(file.as_deref(), force, &mut out, &mut err),
+        ConfigAction::Check => {
+            let home = config::home_from_env();
+            config::cli::check(file.as_deref(), home.as_deref(), &mut out, &mut err)
+        }
+    }
 }
 
 /// Report a failure before the session starts: on stdout in the wire format when there
@@ -721,6 +765,7 @@ fn session_parts(
         Commands::Tui { .. }
         | Commands::FindLogs
         | Commands::Clean { .. }
+        | Commands::Config { .. }
         | Commands::Report { .. }
         | Commands::Dap { .. } => {
             unreachable!("handled before a session is started")
@@ -737,6 +782,7 @@ fn wire_format(command: &Commands) -> Option<Framing>
         Commands::Tui { .. }
         | Commands::FindLogs
         | Commands::Clean { .. }
+        | Commands::Config { .. }
         | Commands::Report { .. }
         | Commands::Dap { .. } => None,
     }
@@ -798,6 +844,7 @@ fn opens_tui(command: &Commands, terminals: bool) -> bool
         | Commands::Dap { .. }
         | Commands::FindLogs
         | Commands::Clean { .. }
+        | Commands::Config { .. }
         | Commands::Report { .. } => false,
     };
     tui && terminals

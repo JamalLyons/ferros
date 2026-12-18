@@ -10,7 +10,7 @@ Ferros reads one config file, `config.toml`. Each feature keeps its settings in 
 - `$XDG_CONFIG_HOME/ferros/config.toml` when `XDG_CONFIG_HOME` is an absolute path.
 - Otherwise `$HOME/.config/ferros/config.toml`.
 
-With no file, or with neither variable set, ferros uses its built-in defaults. A missing file is not an error. In the TUI, `:config path` shows the file and `:config reload` reads its `[tui]` tables again.
+With no file, or with neither variable set, ferros uses its built-in defaults. A missing file is not an error. `ferros config path` prints the file's path, `ferros config init` writes a commented file with every key at its default (`--force` replaces an existing one), and `ferros config check` prints each error below and exits non-zero on any. In the TUI, `:config path` shows the file and `:config reload` reads its `[tui]` tables again.
 
 ## Precedence
 

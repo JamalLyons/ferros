@@ -514,6 +514,23 @@ impl Requester
         }
     }
 
+    /// Continue the program to `location` once ([`Request::RunTo`]): the breakpoint set
+    /// there is deleted when this run stops, wherever it stopped. Its stop is published as
+    /// an event.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::InvalidArgument`] when no loaded image has `location`, the
+    /// lookup error for it, or the session's resume error; the program stays stopped and
+    /// nothing is published then.
+    pub fn run_to(&self, location: BreakpointLocation) -> Result<()>
+    {
+        match self.request(Request::RunTo(location))? {
+            Response::Resumed => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Ask a running program to stop ([`Request::Interrupt`]).
     ///
     /// # Errors

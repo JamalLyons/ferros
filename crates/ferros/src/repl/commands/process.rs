@@ -1,15 +1,16 @@
-//! Process control: `run`, `continue`, `interrupt`, `kill`, `status`, `detach`, `quit`.
+//! Process control: `run`, `start`, `continue`, `interrupt`, `kill`, `status`, `detach`, `quit`.
 
 use ferros_core::backend::ProcessGroup;
-use ferros_core::{DetachMode, ProcessOwnership, SessionState};
-use ferros_controller::ResumeMode;
-use ferros_protocol::ResponseData;
+use ferros_core::{BreakpointLocation, DetachMode, ProcessOwnership, ResolvedLocation, SessionState};
+use ferros_controller::{Controller, ResumeMode};
+use ferros_protocol::payloads::State;
+use ferros_protocol::{ResponseData, Stop};
 use ferros_protocol::payloads::{Quit as QuitData, QuitAction, Started};
 
 use ferros_protocol::ErrorCode;
 
 use super::{CommandError, CommandResult, ReplCommand, no_args, run_resuming};
-use crate::repl::{Ctx, Target};
+use crate::repl::{Ctx, OutputFormat, Target};
 
 /// `run`: start the program, or restart it after it exited.
 pub struct Run;
@@ -76,6 +77,107 @@ impl ReplCommand for Run
             Err(error) => Some(Err(error)),
         }
     }
+}
+
+/// `start`: run the program to the first line of `main`, relaunching it after it exited.
+pub struct Start;
+
+/// The function [`Start`] and `ferros launch --stop-at-main` run to.
+const MAIN: &str = "main";
+
+impl ReplCommand for Start
+{
+    fn names(&self) -> &'static [&'static str]
+    {
+        &["start"]
+    }
+
+    fn summary(&self) -> &'static str
+    {
+        "run the program to the first line of main; after it exited, relaunch it first"
+    }
+
+    fn help(&self) -> &'static str
+    {
+        "start\n\nRun the program from its entry stop to the first line of its main function and stop there, \
+         as 'break main' then 'continue' would, without keeping that breakpoint: it is deleted when the program \
+         stops, wherever it stops (an earlier breakpoint, an exit). After the program exited or was killed, it is \
+         launched again first, as 'run' does. When the program has no main function, it stays stopped at its \
+         entry point and 'start' says so. A program already past its entry ('kill' it first) or an attached \
+         process cannot be started again. 'ferros launch --stop-at-main' does this at launch."
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
+    {
+        no_args("start", args)?;
+        let status = ctx.status()?;
+        match status.state {
+            SessionState::Running => return Err(CommandError::invalid("the program is running")),
+            SessionState::Stopped if !status.at_entry => {
+                return Err(CommandError::invalid(
+                    "the program has already started ('kill' it, then 'start' runs it again to main)",
+                ));
+            }
+            SessionState::Stopped => {}
+            SessionState::NotStarted | SessionState::Exited => {
+                if !matches!(status.target, Some(Target::Launch(_))) {
+                    return Err(CommandError::invalid("an attached process cannot be restarted"));
+                }
+                ctx.controller().relaunch()?;
+            }
+        }
+        let location = main_location(ctx)?;
+        if ctx.format == OutputFormat::Rpc {
+            // As a resume is answered there: the session as it was, now running; the
+            // stop follows as an event.
+            let mut status = ctx.status_data()?;
+            ctx.controller().run_to(location)?;
+            status.state = State::Running;
+            status.at_entry = false;
+            return Ok(ResponseData::Status(status));
+        }
+        Ok(ResponseData::Stop(ctx.run_program_to(location)?))
+    }
+}
+
+/// Run a program stopped at its entry to the first line of `main`, as [`Start`] does, and
+/// wait for its stop (`ferros launch --stop-at-main`).
+///
+/// # Errors
+///
+/// [`no_main`] when the program has no `main` (it stays at its entry), or the error of
+/// the run.
+pub fn run_to_main(ctx: &mut Ctx<'_>) -> Result<Stop, CommandError>
+{
+    let location = main_location(ctx)?;
+    ctx.run_program_to(location)
+}
+
+/// Where `main` is, or why the program stays at its entry: no loaded image has it.
+fn main_location(ctx: &Ctx<'_>) -> Result<BreakpointLocation, CommandError>
+{
+    main_location_in(ctx.controller())
+}
+
+/// Where `main` is in `controller`'s stopped program, or [`no_main`].
+pub fn main_location_in(controller: &Controller) -> Result<BreakpointLocation, CommandError>
+{
+    let location = BreakpointLocation::Function(MAIN.to_owned());
+    match controller.resolve_location(location.clone()) {
+        Ok(ResolvedLocation::Sites(sites)) if !sites.is_empty() => Ok(location),
+        Ok(_) => Err(no_main(None)),
+        Err(error) => Err(no_main(Some(&error.to_string()))),
+    }
+}
+
+/// The error for a program without a `main` to run to, with the lookup's `reason`.
+fn no_main(reason: Option<&str>) -> CommandError
+{
+    let reason = reason.map_or_default(|reason| format!(" ({reason})"));
+    CommandError::new(
+        ErrorCode::SourceLookup,
+        format!("no function 'main' to stop at{reason}; the program stays stopped at its entry point"),
+    )
 }
 
 /// `continue`: resume and wait for the next stop.

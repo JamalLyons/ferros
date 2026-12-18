@@ -13,7 +13,8 @@
 //!
 //! - A command that lets the program run ([`ReplCommand::resume_mode`]) resumes and answers
 //!   at once. Its stop arrives as an event: the panes get the snapshot, and the Console gets
-//!   the REPL's stop lines ([`Serve::console_stop_text`]).
+//!   the REPL's stop lines ([`Serve::console_stop_text`]). So does one that leaves the
+//!   program running from its [`run`](ReplCommand::run) (`start`).
 //! - `interrupt` while the program runs interrupts it; its stop is reported the same way.
 //!
 //! Commands the TUI owns update the panes instead of printing: `frame N`, `up`, `down`
@@ -127,6 +128,12 @@ impl Serve
             return Ok(Ran::Resumed);
         }
         let result = command.run(&mut ctx, args);
+        // `start` lets the program run from `run` (answering with the running status): its
+        // stop comes as an event, as a resume's.
+        if command.names()[0] == "start" && result.is_ok() {
+            self.console_stop = true;
+            return Ok(Ran::Resumed);
+        }
         if ctx.quit {
             // `detach` released the process (even when it then failed): the session ends.
             self.released = Some(match &result {

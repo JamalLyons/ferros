@@ -1,4 +1,4 @@
-//! `--cwd`, `--env` and `--resign`: how `ferros launch` and `ferros rpc launch` start the
+//! `--cwd`, `--env`, `--resign` and `--stop-at-main`: how `ferros launch` and `ferros rpc launch` start the
 //! program.
 
 use std::path::{Path, PathBuf};
@@ -24,6 +24,11 @@ pub struct LaunchOptions
     /// itself is not changed. An app bundle is copied whole
     #[arg(long)]
     pub resign: bool,
+    /// Stop at the first line of `main` instead of the entry point, as the `start` command
+    /// does: the program runs there once and that breakpoint is deleted at the stop. A
+    /// program without a `main` stays at its entry point and a warning says so
+    #[arg(long)]
+    pub stop_at_main: bool,
 }
 
 /// Parse a `KEY=VALUE` argument for `--env`.

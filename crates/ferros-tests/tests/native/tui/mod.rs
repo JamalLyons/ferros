@@ -26,6 +26,7 @@ mod source;
 mod stack;
 mod statusbar;
 mod stdin;
+mod stop_at_main;
 mod threads;
 mod threads_names;
 mod variables;

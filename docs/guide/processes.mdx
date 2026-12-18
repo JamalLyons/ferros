@@ -21,6 +21,12 @@ ferros launch ./prog -- --flag value
 
 Set breakpoints, then `run` (alias `r`) or `continue` (alias `c`) to start it.
 
+To skip the entry stop and begin at your code, launch with `--stop-at-main`, or type `start` at the entry stop. Both run the program to the first line of `main` and stop there, without leaving a breakpoint behind. A program without a `main` that Ferros can find (a stripped binary, for example) stays at its entry, and a warning says so.
+
+```sh
+ferros launch --stop-at-main ./target/debug/my-app
+```
+
 ## Attach
 
 ```sh
@@ -34,6 +40,7 @@ Ferros stops the running process and opens a session on it. An attached process 
 | Command | What it does |
 | --- | --- |
 | `run` | Resume a just-launched program from its entry stop and wait for the next stop. After the program exited or was killed, launch it again with the same arguments, stopped at entry. |
+| `start` | Run the program from its entry stop to the first line of `main`, as `break main` then `continue` would, but the breakpoint is deleted when the program stops, wherever it stops. After the program exited or was killed, launch it again first. A program already past its entry must be killed first. |
 | `continue` | Resume every thread and wait for the next stop. |
 | `kill` | Terminate the program with `SIGKILL`. Its breakpoints are forgotten; `run` launches it again. |
 | `status` | Print `status: stopped (pid <pid>, thread <tid>)` and the last stop, `status: exited` and how it ended, or `status: no process`. |

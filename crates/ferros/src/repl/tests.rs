@@ -940,6 +940,8 @@ fn every_command_returns_its_structured_payload()
     }
     // `run` from the entry stop resumes; this program is no longer at entry.
     assert_eq!(run("run").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
+    // `start` runs only from the entry stop (or relaunches after an exit).
+    assert_eq!(run("start").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
     mock.script(MockStop::new(StopEvent::Signal {
         thread: THREAD,
         signal: 2,

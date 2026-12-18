@@ -52,7 +52,7 @@ use ferros_controller::{
     StepFilter, ValueChildren, ValueHandle,
 };
 use ferros_core::backend::ProcessGroup;
-use ferros_core::{AsyncFrame, ProcessId, ProcessOwnership, Session, StopEvent};
+use ferros_core::{AsyncFrame, BreakpointLocation, ProcessId, ProcessOwnership, Session, StopEvent};
 use ferros_protocol::payloads::Quit;
 use ferros_protocol::{ErrorCode, ResponseData, Stop};
 use ferros_utils::warn;
@@ -508,6 +508,25 @@ impl Ctx<'_>
     /// The error of the resume or of the wait, or a job control error.
     pub fn run_program(&mut self, mode: ResumeMode) -> Result<Stop, CommandError>
     {
+        self.run_program_with(|controller| controller.resume(mode))
+    }
+
+    /// Let the program run to `location` once ([`Requester::run_to`](ferros_controller::Requester::run_to)) and wait for its
+    /// stop, as [`run_program`](Self::run_program) does for a continue: the breakpoint
+    /// set there is gone when this returns, wherever the program stopped.
+    ///
+    /// # Errors
+    ///
+    /// As for [`run_program`](Self::run_program).
+    pub fn run_program_to(&mut self, location: BreakpointLocation) -> Result<Stop, CommandError>
+    {
+        self.run_program_with(|controller| controller.run_to(location))
+    }
+
+    /// Run the program with `resume` and wait for its stop ([`run_program`](Self::run_program)).
+    fn run_program_with(&mut self, resume: impl FnOnce(&Controller) -> ferros_core::Result<()>)
+    -> Result<Stop, CommandError>
+    {
         self.out.flush()?;
         self.interrupt.store(false, Ordering::SeqCst);
         let group = self.program_group()?;
@@ -517,7 +536,7 @@ impl Ctx<'_>
         self.emit_queued_output();
         self.debugger.clear_selected_task();
         self.debugger.task_await_points = None;
-        if let Err(error) = self.debugger.controller.resume(mode) {
+        if let Err(error) = resume(&self.debugger.controller) {
             let _ = self.jobs.program_stopped();
             return Err(error.into());
         }
@@ -780,6 +799,73 @@ pub fn run_json<R: BufRead>(
 ) -> bool
 {
     run_with_format(debugger, input, out, err, interrupt, jobs, OutputFormat::Json)
+}
+
+/// `ferros launch --stop-at-main`: run the program just launched to the first line of
+/// `main` ([`commands::run_to_main`]) and print its stop as `start` does, in `format` (Text or
+/// Json). Without a `main` the program stays at its entry and a `warning:` line on `err`
+/// says so (an `error` line for `start` in JSON mode); that does not fail the session.
+/// With [`OutputFormat::Rpc`] (the request loop) it only lets the program run: the loop
+/// publishes the stop. Returns whether the program left its entry stop.
+pub fn stop_at_main(
+    debugger: &mut Debugger,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    interrupt: &AtomicBool,
+    jobs: &mut dyn JobControl,
+    format: OutputFormat,
+) -> bool
+{
+    if format == OutputFormat::Rpc {
+        let ran = commands::main_location_in(&debugger.controller)
+            .and_then(|location| debugger.controller.run_to(location).map_err(CommandError::from));
+        if let Err(error) = &ran {
+            let _ = writeln!(err, "warning: {}", error.0.message);
+        }
+        return ran.is_ok();
+    }
+    let mut ctx = Ctx {
+        debugger,
+        out,
+        err,
+        interrupt,
+        jobs,
+        suspend: None,
+        quit: false,
+        format,
+    };
+    let ran = commands::run_to_main(&mut ctx);
+    let suspend = ctx.suspend.take();
+    let left_entry = ran.is_ok() || ctx.status().is_ok_and(|status| !status.at_entry);
+    let written = match ran {
+        Ok(stop) => match format {
+            OutputFormat::Text => out
+                .write_all(debugger.render_text("start", "", &ResponseData::Stop(stop)).as_bytes())
+                .map_err(CommandError::from),
+            OutputFormat::Json | OutputFormat::Rpc => {
+                json::write_response(out, "start", ResponseData::Stop(stop)).map_err(CommandError::from)
+            }
+        },
+        Err(error) if format == OutputFormat::Text && error.0.code == ErrorCode::SourceLookup => {
+            let _ = writeln!(err, "warning: {}", error.0.message);
+            Ok(())
+        }
+        Err(error) => Err(error),
+    };
+    let suspended = match (suspend, format) {
+        (Some(Ok(true)), OutputFormat::Text) => suspend_after(out, jobs),
+        (Some(Ok(true)), OutputFormat::Json | OutputFormat::Rpc) => jobs.suspend().map_err(|error| job_error(&error)),
+        (Some(Err(error)), _) => Err(job_error(&error)),
+        (Some(Ok(false)) | None, _) => Ok(()),
+    };
+    if let Err(error) = written {
+        report_failure(format, out, err, Some("start"), error);
+    }
+    if let Err(error) = suspended {
+        report_failure(format, out, err, Some("start"), error);
+    }
+    let _ = out.flush();
+    left_entry
 }
 
 /// Read and run commands with the given [`OutputFormat`] until `quit` or the end of

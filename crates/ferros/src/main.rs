@@ -7,7 +7,7 @@
 //!
 //! - `---- CLI arguments ----`: `AFTER_HELP`, `Cli`, `Commands`, `RpcTarget`, `TuiOptions`, `Streams`, `Script`.
 //! - `---- Entry point and dispatch ----`: `choose_ui`, `QUICKSTART`, `parse_cli`, `main`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
-//! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resign_program`, `LogSetup`, `opens_tui`, `Notices`.
+//! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `prepare_launch_options`, `LogSetup`, `opens_tui`, `Notices`.
 //! - `---- Subcommand runners ----`: `run_tui_command`, `run_tui_launcher`, `start_launcher_choice`, `run_dap`, `print_log_directory`, `start_error_hint`.
 //! - `---- Session execution ----`: `Mode`, `debuggee_stdin`, `Start`, `run_session`.
 
@@ -42,7 +42,7 @@ use ferros_utils::{LogFilter, LogFormat, info, log_directory, start_file_logging
 use crate::launch_options::{LaunchOptions, absolute};
 use crate::platform::create_session;
 use crate::repl::jobs::JobControl;
-use crate::repl::{Debugger, Input, SessionDefaults, Target};
+use crate::repl::{Debugger, Input, OutputFormat, SessionDefaults, Target};
 use crate::rpc::wire::Framing;
 
 // ---- CLI arguments ----
@@ -481,10 +481,10 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
         }
     };
 
-    if let Err(error) = resign_program(&mut cli.command, &mut notices) {
-        report_error(wire, ErrorCode::IoError, error);
+    let prepared = prepare_launch_options(&mut cli.command, &mut notices);
+    let Ok(stop_at_main) = prepared.inspect_err(|error| report_error(wire, ErrorCode::IoError, error)) else {
         return ExitCode::FAILURE;
-    }
+    };
 
     let stdin_is_terminal = io::stdin().is_terminal();
     let (script, mut target, mut stdin_file, give_terminal, capture_output) = match cli.command {
@@ -526,7 +526,12 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     let mode = if script.tui {
         let mut settings = tui_settings(&script, &loaded, history.clone());
         settings.program_input = program_input;
-        Mode::Tui(lines.unwrap_or_default(), Box::new(settings))
+        // `start` first of the startup lines, which run before the first stop is shown.
+        let lines = stop_at_main
+            .then(|| "start".to_owned())
+            .into_iter()
+            .chain(lines.unwrap_or_default());
+        Mode::Tui(lines.collect(), Box::new(settings))
     } else {
         Mode::of(lines, io::stdin().is_terminal())
     };
@@ -564,6 +569,7 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
         history,
         defaults,
         notices,
+        stop_at_main,
     };
     if run_session(target, mode, &mut *jobs, capture, wire, start) {
         ExitCode::SUCCESS
@@ -736,9 +742,9 @@ fn wire_format(command: &Commands) -> Option<Framing>
     }
 }
 
-/// With `--resign`, point a `launch` or `rpc launch` at a re-signed copy of its program and
-/// name both in `notices`.
-fn resign_program(command: &mut Commands, notices: &mut Notices) -> Result<(), String>
+/// Apply a launch's `--resign` (replacing the program with a re-signed copy) and return its
+/// `--stop-at-main`; `false` for any other command.
+fn prepare_launch_options(command: &mut Commands, notices: &mut Notices) -> Result<bool, String>
 {
     match command {
         Commands::Launch { program, launch, .. }
@@ -752,9 +758,9 @@ fn resign_program(command: &mut Commands, notices: &mut Notices) -> Result<(), S
                     copy.display()
                 ));
             }
-            Ok(())
+            Ok(launch.stop_at_main)
         }
-        _ => Ok(()),
+        _ => Ok(false),
     }
 }
 
@@ -1077,6 +1083,9 @@ struct Start
     defaults: SessionDefaults,
     /// What the CLI said so far; held for `--tui`, already printed otherwise.
     notices: Notices,
+    /// `--stop-at-main`: run a launched program to `main` before the first command (the
+    /// TUI runs it as its first startup line instead).
+    stop_at_main: bool,
 }
 
 /// Start the session and run the command loop. Returns `true` when nothing failed.
@@ -1165,8 +1174,10 @@ fn run_session(
     }
     let Some(framing) = wire else {
         let _ = writeln!(out, "{message}");
+        let at_main = start.stop_at_main
+            && repl::stop_at_main(&mut debugger, &mut out, &mut err, &interrupt, jobs, OutputFormat::Text);
         if matches!(&input, Input::Editor(..)) {
-            if launched {
+            if launched && !at_main {
                 let _ = writeln!(out, "{}", repl::ENTRY_STOP_HINT);
             }
             let _ = writeln!(out, "Type 'help' for the commands; 'quit' or Ctrl-D ends the session.");
@@ -1194,6 +1205,8 @@ fn run_session(
         let _ = writeln!(err, "error: {error}");
         return false;
     }
+    let format = if requests { OutputFormat::Rpc } else { OutputFormat::Json };
+    let _ = start.stop_at_main && repl::stop_at_main(&mut debugger, &mut out, &mut err, &interrupt, jobs, format);
     if requests {
         drop(input);
         return rpc::run(&mut debugger, framing, io::BufReader::new(stdin), &mut out, &interrupt);

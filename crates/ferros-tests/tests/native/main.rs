@@ -65,6 +65,7 @@ mod source_breakpoints;
 mod stdio_capture;
 mod stdio_pty;
 mod stepping;
+mod stop_at_main;
 mod symbols;
 mod symbols_index;
 mod threads_names;

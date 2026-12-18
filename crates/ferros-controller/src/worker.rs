@@ -8,6 +8,14 @@
 //! during a step, held until it stops or refused, per [`ControllerOptions::step_edits`]).
 //! Logpoint messages the session rendered are published as [`ControllerEvent::Log`]
 //! after each wait, and before any stop.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Worker state ----`: `QUEUED_PER_SLICE`, `Worker`, `Flow`.
+//! - `---- Serving ----`: `impl Worker` (the loop, stops, requests, run control, `run_to`).
+//! - `---- Request helpers ----`: `is_step`, `as_read`, `renders_values`, `is_edit_message`.
 
 use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-util"))]
@@ -17,7 +25,9 @@ use std::time::Instant;
 
 use ferros_core::backend::{CapturedStream, DetachMode, OutputHandoff, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
-use ferros_core::session::{ProcessOwnership, Session, SessionState};
+use ferros_core::session::{
+    BreakpointHit, BreakpointLocation, LogicalBreakpointId, ProcessOwnership, ResolvedLocation, Session, SessionState,
+};
 use ferros_core::values::FormatOptions;
 
 use super::events::EventSender;
@@ -27,6 +37,7 @@ use super::{
     StepEditPolicy, Target, inspect,
 };
 
+// ---- Worker state ----
 /// Most requests already queued that the worker serves after one wait slice before it
 /// waits again, so a stream of requests cannot hold back the program's stop.
 const QUEUED_PER_SLICE: usize = 16;
@@ -60,6 +71,11 @@ pub(super) struct Worker
     /// a queued [`Request::Interrupt`] (see [`super::breakpoints::Outcome::Hold`]). The
     /// interrupt publishes it if the process is still stopped when it is served.
     held_stop: Option<StopEvent>,
+    /// The breakpoint [`Request::RunTo`] set for the outstanding run; deleted at its stop.
+    run_to: Option<LogicalBreakpointId>,
+    /// The hit on the deleted [`Request::RunTo`] breakpoint the last stop was, so
+    /// [`Request::StopDetails`] still names it. Cleared at the next resume or start.
+    run_to_hit: Option<BreakpointHit>,
     /// End of the last wait slice that found nothing.
     idle_until: Instant,
     /// A [`Request::WithSession`] task panicked; the worker shuts down.
@@ -92,6 +108,7 @@ enum Flow
     Shutdown,
 }
 
+// ---- Serving ----
 impl Worker
 {
     pub(super) fn new(
@@ -118,6 +135,8 @@ impl Worker
             user_interrupt: false,
             interrupt_outstanding: false,
             held_stop: None,
+            run_to: None,
+            run_to_hit: None,
             idle_until: Instant::now(),
             poisoned: false,
             capture,
@@ -263,6 +282,8 @@ impl Worker
     /// or abandoned because the run ended another way.
     fn clear_run(&mut self)
     {
+        self.finish_run_to();
+        self.run_to_hit = None;
         self.resume_mode = None;
         self.user_interrupt = false;
         self.interrupt_outstanding = false;
@@ -329,6 +350,7 @@ impl Worker
         self.user_interrupt = false;
         self.interrupt_outstanding = false;
         self.resume_mode = None;
+        self.finish_run_to();
         let event = if event.is_terminal() {
             self.drain_output();
             ControllerEvent::Exited(event)
@@ -369,6 +391,21 @@ impl Worker
         })
     }
 
+    /// [`Request::StopDetails`]: a stop at the deleted [`Request::RunTo`] breakpoint still
+    /// names it.
+    fn stop_details(&mut self, event: &StopEvent) -> inspect::StopDetails
+    {
+        let mut details = inspect::stop_details(&mut self.session, event);
+        if details.breakpoint.is_none()
+            && let StopEvent::Breakpoint { pc, .. } = event
+            && let Some(hit) = self.run_to_hit.as_ref().filter(|hit| hit.site.address == *pc)
+        {
+            details.position = hit.site.position.clone();
+            details.breakpoint = Some(hit.clone());
+        }
+        details
+    }
+
     /// [`Request::SourceFiles`].
     fn source_files(&mut self, filter: Option<&str>, start: usize, count: usize) -> Result<Response>
     {
@@ -396,6 +433,7 @@ impl Worker
                 None => Err(DebuggerError::NotAttached),
             },
             Request::Resume(mode) => self.resume(mode).map(|()| Response::Resumed),
+            Request::RunTo(location) => self.run_to(location).map(|()| Response::Resumed),
             Request::Interrupt => {
                 if self.running {
                     // The stop already coming from an outstanding interrupt is this
@@ -466,7 +504,7 @@ impl Worker
             Request::Locals => inspect::locals(&mut self.session, format).map(Response::Values),
             Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref(), format).map(Response::Values),
             Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path, format).map(Response::Evaluation),
-            Request::StopDetails(event) => Ok(Response::StopDetails(inspect::stop_details(&mut self.session, &event))),
+            Request::StopDetails(event) => Ok(Response::StopDetails(self.stop_details(&event))),
             read @ (Request::StackTrace { .. }
             | Request::ThreadRegisters(_)
             | Request::FrameRegisters { .. }
@@ -811,9 +849,47 @@ impl Worker
         self.at_entry = false;
         self.running = true;
         self.held_stop = None;
+        self.run_to_hit = None;
         self.resume_mode = Some(mode);
         let _ = self.publish.send(ControllerEvent::Continued { thread });
         Ok(())
+    }
+
+    /// [`Request::RunTo`]: a breakpoint at `location`, then a continue. The breakpoint is
+    /// deleted again when the location is in no loaded image or the resume fails.
+    fn run_to(&mut self, location: BreakpointLocation) -> Result<()>
+    {
+        if self.running {
+            return Err(DebuggerError::NotStopped);
+        }
+        if let ResolvedLocation::Pending(reason) = self.session.preview_location(&location)? {
+            return Err(DebuggerError::InvalidArgument(format!(
+                "cannot run to {location}: {}",
+                reason.split(" in the loaded images").next().unwrap_or(&reason)
+            )));
+        }
+        let id = self.session.set_breakpoint(location)?;
+        if let Err(error) = self.resume(ResumeMode::Continue) {
+            if let Err(cleanup) = self.session.delete_breakpoint(id) {
+                tracing::warn!("could not remove the run-to breakpoint {}: {cleanup}", id.raw());
+            }
+            return Err(error);
+        }
+        self.run_to = Some(id);
+        Ok(())
+    }
+
+    /// Delete the outstanding [`Request::RunTo`] breakpoint, keeping the hit on it when
+    /// the stop is one.
+    fn finish_run_to(&mut self)
+    {
+        let Some(id) = self.run_to.take() else {
+            return;
+        };
+        self.run_to_hit = self.session.breakpoint_hit().filter(|hit| hit.id == id);
+        if let Err(error) = self.session.delete_breakpoint(id) {
+            tracing::warn!("could not remove the run-to breakpoint {}: {error}", id.raw());
+        }
     }
 
     fn detach(&mut self, mode: DetachMode) -> Result<Response>
@@ -889,6 +965,7 @@ impl Worker
     }
 }
 
+// ---- Request helpers ----
 /// A source step or one instruction, as opposed to letting every thread run.
 fn is_step(mode: ResumeMode) -> bool
 {

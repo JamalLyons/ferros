@@ -940,6 +940,8 @@ fn every_command_returns_its_structured_payload()
     }
     // `run` from the entry stop resumes; this program is no longer at entry.
     assert_eq!(run("run").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
+    // So `start` cannot run it to `main` again either.
+    assert_eq!(run("start").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
     mock.script(MockStop::new(StopEvent::Signal {
         thread: THREAD,
         signal: 2,
@@ -1032,6 +1034,7 @@ fn start_with_sets_the_configured_step_filter_and_break_on_panic()
         step_filter: ferros_controller::StepFilter::Deps,
         catch_panic: true,
         format: ferros_controller::FormatOptions::default(),
+        stop_at_main: false,
     };
     let (debugger, _) = Debugger::start_with(session(&mock), target, TEST_TERMINAL_SIGNALS, None, defaults).expect("start");
     assert_eq!(

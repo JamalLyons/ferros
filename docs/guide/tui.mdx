@@ -16,7 +16,7 @@ ferros attach 71927
 ferros tui
 ```
 
-`ferros tui` opens a dialog to pick the program or process first; see [Pick a target: `ferros tui`](#pick-a-target-ferros-tui). The program starts stopped at its entry, as with the REPL. Press `c` to run it to the first breakpoint, or `:break my_app::main` first. Commands given with `--command` (`-c`) run before the first stop is shown, and the session stays open. What the program writes while they run it, and their logpoint lines, are in the Output pane. If they run the program to its end, the status bar still names it, with its pid, and Breakpoints lists the breakpoints they set:
+`ferros tui` opens a dialog to pick the program or process first; see [Pick a target: `ferros tui`](#pick-a-target-ferros-tui). The program starts stopped at its entry, as with the REPL. Press `c` to run it to the first breakpoint, or `:break my_app::main` first; `:start` (or `ferros launch --tui --stop-at-main`) runs it to the first line of `main` and leaves no breakpoint behind. Commands given with `--command` (`-c`) run before the first stop is shown, and the session stays open. What the program writes while they run it, and their logpoint lines, are in the Output pane. If they run the program to its end, the status bar still names it, with its pid, and Breakpoints lists the breakpoints they set:
 
 ```sh
 ferros launch --tui -c 'break my_app::main' -c continue target/debug/my_app

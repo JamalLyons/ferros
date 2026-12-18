@@ -83,6 +83,10 @@ struct Cli
     command: Commands,
 }
 
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "derive(Debug) on the 6-field `Launch` variant builds a temporary field array"
+)]
 #[derive(Subcommand, Debug)]
 enum Commands
 {
@@ -97,6 +101,12 @@ enum Commands
         streams: Streams,
         #[command(flatten)]
         launch: LaunchOptions,
+        /// Run past the entry stop to the first line of the program's main function before the
+        /// first command, as the `start` command does; no breakpoint is left behind. Without a
+        /// main function with debug information, the program stays at its entry stop with a
+        /// warning
+        #[arg(long)]
+        stop_at_main: bool,
         /// Path to the executable to launch
         program: PathBuf,
         /// Arguments passed to the program (after `--`)
@@ -487,6 +497,7 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     }
 
     let stdin_is_terminal = io::stdin().is_terminal();
+    let stop_at_main = matches!(cli.command, Commands::Launch { stop_at_main: true, .. });
     let (script, mut target, mut stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
         Commands::Tui(options) => return run_tui_command(logging, &logs, terminals, &loaded, options, notices),
@@ -526,7 +537,13 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     let mode = if script.tui {
         let mut settings = tui_settings(&script, &loaded, history.clone());
         settings.program_input = program_input;
-        Mode::Tui(lines.unwrap_or_default(), Box::new(settings))
+        // The TUI runs `start` as its first startup line, before the `-c` lines.
+        let startup = stop_at_main
+            .then(|| "start".to_owned())
+            .into_iter()
+            .chain(lines.unwrap_or_default())
+            .collect();
+        Mode::Tui(startup, Box::new(settings))
     } else {
         Mode::of(lines, io::stdin().is_terminal())
     };
@@ -559,7 +576,9 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
         }
     };
 
-    let defaults = session_defaults(&loaded.config);
+    let mut defaults = session_defaults(&loaded.config);
+    // The TUI runs it as a startup line instead.
+    defaults.stop_at_main = stop_at_main && !script.tui;
     let start = Start {
         history,
         defaults,
@@ -615,6 +634,7 @@ fn session_defaults(config: &config::Config) -> SessionDefaults
         step_filter: config.session.step_filter.unwrap_or_default(),
         catch_panic: config.session.catch_panic.unwrap_or(false),
         format: config.values.format(),
+        stop_at_main: false,
     }
 }
 
@@ -682,6 +702,7 @@ fn session_parts(
             launch: options,
             program,
             args,
+            ..
         } => {
             let repl_on_terminal = !json && !script.tui && stdin_is_terminal && !streams.capture_output;
             let terminal = config::terminal(streams.terminal, streams.no_terminal, repl_on_terminal, config);
@@ -1166,7 +1187,7 @@ fn run_session(
     let Some(framing) = wire else {
         let _ = writeln!(out, "{message}");
         if matches!(&input, Input::Editor(..)) {
-            if launched {
+            if launched && !debugger.runs_to_main_first() {
                 let _ = writeln!(out, "{}", repl::ENTRY_STOP_HINT);
             }
             let _ = writeln!(out, "Type 'help' for the commands; 'quit' or Ctrl-D ends the session.");

@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub use ferros_controller::Target;
 use ferros_controller::{
     Controller, ControllerEvent, ControllerOptions, FormatOptions, Output, ResumeMode, Status, StdioCapture, StepEditPolicy,
-    StepFilter, ValueChildren, ValueHandle,
+    StepFilter, StopDetails, ValueChildren, ValueHandle,
 };
 use ferros_core::backend::ProcessGroup;
 use ferros_core::{AsyncFrame, ProcessId, ProcessOwnership, Session, StopEvent};
@@ -129,6 +129,9 @@ pub struct SessionDefaults
     pub catch_panic: bool,
     /// The depth and width limits of rendered values.
     pub format: FormatOptions,
+    /// `ferros launch --stop-at-main`: the command loop runs `start` before the first
+    /// command ([`commands::stop_at_main`]).
+    pub stop_at_main: bool,
 }
 
 /// The async task currently selected in the REPL, scoped to one stop generation.
@@ -154,6 +157,10 @@ pub const ENTRY_STOP_HINT: &str =
 ///
 /// No front-end struct holds the [`Session`]: commands reach it through the controller's
 /// typed requests ([`Ctx::controller`]), served on the controller thread.
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "derive(Debug) on a 7-field struct builds a temporary field array"
+)]
 #[derive(Debug)]
 pub struct Debugger
 {
@@ -163,6 +170,11 @@ pub struct Debugger
     value_handles: ValueHandles,
     selected_task: Option<SelectedAsyncTask>,
     task_await_points: Option<(u64, HashMap<u64, ferros_protocol::AsyncFrame>)>,
+    /// The details of the stop `start` ran to, read before its temporary breakpoint was
+    /// deleted, with that stop's generation: once it is gone the stop no longer names it.
+    start_stop: Option<(u64, StopDetails)>,
+    /// [`SessionDefaults::stop_at_main`], until the command loop has run `start`.
+    stop_at_main: bool,
 }
 
 impl Debugger
@@ -237,6 +249,8 @@ impl Debugger
                 value_handles: ValueHandles::default(),
                 selected_task: None,
                 task_await_points: None,
+                start_stop: None,
+                stop_at_main: defaults.stop_at_main,
             },
             message,
         ))
@@ -330,6 +344,46 @@ impl Debugger
             task_await_points: self.task_await_points.as_ref().map(|(_, map)| map),
         };
         self.text().render_with_async(command, args, data, &async_ctx)
+    }
+
+    /// Whether the command loop runs `start` before the first command
+    /// ([`SessionDefaults::stop_at_main`]) and has not yet.
+    #[must_use]
+    pub fn runs_to_main_first(&self) -> bool
+    {
+        self.stop_at_main
+    }
+
+    /// Run `start` now if the command loop is to run it first ([`commands::stop_at_main`]), once.
+    pub(crate) fn run_to_main_first(
+        &mut self,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+        interrupt: &AtomicBool,
+        jobs: &mut dyn JobControl,
+        format: OutputFormat,
+    )
+    {
+        if std::mem::take(&mut self.stop_at_main) {
+            commands::stop_at_main(self, out, err, interrupt, jobs, format);
+        }
+    }
+
+    /// Keep `details` as those of the stop with `stop_generation`, the stop `start` ran to
+    /// ([`Debugger::start_stop`]).
+    pub(crate) fn keep_start_stop(&mut self, stop_generation: u64, details: StopDetails)
+    {
+        self.start_stop = Some((stop_generation, details));
+    }
+
+    /// The details `start` kept for its stop, when the program is still in the stop with
+    /// `stop_generation`.
+    pub(crate) fn start_stop(&self, stop_generation: u64) -> Option<&StopDetails>
+    {
+        self.start_stop
+            .as_ref()
+            .filter(|(generation, _)| *generation == stop_generation)
+            .map(|(_, details)| details)
     }
 
     /// Release the process: kill it if it was launched, detach if attached.
@@ -794,6 +848,7 @@ fn run_with_format<R: BufRead>(
     format: OutputFormat,
 ) -> bool
 {
+    debugger.run_to_main_first(out, err, interrupt, jobs, format);
     let mut ok = true;
     let mut quit = false;
     loop {

@@ -219,7 +219,7 @@ macro_rules! registry {
 }
 
 registry! {
-    process: [Run, Continue, Interrupt, Kill, Status, Detach, Quit],
+    process: [Run, Start, Continue, Interrupt, Kill, Status, Detach, Quit],
     step: [Next, Step, Finish, StepInstruction, StepFilter],
     breakpoints: [Break, Condition, Delete, Enable, Disable, Breakpoints],
     watchpoints: [Watch, Unwatch, Watchpoints],
@@ -235,3 +235,5 @@ registry! {
     values: [Locals, Print, ExpandValue],
     globals: [Globals],
 }
+
+pub(crate) use process::stop_at_main;

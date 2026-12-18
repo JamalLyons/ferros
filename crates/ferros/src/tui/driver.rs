@@ -382,6 +382,8 @@ impl Serve
         let controller = &self.debugger.controller;
         let status = controller.status()?;
         let details = match &event {
+            // `start`'s stop, whose temporary breakpoint is deleted already.
+            Some(_) if let Some(kept) = self.debugger.start_stop(status.stop_generation) => kept.clone(),
             Some(event) => controller.stop_details(event.clone())?,
             None => StopDetails::default(),
         };

@@ -66,6 +66,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--cwd <DIR>` | `launch`, `rpc launch` | Run the program with DIR as its working directory |
 | `--env <KEY=VALUE>` | `launch`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |
 | `--resign` | `launch`, `rpc launch` | Debug a re-signed copy of the program instead of the program itself, for one macOS will not let a debugger control (Hardened Runtime without get-task-allow, or an Apple platform binary such as /bin/zsh). The copy is ad-hoc signed with only get-task-allow and kept under $TMPDIR/ferros-resign (`FERROS_RESIGN_DIR` overrides); the program itself is not changed. An app bundle is copied whole |
+| `--stop-at-main` | `launch` | Run past the entry stop to the first line of the program's main function before the first command, as the `start` command does; no breakpoint is left behind. Without a main function with debug information, the program stays at its entry stop with a warning |
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
 | `--dry-run`, `-n` | `clean` | Print what would be removed without deleting anything |
 | `--include-config` | `clean` | Also remove `config.toml` (kept by default) |
@@ -199,6 +200,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | Command | Aliases | What it does |
 | --- | --- | --- |
 | `run` | `r` | start the program from its entry stop; after it exited, relaunch it stopped at entry |
+| `start` |  | run the program to the start of main and stop there (relaunches it after it exited) |
 | `continue` | `c` | resume the program and wait for it to stop (Ctrl-C interrupts it) |
 | `interrupt` |  | stop the program (Ctrl-C does this while it runs) |
 | `kill` |  | terminate the program ('run' launches it again) |

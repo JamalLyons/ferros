@@ -445,6 +445,14 @@ pub fn run(
     interrupt: &AtomicBool,
 ) -> bool
 {
+    // `launch --json --stop-at-main` (JSON lines; `ferros rpc` has no such flag).
+    debugger.run_to_main_first(
+        out,
+        &mut io::sink(),
+        interrupt,
+        &mut crate::repl::jobs::NoJobControl,
+        crate::repl::OutputFormat::Json,
+    );
     let mut state = Loop::new(debugger, framing, out);
     let (tx, signals) = mpsc::channel();
     if let Err(error) = spawn_reader(input, tx.clone()) {

@@ -34,6 +34,7 @@ Ferros stops the running process and opens a session on it. An attached process 
 | Command | What it does |
 | --- | --- |
 | `run` | Resume a just-launched program from its entry stop and wait for the next stop. After the program exited or was killed, launch it again with the same arguments, stopped at entry. |
+| `start` | Run a just-launched program from its entry stop to the first line of its `main` function and stop there, through a temporary breakpoint that is removed at the next stop, wherever that is. After the program exited or was killed, launch it again first. Without a `main` with debug information, the program stays at its entry stop and `start` says so. `ferros launch --stop-at-main` runs `start` before the first command. |
 | `continue` | Resume every thread and wait for the next stop. |
 | `kill` | Terminate the program with `SIGKILL`. Its breakpoints are forgotten; `run` launches it again. |
 | `status` | Print `status: stopped (pid <pid>, thread <tid>)` and the last stop, `status: exited` and how it ended, or `status: no process`. |

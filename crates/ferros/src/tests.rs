@@ -6,12 +6,22 @@ use super::*;
 fn a_refused_attach_suggests_launch_and_a_refused_launch_suggests_resign()
 {
     let denied = ferros_core::DebuggerError::PermissionDenied("no".into());
-    let hint = start_error_hint(&denied, false).expect("attach hint");
+    let hint = start_error_hint(&denied, false, true).expect("attach hint");
     assert!(hint.contains("ferros launch <program>"), "{hint}");
-    let hint = start_error_hint(&denied, true).expect("launch hint");
+    let hint = start_error_hint(&denied, true, true).expect("launch hint");
     assert!(hint.contains("ferros launch --resign <program>"), "{hint}");
     let other = ferros_core::DebuggerError::InvalidArgument("x".into());
-    assert_eq!(start_error_hint(&other, false), None);
+    assert_eq!(start_error_hint(&other, false, true), None);
+    assert_eq!(start_error_hint(&other, true, true), None);
+}
+
+/// Issue #1135: an unsigned ferros, or a headless authorization failure, gets no
+/// `--resign` hint; re-signing the target fixes neither.
+#[test]
+fn a_refused_launch_omits_resign_when_it_cannot_help()
+{
+    let denied = ferros_core::DebuggerError::PermissionDenied("no".into());
+    assert_eq!(start_error_hint(&denied, true, false), None);
 }
 
 #[test]

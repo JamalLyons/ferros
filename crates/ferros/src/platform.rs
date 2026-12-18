@@ -34,6 +34,24 @@ pub fn warn_if_missing_debugger_entitlement()
     }
 }
 
+/// Whether a refused launch may be fixed by `ferros launch --resign`.
+///
+/// `false` when ferros itself lacks the debugger entitlement, or when macOS needs an
+/// authorization dialog it cannot show (no graphic session, as over SSH): re-signing the
+/// target helps neither. `true` on any operating system other than macOS.
+pub fn resign_hint_applies() -> bool
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::entitlement::resign_hint_applies()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
 /// Environment variable that, when set to a non-empty path, wraps the platform backend in
 /// [`ferros_core::backend::record::RecordingBackend`] and writes every backend call and
 /// stop event as JSONL to that file. Only macOS records; elsewhere there is no backend to wrap.

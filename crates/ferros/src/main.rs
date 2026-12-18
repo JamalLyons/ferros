@@ -876,14 +876,16 @@ fn print_log_directory() -> ExitCode
 /// The CLI's own next step after a failed start, printed under the error.
 ///
 /// A refused attach can often be replaced by launching the program under ferros; the
-/// backend's message stays front-end neutral, so the CLI adds this itself.
-fn start_error_hint(error: &ferros_core::DebuggerError, launched: bool) -> Option<&'static str>
+/// backend's message stays front-end neutral, so the CLI adds this itself. A refused
+/// launch suggests `--resign` only when `resign_applies` ([`platform::resign_hint_applies`]):
+/// not when ferros itself is unsigned or macOS cannot show its authorization dialog.
+fn start_error_hint(error: &ferros_core::DebuggerError, launched: bool, resign_applies: bool) -> Option<&'static str>
 {
     match error {
         ferros_core::DebuggerError::PermissionDenied(_) if !launched => {
             Some("hint: to start a new process under the debugger instead, use `ferros launch <program>`")
         }
-        ferros_core::DebuggerError::PermissionDenied(_) => Some(
+        ferros_core::DebuggerError::PermissionDenied(_) if resign_applies => Some(
             "hint: if the program is hardened or an Apple system binary, `ferros launch --resign <program>` debugs a \
              re-signed copy of it",
         ),
@@ -1002,7 +1004,8 @@ fn run_session(
                 if let Some(remedy) = ErrorObject::from(&error).remedy() {
                     let _ = writeln!(err, "hint: {remedy}");
                 }
-                if let Some(hint) = start_error_hint(&error, launched) {
+                let resign_applies = launched && platform::resign_hint_applies();
+                if let Some(hint) = start_error_hint(&error, launched, resign_applies) {
                     let _ = writeln!(err, "{hint}");
                 }
             }

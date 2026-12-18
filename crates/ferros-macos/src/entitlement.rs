@@ -4,12 +4,19 @@
 //! `com.apple.security.cs.debugger`. A Cargo rebuild leaves `target/debug/ferros`
 //! with only the linker's ad-hoc signature, so a direct run fails. The CLI prints
 //! [`missing_debugger_entitlement_warning`] before that failure.
+//!
+//! The fix each message names depends on how the binary was installed
+//! (`InstallKind`): `brew reinstall ferros` for Homebrew, `just sign-debugger` for a
+//! build inside a ferros checkout, and a plain `codesign` command otherwise.
 
 use std::ffi::{c_char, c_void};
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// Entitlement macOS requires for `task_for_pid` when the process is not root.
 pub const DEBUGGER_ENTITLEMENT: &str = "com.apple.security.cs.debugger";
+
+/// Fix for a Homebrew-managed `ferros` binary.
+pub(crate) const BREW_REINSTALL_FIX: &str = "brew reinstall ferros";
 
 /// `kCFStringEncodingUTF8` from `CFString.h`.
 const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
@@ -97,10 +104,86 @@ fn has_debugger_entitlement() -> bool
     }
 }
 
+/// How the binary at a path was installed, which decides the signing fix to suggest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InstallKind
+{
+    /// Under a Homebrew prefix or `Cellar/ferros`: `brew reinstall ferros` restores the signature.
+    Homebrew,
+    /// A Cargo build under a `target/` directory, as in a ferros checkout: `just sign-debugger`.
+    Source,
+    /// Anywhere else (`~/.cargo/bin`, a copied binary, an embedder): a plain `codesign` command.
+    Standalone,
+}
+
+impl InstallKind
+{
+    /// The kind of install `exe` looks like, from its path alone.
+    pub(crate) fn of(exe: &Path) -> Self
+    {
+        if is_homebrew_install(exe) {
+            Self::Homebrew
+        } else if is_cargo_target_build(exe) {
+            Self::Source
+        } else {
+            Self::Standalone
+        }
+    }
+}
+
+/// Returns `true` when `exe` looks like a Homebrew-managed `ferros` binary.
+///
+/// Matches either a `Cellar/ferros` path-component pair (covering custom Homebrew
+/// prefixes after symlink canonicalization) or the standard Homebrew prefixes
+/// `/opt/homebrew`, `/usr/local/Cellar`, and `/home/linuxbrew/.linuxbrew`.
+pub(crate) fn is_homebrew_install(exe: &Path) -> bool
+{
+    if exe.starts_with("/opt/homebrew")
+        || exe.starts_with("/usr/local/Cellar")
+        || exe.starts_with("/home/linuxbrew/.linuxbrew")
+    {
+        return true;
+    }
+    follows(exe, "Cellar", "ferros")
+}
+
+/// Whether `exe` sits inside a Cargo `target/<profile>/` directory.
+fn is_cargo_target_build(exe: &Path) -> bool
+{
+    exe.parent().is_some_and(|dir| {
+        dir.components()
+            .any(|component| matches!(component, Component::Normal(name) if name == "target"))
+    })
+}
+
+/// Whether a `first` component is directly followed by a `second` one in `path`.
+fn follows(path: &Path, first: &str, second: &str) -> bool
+{
+    let mut prev = false;
+    for component in path.components() {
+        if let Component::Normal(name) = component {
+            if prev && name == second {
+                return true;
+            }
+            prev = name == first;
+        } else {
+            prev = false;
+        }
+    }
+    false
+}
+
+/// The `codesign` command that adds [`DEBUGGER_ENTITLEMENT`] to the binary at `target`.
+fn codesign_command(target: &str) -> String
+{
+    format!("codesign --force --sign - --entitlements <plist granting {DEBUGGER_ENTITLEMENT}> {target}")
+}
+
 /// One-line warning when this process lacks the debugger entitlement, or `None` when
 /// it is root or the entitlement is present.
 ///
-/// The line names `just install` and `just sign-debugger` with this executable's path,
+/// The fix depends on the install (`InstallKind`): `brew reinstall ferros`, `just
+/// install` or `just sign-debugger` with this executable's path, or a `codesign` command,
 /// so a direct run of an unsigned `ferros` says how to fix it before `task_for_pid` fails.
 #[must_use]
 pub fn missing_debugger_entitlement_warning() -> Option<String>
@@ -116,12 +199,35 @@ pub fn missing_debugger_entitlement_warning() -> Option<String>
 /// `None` means the path is unknown; the sign command then uses the placeholder `<path>`.
 fn debugger_entitlement_warning(exe: Option<&Path>) -> String
 {
-    let sign = match exe {
-        Some(path) => format!("`just sign-debugger {}`", shell_quote(path)),
-        None => "`just sign-debugger <path>`".to_owned(),
-    };
     let which = exe.map_or_else(|| "this binary".to_owned(), |path| path.display().to_string());
-    format!("warning: {which} lacks {DEBUGGER_ENTITLEMENT}, so task_for_pid will fail; run `just install` or {sign}")
+    let target = exe.map_or_else(|| "<path>".to_owned(), shell_quote);
+    let fix = match exe.map(InstallKind::of) {
+        Some(InstallKind::Homebrew) => format!("run `{BREW_REINSTALL_FIX}`"),
+        Some(InstallKind::Standalone) => {
+            format!("reinstall ferros or re-sign it with `{}`", codesign_command(&target))
+        }
+        Some(InstallKind::Source) | None => format!("run `just install` or `just sign-debugger {target}`"),
+    };
+    format!("warning: {which} lacks {DEBUGGER_ENTITLEMENT}, so task_for_pid will fail; {fix}")
+}
+
+/// Whether `ferros launch --resign` could get past a refused `task_for_pid`.
+///
+/// `false` when this process itself lacks [`DEBUGGER_ENTITLEMENT`] (re-signing the target
+/// does not help an unsigned debugger), or when there is no graphic session and the
+/// `system.privilege.taskport` rule needs user authentication (as over SSH). Otherwise
+/// `true`: the target may be hardened or an Apple system binary.
+#[must_use]
+pub fn resign_hint_applies() -> bool
+{
+    match debugger_access() {
+        DebuggerAccess::Missing => false,
+        DebuggerAccess::Root => true,
+        DebuggerAccess::Entitled => {
+            crate::report::has_graphic_access()
+                || !crate::report::read_taskport_rule().is_some_and(|rule| rule.requires_user_auth())
+        }
+    }
 }
 
 /// What to do when `task_for_pid` is refused, chosen by cause.
@@ -180,19 +286,23 @@ fn task_for_pid_hint_for(
 /// [`task_for_pid_hint`] for an unsigned executable at `exe`; `None` uses `<binary>`.
 fn host_hint(exe: Option<&Path>) -> String
 {
-    let (which, sign) = match exe {
-        Some(path) => (format!("({})", path.display()), shell_quote(path)),
-        None => (String::new(), "<binary>".to_owned()),
-    };
-    let which = if which.is_empty() {
-        String::new()
-    } else {
-        format!(" {which}")
-    };
-    format!(
-        "Sign the executable that hosts ferros{which} with the `{DEBUGGER_ENTITLEMENT}` entitlement (from the ferros \
-         repository root: `just sign-debugger {sign}`), then rerun the signed binary."
-    )
+    let which = exe.map_or_else(String::new, |path| format!(" ({})", path.display()));
+    let target = exe.map_or_else(|| "<binary>".to_owned(), shell_quote);
+    match exe.map(InstallKind::of) {
+        Some(InstallKind::Homebrew) => format!(
+            "This Homebrew install of ferros{which} lacks the `{DEBUGGER_ENTITLEMENT}` entitlement; run \
+             `{BREW_REINSTALL_FIX}`, then rerun it."
+        ),
+        Some(InstallKind::Standalone) => format!(
+            "Sign the executable that hosts ferros{which} with the `{DEBUGGER_ENTITLEMENT}` entitlement (`{}`), or \
+             reinstall it, then rerun the signed binary.",
+            codesign_command(&target)
+        ),
+        Some(InstallKind::Source) | None => format!(
+            "Sign the executable that hosts ferros{which} with the `{DEBUGGER_ENTITLEMENT}` entitlement (from the ferros \
+             repository root: `just sign-debugger {target}`), then rerun the signed binary."
+        ),
+    }
 }
 
 /// One shell word for `path`: unchanged when it is a plain path, otherwise single-quoted.
@@ -215,14 +325,23 @@ mod tests
 {
     use std::path::Path;
 
-    use super::{DebuggerAccess, debugger_entitlement_warning, host_hint, task_for_pid_hint_for};
+    use super::{DebuggerAccess, InstallKind, debugger_entitlement_warning, host_hint, task_for_pid_hint_for};
+
+    const REPO_EXE: &str = "/Users/alice/ferros/target/debug/ferros";
+    const BREW_EXE: &str = "/opt/homebrew/bin/ferros";
 
     #[test]
     fn host_hint_names_the_host_executable_not_the_cli()
     {
-        let hint = host_hint(Some(Path::new("/tmp/my embedder")));
-        assert!(hint.contains("executable that hosts ferros (/tmp/my embedder)"), "{hint}");
-        assert!(hint.contains("`just sign-debugger '/tmp/my embedder'`"), "{hint}");
+        let hint = host_hint(Some(Path::new("/src/my app/target/debug/embedder")));
+        assert!(
+            hint.contains("executable that hosts ferros (/src/my app/target/debug/embedder)"),
+            "{hint}"
+        );
+        assert!(
+            hint.contains("`just sign-debugger '/src/my app/target/debug/embedder'`"),
+            "{hint}"
+        );
         assert!(hint.contains("com.apple.security.cs.debugger"), "{hint}");
         assert!(!hint.contains("ferros launch"), "{hint}");
         assert!(!hint.contains("path-to-ferros"), "{hint}");
@@ -239,20 +358,26 @@ mod tests
     #[test]
     fn warning_names_install_and_sign_debugger()
     {
-        let line = debugger_entitlement_warning(Some(Path::new("/tmp/ferros")));
+        let line = debugger_entitlement_warning(Some(Path::new(REPO_EXE)));
         assert!(line.starts_with("warning: "), "{line}");
         assert!(!line.contains('\n'), "{line}");
         assert!(line.contains("com.apple.security.cs.debugger"), "{line}");
         assert!(line.contains("`just install`"), "{line}");
-        assert!(line.contains("`just sign-debugger /tmp/ferros`"), "{line}");
+        assert!(
+            line.contains("`just sign-debugger /Users/alice/ferros/target/debug/ferros`"),
+            "{line}"
+        );
         assert!(line.contains("task_for_pid"), "{line}");
     }
 
     #[test]
     fn warning_quotes_a_path_the_shell_would_split()
     {
-        let line = debugger_entitlement_warning(Some(Path::new("/tmp/my ferros")));
-        assert!(line.contains("`just sign-debugger '/tmp/my ferros'`"), "{line}");
+        let line = debugger_entitlement_warning(Some(Path::new("/tmp/my ferros/target/debug/ferros")));
+        assert!(
+            line.contains("`just sign-debugger '/tmp/my ferros/target/debug/ferros'`"),
+            "{line}"
+        );
     }
 
     #[test]
@@ -271,15 +396,15 @@ mod tests
             for taskport_needs_auth in [false, true] {
                 let hint = task_for_pid_hint_for(
                     DebuggerAccess::Missing,
-                    Some(Path::new("/opt/homebrew/bin/ferros")),
+                    Some(Path::new(REPO_EXE)),
                     graphic_access,
                     taskport_needs_auth,
                 );
                 assert!(
-                    hint.contains("Sign the executable that hosts ferros (/opt/homebrew/bin/ferros)"),
+                    hint.contains(&format!("Sign the executable that hosts ferros ({REPO_EXE})")),
                     "{hint}"
                 );
-                assert!(hint.contains("`just sign-debugger /opt/homebrew/bin/ferros`"), "{hint}");
+                assert!(hint.contains(&format!("`just sign-debugger {REPO_EXE}`")), "{hint}");
                 assert!(hint.contains("com.apple.security.cs.debugger"), "{hint}");
                 assert!(!hint.contains("graphic session"), "{hint}");
             }
@@ -351,5 +476,76 @@ mod tests
                 "{access:?} {graphic_access} {taskport_needs_auth}: {hint}"
             );
         }
+    }
+
+    #[test]
+    fn install_kind_tells_homebrew_source_and_standalone_apart()
+    {
+        assert_eq!(InstallKind::of(Path::new(BREW_EXE)), InstallKind::Homebrew);
+        assert_eq!(
+            InstallKind::of(Path::new("/opt/homebrew/Cellar/ferros/0.1.0/bin/ferros")),
+            InstallKind::Homebrew
+        );
+        assert_eq!(
+            InstallKind::of(Path::new("/Users/alice/homebrew/Cellar/ferros/0.1.0/bin/ferros")),
+            InstallKind::Homebrew
+        );
+        assert_eq!(InstallKind::of(Path::new(REPO_EXE)), InstallKind::Source);
+        assert_eq!(
+            InstallKind::of(Path::new("/Users/alice/ferros/target/release/ferros")),
+            InstallKind::Source
+        );
+        assert_eq!(
+            InstallKind::of(Path::new("/Users/alice/.cargo/bin/ferros")),
+            InstallKind::Standalone
+        );
+        assert_eq!(InstallKind::of(Path::new("/usr/local/bin/ferros")), InstallKind::Standalone);
+        assert_eq!(InstallKind::of(Path::new("/tmp/target")), InstallKind::Standalone);
+    }
+
+    #[test]
+    fn homebrew_warning_and_hint_recommend_brew_reinstall_only()
+    {
+        let line = debugger_entitlement_warning(Some(Path::new(BREW_EXE)));
+        let hint = host_hint(Some(Path::new(BREW_EXE)));
+        for text in [&line, &hint] {
+            assert!(text.contains("`brew reinstall ferros`"), "{text}");
+            assert!(text.contains("com.apple.security.cs.debugger"), "{text}");
+            assert!(!text.contains("just sign-debugger"), "{text}");
+            assert!(!text.contains("just install"), "{text}");
+            assert!(!text.contains("codesign"), "{text}");
+        }
+        assert!(line.starts_with("warning: /opt/homebrew/bin/ferros lacks"), "{line}");
+        assert!(hint.contains("(/opt/homebrew/bin/ferros)"), "{hint}");
+        for graphic_access in [false, true] {
+            let hint = task_for_pid_hint_for(DebuggerAccess::Missing, Some(Path::new(BREW_EXE)), graphic_access, true);
+            assert!(hint.contains("`brew reinstall ferros`"), "{hint}");
+            assert!(!hint.contains("just sign-debugger"), "{hint}");
+        }
+    }
+
+    #[test]
+    fn standalone_warning_and_hint_give_codesign_not_just()
+    {
+        let exe = Path::new("/Users/alice/bin/my ferros");
+        let line = debugger_entitlement_warning(Some(exe));
+        let hint = host_hint(Some(exe));
+        for text in [&line, &hint] {
+            assert!(
+                text.contains(
+                    "`codesign --force --sign - --entitlements <plist granting com.apple.security.cs.debugger> \
+                     '/Users/alice/bin/my ferros'`"
+                ),
+                "{text}"
+            );
+            assert!(text.contains("reinstall"), "{text}");
+            assert!(!text.contains("just sign-debugger"), "{text}");
+            assert!(!text.contains("just install"), "{text}");
+            assert!(!text.contains("brew"), "{text}");
+        }
+        assert!(
+            hint.contains("executable that hosts ferros (/Users/alice/bin/my ferros)"),
+            "{hint}"
+        );
     }
 }

@@ -21,9 +21,9 @@ Work is planned in phases. Each phase is a GitHub epic, and [#41](https://github
 | TUI 3 ([#864](https://github.com/JamalLyons/ferros/issues/864)) | Disassembly, interactive program stdin, `ferros tui` with a launcher and process picker, hardware watchpoints, and stepping through std into user closures | Done |
 | Perf ([#982](https://github.com/JamalLyons/ferros/issues/982)) | Runtime performance: faster DWARF function and line indexing, image loading, line stepping and value rendering, with no change in behavior | Done |
 | 0.1 beta | `ferros report` diagnostics ([#928](https://github.com/JamalLyons/ferros/issues/928)), `launch --resign` for hardened and system programs ([#1024](https://github.com/JamalLyons/ferros/issues/1024)), the Homebrew tap; `0.1.0-beta.1` released | Done, 2026-12-16 |
-| 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | [Async debugging](/docs/async/): future state machines, Tokio 1.x task discovery, await-aware backtraces and stepping, async tasks in the REPL, JSON/RPC, DAP and TUI | Implemented (pending walkthrough sign-off) |
+| 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | [Async debugging](/docs/async/): future state machines, Tokio 1.x task discovery, await-aware backtraces and stepping, async tasks in the REPL, JSON/RPC, DAP and TUI | Implemented (sign-off pending) |
 
-The first owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is done. The design behind Phase 3 is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
+The first end-to-end test on real projects ([#40](https://github.com/JamalLyons/ferros/issues/40)) is done. The design behind Phase 3 is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
 ## Verified by automated tests today
 
@@ -61,7 +61,8 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 - [x] **Stack unwinding & frame info:** Compact unwind, DWARF CFI (`__eh_frame`, `.eh_frame_hdr`, `.debug_frame`), prologue/epilogue analysis, signal and alternate-stack frames, inlined frames, and `FrameId`s (`tests/native/backtrace.rs`, `tests/unwind_eh_frame.rs`).
 - [x] **Symbol + DWARF ingestion:** Caching symbol layer (Mach-O and dSYM loading, demangling, line tables, function lookup, loaded-image identity), lazy `TypeTable`, and Rust pretty-printers for enums, trait objects, strings, collections, maps, smart pointers, cells, and async state machines (`tests/native/symbols.rs`, `debuginfo.rs`, `types.rs`, `values_*.rs`, `async_futures.rs`).
 - [ ] **Memory APIs:** Reads, writes, region lists, trap hiding, and page caching are tested. Pattern search (`find_pattern`) is unused and untested, and there is no portable pattern-search API.
-- [ ] **Async-aware runtime:** Stable Tokio 1.x task discovery (multi-thread, current-thread, `LocalSet`, plus `--cfg tokio_unstable` spawn locations), coroutine state machines, logical async call chains, and await-aware `next`/`step`/`finish` are implemented and tested (`tests/native/async_futures.rs`, `async_tokio.rs`, `async_tokio_unstable.rs`, `async_stepping.rs`; [Async debugging](/docs/async/)). Additional runtimes (`async-std`, `smol`) remain future work.
+- [x] **Async-aware runtime:** Stable Tokio 1.x task discovery (multi-thread, current-thread, `LocalSet`, plus `--cfg tokio_unstable` spawn locations), coroutine state machines, logical async call chains, and await-aware `next`/`step`/`finish` (`tests/native/async_futures.rs`, `async_tokio.rs`, `async_tokio_unstable.rs`, `async_stepping.rs`; [Async debugging](/docs/async/)).
+- [ ] **More async executors:** Task discovery for executors other than Tokio, such as `smol` or custom ones.
 - [ ] **Remote/recording support:** `RecordingBackend` (`FERROS_RECORD_TRACE`) and `ReplayBackend` record and replay backend traces as JSONL on any OS. Full remote transport (TCP/Unix socket) for `ferros-protocol` and rr-style deterministic record/replay remain future work.
 - [ ] **Cross-platform parity:** `LinuxBackend` (ptrace + `/proc`, ELF) and `WindowsBackend` (DbgHelp/DbgEng, PE/COFF) implementing `Backend`, `ObjectFormat`, and `TargetRuntime`.
 - [ ] **Testing & safety:** Real-process integration tests on macOS arm64, scripted `MockBackend` tests on any OS (`tests/backend_mock/`), and `cargo-fuzz` targets in `fuzz/` with corpus replay in `just test`. Linux and Windows integration suites remain planned.
@@ -71,7 +72,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 - [x] **Persistent session manager:** `ferros launch` and `attach` open a line-oriented REPL (interactive, piped, `--batch`/`--command`, `--json`, `ferros rpc`, and `ferros dap`).
 - [ ] **LLDB/GDB-compatible commands:** Verified: `break`, `condition`, `catch`, `run`, `continue`, `detach`, `step`, `next`, `finish`, `stepi`, `step-filter`, `disassemble`, `backtrace` (`bt --async`), `frame`, `up`, `down`, `locals`, `print`, `globals`, `threads`, `thread`, `tasks`, `task`, `registers`, `memory`, `images`, `watch`.
 - [ ] **Expression evaluation:** `print <path>` reads locals and statics and follows fields, `.0`, enum variant fields, indexes, map keys, and `*`. Not done: `expr`, function calls, operators, and MIR evaluation.
-- [ ] **Configuration & scripting:** `.ferrosrc`, user-defined aliases, macro commands, and scripting hooks.
+- [ ] **Configuration & scripting:** One [config file](/docs/configuration/) (`ferros config path|init|check`) holds defaults for each feature. Not done: user-defined aliases, macro commands, and scripting hooks.
 - [ ] **Cargo integration:** `ferros run` / `ferros test` wrappers that build with debug info and launch the resulting binary automatically.
 - [ ] **Remote targets:** `ferros connect <uri>` over `ferros-protocol`, similar to `lldb-server`/`gdbserver`.
 - [ ] **Session transcripts:** Interactive history is saved (`~/.ferros_history` or `$FERROS_HISTORY`); a shareable transcript of command outcomes is not implemented.
@@ -86,7 +87,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 - [x] **Thread/task explorer:** Threads pane displays thread names and per-thread stop marks (`tests/native/tui/threads.rs`, `threads_names.rs`); `a` switches to the Async Tasks view to list live Tokio tasks and inspect a task's await chain, source line, and locals (`tests/native/tui/async_tasks.rs`).
 - [x] **Rust value pretty-printing:** The engine's pretty-printers, with shortened standard-library type names in the tree.
 - [ ] **Breakpoint/watchpoint editors:** Breakpoints pane enables, disables, deletes and jumps to source, and lists and deletes hardware watchpoints set with `W` on a Variables row (`tests/native/tui/watchpoints.rs`). Conditions and log messages are edited with `:break` and `:condition`.
-- [ ] **Timeline/log panel:** Output pane with ANSI program colors, stdout, stderr, interactive program stdin (`tests/native/tui/stdin.rs`), logpoints, and dropped markers (`tests/native/tui/output.rs`). Stop history overlay on `H` ([#852](https://github.com/JamalLyons/ferros/issues/852)).
+- [x] **Timeline/log panel:** Output pane with ANSI program colors, stdout, stderr, interactive program stdin (`tests/native/tui/stdin.rs`), logpoints, and dropped markers (`tests/native/tui/output.rs`). Stop history overlay on `H` ([#852](https://github.com/JamalLyons/ferros/issues/852)).
 - [x] **Responsive layouts:** Wide, medium, compact and narrow classes, tab groups, zoom and `:layout` (`crates/ferros/src/tui/layout/tests.rs` snapshots at five sizes).
 
 ### Cross-cutting initiatives

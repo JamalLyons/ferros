@@ -151,6 +151,29 @@ pub fn find(name: &str) -> Option<&'static dyn ReplCommand>
     COMMANDS.iter().copied().find(|command| command.names().contains(&name))
 }
 
+/// The commands an interactive blank Enter runs again, by canonical name: the stepping,
+/// continue, and frame-motion commands, as in gdb and lldb. Nothing that ends, kills,
+/// detaches, or changes breakpoints repeats.
+pub const REPEATABLE: &[&str] = &["next", "step", "finish", "stepi", "continue", "up", "down"];
+
+/// Whether the command named `name` (or with that alias) is [`REPEATABLE`].
+#[must_use]
+pub fn repeats(name: &str) -> bool
+{
+    find(name).is_some_and(|command| REPEATABLE.contains(&command.names()[0]))
+}
+
+/// Every command name and alias that starts with `prefix`, in `help` order.
+#[must_use]
+pub fn names_starting_with(prefix: &str) -> Vec<&'static str>
+{
+    COMMANDS
+        .iter()
+        .flat_map(|command| command.names().iter().copied())
+        .filter(|name| name.starts_with(prefix))
+        .collect()
+}
+
 /// Fail when a command that takes no arguments was given some.
 pub fn no_args(name: &str, args: &str) -> Result<(), CommandError>
 {

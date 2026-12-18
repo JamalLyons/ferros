@@ -169,15 +169,19 @@ fn run_inner(debugger: Debugger, started: &str, startup: Vec<String>, settings: 
         .with_signal_names(platform::signal_name);
     app.model.program_input = settings.program_input;
     let loader_errors = !settings.errors.is_empty();
+    let mut notices = settings.notices;
     if let Some(error) = app.load_config(settings.config, &settings.section, settings.errors)
         && !loader_errors
-        && existing_tui.is_none()
     {
-        // Key conflicts, found only here. Printed before the screen opens, so it is still
-        // there after the TUI closes; the loader's errors are in `settings.notices`.
-        eprintln!("{error}");
+        // Key conflicts, found only here (the loader's errors are in `notices` already): the
+        // Console lists them with the rest. Before a screen of our own opens they also go to
+        // stderr, where they are still there after the TUI closes.
+        if existing_tui.is_none() {
+            eprintln!("{error}");
+        }
+        notices.push(error.to_string());
     }
-    app.startup_notices(&settings.notices);
+    app.startup_notices(&notices);
     // The terminal may be gone (its window closed): a failed write here must not panic, as
     // `println!` would, so every line below ignores its error.
     let mut ok = match ui(tx, &rx, &driver, app, existing_tui) {

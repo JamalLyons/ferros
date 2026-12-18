@@ -212,8 +212,8 @@ impl ErrorCode
             Self::NoThreadSelected => "Select a thread with `thread <n>`; `threads` lists them.",
             Self::BreakpointNotFound => "Run `breakpoints` to list the breakpoint ids.",
             Self::PermissionDenied => {
-                "The OS refused debugger access. Run `ferros report` and follow its `fix:` lines; see \
-                 https://ferros.jamallyons.com/docs/signing/. Do not use sudo."
+                "The OS refused debugger access. Run `ferros report --target <program>` and follow its `fix:` \
+                 lines; see https://ferros.jamallyons.com/docs/signing/. Do not use sudo."
             }
             Self::SourceLookup => "Use a line inside a function body, or break on the function name.",
             Self::NoDebugInfo => {
@@ -224,12 +224,16 @@ impl ErrorCode
                  them)."
             }
             Self::StaleHandle => "The handle is from an earlier stop. Run `locals` or `backtrace` again.",
+            Self::BackendUnsupported => {
+                "This build cannot do that for this program. If the program is not arm64 (check with `file \
+                 <program>`), rebuild it for aarch64-apple-darwin (`cargo build --target aarch64-apple-darwin`); \
+                 `ferros report --target <program>` shows its architecture."
+            }
             Self::InvalidRequest
             | Self::InvalidArgument
             | Self::ProcessNotFound
             | Self::ImageMapping
             | Self::SymbolLoad
-            | Self::BackendUnsupported
             | Self::StopPending
             | Self::CleanupFailed
             | Self::OsError

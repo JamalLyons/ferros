@@ -526,6 +526,7 @@ pub fn ferros_core::report::DiagnosticReport::github_issue_url(&self) -> alloc::
 pub fn ferros_core::report::DiagnosticReport::redact(&mut self, core::option::Option<&std::path::Path>)
 pub fn ferros_core::report::DiagnosticReport::render_body(&self) -> alloc::string::String
 pub fn ferros_core::report::DiagnosticReport::render_text(&self) -> alloc::string::String
+pub fn ferros_core::report::DiagnosticReport::render_text_with_issue_url(&self) -> alloc::string::String
 pub struct ferros_core::report::FerrosInfo
 pub ferros_core::report::FerrosInfo::commit: core::option::Option<alloc::string::String>
 pub ferros_core::report::FerrosInfo::profile: alloc::string::String
@@ -549,6 +550,8 @@ pub ferros_core::report::SystemInfo::os_build: core::option::Option<alloc::strin
 pub ferros_core::report::SystemInfo::os_version: core::option::Option<alloc::string::String>
 pub ferros_core::report::SystemInfo::rosetta: core::option::Option<bool>
 pub struct ferros_core::report::TargetInfo
+pub ferros_core::report::TargetInfo::architecture: core::option::Option<alloc::string::String>
+pub ferros_core::report::TargetInfo::architecture_warning: core::option::Option<alloc::string::String>
 pub ferros_core::report::TargetInfo::debug_info: core::option::Option<alloc::string::String>
 pub ferros_core::report::TargetInfo::executable: core::option::Option<bool>
 pub ferros_core::report::TargetInfo::exists: core::option::Option<bool>
@@ -1863,6 +1866,7 @@ pub fn ferros_core::report::DiagnosticReport::github_issue_url(&self) -> alloc::
 pub fn ferros_core::report::DiagnosticReport::redact(&mut self, core::option::Option<&std::path::Path>)
 pub fn ferros_core::report::DiagnosticReport::render_body(&self) -> alloc::string::String
 pub fn ferros_core::report::DiagnosticReport::render_text(&self) -> alloc::string::String
+pub fn ferros_core::report::DiagnosticReport::render_text_with_issue_url(&self) -> alloc::string::String
 #[non_exhaustive] pub struct ferros_core::DisassembledInstruction
 pub ferros_core::DisassembledInstruction::address: ferros_core::Address
 pub ferros_core::DisassembledInstruction::branch_target: core::option::Option<ferros_core::Address>
@@ -2289,6 +2293,8 @@ pub ferros_core::SystemInfo::os_build: core::option::Option<alloc::string::Strin
 pub ferros_core::SystemInfo::os_version: core::option::Option<alloc::string::String>
 pub ferros_core::SystemInfo::rosetta: core::option::Option<bool>
 pub struct ferros_core::TargetInfo
+pub ferros_core::TargetInfo::architecture: core::option::Option<alloc::string::String>
+pub ferros_core::TargetInfo::architecture_warning: core::option::Option<alloc::string::String>
 pub ferros_core::TargetInfo::debug_info: core::option::Option<alloc::string::String>
 pub ferros_core::TargetInfo::executable: core::option::Option<bool>
 pub ferros_core::TargetInfo::exists: core::option::Option<bool>

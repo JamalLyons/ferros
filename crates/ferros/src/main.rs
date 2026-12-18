@@ -155,13 +155,17 @@ enum Commands
     /// Collects version, OS, toolchain, code-signature, entitlement, Developer Tools,
     /// taskport authorization, and SIP facts without using sudo or writing files.
     /// Home-directory paths are redacted as `~` and no environment variables are printed.
-    /// With `--json`, prints one JSON object (`type: "report"`, `schema: 1`; omits the
-    /// prefilled issue URL).
+    /// Text output ends with a short link to file a GitHub issue; `--issue-url` prints a
+    /// prefilled issue URL instead. With `--json`, prints one JSON object (`type:
+    /// "report"`, `schema: 1`; omits any issue URL).
     Report
     {
         /// Print one JSON object instead of human-readable text
-        #[arg(long)]
+        #[arg(long, conflicts_with = "issue_url")]
         json: bool,
+        /// End the text output with a GitHub issue URL prefilled with the report
+        #[arg(long)]
+        issue_url: bool,
         /// Also inspect the target executable you were trying to debug
         #[arg(long, value_name = "BINARY")]
         target: Option<PathBuf>,
@@ -361,8 +365,21 @@ fn choose_ui(command: &mut Commands, terminals: bool, default_ui: Option<config:
 fn main() -> ExitCode
 {
     let cli = Cli::parse();
-    if let Commands::Report { json, target, code } = cli.command {
-        return report::run(json, target.as_deref(), code.as_deref());
+    if let Commands::Report {
+        json,
+        issue_url,
+        target,
+        code,
+    } = cli.command
+    {
+        let format = if json {
+            report::Format::Json
+        } else if issue_url {
+            report::Format::TextWithIssueUrl
+        } else {
+            report::Format::Text
+        };
+        return report::run(format, target.as_deref(), code.as_deref());
     }
     if let Commands::Clean { dry_run, include_config } = cli.command {
         return clean::run(clean::Options { dry_run, include_config });

@@ -237,10 +237,11 @@ pub fn resign_hint_applies() -> bool
 /// - When the entitlement is present, there is no graphic session (such as over SSH), and
 ///   the `system.privilege.taskport` rule requires user authentication, names the missing
 ///   graphic session and its fixes.
-/// - Otherwise, points to `ferros report`.
+/// - Otherwise, names the likely target restrictions.
 ///
 /// Front-end neutral: serves both the `ferros` CLI and `ferros-sdk` embedders, and
-/// suggests no CLI launch command.
+/// suggests no CLI launch command. It never repeats `ferros report`: the
+/// `permission_denied` remedy front ends print beside it already says to run it.
 #[must_use]
 pub(crate) fn task_for_pid_hint() -> String
 {
@@ -272,13 +273,12 @@ fn task_for_pid_hint_for(
         DebuggerAccess::Entitled if !graphic_access && taskport_needs_auth => format!(
             "This binary has the `{DEBUGGER_ENTITLEMENT}` entitlement, but macOS cannot show the Developer Tools Access \
              authorization dialog without a graphic session (such as over SSH). Run from a desktop session to approve the \
-             dialog once, or allow headless debugging with `sudo security authorizationdb write {} allow`. Run `ferros \
-             report` for details.",
+             dialog once, or allow headless debugging with `sudo security authorizationdb write {} allow`.",
             crate::report::TASKPORT_RIGHT,
         ),
-        DebuggerAccess::Entitled | DebuggerAccess::Root => "Run `ferros report` to check debugger permissions and target \
-                                                            restrictions (such as Hardened Runtime or System Integrity \
-                                                            Protection)."
+        DebuggerAccess::Entitled | DebuggerAccess::Root => "macOS refused debugger access although this process may debug; \
+                                                            the target may be restricted (such as by Hardened Runtime or \
+                                                            System Integrity Protection)."
             .to_owned(),
     }
 }
@@ -429,13 +429,14 @@ mod tests
             hint.contains("sudo security authorizationdb write system.privilege.taskport allow"),
             "{hint}"
         );
-        assert!(hint.contains("ferros report"), "{hint}");
+        // The `permission_denied` remedy already says to run `ferros report`.
+        assert!(!hint.contains("ferros report"), "{hint}");
         assert!(!hint.contains("ferros launch"), "{hint}");
         assert!(!hint.contains("sudo ferros"), "{hint}");
     }
 
     #[test]
-    fn task_for_pid_hint_signed_with_graphic_session_or_no_auth_points_to_report()
+    fn task_for_pid_hint_signed_with_graphic_session_or_no_auth_names_target_restrictions()
     {
         let cases = [
             (DebuggerAccess::Entitled, true, true),
@@ -452,7 +453,11 @@ mod tests
                 taskport_needs_auth,
             );
             assert!(
-                hint.contains("ferros report"),
+                hint.contains("Hardened Runtime"),
+                "{access:?} {graphic_access} {taskport_needs_auth}: {hint}"
+            );
+            assert!(
+                !hint.contains("ferros report"),
                 "{access:?} {graphic_access} {taskport_needs_auth}: {hint}"
             );
             assert!(

@@ -328,7 +328,7 @@ fn first_hit_errors_carry_a_remedy()
 {
     let permission = ErrorObject::from(DebuggerError::PermissionDenied("no".into()));
     let remedy = permission.remedy().expect("permission_denied remedy");
-    assert!(remedy.contains("ferros report"), "{remedy}");
+    assert!(remedy.contains("ferros report --target <program>"), "{remedy}");
     assert!(remedy.contains("Do not use sudo"), "{remedy}");
     assert_eq!(
         ErrorObject::from(BackendError::PermissionDenied("p".into())).remedy(),
@@ -348,6 +348,13 @@ fn first_hit_errors_carry_a_remedy()
         let remedy = object.remedy().expect("not_stopped remedy");
         assert!(remedy.contains("interrupt"), "{error:?}: {remedy}");
     }
+
+    // Issue #1136: an x86_64 program says how to check its architecture and rebuild it.
+    let unsupported = ErrorObject::from(BackendError::Unsupported("x86-64 target".into()));
+    let remedy = unsupported.remedy().expect("backend_unsupported remedy");
+    assert!(remedy.contains("file <program>"), "{remedy}");
+    assert!(remedy.contains("aarch64-apple-darwin"), "{remedy}");
+    assert!(remedy.contains("ferros report --target <program>"), "{remedy}");
 
     // No remedy for codes whose message is the best guidance; the detail stays `null`.
     assert_eq!(ErrorObject::from(DebuggerError::InvalidArgument("x".into())).detail, None);

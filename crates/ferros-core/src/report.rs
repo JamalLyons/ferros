@@ -156,6 +156,12 @@ pub struct TargetInfo
     pub debug_info: Option<String>,
     /// Code signature summary, or `None` if unknown.
     pub signature: Option<String>,
+    /// CPU architecture of the binary (e.g. `arm64`, `x86_64`, `universal (arm64, x86_64)`),
+    /// or `None` if unknown.
+    pub architecture: Option<String>,
+    /// Why this debugger cannot debug the binary's architecture and what to do, or `None`
+    /// when the architecture is supported or unknown.
+    pub architecture_warning: Option<String>,
 }
 
 impl TargetInfo
@@ -171,6 +177,8 @@ impl TargetInfo
             hardened_runtime: None,
             debug_info: None,
             signature: None,
+            architecture: None,
+            architecture_warning: None,
         }
     }
 }
@@ -313,11 +321,16 @@ impl DiagnosticReport
             };
             let debug_info = target.debug_info.as_deref().unwrap_or("unknown");
             let signature = target.signature.as_deref().unwrap_or("unknown");
+            let architecture = target.architecture.as_deref().unwrap_or("unknown");
             let _ = writeln!(out, "    exists:           {exists}");
             let _ = writeln!(out, "    executable:       {executable}");
             let _ = writeln!(out, "    hardened runtime: {hardened}");
             let _ = writeln!(out, "    debug info:       {debug_info}");
             let _ = writeln!(out, "    signature:        {signature}");
+            let _ = writeln!(out, "    architecture:     {architecture}");
+            if let Some(warning) = &target.architecture_warning {
+                let _ = writeln!(out, "    warning:          {warning}");
+            }
         }
 
         if let Some(code) = &self.code {
@@ -354,13 +367,25 @@ impl DiagnosticReport
         )
     }
 
-    /// Render the full human-readable output, including the prefilled GitHub issue URL.
+    /// Render the full human-readable output, ending with one short line that links to
+    /// [`NEW_ISSUE_URL`].
     #[must_use]
     pub fn render_text(&self) -> String
     {
         let mut out = self.render_body();
         let _ = writeln!(out);
-        let _ = writeln!(out, "To file an issue, paste the output above here:");
+        let _ = writeln!(out, "To file an issue, paste the output above at: {NEW_ISSUE_URL}");
+        out
+    }
+
+    /// Render the full human-readable output, ending with the prefilled
+    /// [`github_issue_url`](Self::github_issue_url) instead of the short link.
+    #[must_use]
+    pub fn render_text_with_issue_url(&self) -> String
+    {
+        let mut out = self.render_body();
+        let _ = writeln!(out);
+        let _ = writeln!(out, "To file an issue with the output above prefilled, open:");
         let _ = writeln!(out, "{}", self.github_issue_url());
         out
     }
@@ -472,6 +497,8 @@ mod tests
                 hardened_runtime: Some(false),
                 debug_info: Some("embedded".to_owned()),
                 signature: Some("valid (ad-hoc)".to_owned()),
+                architecture: Some("x86_64".to_owned()),
+                architecture_warning: Some("x86_64 only; rebuild for arm64".to_owned()),
             }),
             code: Some("permission_denied".to_owned()),
             code_known: Some(true),
@@ -542,12 +569,50 @@ mod tests
         assert!(rendered.contains("target: ~/projects/app/target/debug/app"), "{rendered}");
         assert!(rendered.contains("code:   permission_denied"), "{rendered}");
         assert!(rendered.contains("logs:   ~/.ferros"), "{rendered}");
+        assert!(rendered.contains("architecture:     x86_64"), "{rendered}");
         assert!(
-            rendered.contains(
+            rendered.contains("warning:          x86_64 only; rebuild for arm64"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("/Users/alice"), "{rendered}");
+    }
+
+    #[test]
+    fn render_text_ends_with_one_short_issue_link()
+    {
+        let rendered = sample_report().render_text();
+        let last = rendered.trim_end().lines().last().expect("a last line");
+        assert_eq!(
+            last,
+            "To file an issue, paste the output above at: https://github.com/JamalLyons/ferros/issues/new"
+        );
+        assert!(!rendered.contains("?title="), "{rendered}");
+        assert!(!rendered.contains("%20"), "{rendered}");
+    }
+
+    #[test]
+    fn render_text_with_issue_url_ends_with_prefilled_url()
+    {
+        let mut report = sample_report();
+        report.redact(Some(Path::new("/Users/alice")));
+        let rendered = report.render_text_with_issue_url();
+        let last = rendered.trim_end().lines().last().expect("a last line");
+        assert!(
+            last.starts_with(
                 "https://github.com/JamalLyons/ferros/issues/new?title=Bug%20report%20%28permission_denied%29&body="
             ),
             "{rendered}"
         );
         assert!(!rendered.contains("/Users/alice"), "{rendered}");
+    }
+
+    #[test]
+    fn render_text_shows_unknown_architecture_without_warning()
+    {
+        let mut report = sample_report();
+        report.target = Some(TargetInfo::unknown("/tmp/app"));
+        let rendered = report.render_text();
+        assert!(rendered.contains("architecture:     unknown"), "{rendered}");
+        assert!(!rendered.contains("warning:"), "{rendered}");
     }
 }

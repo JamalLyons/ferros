@@ -62,6 +62,6 @@ ferros report --target ./target/debug/my_app
 ferros report --json
 ```
 
-- **What it checks.** It prints Ferros version and build info, host OS and tool versions, your binary's signature and debugger entitlement, Developer Mode, `system.privilege.taskport`, and SIP status, plus a prefilled GitHub issue link ([Signing and permissions](/docs/signing/#troubleshooting), [`crates/ferros/src/report.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/report.rs)).
+- **What it checks.** It prints Ferros version and build info, host OS and tool versions, your binary's signature and debugger entitlement, Developer Mode, `system.privilege.taskport`, and SIP status, the `--target` program's architecture (with a warning for x86_64-only builds), plus a short GitHub Issues link (`--issue-url` for a prefilled one) ([Signing and permissions](/docs/signing/#troubleshooting), [`crates/ferros/src/report.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/report.rs)).
 - **Safe to paste.** It runs without `sudo`, writes nothing, and redacts your home directory as `~` ([Signing and permissions](/docs/signing/#troubleshooting), [`crates/ferros/src/report.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/report.rs)).
 - **Attach logs or a trace when helpful.** `ferros find-logs` prints the log directory ([Install and build](/docs/installation/#logs)), and `FERROS_RECORD_TRACE=<path>` records low-level debugger operations as JSON lines for replay ([Command reference](/docs/cli/)).

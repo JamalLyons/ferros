@@ -9,7 +9,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/jamallyons/ferros.svg?style=social&label=Star)](https://github.com/jamallyons/ferros)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2.svg)](https://discord.gg/THJnqmUSuC)
 [![Lines of Code](https://img.shields.io/endpoint?url=https%3A%2F%2Ftokei.kojix2.net%2Fbadge%2Fgithub%2Fjamallyons%2Fferros%2Flines)](https://tokei.kojix2.net/github/jamallyons/ferros)
-![X (formerly Twitter) Follow](https://img.shields.io/twitter/follow/ferros_rs)
+[![X (formerly Twitter) Follow](https://img.shields.io/twitter/follow/ferros_rs)](https://x.com/ferros_rs)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 
 </div>
@@ -79,7 +79,13 @@ ferros launch --no-tui -c 'break main' -c continue -c bt -c quit target/debug/he
 
 It stops at `hello::main at .../hello/src/main.rs:2` and prints the call stack. Leave out `--no-tui` and the `-c` commands to debug interactively in the [terminal UI](#terminal-ui).
 
-The formula builds Ferros from source using Homebrew's Rust and ad-hoc signs it with the `com.apple.security.cs.debugger` entitlement macOS requires, so it can debug your programs without `sudo`. It installs to `/opt/homebrew/bin/ferros`. Homebrew may ask you to trust the tap; answer `y`. `ferros report` checks the binary's signature, entitlement, and macOS Developer Mode (`DevToolsSecurity -status`); Developer Mode is off on a new Mac, so run the fix it prints (`sudo DevToolsSecurity -enable`). On your first debug session, approve the **Developer Tools Access** prompt once. Upgrade with `brew upgrade ferros` and uninstall with `brew uninstall ferros` (optionally `brew untap jamallyons/tap`). Ferros is not on crates.io yet. See [Install and build](./docs/guide/installation.mdx) and [Signing and permissions](./docs/guide/signing.md) for troubleshooting.
+The formula builds Ferros from source with Homebrew's Rust, ad-hoc signs it with the `com.apple.security.cs.debugger` entitlement so it can debug your programs without `sudo`, and installs it to `/opt/homebrew/bin/ferros`. What to expect on a new Mac:
+
+- **Trust the tap.** Homebrew may ask you to trust `jamallyons/tap`; answer `y`.
+- **Turn on Developer Mode.** `ferros report` checks the signature, the entitlement and Developer Mode, which is off on a new Mac; run the fix it prints: `sudo DevToolsSecurity -enable`.
+- **Approve Developer Tools Access.** Your first debug session shows this macOS prompt once; approve it.
+
+Upgrade with `brew upgrade ferros`; uninstall with `brew uninstall ferros` (optionally `brew untap jamallyons/tap`). Ferros is not on crates.io yet. Troubleshooting: [Install and build](./docs/guide/installation.mdx) and [Signing and permissions](./docs/guide/signing.md).
 
 ### From a clone
 
@@ -137,7 +143,7 @@ Ferros is early and under active development. Everything listed as working below
 - Hardware watchpoints on a value (`watch <path> [read|write|access]`), up to 4 at once.
 - Backtraces with demangled names, source lines and inlined frames.
 - Reading values: `locals`, `print` with paths like `point.x`, `numbers[1]` or `ages["ada"]`, and `globals` for statics.
-- An interactive prompt, a terminal UI (`--tui`), batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
+- A full-screen terminal UI (the default on a terminal; `--no-tui` for the line prompt), batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
 - Async debugging for Tokio 1.x: inspecting future state machines, listing live tasks (`tasks`, `task <id>`, `bt --async`), await-aware stepping across `.await`, parked tasks as DAP threads, and the TUI's Async Tasks view ([Async debugging](./docs/guide/async.mdx)).
 - Launching a copy of a hardened or system program re-signed for debugging (`launch --resign`), and `ferros report` for bug-report diagnostics.
 
@@ -152,12 +158,12 @@ Ferros is early and under active development. Everything listed as working below
 | 2 | Inspecting values: frames, locals, `print`, statics, pretty-printers | Done |
 | 3 | A shared session controller, JSON and JSON-RPC output, the DAP server, conditional and panic breakpoints | Done |
 | 3.6 | A second round of real-world use to find rough edges before the TUI | Done ([#758](https://github.com/JamalLyons/ferros/issues/758)) |
-| TUI 1 | The terminal UI (`--tui`): panes, single-key run control, mouse, size classes | Done ([#803](https://github.com/JamalLyons/ferros/issues/803)) |
+| TUI 1 | The terminal UI: panes, single-key run control, mouse, size classes | Done ([#803](https://github.com/JamalLyons/ferros/issues/803)) |
 | TUI 2 | Watch expressions, registers, memory, stop history, thread names, the config file; the TUI becomes the default on a terminal | Done ([#845](https://github.com/JamalLyons/ferros/issues/845)) |
 | TUI 3 | Disassembly, program stdin, `ferros tui` with a launcher and process picker, hardware watchpoints | Done ([#864](https://github.com/JamalLyons/ferros/issues/864)) |
 | Perf | Runtime performance: faster DWARF indexing, image loading and stepping | Done ([#982](https://github.com/JamalLyons/ferros/issues/982)) |
 | 0.1 beta | `ferros report` diagnostics, `launch --resign`, the Homebrew tap; `0.1.0-beta.1` released 2026-12-16 | Done |
-| 4 | [Async debugging](./docs/guide/async.mdx): futures, Tokio 1.x tasks, await-aware backtraces and stepping, DAP and TUI | Implemented, pending sign-off ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) |
+| 4 | [Async debugging](./docs/guide/async.mdx): futures, Tokio 1.x tasks, await-aware backtraces and stepping, DAP and TUI | Shipped on `trunk`, epic sign-off pending ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) |
 
 Progress across all phases is tracked in [#41](https://github.com/JamalLyons/ferros/issues/41).
 

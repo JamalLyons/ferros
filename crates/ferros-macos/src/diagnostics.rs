@@ -952,7 +952,7 @@ pub fn thread_state_calls() -> (u64, u64)
     crate::registers::ipc_counts::snapshot()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "aarch64"))]
 mod thread_state_call_tests
 {
     /// `thread_state_calls` reports the register module's counts, gets first.

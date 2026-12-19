@@ -19,9 +19,9 @@ Homebrew 7 asks `Do you want to proceed with the trust change? [y/n]` the first 
 
 The formula builds Ferros from source with Homebrew's `rust` formula (no `rustup` required) and ad-hoc signs it with the `com.apple.security.cs.debugger` entitlement macOS requires ([Signing and permissions](/docs/signing/)). It does not need `sudo`. The binary installs to `/opt/homebrew/bin/ferros`; give editors that full path.
 
-`ferros --version` confirms the binary is on your `PATH`. `ferros report` checks the binary's signature and debugger entitlement, macOS Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing files, and prints a fix command if anything is missing. On a working install every line under `checks:` says `pass`. Developer Mode is off on a new Mac, so `developer tools` fails there until you run the fix it prints, `sudo DevToolsSecurity -enable`.
+`ferros --version` confirms the binary is on your `PATH`. `ferros report` checks that macOS will let Ferros debug (what it checks is under [Troubleshooting](#troubleshooting)) and prints a fix command if anything is missing. On a working install every line under `checks:` says `pass`. Developer Mode is off on a new Mac, so `developer tools` fails there until you run the fix it prints, `sudo DevToolsSecurity -enable`.
 
-Then prove it can debug a program. This builds a new project and stops at its `main`. If you have no Rust toolchain of your own, the `cargo` here is Homebrew's `rust`, which the formula installs to build Ferros; `brew uninstall ferros` removes it again, so install [rustup](https://rustup.rs) for your own projects:
+Then prove it can debug a program. This builds a new project and stops at its `main`. If you have no Rust toolchain of your own, the `cargo` here may be Homebrew's `rust`, which the formula pulls in only as a build dependency, so `brew autoremove` can remove it at any time. Install [rustup](https://rustup.rs) for your own projects:
 
 ```sh
 cargo new hello && cd hello && cargo build
@@ -155,11 +155,11 @@ If launching or attaching fails with a permission error, start with `ferros repo
 - **Developer Mode is off.** Run `DevToolsSecurity -status`. If it reports disabled, enable it with `sudo DevToolsSecurity -enable`.
 - **macOS permission prompt (`Developer Tools Access`).** The first time you debug a process, macOS may show a **Developer Tools Access** dialog (sometimes hidden behind other windows). Approve it once; if a launch appears to hang or times out waiting for the session, check for that dialog.
 
-See [Signing and permissions](/docs/signing/#troubleshooting) for hardened or Apple system binaries (`--resign`), headless/SSH sessions, and contributor diagnostics (`just doctor`).
+See [Signing and permissions](/docs/signing/#troubleshooting) for hardened or Apple system binaries (`--resign`), headless/SSH sessions, and contributor diagnostics (`just doctor`). Still stuck? Ask on the [Ferros Discord](https://discord.gg/THJnqmUSuC), or open a [GitHub issue](https://github.com/JamalLyons/ferros/issues) with the `ferros report` output.
 
 ## Logs
 
-Ferros never writes logs to the terminal, so they cannot mix with your program's output. They go to a file, `~/.ferros/YYYY-MM-DD-ferros-<pid>.log`, and `ferros find-logs` prints that directory. When reporting a bug, run `ferros report` (with `--target <binary>` if the problem is specific to one executable) to gather system and permission diagnostics, and attach the relevant log from `ferros find-logs`.
+Ferros never writes logs to the terminal, so they cannot mix with your program's output. They go to a file, `~/.ferros/YYYY-MM-DD-ferros-<pid>.log`, and `ferros find-logs` prints that directory. When reporting a bug, include the [`ferros report`](#troubleshooting) output and the relevant log from `ferros find-logs`.
 
 | Flag | Environment variable | What it sets |
 | --- | --- | --- |

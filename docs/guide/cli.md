@@ -106,6 +106,17 @@ Ferros has three ways for other programs to drive it:
 
 When Ferros launches the program, its stdout and stderr are captured and delivered as `output` events, so they never get mixed into the protocol stream. An attached program keeps writing to wherever its output already goes. Every error code, with what it means and what to do next, is on [Error codes](/docs/error-codes/); the full message schema is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
+Every `--json` output line is one envelope with `"version": 1` and a `kind`; a request may omit `version`, which defaults to `1`:
+
+| `kind` | Fields |
+| --- | --- |
+| request (stdin) | `id` (number or string, echoed back), `command` (a name or alias), `args` (prompt text or structured fields, optional). No `kind`. |
+| `response` | `id`, `command` (the canonical name, `break` even if you sent `b`), `type` (the payload's type, such as `breakpoint` or `stop`), `data`. |
+| `event` | `event` (`launched`, `attached`, `stopped`, `continued`, `exited`, `output`, `output_dropped`, `breakpoint`, `log`), `data`. |
+| `error` | `id` and `command` when known, and `error` with `code`, `message` and `detail` ([Error codes](/docs/error-codes/)). |
+
+`ferros rpc` carries the same payloads: a request's `method` is the command and `params` its `args`, a `result` holds `version`, `type` and `data`, an event is a notification whose method is `event/<name>`, and an error puts the string code in `error.data.code`.
+
 ### Batch `--json`
 
 ```sh

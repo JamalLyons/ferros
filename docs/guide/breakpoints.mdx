@@ -118,7 +118,7 @@ A logpoint prints its message each time it is hit and keeps going. Each `{path}`
 (ferros) condition 2 clear
 ```
 
-`clear log` turns a logpoint back into a breakpoint that stops, `clear if` removes the value condition, and `clear` on its own removes the hit condition. Changing a condition keeps the current hit count.
+`clear log` turns a logpoint back into a breakpoint that stops, `clear if` removes the value condition, and `clear hit` (or `clear hits`, or `clear` on its own) removes the hit condition. `condition <id> hit <op> <n>` and `condition <id> hits <op> <n>` are the same; `break` takes only `hits`. Changing a condition keeps the current hit count.
 
 ### Stop when the program panics
 
@@ -154,7 +154,7 @@ stopped: watchpoint 1: counter (thread 5635)
 
 In the [terminal UI](/docs/tui/), `W` on a Variables row sets a write watchpoint on that value; the Breakpoints pane lists each watchpoint (`◉`) with its path, `write`, type and hit count, and `x` deletes it. `:watch` in the TUI adds a watch expression instead, so a `read` or `access` watchpoint needs the line REPL.
 
-In JSON mode the `stop` has `"reason": "watchpoint"` and a `watchpoint` object with `id`, `expression`, `hit_count`, `old` and `new`; DAP clients see a `data breakpoint` stop.
+In JSON mode the `stop` has `"reason": "watchpoint"` and a `watchpoint` object with `id`, `expression`, `hit_count`, `old` and `new`. `ferros dap` reports a watchpoint stop with reason `data breakpoint`, but an editor cannot set a watchpoint yet: the adapter does not implement `setDataBreakpoints`, and Debug Console evaluation reads paths only, so it cannot run `watch`.
 
 Limits:
 

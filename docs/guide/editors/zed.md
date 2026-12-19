@@ -11,11 +11,7 @@ The catch: while this setting is in place, every CodeLLDB debug configuration in
 
 ## 1. Install a signed `ferros`
 
-```sh
-brew install jamallyons/tap/ferros
-```
-
-This puts a signed copy at `/opt/homebrew/bin/ferros`. From a clone, `just install` puts one at `~/.cargo/bin/ferros` instead; use that path below. [Editor integrations](/docs/editors/#before-you-start) explains why editors should use this copy and not `target/debug/ferros`.
+Follow [Installation](/docs/installation/). The examples below use the Homebrew path, `/opt/homebrew/bin/ferros`; if `command -v ferros` prints a different path, use that one. [Before you start](/docs/editors/#before-you-start) explains why.
 
 ## 2. Override the CodeLLDB binary in `settings.json`
 
@@ -60,7 +56,7 @@ In your project's `.zed/debug.json`, use `"adapter": "CodeLLDB"`. Change `my_app
 
 The `args` setting replaces the arguments Zed would pass to CodeLLDB, so Zed runs `/opt/homebrew/bin/ferros dap` and talks to it over stdio.
 
-Zed still adjusts the request before sending it: it adds `name` from the label, may fill in `cwd` with the project root, and adds `sourceLanguages` for programs under `target/debug` or `target/release`. Ferros ignores keys it does not know. It reads `program`, `args`, `cwd` and `stopOnEntry` when launching, and `pid` when attaching.
+Zed still adjusts the request before sending it: it adds `name` from the label, may fill in `cwd` with the project root, and adds `sourceLanguages` for programs under `target/debug` or `target/release`. Ferros ignores keys it does not know. It reads `program`, `args`, `cwd`, `env` and `stopOnEntry` when launching, and `pid` when attaching.
 
 Zed's `tcp_connection` option does not work for connecting to `ferros dap --port`, because Zed's CodeLLDB adapter ignores it and always starts its binary on stdio.
 

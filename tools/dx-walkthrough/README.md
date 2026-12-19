@@ -1,6 +1,6 @@
 # dx-walkthrough
 
-A reusable kit for walking through ferros as a user would, before a release or after a batch of engine and front-end changes: install, REPL, `--json`, JSON-lines, `ferros rpc`, `ferros dap` in Zed, VS Code and nvim-dap, the `ferros-sdk` embedder path, and the terminal UI (`--tui`) across a terminal matrix. First used by epic [#758](https://github.com/JamalLyons/ferros/issues/758) (Phase 3.6); the TUI section serves epic [#803](https://github.com/JamalLyons/ferros/issues/803) (criteria C4 and C12). It is a manual tool like [`tools/zed-e2e`](../zed-e2e/README.md), not a CI gate: the editor parts take over the keyboard and need a logged-in GUI session.
+A reusable kit for walking through ferros as a user would, before a release or after a batch of engine and front-end changes: install, REPL, `--json`, JSON-lines, `ferros rpc`, `ferros dap` in Zed, VS Code and nvim-dap, the `ferros-sdk` embedder path, and the terminal UI (`--tui`) across a terminal matrix. First used by epic [#758](https://github.com/JamalLyons/ferros/issues/758) (Phase 3.6); the TUI section serves epic [#803](https://github.com/JamalLyons/ferros/issues/803) (criteria C4 and C12). It replaces the Zed-only smoke test that lived in `tools/zed-e2e/`. It is a manual tool, not a CI gate: the editor parts take over the keyboard and need a logged-in GUI session.
 
 The walker follows only the published docs. A failure, a confusing step, or a shipped feature the docs do not cover becomes an issue with a reproduction.
 
@@ -11,10 +11,9 @@ The walker follows only the published docs. A failure, a confusing step, or a sh
 | [`CHECKLIST.md`](CHECKLIST.md) | Numbered checks per surface, each naming the doc it follows, the demo marker it uses and the expected result, with empty Result and Issue columns. Section 10 covers the TUI: workflows U1-U8 and a terminal matrix. Section 11 covers Phase 4 async debugging on Tokio 1.x (A1-A9). Ends with a coverage map of the epic criteria and Phase 3.5 features. |
 | [`demo/`](demo/README.md) | Standalone Cargo project to debug (own `[workspace]`, no dependencies, no ferros crates): a panic path behind `--panic`, a linked shared library, a library loaded with `dlopen`, an `#[inline(always)]` helper, `std::thread::scope` workers, a struct, `Vec` and `HashMap`, a static, and a `--loop SECS` mode for attach. `// BP-<NAME>` comments mark the lines to break on. |
 | [`async-demo/`](async-demo/README.md) | Standalone Tokio 1.x Cargo project (own `[workspace]`, no ferros crates) for section 11: two parked tasks in a two-deep async chain, a running task stop, a pending oneshot `.await` for await-aware `next`, and an awaited `async fn` for await-aware `finish`. `// BP-ASYNC-<NAME>` comments mark the lines to break on. |
-| `drive.swift` | GUI driver for any app by bundle id: `activate`, `key <combo>`, `type <text>` (paste), `text <text>` (typed keys), `click <x> <y> [mods]`, `drag <x1> <y1> <x2> <y2> [mods]`, `scroll <x> <y> <lines>`, `resize <w> <h>`, `shot <png>`, `wid`, `running`. Generalizes `tools/zed-e2e/zedctl.swift`. AppKit and CoreGraphics only. |
+| `drive.swift` | GUI driver for any app by bundle id: `activate`, `key <combo>`, `type <text>` (paste), `text <text>` (typed keys), `click <x> <y> [mods]`, `drag <x1> <y1> <x2> <y2> [mods]`, `scroll <x> <y> <lines>`, `resize <w> <h>`, `shot <png>`, `wid`, `running`. AppKit and CoreGraphics only. |
+| [`ferros-logged`](ferros-logged) | DAP logging shim for any editor. Set it as the adapter binary with `args: ["dap"]`; it tees each session into `<stamp>-<pid>.{in,out,err}`. |
 | `results/` | Per-run output: `results/<YYYY-MM-DD>-<surface>.md` summaries are tracked; screenshots, DAP logs and traces under it are git-ignored. |
-
-DAP logging reuses [`tools/zed-e2e/ferros-logged`](../zed-e2e/ferros-logged) by path; this kit has no copy.
 
 ## Setup
 
@@ -34,11 +33,11 @@ DAP logging reuses [`tools/zed-e2e/ferros-logged`](../zed-e2e/ferros-logged) by 
    ```
    Both demos are outside the ferros workspace (the root `Cargo.toml` lists members explicitly), so each has its own `target/` and `Cargo.lock`, both git-ignored.
 
-4. **DAP logs.** Point the editor's adapter binary at `tools/zed-e2e/ferros-logged` (absolute path) instead of `ferros`, with `args: ["dap"]`. It tees each session into `<stamp>-<pid>.{in,out,err}`. Keep this run's logs with the results:
+4. **DAP logs.** Point the editor's adapter binary at `tools/dx-walkthrough/ferros-logged` (absolute path) instead of `ferros`, with `args: ["dap"]`. It tees each session into `<stamp>-<pid>.{in,out,err}`. Keep this run's logs with the results:
    ```sh
    FERROS_BIN=$HOME/.cargo/bin/ferros FERROS_DAP_LOG_DIR=$PWD/tools/dx-walkthrough/results/dap-logs zed tools/dx-walkthrough/demo
    ```
-   An editor starts the shim itself, so set both variables where the editor inherits them (launch the editor from that shell, e.g. `zed tools/dx-walkthrough/demo`), or leave them unset: the shim then runs `target/debug/ferros` (sign it first) and writes to `tools/zed-e2e/dap-logs/`.
+   An editor starts the shim itself, so set both variables where the editor inherits them (launch the editor from that shell, e.g. `zed tools/dx-walkthrough/demo`), or leave them unset: the shim then runs `target/debug/ferros` (sign it first) and writes to `tools/dx-walkthrough/dap-logs/` (git-ignored).
 
 5. **CLI traces.** `FERROS_RECORD_TRACE=<path>` on any `ferros` command records the backend trace as JSONL for offline replay ([cli.md](../../docs/guide/cli.md#environment-variables)). Put them under `results/`, e.g. `FERROS_RECORD_TRACE=tools/dx-walkthrough/results/r11-panic.jsonl ferros launch ...`.
 
@@ -59,9 +58,48 @@ The target is `--app <bundle-id>`, else `$DX_APP`, else `dev.zed.Zed`. When seve
 
 | Editor | Bundle id | Notes |
 |---|---|---|
-| Zed | `dev.zed.Zed` | Keys and quirks in [tools/zed-e2e/README.md](../zed-e2e/README.md#driving-zed). Drops synthetic unicode keys, hence `type` pastes. `dx-drive` has no `palette`: use `key cmd+shift+p`, `type <command>`, `key enter`. |
+| Zed | `dev.zed.Zed` | Keys and quirks in [Driving Zed](#driving-zed). Drops synthetic unicode keys, hence `type` pastes. `dx-drive` has no `palette`: use `key cmd+shift+p`, `type <command>`, `key enter`. |
 | VS Code | `com.microsoft.VSCode` | Installed for #762 (W3). Default debug keys: F5 continue/start, F9 toggle breakpoint, F10 over, F11 into, Shift+F11 out, F6 pause, Shift+F5 stop, Cmd+Shift+D Run and Debug view, Cmd+Shift+Y Debug Console. |
 | Neovim (nvim-dap) | n/a | Runs in a terminal: drive it with `:lua require("dap")...` commands, not `dx-drive`. |
+
+### Driving Zed
+
+Zed draws its UI on the GPU and exposes almost no accessibility tree, so drive it with keys and use clicks only where no key exists. There is no Zed key for the Console, Variables and Breakpoints tabs or for Detach: find their position in a screenshot and pass it to `click`. Use Zed's debugger keys for stepping, not the command palette: Zed 1.31 panicked once in `command_palette.rs:738` (index out of bounds) while a debug session was ending.
+
+| Action | Key (Zed 1.31 default) |
+|---|---|
+| Start (pick a config) | `f4`, then `type "<config name>"`, then `enter` |
+| Toggle breakpoint at cursor | `f9` |
+| Go to line | `ctrl+g`, `type "29"`, `enter` |
+| Continue | `f5` |
+| Step over | `f10` |
+| Step into | `ctrl+f11` |
+| Step out | `shift+f11` |
+| Pause | `f6` |
+| Stop | `shift+f5` |
+| Clear all breakpoints | `key cmd+shift+p`, `type "debugger: clear all breakpoints"`, `key enter` |
+
+### Editor smoke checklist
+
+The 17 checks each editor section of [`CHECKLIST.md`](CHECKLIST.md) runs (Z1-Z17, V1-V17, N1-N17), first run in Zed 1.31.0 on 2026-12-06 (epic [#362](https://github.com/JamalLyons/ferros/issues/362#issuecomment-7465750467)):
+
+1. Launch.
+2. Line breakpoint set before launch.
+3. Locals.
+4. Expand a `Vec`.
+5. Hover a value.
+6. Step into.
+7. Step out.
+8. Step over.
+9. Continue.
+10. Breakpoint added while running.
+11. `Vec` length at that stop matches the loop counter.
+12. Function breakpoint (Zed 1.31 has no UI to add one).
+13. stdout and stderr in the Console.
+14. Pause.
+15. Stop leaves no process behind.
+16. Attach by pid, breakpoint, detach.
+17. Console evaluate.
 
 ## Walking the TUI
 

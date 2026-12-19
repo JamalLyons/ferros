@@ -1,6 +1,5 @@
 // drive: send keys, text and clicks to one app by bundle id, and capture its window, for
-// manual DX walkthroughs (tools/dx-walkthrough/README.md). Generalizes
-// tools/zed-e2e/zedctl.swift from Zed to any app. AppKit and CoreGraphics only.
+// manual DX walkthroughs (tools/dx-walkthrough/README.md). AppKit and CoreGraphics only.
 //
 // Build (from the repository root): swiftc -O tools/dx-walkthrough/drive.swift -o target/dx-drive
 //

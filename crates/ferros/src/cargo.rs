@@ -121,8 +121,6 @@ impl Executable
             Build::Run(_) => format!("--bin {}", self.name),
             Build::Test(_) if has("test") => format!("--test {}", self.name),
             Build::Test(_) if has("bin") => format!("--bin {}", self.name),
-            Build::Test(_) if has("example") => format!("--example {}", self.name),
-            Build::Test(_) if has("bench") => format!("--bench {}", self.name),
             Build::Test(_) => "--lib".to_owned(),
         }
     }
@@ -189,12 +187,13 @@ impl Build
     }
 
     /// Whether `executable` is one this build launches: a non-test `bin` or `example`
-    /// for `run`, a test-harness binary for `test`.
+    /// for `run`, a test-harness `lib`, `bin` or `test` binary for `test`.
     fn wants(&self, executable: &Executable) -> bool
     {
         match self {
             Self::Run(_) => !executable.test && executable.kind.iter().any(|k| k == "bin" || k == "example"),
-            Self::Test(_) => executable.test,
+            // An example or bench built with `test = true` has no flag here to pick it.
+            Self::Test(_) => executable.test && !executable.kind.iter().any(|k| k == "example" || k == "bench"),
         }
     }
 }
@@ -394,6 +393,7 @@ mod tests
         let stdout = [
             artifact(ID, "app", "bin", false, Some("/t/app")),
             artifact(ID, "app", "lib", true, Some("/t/deps/app-1234")),
+            artifact(ID, "demo", "example", true, Some("/t/examples/demo-5678")),
         ]
         .join("\n");
         let picked = pick(&test(), executables(&stdout)).expect("one test binary");

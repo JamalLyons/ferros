@@ -60,8 +60,8 @@ export const compareRows: { label: string; cells: Cell[] }[] = [
   {
     label: 'Expressions',
     cells: [
-      'Paths: fields, indexes, map keys, *',
-      { text: 'C++ syntax, not Rust', tone: 'gap' },
+      'Paths only: fields, indexes, map keys, *. No arithmetic or calls',
+      'C++ syntax: arithmetic and calls work, Rust indexing does not',
       'Rust syntax, with limits',
       'Its own simple syntax, or LLDB’s',
       'Rust, compiled to MIR',
@@ -75,6 +75,36 @@ export const compareRows: { label: string; cells: Cell[] }[] = [
       { text: 'Built in since GDB 14', tone: 'good' },
       { text: 'Is an adapter', tone: 'good' },
       'An IDE, not an adapter',
+    ],
+  },
+  {
+    label: 'Terminal UI',
+    cells: [
+      { text: 'Built in: source, variables, stack, threads, breakpoints, output', tone: 'good' },
+      'gui command, basic',
+      'TUI mode, where GDB runs',
+      'No, runs in VS Code',
+      'No, an IDE',
+    ],
+  },
+  {
+    label: 'Stop on panic',
+    cells: [
+      { text: 'catch panic', tone: 'good' },
+      'By hand: br s -r rust_panic',
+      'By hand: rbreak rust_panic',
+      { text: 'Yes, a Rust: on panic filter', tone: 'good' },
+      { text: 'Yes, a Break on panic setting', tone: 'good' },
+    ],
+  },
+  {
+    label: 'Coding agents, JSON-RPC',
+    cells: [
+      { text: 'ferros rpc and --json, one JSON object per line', tone: 'good' },
+      'MCP server since LLVM 21, Python API',
+      'GDB/MI machine interface',
+      'Through VS Code',
+      'Not documented',
     ],
   },
   {
@@ -122,11 +152,11 @@ export const faq: { q: string; a: string }[] = [
   },
   {
     q: 'Do I need sudo?',
-    a: 'No. macOS lets a process debug another only if it is signed with the debugger entitlement. When you build with Cargo, the repository signs the binary for you; for a binary you copied elsewhere, signing is one command.',
+    a: 'Not to run Ferros. macOS lets a process debug another only if it is signed with the debugger entitlement, and the Homebrew formula signs the binary when it installs it (so does a Cargo build in the repository). A new Mac also has Developer Mode off: `ferros report` flags it and prints the one-time fix, `sudo DevToolsSecurity -enable`. After that, no `sudo`.',
   },
   {
     q: 'Can I use it from my editor?',
-    a: '`ferros dap` is a Debug Adapter Protocol server. Launch, attach, breakpoints, stepping, the stack and variables views, and hovers work today, with setups for VS Code, Zed and Neovim in the docs. There is no published VS Code extension yet.',
+    a: '`ferros dap` is a Debug Adapter Protocol server. Launch, attach, breakpoints, stepping, the stack and variables views, and hovers work today, with setups for [VS Code, Zed and Neovim](/docs/editors/) in the docs. There is no published VS Code extension yet.',
   },
   {
     q: 'Can it evaluate expressions?',
@@ -138,10 +168,10 @@ export const faq: { q: string; a: string }[] = [
   },
   {
     q: 'Can I debug async code?',
-    a: 'You can break and step in it like any code today. Listing Tokio tasks, await-aware backtraces and stepping across an `.await` are planned: they are Phase 4, in progress and not in the beta.',
+    a: 'You can break and step in it like any code in the beta. On trunk, Ferros also prints futures by state, lists Tokio tasks, shows await-aware backtraces and steps across an `.await`, in the REPL, the terminal UI and editors. That work is not in 0.1.0-beta.1 and ships in the next release. [Async debugging](/docs/async/) has the details.',
   },
   {
     q: 'How do I contribute?',
-    a: 'Read CONTRIBUTING.md in the repository, pick an open issue, and land your change with an integration test that fails without it. That rule is how the test suite got to its current size.',
+    a: 'Read [CONTRIBUTING.md](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md), pick an [open issue](https://github.com/JamalLyons/ferros/issues), and land your change with an integration test that fails without it. That rule is how the test suite got to its current size.',
   },
 ];

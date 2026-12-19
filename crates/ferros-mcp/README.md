@@ -1,0 +1,51 @@
+# ferros-mcp
+
+A [Model Context Protocol](https://modelcontextprotocol.io) server that lets MCP clients (coding agents, editors) debug Rust programs with Ferros. It speaks MCP over stdio and runs one `ferros rpc` process per debug session, so the debugger entitlement macOS requires stays on the signed `ferros` binary; `ferros-mcp` itself needs no signature and uses no platform API.
+
+## Install
+
+`brew install jamallyons/tap/ferros` installs `ferros-mcp` next to the signed `ferros` (from the first release that contains this crate). From a checkout:
+
+```sh
+cargo install --locked --path crates/ferros-mcp
+```
+
+`ferros-mcp` runs, in order: the binary given with `--ferros <path>`, `FERROS_BIN`, a `ferros` in the same directory, or `ferros` on `PATH`. That `ferros` must be signed with the debugger entitlement (`ferros report` checks it).
+
+## Client configuration
+
+Most clients take a command to start. For Claude Code:
+
+```sh
+claude mcp add ferros -- /opt/homebrew/bin/ferros-mcp
+```
+
+For clients configured with JSON (`mcpServers`):
+
+```json
+{"mcpServers": {"ferros": {"command": "/opt/homebrew/bin/ferros-mcp"}}}
+```
+
+## Tools
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `launch` | `program`, `args`, `cwd`, `env`, `stdin`, `stop_at_main` | Start a program stopped at its entry (`ferros rpc launch`). |
+| `attach` | `pid` | Attach to a running process (`ferros rpc attach`). |
+| `break` | `location` | Breakpoint at a function, `file:line` or address. |
+| `continue`, `step_over`, `step_into`, `step_out` | `timeout_ms` | Resume (`continue`, `next`, `step`, `finish`) and return the `stopped` or `exited` event it leads to. |
+| `wait` | `timeout_ms` | Wait again when a resume returned `state: running`. |
+| `interrupt` | | Stop the running program. |
+| `backtrace` | `limit` | The call stack. |
+| `locals` | | Arguments and locals of the selected frame. |
+| `print` | `expression` | A variable or a path into one. |
+| `command` | `command`, `args` | Any other ferros command in CLI syntax (`frame 2`, `delete 1`, `catch panic`). |
+| `quit` | | End the session. |
+
+Each result is the `ferros rpc` payload as JSON (`type` and `data`), as text and as `structuredContent`. A Ferros error sets `isError` and keeps Ferros's `code`, `message` and `detail.remedy` ([error codes](https://ferros.jamallyons.com/docs/error-codes/)). Program output received since the previous call is in `program_output`.
+
+## MCP Registry
+
+[`server.json`](server.json) is the registry entry. The registry installs only from npm, PyPI, NuGet, OCI images or MCP bundles, not Homebrew, so publishing it needs a `packages` entry for a release artifact (for example an `.mcpb` bundle attached to a GitHub release, with its `fileSha256`) and the maintainer's approval; it is not listed yet.
+
+The end-to-end test is `crates/ferros-tests/tests/native/mcp.rs`.

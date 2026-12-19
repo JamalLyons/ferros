@@ -1,0 +1,222 @@
+//! `ferros-mcp` (issue #1069): an MCP client debugs `loop_counter` end to end over stdio.
+//!
+//! The client initializes, lists the tools, launches the fixture, sets a breakpoint,
+//! continues to it, reads the backtrace, locals and a value, steps out, deletes the
+//! breakpoint through `command`, runs to the exit (with the program's output) and quits.
+#![cfg(target_os = "macos")]
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Duration;
+
+use ferros_tests::transcript::{self, COMMAND_TIMEOUT};
+use ferros_tests::{fixture, harness};
+use serde_json::{Value, json};
+
+/// How long one MCP reply may take (a resume waits for its stop inside the call).
+const REPLY_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Tools the test expects `tools/list` to name.
+const TOOLS: &[&str] = &[
+    "launch",
+    "break",
+    "continue",
+    "step_out",
+    "backtrace",
+    "locals",
+    "print",
+    "quit",
+];
+
+/// An MCP client of one `ferros-mcp` process.
+struct Client
+{
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Receiver<String>,
+    next_id: u64,
+}
+
+impl Client
+{
+    fn start() -> Self
+    {
+        let mut child = Command::new(transcript::ferros_mcp_bin())
+            .env("FERROS_BIN", transcript::ferros_bin())
+            .env("XDG_CONFIG_HOME", transcript::no_config_home())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("start ferros-mcp");
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().expect("piped stdout");
+        let (sender, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            lines,
+            next_id: 1,
+        }
+    }
+
+    fn send(&mut self, message: &Value)
+    {
+        let stdin = self.stdin.as_mut().expect("stdin open");
+        writeln!(stdin, "{message}")
+            .and_then(|()| stdin.flush())
+            .expect("write to ferros-mcp");
+    }
+
+    /// Send request `method` and return its `result`, failing on an error reply.
+    fn request(&mut self, method: &str, params: &Value) -> Value
+    {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let line = self
+            .lines
+            .recv_timeout(REPLY_TIMEOUT)
+            .unwrap_or_else(|err| panic!("no reply to {method} within {REPLY_TIMEOUT:?}: {err}"));
+        let reply: Value = serde_json::from_str(&line).unwrap_or_else(|err| panic!("not JSON: {err}: {line}"));
+        assert_eq!((&reply["jsonrpc"], &reply["id"]), (&json!("2.0"), &json!(id)), "{line}");
+        assert!(reply.get("error").is_none(), "{method} failed: {line}");
+        reply["result"].clone()
+    }
+
+    /// Call tool `name`; returns its structured result and `isError`.
+    fn call(&mut self, name: &str, arguments: &Value) -> (Value, bool)
+    {
+        let result = self.request("tools/call", &json!({"name": name, "arguments": arguments}));
+        let text = result["content"][0]["text"].as_str().expect("text content");
+        let parsed: Value = serde_json::from_str(text).expect("text content is JSON");
+        assert_eq!(parsed, result["structuredContent"], "text and structured content differ");
+        (parsed, result["isError"].as_bool().expect("isError"))
+    }
+
+    /// Call tool `name` and fail if it reports an error.
+    fn call_ok(&mut self, name: &str, arguments: &Value) -> Value
+    {
+        let (value, is_error) = self.call(name, arguments);
+        assert!(!is_error, "{name} failed: {value}");
+        value
+    }
+}
+
+impl Drop for Client
+{
+    fn drop(&mut self)
+    {
+        drop(self.stdin.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn an_mcp_client_debugs_a_fixture_through_ferros_mcp()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|t| {
+        let fixture = fixture!("loop_counter");
+        let tick = fixture.marker_line("tick_body");
+        let tag = t.tag();
+        let mut client = Client::start();
+
+        let init = client.request("initialize", &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        assert_eq!(init["protocolVersion"], "2025-06-18", "{init}");
+        assert_eq!(init["serverInfo"]["name"], "ferros-mcp", "{init}");
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+        let list = client.request("tools/list", &json!({}));
+        let names: Vec<&str> = list["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        for name in TOOLS {
+            assert!(names.contains(name), "no {name} tool: {names:?}");
+        }
+
+        // A tool before a session tells the client to launch first.
+        let (value, is_error) = client.call("locals", &json!({}));
+        assert!(is_error, "{value}");
+
+        let program = fixture.path().display().to_string();
+        let launched = client.call_ok("launch", &json!({"program": program, "args": ["3", tag.as_str()]}));
+        assert!(launched["launched"]["pid"].as_u64().is_some_and(|pid| pid > 0), "{launched}");
+
+        let breakpoint = client.call_ok("break", &json!({"location": format!("loop_counter.rs:{tick}")}));
+        assert_eq!(
+            (&breakpoint["type"], &breakpoint["data"]["id"]),
+            (&json!("breakpoint"), &json!(1)),
+            "{breakpoint}"
+        );
+
+        // `continue` returns the stop it leads to.
+        let stop = client.call_ok("continue", &json!({}));
+        let stopped = &stop["stopped"];
+        assert_eq!(
+            (&stopped["reason"], &stopped["location"]["line"]),
+            (&json!("breakpoint"), &json!(tick)),
+            "{stop}"
+        );
+
+        let backtrace = client.call_ok("backtrace", &json!({"limit": 4}));
+        let frames = backtrace["data"]["frames"]
+            .as_array()
+            .unwrap_or_else(|| panic!("frames: {backtrace}"));
+        assert!(frames.len() <= 4, "{backtrace}");
+        let innermost = frames[0]["function"].as_str().unwrap_or_default();
+        assert!(innermost.ends_with("::tick"), "{backtrace}");
+
+        let locals = client.call_ok("locals", &json!({}));
+        let variables = locals["data"]["variables"]
+            .as_array()
+            .unwrap_or_else(|| panic!("variables: {locals}"));
+        assert!(variables.iter().any(|variable| variable["name"] == "counter"), "{locals}");
+
+        let printed = client.call_ok("print", &json!({"expression": "counter"}));
+        assert!(printed.to_string().contains("counter"), "{printed}");
+
+        // A Ferros error is a tool error carrying Ferros's own code.
+        let (missing, is_error) = client.call("print", &json!({"expression": "no_such_variable"}));
+        assert!(is_error, "{missing}");
+        assert!(
+            missing["error"]["code"].as_str().is_some_and(|code| code != "mcp"),
+            "{missing}"
+        );
+
+        let finished = client.call_ok("step_out", &json!({}));
+        let function = finished["stopped"]["location"]["function"].as_str().unwrap_or_default();
+        assert!(function.ends_with("::main"), "{finished}");
+
+        let deleted = client.call_ok("command", &json!({"command": "delete", "args": "1"}));
+        assert_eq!(deleted["type"], "breakpoint_deleted", "{deleted}");
+
+        // Run to the end: the exit and the program's output come back.
+        let exited = client.call_ok("continue", &json!({"timeout_ms": COMMAND_TIMEOUT.as_millis()}));
+        assert!(exited.get("exited").is_some(), "{exited}");
+        let output = exited["program_output"].as_str().unwrap_or_default();
+        assert!(output.contains("final count: 3"), "{exited}");
+
+        let quit = client.call_ok("quit", &json!({}));
+        assert_eq!(quit["type"], "quit", "{quit}");
+
+        drop(client.stdin.take());
+        let status = client.child.wait().expect("wait for ferros-mcp");
+        assert!(status.success(), "ferros-mcp exited with {status}");
+    });
+}

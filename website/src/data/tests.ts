@@ -43,6 +43,7 @@ const areas: { label: string; match: RegExp }[] = [
     match: files(
       'native/(?:cli|cli_json|cli_rpc|repl_pty|non_ascii_input|stop_at_main|error_codes|error_remedies)',
       'native/dap(?:_[a-z]+)?',
+      'native/(?:cargo_targets|setup|mcp)',
       'error_code_page',
       'public_enums',
     ),
@@ -53,6 +54,7 @@ const areas: { label: string; match: RegExp }[] = [
       'native/single_step/[a-z_]+',
       'native/(?:stepping|breakpoints|conditional_breakpoints|live_breakpoints|source_breakpoints)',
       'native/(?:dlopen_breakpoints|shared_lib_breakpoints|non_local_exits|watchpoints|panics)',
+      'native/hardware_breakpoints',
     ),
   },
   { label: 'Async tasks', match: files('native/async_[a-z_]+') },

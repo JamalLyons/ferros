@@ -69,8 +69,20 @@ pub fn ferros_bin() -> &'static Path
         if let Some(path) = std::env::var_os("FERROS_BIN") {
             return PathBuf::from(path);
         }
-        sign_copy(&build_ferros())
+        sign_copy(&build_binary("ferros"))
     })
+}
+
+/// Path of the `ferros-mcp` binary, built on the first call. It is not signed: it debugs
+/// nothing itself, and runs [`ferros_bin`] (passed as `FERROS_BIN`) for each session.
+///
+/// # Panics
+///
+/// Panics when the build fails, with cargo's output.
+pub fn ferros_mcp_bin() -> &'static Path
+{
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    BIN.get_or_init(|| build_binary("ferros-mcp"))
 }
 
 /// An empty directory for `XDG_CONFIG_HOME`, so no `ferros` a test starts reads the
@@ -111,15 +123,15 @@ fn repo_root() -> PathBuf
         .to_path_buf()
 }
 
-/// `cargo` arguments that build the `ferros` binary and report its path.
-const BUILD_ARGS: &[&str] = &["build", "--package=ferros", "--bin=ferros", "--message-format=json"];
-
-/// Build the `ferros` package and return its executable path.
-fn build_ferros() -> PathBuf
+/// Build the binary `name` of the package of the same name and return its executable path.
+fn build_binary(name: &str) -> PathBuf
 {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(&cargo)
-        .args(BUILD_ARGS)
+        .arg("build")
+        .arg(format!("--package={name}"))
+        .arg(format!("--bin={name}"))
+        .arg("--message-format=json")
         .current_dir(repo_root())
         .stdin(Stdio::null())
         .output()
@@ -127,17 +139,17 @@ fn build_ferros() -> PathBuf
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success(),
-        "ferros-tests: `cargo build -p ferros` failed ({}):\n{}",
+        "ferros-tests: `cargo build -p {name}` failed ({}):\n{}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
     stdout
         .lines()
         .filter(|line| line.contains(r#""reason":"compiler-artifact""#))
-        .filter(|line| line.contains(r#""kind":["bin"]"#) && line.contains(r#""name":"ferros""#))
+        .filter(|line| line.contains(r#""kind":["bin"]"#) && line.contains(&format!(r#""name":"{name}""#)))
         .find_map(|line| json_string_field(line, "executable"))
         .map_or_else(
-            || panic!("ferros-tests: no executable for the ferros binary in cargo's output:\n{stdout}"),
+            || panic!("ferros-tests: no executable for the {name} binary in cargo's output:\n{stdout}"),
             PathBuf::from,
         )
 }

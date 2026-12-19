@@ -88,7 +88,7 @@ A path is absolute or starts with `~/`, which is read under `HOME`.
 
 ### `[tui]`
 
-The [terminal UI](/docs/tui/). `:config reload` reads these tables again; `color` and `ascii` are read at start only.
+The [terminal UI](/docs/tui/). This section is the one reference for the `[tui]`, `[tui.keys]` and `[tui.theme]` tables. `:config reload` reads them again; `color` and `ascii` are read at start only.
 
 | Key | Type | Default | Overridden by | What it does |
 | --- | --- | --- | --- | --- |
@@ -96,9 +96,95 @@ The [terminal UI](/docs/tui/). `:config reload` reads these tables again; `color
 | `tui.mouse` | boolean | `true` | `--no-mouse`, `:mouse` | Mouse capture. |
 | `tui.output_colors` | boolean | `true` | `:output colors` | The program's own ANSI colors in the Output pane. |
 | `tui.color` | `"auto"`, `"always"` or `"never"` | `"auto"` | `--color`, `NO_COLOR` | When to use color. `NO_COLOR` set and non-empty turns color off unless `--color` says otherwise. |
-| `tui.ascii` | boolean | `false` | `--ascii`, `FERROS_ASCII` | ASCII glyphs and `+-\|` borders. `FERROS_ASCII=0` or empty turns it off. |
-| `tui.keys` | table: action = key or list of keys | the default keymap | none | Rebinds actions. The list replaces all of the action's default keys. Actions, key names and conflicts: [Config file](/docs/tui/#config-file). |
-| `tui.theme` | table: role = color name | the default theme | `--color never`, `NO_COLOR` turn every color off | Recolors a role. Roles and colors: [Config file](/docs/tui/#config-file). |
+| `tui.ascii` | boolean | `false` | `--ascii`, `FERROS_ASCII` | ASCII glyphs and `+-\|` borders. See [ASCII precedence](#ascii-precedence). |
+| `tui.keys` | table: action = key or list of keys | the default keymap | none | Rebinds actions. See [Key bindings](#key-bindings-tuikeys). |
+| `tui.theme` | table: role = color name | the default theme | `--color never`, `NO_COLOR` turn every color off | Recolors a role. See [Theme](#theme-tuitheme). |
+
+#### ASCII precedence
+
+From strongest to weakest:
+
+1. `--ascii` turns ASCII on. There is no flag to turn it off.
+2. `FERROS_ASCII`, when set: `0` or the empty string is off, any other value is on. So `FERROS_ASCII=0` turns ASCII off even when the file says `tui.ascii = true`.
+3. `tui.ascii`.
+4. Off.
+
+#### Key bindings: `[tui.keys]`
+
+Each entry is `action = "key"` or `action = ["key", "key"]`. The keys replace all of the action's default keys, so to add a key, list the defaults too.
+
+```toml
+[tui.keys]
+step_over = ["N", "F10"]   # n no longer steps over
+continue = "Ctrl-G"        # c and F5 no longer continue
+```
+
+These are all 21 actions the file can rebind, with their default keys:
+
+| Action | Default keys | What it does |
+| --- | --- | --- |
+| `continue` | `c`, `F5` | Continue; from the entry stop, run. |
+| `step_over` | `n`, `F10` | Step over one source line. |
+| `step_into` | `s`, `F11` | Step into one source line. |
+| `step_out` | `f`, `S-F11`, `F19`, `F23` | Step out to the caller. |
+| `step_instruction` | `i` | Execute one machine instruction. |
+| `relaunch` | `r` | Relaunch the program. |
+| `focus_next` | `Tab` | Focus the next pane. |
+| `focus_previous` | `S-Tab` | Focus the previous pane. |
+| `zoom` | `z` | Zoom the focused pane, or restore the layout. |
+| `caller` | `u` | Select the caller frame. |
+| `callee` | `d` | Select the callee frame. |
+| `toggle_breakpoint` | `b`, `F9` | Toggle a breakpoint on the Source cursor line. |
+| `catch_panic` | `P` | Toggle stopping on a panic. |
+| `command_line` | `:` | Open the command line. |
+| `help` | `?` | Open or close the help overlay. |
+| `history` | `H` | Open or close the stop history. |
+| `open_file` | `o` | Open the file and function picker. |
+| `quit` | `q` | Quit. |
+| `search` | `/` | Open the search line for the focused pane. |
+| `next_match` | `]` | Next search match. |
+| `previous_match` | `[` | Previous search match. |
+
+`Esc`, `Ctrl-C`, `F6`, `Ctrl-L`, `Ctrl-Z` and the pane numbers (`1`-`7`, `8`, `9`, `0`) always work and cannot be rebound. Pane keys (`j`, `k`, `Enter`, ...) are not in `[tui.keys]` either.
+
+**Key syntax.** A key is one of:
+
+- one character: `j`, `N`, `?`, `:`;
+- `F1` through `F24`;
+- a named key: `Tab`, `Enter`, `Esc`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PgUp`, `PgDn`, `Up`, `Down`, `Left`, `Right` (names are case-insensitive).
+
+Any of these may follow one or more modifiers, each ending in `-`:
+
+| Modifier | Spellings |
+| --- | --- |
+| Control | `Ctrl-`, `C-` |
+| Alt (Option) | `Alt-`, `A-`, `M-`, `Meta-` |
+| Shift | `S-`, `Shift-` |
+
+Modifier names are case-insensitive, so `Shift-F11`, `shift-F11` and `S-F11` are the same key. The help overlay and error messages write Shift as `S-`. Shift with a character is the uppercase character: `S-j` is `J`. `S-Tab` is `Shift-Tab`.
+
+**Shift-F11.** Some terminals send it as `F23` (xterm, kitty, VS Code) or `F19` (Terminal.app). The default `step_out` keys include both, so a rebind that should still work there lists them too: `step_out = ["f", "S-F11", "F19", "F23"]`.
+
+**Conflicts.** A key may do one thing. A rebound key that is already another global key, or a key a pane uses (`j`, `k`, `g`, `Enter`, the arrows, `PgUp`/`PgDn`, `Home`/`End`, `Delete`, ...), is an error naming both: `tui.keys: j is bound to both step_over and 'move' in Source, Variables, ...`. Rebind the other action too to free its key.
+
+#### Theme: `[tui.theme]`
+
+Each entry is `role = "color"`.
+
+```toml
+[tui.theme]
+error = "light_red"
+current_line = "blue"
+```
+
+- **Roles**: `normal`, `current_line`, `breakpoint`, `pending`, `disabled`, `error`, `warning`, `stderr`, `logpoint`, `focus`, `dim`, `selection`, `match`, `comment`, `string`, `keyword`, `number`, `lifetime`.
+- **Colors**: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `dark_gray`, `light_red`, `light_green`, `light_yellow`, `light_blue`, `light_magenta`, `light_cyan`, `white`, or `default` (the terminal's own color).
+
+A role keeps its bold, dim, reverse or underline. `NO_COLOR` and `--color never` still turn every color off.
+
+#### Errors in `[tui]`
+
+A `[tui]` table with any error (an unknown key, a bad value, a conflict) is not used at all: the TUI starts with its defaults, keeps the first error on the message line, and lists every error in its Console pane. An error in another table leaves `[tui]` in use.
 
 ### `[log]`
 
@@ -141,7 +227,7 @@ The starting values of settings that session commands change.
 | `values.max_depth` | whole number, 1 or more | `8` | none | How many levels of a value `print`, `locals`, `globals` and the value views show, the root included. |
 | `values.max_elements` | whole number, 1 or more | `16` | none | How many children of an aggregate those show. |
 
-`[session]` and `[values]` apply to `launch`, `attach` and `rpc`. `ferros dap` takes its settings from the editor's launch configuration and does not read them.
+`[session]` and `[values]` apply to `launch`, `attach`, `tui` and `rpc`. `ferros dap` takes its settings from the editor's launch configuration and does not read them.
 
 ## Not in the file
 

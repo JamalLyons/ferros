@@ -50,12 +50,15 @@ const roadmap = [
 const roadDone = roadmap.filter((r) => r.state === 'done').length;
 
 const maxArea = Math.max(...testAreas.map((a) => a.n));
-// FAQ answers mark code with backticks; escape the text, then wrap those spans.
+// FAQ answers mark code with backticks and links with [label](url); escape the text,
+// then wrap those spans. Only site paths and https URLs become links.
 const inline = (text: string) =>
   text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/`([^`]+)`/g, '<code>$1</code>');
+    .replace(/"/g, '&quot;')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\[([^\]]+)\]\(((?:\/|https:\/\/)[^)\s]+)\)/g, '<a href="$2">$1</a>');
 const cellText = (c: string | { text: string }) => (typeof c === 'string' ? c : c.text);
 const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? undefined : c.tone);
 ---
@@ -256,6 +259,50 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
 <span class="name">ages["ada"]</span>: <span class="type">i32</span> = <span class="val">36</span></code></pre>
           <figcaption>Output from the walkthrough. Types shortened to fit.</figcaption>
         </figure>
+      </section>
+
+      <section class="versus" aria-labelledby="versus-h">
+        <div class="head">
+          <h2 id="versus-h">Same program, same stop, two debuggers</h2>
+          <p>
+            <code>rust-lldb</code> prints Rust values through Python scripts, but its expressions run as C++.
+            Indexing a <code>Vec</code> or a <code>HashMap</code> fails, and <code>pair.1</code> quietly
+            returns the wrong number. Ferros reads the same paths as Rust.
+          </p>
+        </div>
+        <div class="versus-pair">
+          <figure class="term">
+            <div class="term-bar" aria-hidden="true"><span></span><span></span><span></span><b>rust-lldb</b></div>
+            <pre tabindex="0" aria-label="rust-lldb session"><code><span class="prompt">(lldb)</span> p numbers[1]
+<span class="err">error: type 'alloc::vec::Vec&lt;int, alloc::alloc::Global&gt;'
+does not provide a subscript operator</span>
+<span class="prompt">(lldb)</span> p ages["ada"]
+<span class="err">error: no viable overloaded operator[] for type
+'std::collections::hash::map::HashMap&lt;&amp;str, int, ...&gt;'</span>
+<span class="prompt">(lldb)</span> p pair.1
+<span class="type">(double)</span> <span class="err">0.10000000000000001</span>
+<span class="dim">  Evaluated this expression after applying Fix-It(s):
+    pair;.1</span></code></pre>
+            <figcaption>
+              Xcode LLDB with Rust 1.100.0's formatters. <code>pair</code> is <code>(40, "two")</code>; no error
+              is shown for <code>0.1</code>.
+            </figcaption>
+          </figure>
+          <figure class="term">
+            <div class="term-bar" aria-hidden="true"><span></span><span></span><span></span><b>ferros</b></div>
+            <pre tabindex="0" aria-label="Ferros session"><code><span class="prompt">(ferros)</span> print numbers[1]
+<span class="name">numbers[1]</span>: <span class="type">i32</span> = <span class="val">20</span>
+<span class="prompt">(ferros)</span> print ages["ada"]
+<span class="name">ages["ada"]</span>: <span class="type">i32</span> = <span class="val">36</span>
+<span class="prompt">(ferros)</span> print pair.1
+<span class="name">pair.1</span>: <span class="type">&amp;str</span> = <span class="val">"two"</span></code></pre>
+            <figcaption>The walkthrough program, stopped at the same line.</figcaption>
+          </figure>
+        </div>
+        <p class="aside">
+          LLDB does run arithmetic and calls, which Ferros cannot yet. Both transcripts come from the{' '}
+          <a href="/docs/walkthrough/">walkthrough</a> program.
+        </p>
       </section>
 
       <section class="compare" id="compare" aria-labelledby="compare-h">

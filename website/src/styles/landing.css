@@ -522,6 +522,23 @@ h2 {
   color: #b9d29a;
 }
 
+.err {
+  color: #e29a8a;
+}
+
+/* Versus: rust-lldb and Ferros transcripts side by side */
+.versus-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+  align-items: start;
+  margin-top: 2.5rem;
+}
+
+.versus figcaption code {
+  font-size: 0.9em;
+}
+
 /* Roadmap */
 .track {
   list-style: none;
@@ -1012,7 +1029,8 @@ h2 {
   .stop,
   .tests,
   .faq,
-  .head {
+  .head,
+  .versus-pair {
     grid-template-columns: 1fr;
   }
 
@@ -1116,6 +1134,7 @@ h2 {
 }
 
 .demo .head code,
+.versus .head code,
 .demo-video figcaption code {
   font-size: 0.85em;
   color: var(--ink);

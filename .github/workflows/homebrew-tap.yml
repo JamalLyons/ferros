@@ -31,10 +31,10 @@ jobs:
           fi
 
       - name: Checkout ferros
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Checkout homebrew-tap
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: JamalLyons/homebrew-tap
           ref: main

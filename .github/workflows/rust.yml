@@ -19,12 +19,21 @@ on:
       - 'crates/ferros-controller/public-api*.txt'
       - 'crates/ferros-macos/public-api*.txt'
       - 'crates/ferros-protocol/public-api*.txt'
+      - 'crates/ferros-sdk/public-api*.txt'
       - '.cargo/**'
       - 'scripts/**'
       - '**/*.entitlements'
       # Agent and decision docs: a change to the rules should run the checks that enforce them.
       - '**/AGENTS.md'
       - 'docs/adr/**'
+      # Docs that crates/ferros-lints/tests/docs_invariants.rs checks (run by check-boundary).
+      - 'docs/guide/**'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'ROADMAP.md'
+      - 'crates/*/README.md'
+      - 'website/README.md'
+      - 'website/astro.config.mjs'
       # Swift developer tools (tools/ferros-dev); the tools-macos job builds and tests them.
       - 'tools/**'
   pull_request:
@@ -45,12 +54,21 @@ on:
       - 'crates/ferros-controller/public-api*.txt'
       - 'crates/ferros-macos/public-api*.txt'
       - 'crates/ferros-protocol/public-api*.txt'
+      - 'crates/ferros-sdk/public-api*.txt'
       - '.cargo/**'
       - 'scripts/**'
       - '**/*.entitlements'
       # Agent and decision docs: a change to the rules should run the checks that enforce them.
       - '**/AGENTS.md'
       - 'docs/adr/**'
+      # Docs that crates/ferros-lints/tests/docs_invariants.rs checks (run by check-boundary).
+      - 'docs/guide/**'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'ROADMAP.md'
+      - 'crates/*/README.md'
+      - 'website/README.md'
+      - 'website/astro.config.mjs'
       # Swift developer tools (tools/ferros-dev); the tools-macos job builds and tests them.
       - 'tools/**'
 
@@ -82,11 +100,13 @@ jobs:
         key: build-linux
     - name: Check platform boundary
       run: sh scripts/check-boundary.sh
+    # Every scripts/tests/*.sh, as `just test-scripts` runs them.
     - name: Test shell scripts
       run: |
-        sh scripts/tests/score-pr.sh
-        sh scripts/tests/dwarfdump.sh
-        sh scripts/tests/changelog.sh
+        for t in scripts/tests/*.sh; do
+          echo "== $t"
+          sh "$t"
+        done
     - name: Build
       run: cargo build --workspace --verbose
     # ferros-core, ferros-controller, ferros-protocol and ferros-utils hold no OS-specific code,

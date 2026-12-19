@@ -47,6 +47,27 @@ pub mod ferros_macos::resign
 pub const ferros_macos::resign::GET_TASK_ALLOW_ENTITLEMENT: &str
 pub fn ferros_macos::resign::default_cache_directory() -> std::path::PathBuf
 pub fn ferros_macos::resign::resigned_copy(&std::path::Path, &std::path::Path) -> core::io::error::Result<std::path::PathBuf>
+pub mod ferros_macos::setup
+pub enum ferros_macos::setup::SetupError
+pub ferros_macos::setup::SetupError::Codesign
+pub ferros_macos::setup::SetupError::Codesign::detail: alloc::string::String
+pub ferros_macos::setup::SetupError::Codesign::path: std::path::PathBuf
+pub ferros_macos::setup::SetupError::Homebrew(std::path::PathBuf)
+pub ferros_macos::setup::SetupError::Io(std::path::PathBuf, core::io::error::Error)
+pub ferros_macos::setup::SetupError::NoExecutable(core::io::error::Error)
+pub ferros_macos::setup::SetupError::NotWritable(std::path::PathBuf)
+pub ferros_macos::setup::SetupError::StillMissing(std::path::PathBuf)
+impl core::error::Error for ferros_macos::setup::SetupError
+pub fn ferros_macos::setup::SetupError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Display for ferros_macos::setup::SetupError
+pub fn ferros_macos::setup::SetupError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum ferros_macos::setup::SetupOutcome
+pub ferros_macos::setup::SetupOutcome::AlreadySigned(std::path::PathBuf)
+pub ferros_macos::setup::SetupOutcome::Signed(std::path::PathBuf)
+pub const ferros_macos::setup::DEBUGGER_ENTITLEMENTS_PLIST: &str
+pub fn ferros_macos::setup::grants_debugger_entitlement(&std::path::Path) -> bool
+pub fn ferros_macos::setup::sign_binary(&std::path::Path) -> core::result::Result<ferros_macos::setup::SetupOutcome, ferros_macos::setup::SetupError>
+pub fn ferros_macos::setup::sign_current_exe() -> core::result::Result<ferros_macos::setup::SetupOutcome, ferros_macos::setup::SetupError>
 pub mod ferros_macos::terminal
 pub enum ferros_macos::terminal::TerminalInput
 pub ferros_macos::terminal::TerminalInput::HungUp

@@ -47,6 +47,42 @@ pub fn missing_debugger_entitlement() -> Option<String>
     }
 }
 
+/// What `ferros setup` did, for [`sign_self`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupOutcome
+{
+    /// The binary already carried the debugger entitlement; nothing changed.
+    AlreadySigned(PathBuf),
+    /// The binary was re-signed with the debugger entitlement.
+    Signed(PathBuf),
+}
+
+/// Sign the running `ferros` executable with the debugger entitlement (`ferros setup`).
+///
+/// # Errors
+///
+/// The reason and its fix (a Homebrew install, an unwritable binary, a `codesign`
+/// failure), or on an operating system other than macOS, that there is nothing to sign.
+pub fn sign_self() -> Result<SetupOutcome, String>
+{
+    #[cfg(target_os = "macos")]
+    {
+        match ferros_macos::setup::sign_current_exe() {
+            Ok(ferros_macos::setup::SetupOutcome::AlreadySigned(path)) => Ok(SetupOutcome::AlreadySigned(path)),
+            Ok(ferros_macos::setup::SetupOutcome::Signed(path)) => Ok(SetupOutcome::Signed(path)),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(format!(
+            "`ferros setup` signs the binary on macOS; {} needs no setup step",
+            std::env::consts::OS
+        ))
+    }
+}
+
 /// The note printed when a launch or attach is still starting after
 /// [`crate::slow_start::DELAY`]: macOS may be waiting on its Developer Tools Access dialog,
 /// which can open behind another window. `None` on any operating system other than macOS.

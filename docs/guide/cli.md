@@ -30,6 +30,7 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 | `ferros config init [options]` | Write a commented `config.toml` with every key at its default, if there is none |
 | `ferros config check` | Validate the config file: print each error with its key path and exit non-zero on any |
 | `ferros report [options] [<CODE>]` | Print system and permission diagnostics for bug reports |
+| `ferros setup` | Sign this ferros binary with the debugger entitlement it needs (macOS) |
 <!-- END GENERATED: cli-subcommands -->
 
 `ferros tui` takes no program or pid: it opens a dialog to type a program to launch (with arguments, working directory, environment and a list of recent launches) or to pick a running process to attach to, then the terminal UI. See [Pick a target](/docs/tui/#pick-a-target-ferros-tui).

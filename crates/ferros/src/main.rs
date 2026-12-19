@@ -26,6 +26,7 @@ mod platform;
 mod repl;
 mod report;
 mod rpc;
+mod setup;
 mod slow_start;
 mod tui;
 
@@ -226,6 +227,14 @@ enum Commands
         #[arg(value_name = "CODE")]
         code: Option<String>,
     },
+    /// Sign this ferros binary with the debugger entitlement it needs (macOS)
+    ///
+    /// Re-signs the running `ferros` executable ad hoc with
+    /// `com.apple.security.cs.debugger`, so a `cargo install ferros` build can call
+    /// `task_for_pid`. Needs `codesign` (Xcode command-line tools), not sudo. Changes
+    /// nothing when the entitlement is already present; refuses a Homebrew install
+    /// (`brew reinstall ferros` restores it) or a binary this user cannot write.
+    Setup,
 }
 
 /// What `ferros config` does.
@@ -433,7 +442,8 @@ fn choose_ui(command: &mut Commands, terminals: bool, default_ui: Option<config:
         | Commands::FindLogs
         | Commands::Clean { .. }
         | Commands::Config { .. }
-        | Commands::Report { .. } => {}
+        | Commands::Report { .. }
+        | Commands::Setup => {}
     }
 }
 
@@ -495,6 +505,9 @@ fn main() -> ExitCode
             report::Format::Text
         };
         return report::run(format, target.as_deref(), code.as_deref());
+    }
+    if let Commands::Setup = cli.command {
+        return setup::run(&mut io::stdout().lock(), &mut io::stderr().lock());
     }
     if let Commands::Clean { dry_run, include_config } = cli.command {
         return clean::run(clean::Options { dry_run, include_config });
@@ -872,6 +885,7 @@ fn session_parts(
         | Commands::Clean { .. }
         | Commands::Config { .. }
         | Commands::Report { .. }
+        | Commands::Setup
         | Commands::Dap { .. } => {
             unreachable!("handled before a session is started")
         }
@@ -892,6 +906,7 @@ fn wire_format(command: &Commands) -> Option<Framing>
         | Commands::Clean { .. }
         | Commands::Config { .. }
         | Commands::Report { .. }
+        | Commands::Setup
         | Commands::Dap { .. } => None,
     }
 }
@@ -961,7 +976,8 @@ fn opens_tui(command: &Commands, terminals: bool) -> bool
         | Commands::FindLogs
         | Commands::Clean { .. }
         | Commands::Config { .. }
-        | Commands::Report { .. } => false,
+        | Commands::Report { .. }
+        | Commands::Setup => false,
     };
     tui && terminals
 }

@@ -35,7 +35,7 @@ You can drill into a future with `print` paths such as `print fut.__awaitee.coun
 
 | Command | What it does |
 | --- | --- |
-| `tasks` | List every live Tokio task with its id, state (`running`, `scheduled`, `idle`, `complete`), polling OS thread (when running), and current function / `.await` location. `*` marks the selected task. |
+| `tasks` | List every live Tokio task with its id, state (`running`, `scheduled`, `idle`, `complete`), polling OS thread (when running), current function / `.await` location, and spawn location (`(spawned at <file>:<line>:<column>)`, when built with `--cfg tokio_unstable`). `*` marks the selected task. |
 | `task <id>` | Select an async task by id (as listed by `tasks`). `bt`, `frame`, `up`, `down`, `locals`, and `print` then inspect that task's await chain and suspension-point locals. |
 | `task` | Show the currently selected async task and frame (or report that none is selected). |
 | `bt --async [task_id]` | Print the logical async call chain (innermost awaited frame first) without changing the selected task. Without `task_id`, shows the selected async task or, if none is selected, the task running on the selected OS thread. |

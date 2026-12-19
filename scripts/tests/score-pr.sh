@@ -48,10 +48,17 @@ score() {
     out=$(sh "$scorer" "$@" ${flags:-} 2>"$work/stderr") || rc=$?
 }
 
-# checks NAME:CONCLUSION...: a statusCheckRollup file of completed check runs.
+# checks NAME:CONCLUSION...: a statusCheckRollup file of check runs.
+# A conclusion of PENDING writes an IN_PROGRESS check run with null conclusion.
 checks() {
     for c in "$@"; do
-        jq -cn --arg n "${c%%:*}" --arg c "${c##*:}" '{name: $n, status: "COMPLETED", conclusion: $c, detailsUrl: "https://ci.invalid/\($n)"}'
+        n=${c%%:*}
+        v=${c##*:}
+        if [ "$v" = PENDING ]; then
+            jq -cn --arg n "$n" '{name: $n, status: "IN_PROGRESS", conclusion: null, detailsUrl: "https://ci.invalid/\($n)"}'
+        else
+            jq -cn --arg n "$n" --arg c "$v" '{name: $n, status: "COMPLETED", conclusion: $c, detailsUrl: "https://ci.invalid/\($n)"}'
+        fi
     done | jq -s . >"$work/checks.json"
 }
 
@@ -141,6 +148,9 @@ expect ci-values-matrix R2 fail
 checks macos:SUCCESS integration-macos:SUCCESS tools-macos:SKIPPED
 score "Closes #1." "" "$work/checks.json"
 expect ci-all-green R2 pass
+checks macos:PENDING integration-macos:SUCCESS
+score "Closes #1." "" "$work/checks.json"
+expect ci-pending-rust R2 review
 
 # --- --mutants needs HEAD at --head and a clean tree, like --run-checks (#625) --------
 printf 'dirty\n' >>README.md
@@ -299,6 +309,30 @@ expect docs-only R11 pass
 expect docs-only R9 na
 expect docs-only R10 review
 expect docs-only verdict review
+
+# --- #1227: pending CI does not override R2 N/A, but failing CI still fails R2 ----
+checks macos:PENDING website:PENDING
+score "Closes #1." "" "$work/checks.json"
+expect docs-only-pending-ci R2 na
+checks website:FAILURE
+score "Closes #1." "" "$work/checks.json"
+expect docs-only-failing-ci R2 fail
+
+new_repo scripts-pending
+mkdir -p scripts
+printf '#!/bin/sh\necho hi\n' >scripts/helper.sh
+commit_head
+checks macos:PENDING
+score "Closes #1." "" "$work/checks.json"
+expect scripts-pending-ci R2 review
+
+new_repo cargo-pending
+mkdir -p .cargo
+printf '[alias]\n' >.cargo/config.toml
+commit_head
+checks macos:PENDING
+score "Closes #1." "" "$work/checks.json"
+expect cargo-pending-ci R2 review
 
 # --- A user agent skill makes claims too (#1056) ---------------------------------
 new_repo skill-docs

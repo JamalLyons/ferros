@@ -3,7 +3,7 @@
 This records the initial diagnostic-only phase at `687bfb8`. The reported timeout
 was not reproduced during that phase. Later loaded investigations naturally
 reproduced the original completion failure and a signal-acknowledgement release
-stall; see [the subsequent release investigation](signal-release-validation.md)
+stall; see [the subsequent release investigation](2026-11-signal-release-validation.md)
 for the captured physical suspension and backend fix. Common causation across
 every historical symptom remains unproven. The 15-second exit timeout is unchanged.
 

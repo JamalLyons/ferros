@@ -5,7 +5,9 @@
 //! Cargo's progress and compiler diagnostics stay on stderr as text, and each
 //! `compiler-artifact` message on stdout names the executables it produced
 //! ([`executables`]). Exactly one must match ([`pick`]); otherwise the error lists the
-//! candidates with the flag that selects each.
+//! candidates with the flag that selects each. For `ferros run` with no `--bin` or
+//! `--example`, several binaries of one package that sets Cargo's `default-run` launch
+//! that binary, as `cargo run` does ([`default_run`] reads it from `cargo metadata`).
 
 use std::ffi::OsString;
 use std::fmt::{self, Write as _};
@@ -221,7 +223,33 @@ pub fn build(build: &Build) -> Result<PathBuf, CargoError>
         )));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    pick(build, executables(&stdout)).map(|executable| executable.path)
+    pick(build, executables(&stdout), |package| default_run(&cargo, build, package)).map(|executable| executable.path)
+}
+
+/// The `default-run` binary `package` names in its manifest, from
+/// `cargo metadata --no-deps` run with `build`'s `--manifest-path`; `None` when it sets
+/// none or the metadata cannot be read.
+fn default_run(cargo: &OsString, build: &Build, package: &str) -> Option<String>
+{
+    let mut command = Command::new(cargo);
+    command.arg("metadata").arg("--no-deps").arg("--format-version=1");
+    if let Some(path) = &build.package().manifest_path {
+        command.arg("--manifest-path").arg(path);
+    }
+    let output = command.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
+    default_run_in(&metadata, package)
+}
+
+/// The `default_run` of the package named `package` in `cargo metadata` output.
+fn default_run_in(metadata: &Value, package: &str) -> Option<String>
+{
+    metadata["packages"].as_array()?.iter().find(|p| p["name"] == package)?["default_run"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// The executables in Cargo's JSON message stream `stdout`, one per
@@ -263,11 +291,33 @@ fn package_name(id: &str) -> String
 
 /// The one executable `build` launches out of `executables`, or an error naming the
 /// candidates and the flag that picks each.
-pub fn pick(build: &Build, executables: Vec<Executable>) -> Result<Executable, CargoError>
+///
+/// When a `ferros run` with no `--bin` or `--example` finds several binaries, all from
+/// one package, `default_run` is asked for that package's `default-run` binary; a
+/// candidate of that name is launched, as `cargo run` would.
+pub fn pick(
+    build: &Build,
+    executables: Vec<Executable>,
+    default_run: impl FnOnce(&str) -> Option<String>,
+) -> Result<Executable, CargoError>
 {
     let mut candidates: Vec<Executable> = executables.into_iter().filter(|e| build.wants(e)).collect();
     // A fresh build and a cached one can both report the same file.
     candidates.dedup_by(|a, b| a.path == b.path);
+    if let Build::Run(RunTarget {
+        bin: None,
+        example: None,
+        ..
+    }) = build
+        && candidates.len() > 1
+        && candidates.iter().all(|c| c.package == candidates[0].package)
+        && let Some(name) = default_run(&candidates[0].package)
+        && let Some(index) = candidates
+            .iter()
+            .position(|c| c.name == name && c.kind.iter().any(|k| k == "bin"))
+    {
+        return Ok(candidates.swap_remove(index));
+    }
     match candidates.len() {
         1 => Ok(candidates.remove(0)),
         0 => Err(CargoError::NoExecutable(match build {
@@ -339,6 +389,71 @@ mod tests
 
     const ID: &str = "path+file:///p/app#0.1.0";
 
+    /// A package with no `default-run`.
+    fn no_default(_package: &str) -> Option<String>
+    {
+        None
+    }
+
+    #[test]
+    fn run_launches_the_default_run_binary_of_the_one_package()
+    {
+        let stdout = [
+            artifact(ID, "one", "bin", false, Some("/t/one")),
+            artifact(ID, "two", "bin", false, Some("/t/two")),
+        ]
+        .join("\n");
+        let picked = pick(&run(), executables(&stdout), |package| {
+            assert_eq!(package, "app");
+            Some("two".to_owned())
+        })
+        .expect("default-run picks one");
+        assert_eq!(picked.path, PathBuf::from("/t/two"));
+    }
+
+    #[test]
+    fn default_run_is_ignored_when_a_flag_picks_or_packages_differ()
+    {
+        let stdout = [
+            artifact(ID, "one", "bin", false, Some("/t/one")),
+            artifact(ID, "two", "bin", false, Some("/t/two")),
+        ]
+        .join("\n");
+        let named = Build::Run(RunTarget {
+            bin: Some("one".to_owned()),
+            ..RunTarget::default()
+        });
+        assert!(matches!(
+            pick(&named, executables(&stdout), |_| panic!("not asked")),
+            Err(CargoError::Ambiguous(_))
+        ));
+        assert!(matches!(
+            pick(&run(), executables(&stdout), |_| Some("missing".to_owned())),
+            Err(CargoError::Ambiguous(_))
+        ));
+        let workspace = [
+            artifact("path+file:///w/a#0.1.0", "a", "bin", false, Some("/t/a")),
+            artifact("path+file:///w/b#0.1.0", "b", "bin", false, Some("/t/b")),
+        ]
+        .join("\n");
+        assert!(matches!(
+            pick(&run(), executables(&workspace), |_| panic!("not asked")),
+            Err(CargoError::Ambiguous(_))
+        ));
+    }
+
+    #[test]
+    fn default_run_comes_from_the_named_package_in_metadata()
+    {
+        let metadata = serde_json::json!({"packages": [
+            {"name": "lib", "default_run": null},
+            {"name": "app", "default_run": "two"},
+        ]});
+        assert_eq!(default_run_in(&metadata, "app").as_deref(), Some("two"));
+        assert_eq!(default_run_in(&metadata, "lib"), None);
+        assert_eq!(default_run_in(&metadata, "absent"), None);
+    }
+
     #[test]
     fn executables_come_from_compiler_artifacts_with_an_executable()
     {
@@ -383,7 +498,7 @@ mod tests
             artifact(ID, "app", "bin", true, Some("/t/deps/app-1234")),
         ]
         .join("\n");
-        let picked = pick(&run(), executables(&stdout)).expect("one binary");
+        let picked = pick(&run(), executables(&stdout), no_default).expect("one binary");
         assert_eq!(picked.path, PathBuf::from("/t/app"));
     }
 
@@ -396,7 +511,7 @@ mod tests
             artifact(ID, "demo", "example", true, Some("/t/examples/demo-5678")),
         ]
         .join("\n");
-        let picked = pick(&test(), executables(&stdout)).expect("one test binary");
+        let picked = pick(&test(), executables(&stdout), no_default).expect("one test binary");
         assert_eq!(picked.path, PathBuf::from("/t/deps/app-1234"));
     }
 
@@ -409,7 +524,7 @@ mod tests
             artifact(ID, "demo", "example", false, Some("/t/examples/demo")),
         ]
         .join("\n");
-        let error = pick(&run(), executables(&stdout)).unwrap_err();
+        let error = pick(&run(), executables(&stdout), no_default).unwrap_err();
         assert_eq!(
             error,
             CargoError::Ambiguous(
@@ -429,7 +544,7 @@ mod tests
             artifact(ID, "it", "test", true, Some("/t/deps/it-3")),
         ]
         .join("\n");
-        let error = pick(&test(), executables(&stdout)).unwrap_err().to_string();
+        let error = pick(&test(), executables(&stdout), no_default).unwrap_err().to_string();
         assert_eq!(
             error,
             "ferros test: the build produced 3 test binaries; pick one:\n  ferros test --lib\n  ferros test --bin app\n  \
@@ -445,7 +560,7 @@ mod tests
             artifact("path+file:///w/b#0.1.0", "b", "bin", false, Some("/t/b")),
         ]
         .join("\n");
-        let error = pick(&run(), executables(&stdout)).unwrap_err().to_string();
+        let error = pick(&run(), executables(&stdout), no_default).unwrap_err().to_string();
         assert!(
             error.contains("\n  ferros run -p a --bin a\n  ferros run -p b --bin b"),
             "{error}"
@@ -456,8 +571,14 @@ mod tests
     fn no_binary_is_an_error()
     {
         let stdout = artifact(ID, "app", "lib", false, None);
-        assert!(matches!(pick(&run(), executables(&stdout)), Err(CargoError::NoExecutable(_))));
-        assert!(matches!(pick(&test(), Vec::new()), Err(CargoError::NoExecutable(_))));
+        assert!(matches!(
+            pick(&run(), executables(&stdout), no_default),
+            Err(CargoError::NoExecutable(_))
+        ));
+        assert!(matches!(
+            pick(&test(), Vec::new(), no_default),
+            Err(CargoError::NoExecutable(_))
+        ));
     }
 
     #[test]
@@ -465,7 +586,7 @@ mod tests
     {
         let line = artifact(ID, "app", "bin", false, Some("/t/app"));
         let stdout = [line.clone(), line].join("\n");
-        assert!(pick(&run(), executables(&stdout)).is_ok());
+        assert!(pick(&run(), executables(&stdout), no_default).is_ok());
     }
 
     #[test]

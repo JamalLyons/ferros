@@ -3,7 +3,7 @@
 // unit tests are the ones under each crate's src/. ferros-tests is counted with the integration suite.
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 const crates = resolve(process.cwd(), '../crates');
 const integrationRoot = join(crates, 'ferros-tests/tests');
@@ -20,24 +20,75 @@ function rustFiles(dir: string): string[] {
 
 const count = (file: string) => (readFileSync(file, 'utf8').match(/#\[test\]/g) ?? []).length;
 
-// First matching rule wins. Paths are relative to crates/ferros-tests/tests.
+// Every file under crates/ferros-tests/tests is named here, anchored to its path (relative to
+// that directory, without `.rs`), so a substring cannot file a test in the wrong area. A new
+// file that holds a test and matches no area fails the website build instead of disappearing.
+const under = (dir: string) => new RegExp(`^${dir}/`);
+const files = (...names: string[]) => new RegExp(`^(?:${names.join('|')})\\.rs$`);
+
 const areas: { label: string; match: RegExp }[] = [
-  { label: 'Engine on a scripted backend', match: /^backend_mock\// },
-  { label: 'Processes, signals, memory', match: /lifecycle\/|signal|stdio|smoke|exit_watcher|process_group|macos_crate|memory_reads|code_writes|exceptions/ },
-  { label: 'CLI, JSON and DAP', match: /cli|repl_pty|error_codes|dap/ },
-  { label: 'Breakpoints and stepping', match: /single_step\/|stepping|breakpoints|non_local_exits/ },
-  { label: 'Symbols and unwinding', match: /debuginfo|backtrace|symbols|images|no_debug_info|unwind/ },
-  { label: 'Values and types', match: /values|types|frames/ },
+  { label: 'Engine on a scripted backend', match: under('backend_mock') },
+  { label: 'Terminal UI', match: under('native/tui') },
+  {
+    label: 'Processes, signals, memory',
+    match: files(
+      'native/lifecycle/[a-z_]+',
+      'native/(?:signal_tracing|stdio_capture|stdio_pty|smoke|exit_watcher|process_group|process_list)',
+      'native/(?:macos_crate|memory_reads|code_writes|launch_errors|resign|threads_names|threads_stops)',
+      'exceptions',
+    ),
+  },
+  {
+    label: 'CLI, JSON and DAP',
+    match: files(
+      'native/(?:cli|cli_json|cli_rpc|repl_pty|non_ascii_input|stop_at_main|error_codes|error_remedies)',
+      'native/dap(?:_[a-z]+)?',
+      'error_code_page',
+      'public_enums',
+    ),
+  },
+  {
+    label: 'Breakpoints, stepping, watchpoints',
+    match: files(
+      'native/single_step/[a-z_]+',
+      'native/(?:stepping|breakpoints|conditional_breakpoints|live_breakpoints|source_breakpoints)',
+      'native/(?:dlopen_breakpoints|shared_lib_breakpoints|non_local_exits|watchpoints|panics)',
+    ),
+  },
+  { label: 'Async tasks', match: files('native/async_[a-z_]+') },
+  {
+    label: 'Symbols and unwinding',
+    match: files(
+      'native/(?:debuginfo|backtrace|symbols|symbols_index|no_debug_info|universal_images|disassemble)',
+      'images',
+      'unwind_eh_frame',
+    ),
+  },
+  { label: 'Values and types', match: files('native/values(?:_[a-z_]+)?', 'native/(?:types|frames)') },
+  {
+    label: 'Harness, SDK, recording',
+    match: files('native/(?:harness|fixtures|fixture_staging|sdk|recording|replay)'),
+  },
 ];
 
 const totals = new Map(areas.map((a) => [a.label, 0]));
 let integration = 0;
+const unfiled: string[] = [];
 for (const file of rustFiles(integrationRoot)) {
   const n = count(file);
+  if (n === 0) continue;
   integration += n;
-  const rel = relative(integrationRoot, file);
+  const rel = relative(integrationRoot, file).split(sep).join('/');
   const area = areas.find((a) => a.match.test(rel));
   if (area) totals.set(area.label, (totals.get(area.label) ?? 0) + n);
+  else unfiled.push(`${rel} (${n})`);
+}
+if (unfiled.length > 0) {
+  throw new Error(`website/src/data/tests.ts: no test area matches ${unfiled.join(', ')}. Add each file to an area.`);
+}
+const filed = [...totals.values()].reduce((sum, n) => sum + n, 0);
+if (filed !== integration) {
+  throw new Error(`website/src/data/tests.ts: areas count ${filed} of ${integration} integration tests.`);
 }
 
 let unit = 0;

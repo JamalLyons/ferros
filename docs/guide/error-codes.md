@@ -49,7 +49,13 @@ Rows marked "sent" carry that text in `detail.remedy` and in the REPL's `hint:` 
 | `stale_handle` | `-32021` | A frame or value handle came from an earlier stop. | Sent: The handle is from an earlier stop. Run `locals` or `backtrace` again. |
 | `internal_error` | `-32603` | A bug in Ferros. | [Report it](https://github.com/JamalLyons/ferros/issues) with `ferros report` and the log from `ferros find-logs`. |
 
-JSON-RPC code `-32005` is reserved for `process_not_found`, which nothing reports; a missing process is `not_found`.
+### Reserved
+
+Nothing reports this code; it keeps its JSON-RPC number so a future release can use it.
+
+| Code | JSON-RPC | Meaning | Next step |
+|---|---|---|---|
+| `process_not_found` | `-32005` | Reserved. A missing process is `not_found`. | None. |
 
 ## See also
 

@@ -75,6 +75,7 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="canonical" href="https://ferros.jamallyons.com/" />
+    <link rel="alternate" type="application/rss+xml" title="Ferros Blog" href="/blog/rss.xml" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Ferros" />
     <meta property="og:url" content="https://ferros.jamallyons.com/" />
@@ -104,6 +105,7 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
       </a>
       <nav aria-label="Primary">
         <a href="/docs/">Docs</a>
+        <a href="/blog/">Blog</a>
         <a href="#compare">Compare</a>
         <a href="#faq">FAQ</a>
         <a href="/docs/known-issues/">Known issues</a>
@@ -480,6 +482,7 @@ does not provide a subscript operator</span>
       <nav aria-label="Learn">
         <h3>Learn</h3>
         <a href="/docs/">Docs</a>
+        <a href="/blog/">Blog</a>
         <a href="/docs/walkthrough/">Walkthrough</a>
         <a href="/docs/cli/">Commands</a>
         <a href="/docs/architecture/">Architecture</a>
@@ -495,6 +498,7 @@ does not provide a subscript operator</span>
       </nav>
       <nav aria-label="Follow">
         <h3>Follow</h3>
+        <a href="/blog/rss.xml">RSS</a>
         <a href="https://x.com/ferros_rs">X</a>
         <a href={discord}>Discord</a>
       </nav>

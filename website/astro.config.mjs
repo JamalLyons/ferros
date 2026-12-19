@@ -148,6 +148,15 @@ export default defineConfig({
       },
       head: [
         {
+          tag: 'link',
+          attrs: {
+            rel: 'alternate',
+            type: 'application/rss+xml',
+            title: 'Ferros Blog',
+            href: '/blog/rss.xml',
+          },
+        },
+        {
           tag: 'meta',
           attrs: { property: 'og:image', content: 'https://ferros.jamallyons.com/social-preview.png' },
         },

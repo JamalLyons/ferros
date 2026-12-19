@@ -7,7 +7,8 @@
 //! Left to right: the program's name, its pid, `launched` or `attached`, the state word with
 //! its glyph (`■ STOPPED`, `▶ RUNNING 0:04`, `□ EXITED code 0`), the stop reason in words
 //! (`breakpoint 3`, `step`, `signal SIGSEGV`, `panic`, `interrupted`, `attached`), the
-//! selected thread and frame (an inlined function is marked `[inlined]`, as the REPL's frame
+//! selected thread and frame (or, while an async task is inspected, the task and its
+//! selected await frame; an inlined function is marked `[inlined]`, as the REPL's frame
 //! lines are), and `catch panic: on`. The stop a launch starts in is `at entry`; the stop an
 //! attach starts in is `attached`, never `at entry` (#781).
 //!
@@ -247,13 +248,20 @@ impl StatusBar<'_>
             parts.push(Part::new(format!("  {reason}"), normal));
         }
         if model.run == RunState::Stopped {
-            if let Some(thread) = model.selected_thread {
-                parts.push(Part::new(format!("   thread {}", model.thread_number(thread)), normal));
-            }
-            if let Some(frame) = model.frame() {
-                let name = frame.symbol.as_ref().map_or("??", |symbol| symbol.display_name());
-                let inlined = if frame.is_inlined() { " [inlined]" } else { "" };
-                parts.push(Part::new(format!("   #{} {name}{inlined}", frame.index), normal));
+            if let Some(task) = &model.task {
+                parts.push(Part::new(format!("   task {}", task.id), normal));
+                if let Some(frame) = task.selected() {
+                    parts.push(Part::new(format!("   #{} {}", task.frame, frame.function), normal));
+                }
+            } else {
+                if let Some(thread) = model.selected_thread {
+                    parts.push(Part::new(format!("   thread {}", model.thread_number(thread)), normal));
+                }
+                if let Some(frame) = model.frame() {
+                    let name = frame.symbol.as_ref().map_or("??", |symbol| symbol.display_name());
+                    let inlined = if frame.is_inlined() { " [inlined]" } else { "" };
+                    parts.push(Part::new(format!("   #{} {name}{inlined}", frame.index), normal));
+                }
             }
         }
         if model.break_on_panic && model.run != RunState::Starting {

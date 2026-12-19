@@ -76,10 +76,12 @@ fn screen(state: &AppState) -> String
     text(&render(state, 200, 50))
 }
 
+/// First pane row containing `needle` (skipping the status bar on line 0).
 fn row<'a>(screen: &'a str, needle: &str) -> &'a str
 {
     screen
         .lines()
+        .skip(1)
         .find(|line| line.contains(needle))
         .unwrap_or_else(|| panic!("no row with {needle:?}:\n{screen}"))
 }
@@ -199,10 +201,15 @@ fn inspecting_a_task_shows_its_await_chain_its_await_line_and_its_values()
         "{leaf_row:?}"
     );
     assert!(row(&shown, "app::parked_outer").contains("main.rs:78"), "{shown}");
-    // The status bar still names the thread's frame; no pane lists it.
+    // The status bar names the inspected task and await frame; nothing shows the thread's frame.
+    let status_line = shown.lines().next().unwrap_or_default();
     assert!(
-        shown.lines().skip(1).all(|line| !line.contains("dx_demo::main")),
-        "the thread's frames are not listed:\n{shown}"
+        status_line.contains("task 3   #0 app::parked_leaf"),
+        "status bar should name the task and await frame: {status_line:?}"
+    );
+    assert!(
+        !shown.contains("dx_demo::main"),
+        "the thread's frame is not shown while inspecting a task:\n{shown}"
     );
     // Variables: the frame's values.
     assert!(row(&shown, "scaled").contains("20"), "{shown}");
@@ -227,6 +234,11 @@ fn u_and_enter_move_along_the_await_chain()
         nodes: vec![leaf("index", "u32", "2")],
     }));
     let shown = screen(&state);
+    let status_line = shown.lines().next().unwrap_or_default();
+    assert!(
+        status_line.contains("task 3   #1 app::parked_outer"),
+        "status bar should update to the selected await frame: {status_line:?}"
+    );
     assert!(row(&shown, "app::parked_outer").contains("▶ 1"), "{shown}");
     assert!(!row(&shown, "app::parked_leaf").contains('▶'), "{shown}");
     assert_eq!(state.model.task.as_ref().map(|task| task.frame), Some(1));

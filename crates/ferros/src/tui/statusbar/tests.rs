@@ -5,12 +5,13 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use ferros_controller::{
-    Address, BuildIdentity, FaultKind, FrameKind, ImageRole, LoadedImage, ProcessOwnership, StopEvent, Target,
+    Address, BuildIdentity, CoroutineState, FaultKind, FrameKind, ImageRole, LoadedImage, ProcessOwnership, StopEvent,
+    Target,
 };
 
 use super::*;
 use crate::tui::glyphs::{ASCII, UNICODE};
-use crate::tui::msg::{Msg, ProgramSnapshot, Update};
+use crate::tui::msg::{AwaitFrame, Msg, ProgramSnapshot, Update};
 use crate::tui::state::AppState;
 use crate::tui::test_util::{MAIN_THREAD, breakpoint, breakpoint_stop, find, render, status};
 
@@ -265,6 +266,76 @@ fn an_inlined_frame_is_named_and_marked_as_the_repl_marks_it()
     state.model.frames[0].kind = FrameKind::Inlined { physical, depth: 0 };
     let line = bar(&state, 200);
     assert!(line.contains("#0 dx_demo::main [inlined]"), "{line}");
+}
+
+#[test]
+fn a_selected_async_task_names_the_task_and_await_frame()
+{
+    let mut state = stopped();
+    let line = bar(&state, 200);
+    assert!(line.contains("thread 1   #0 dx_demo::main"), "{line}");
+
+    let frames = vec![
+        AwaitFrame {
+            function: "dx_async_demo::parked_leaf".to_owned(),
+            state: CoroutineState::Suspend(0),
+            await_location: None,
+        },
+        AwaitFrame {
+            function: "dx_async_demo::parked_outer".to_owned(),
+            state: CoroutineState::Suspend(1),
+            await_location: None,
+        },
+    ];
+    state.update(Msg::Engine(Update::TaskSelected {
+        stop_generation: 1,
+        task: 3,
+        frames,
+        nodes: Vec::new(),
+    }));
+    let line = bar(&state, 200);
+    assert!(
+        line.contains("■ STOPPED  breakpoint 1   task 3   #0 dx_async_demo::parked_leaf"),
+        "{line}"
+    );
+    assert!(!line.contains("thread 1"), "{line}");
+    assert!(!line.contains("dx_demo::main"), "{line}");
+
+    // Selecting another await frame updates the frame in the status bar.
+    state.update(Msg::Engine(Update::AsyncFrame {
+        stop_generation: 1,
+        index: 1,
+        nodes: Vec::new(),
+    }));
+    let line = bar(&state, 200);
+    assert!(
+        line.contains("■ STOPPED  breakpoint 1   task 3   #1 dx_async_demo::parked_outer"),
+        "{line}"
+    );
+
+    // Returning to an OS thread restores the thread and frame label.
+    state.update(Msg::Engine(Update::Frame {
+        stop_generation: 1,
+        index: 0,
+        nodes: Vec::new(),
+    }));
+    let line = bar(&state, 200);
+    assert!(
+        line.contains("■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main"),
+        "{line}"
+    );
+    assert!(!line.contains("task 3"), "{line}");
+
+    // A task with no decoded frames still names the task without a frame or thread label.
+    state.update(Msg::Engine(Update::TaskSelected {
+        stop_generation: 1,
+        task: 4,
+        frames: Vec::new(),
+        nodes: Vec::new(),
+    }));
+    let line = bar(&state, 200);
+    assert!(line.ends_with("■ STOPPED  breakpoint 1   task 4"), "{line}");
+    assert!(!line.contains("thread 1"), "{line}");
 }
 
 #[test]

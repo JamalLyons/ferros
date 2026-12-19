@@ -138,7 +138,7 @@ A medium-size terminal (120×34), stopped at a breakpoint:
  c/F5 continue  n/F10 next  s/F11 step  f/S-F11 finish  j/k move  . back to stop  b/F9 breakpoint  ? help  q quit
 ```
 
-- The **status bar** (top line) names the program, its pid, whether it was `launched` or `attached`, the state (`■ STOPPED`, `▶ RUNNING 0:04` with the elapsed time, `□ EXITED code 0`), the stop reason in words (`breakpoint 3`, `watchpoint 1: counter 1 -> 2`, `step`, `signal SIGSEGV`, `panic`, `interrupted`, `attached`, `at entry`), the selected thread and frame, and `catch panic: on` when it is. A spinner appears at the right when a request has taken longer than 150 ms.
+- The **status bar** (top line) names the program, its pid, whether it was `launched` or `attached`, the state (`■ STOPPED`, `▶ RUNNING 0:04` with the elapsed time, `□ EXITED code 0`), the stop reason in words (`breakpoint 3`, `watchpoint 1: counter 1 -> 2`, `step`, `signal SIGSEGV`, `panic`, `interrupted`, `attached`, `at entry`), the selected thread and frame (or the selected async task and await frame), and `catch panic: on` when it is. A spinner appears at the right when a request has taken longer than 150 ms.
 - The **message line** (second from the bottom) shows confirmations, questions and errors, and becomes the `:` command line or the `/` search line.
 - The **hints line** (bottom) lists the keys that act in the current state; `? help` and `q quit` always stay.
 - At a `catch panic` stop, a **`panicked` strip** between Source and the panes below it shows the panic message, where your code panicked, the thread, and `c lets the panic unwind`. Stack starts at your panicking frame; the panic machinery above it folds into one row (`k` or `g` shows it).

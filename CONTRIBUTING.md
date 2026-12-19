@@ -9,6 +9,7 @@ Ferros is a debugger for Rust programs on macOS arm64. It launches and attaches 
 - [Part 1: Making a change](#part-1-making-a-change)
   - [Prerequisites](#prerequisites)
   - [Setting up](#setting-up)
+  - [Your first contribution](#your-first-contribution)
   - [Where the code lives](#where-the-code-lives)
   - [Running the tests](#running-the-tests)
   - [Rules the code follows](#rules-the-code-follows)
@@ -58,6 +59,16 @@ just test-integration
 ```
 
 You do not need `sudo` for any of this, and you should not use it. Cargo is configured to sign every test binary with the debugger entitlement automatically.
+
+## Your first contribution
+
+Issues labelled [`good first issue`](https://github.com/JamalLyons/ferros/labels/good%20first%20issue) are sized for one pull request and say which files to change, which existing test to copy and what done looks like. None of them needs changes to the engine's core (sessions, backends, unwinding or symbols). Comment on the issue before you start so two people do not take the same one.
+
+Most first changes are one of these, and each has a test to copy:
+
+- **A value printer** (how `print` shows a type): add it under `crates/ferros-core/src/values/pretty/` and register it in `PRINTERS` in `mod.rs`. Copy a test such as `crates/ferros-tests/tests/native/values_newtypes.rs`, which prints locals from a fixture program in `crates/ferros-tests/fixtures/` stopped at its `// BREAK: inspect` line.
+- **A command at the `(ferros)` prompt**: commands live in `crates/ferros/src/repl/commands/`. Unit tests in `crates/ferros/src/repl/tests.rs` run a batch of commands against a mock backend, with no real process. After changing a command's summary, run `just gen-docs` to regenerate the command table in `docs/guide/cli.md`.
+- **Documentation**: the published guide is `docs/guide/`; `just website-check` builds the site (needs `pnpm`).
 
 ## Where the code lives
 

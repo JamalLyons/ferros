@@ -206,5 +206,5 @@ It takes every location form and clause `break` does (`file:line`, function, `*a
 Limits:
 
 - The hardware has few slots: 6 on Apple silicon. Each distinct address takes one (two hardware breakpoints at one address share it), so a function or line with several locations takes several. Asking for more is an error (`ResourceExhausted`, code `resource_exhausted` in JSON) and adds nothing. A source breakpoint that no longer fits when the program is relaunched stays pending with that reason.
-- In JSON and `ferros rpc` mode a breakpoint has `"hardware": true`, and a structured `break` takes `"hardware": true`. `ferros dap` offers a `hardware` breakpoint mode (`breakpointModes`) for source and function breakpoints.
+- In JSON and `ferros rpc` mode a breakpoint has `"hardware": true`, and a structured `break` takes `"hardware": true`. `ferros dap` offers a `hardware` breakpoint mode (`breakpointModes`) for source breakpoints, and also accepts `mode: "hardware"` on function breakpoints.
 - The terminal UI sets one with `:break --hw <location>`.

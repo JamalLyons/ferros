@@ -22,7 +22,9 @@ impl Session
     /// Frame selection includes inline frames. A caller's scopes and location lists
     /// are evaluated at the call instruction. A frame without source debug information
     /// returns an empty list. Unavailable values have a reason on their own entry.
-    /// Arguments precede locals, and outer lexical scopes precede nested scopes.
+    /// Arguments precede locals, and outer lexical scopes precede nested scopes. The
+    /// compiler's own resume argument of an `async fn` or `async` block body
+    /// (`_task_context`) is not a source variable and is not listed.
     ///
     /// # Errors
     ///
@@ -81,7 +83,7 @@ impl Session
         let Some(frames) = image.dwarf_frames(file_pc).map_err(debug_info_error)? else {
             return Ok(Vec::new());
         };
-        frame_variables(
+        let mut variables = frame_variables(
             frames,
             file_pc,
             frame.kind,
@@ -90,7 +92,9 @@ impl Session
             |address, len| self.read_memory(address, len),
             |address| image.runtime_address(address),
         )
-        .map_err(debug_info_error)
+        .map_err(debug_info_error)?;
+        variables.retain(|variable| !is_coroutine_resume_argument(&image, variable));
+        Ok(variables)
     }
 
     /// Render a variable from the current stop: its type name, if known, its text and,
@@ -257,6 +261,28 @@ impl Session
             .with_printers(&printers);
         Some(f(&mut formatter))
     }
+}
+
+/// The type of the argument rustc passes a coroutine's resume function.
+const RESUME_TY: &str = "core::future::ResumeTy";
+
+/// Whether `variable`, from `image`, is the argument rustc passes a coroutine's resume
+/// function: an `async fn` or `async` block body's `_task_context`, which holds the poll's
+/// `Context`. rustc names it and its compiler-internal type (`core::future::ResumeTy`)
+/// itself, so no source variable matches both.
+fn is_coroutine_resume_argument(image: &BinaryImage, variable: &Variable) -> bool
+{
+    if variable.name != "_task_context" || variable.type_name.as_deref() != RESUME_TY.rsplit("::").next() {
+        return false;
+    }
+    let Ok(types) = image.types() else {
+        return false;
+    };
+    variable
+        .type_offset
+        .and_then(|offset| types.type_at(DieOffset(offset.0 as u64)))
+        .and_then(|ty| types.get(ty))
+        .is_some_and(|ty| ty.name.as_deref() == Some(RESUME_TY))
 }
 
 fn memory_address(variable: &Variable) -> Option<Address>

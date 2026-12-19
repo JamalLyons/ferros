@@ -6,7 +6,7 @@ import { defineConfig } from 'astro/config';
 // One Astro project. `src/pages/index.astro` is the marketing page at `/`.
 // Starlight loads canonical docs directly from `../docs/guide/` (see `src/content.config.ts`),
 // with URLs starting at `/docs/`.
-// The docs track trunk. There is no version menu until the first tagged release; see README.md.
+// The docs track trunk. There is no version menu yet; see README.md (Versions).
 export default defineConfig({
   site: 'https://ferros.jamallyons.com',
   trailingSlash: 'always',
@@ -91,6 +91,7 @@ export default defineConfig({
             { label: 'Error codes', slug: 'docs/error-codes' },
             { label: 'Platform support', slug: 'docs/platforms' },
             { label: 'Known issues', slug: 'docs/known-issues' },
+            { label: 'Roadmap', slug: 'docs/roadmap' },
           ],
         },
         {
@@ -99,7 +100,6 @@ export default defineConfig({
             { label: 'Architecture', slug: 'docs/architecture' },
             { label: 'Object files and DWARF', slug: 'docs/object-files' },
             { label: 'Unwinding', slug: 'docs/unwinding' },
-            { label: 'Roadmap', slug: 'docs/roadmap' },
           ],
         },
       ],

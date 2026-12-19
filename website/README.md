@@ -13,7 +13,7 @@ From `website/`:
 | `pnpm dev` | Astro dev server |
 | `pnpm build` | Static build into `dist/` |
 | `pnpm preview` | Serve `dist/` locally |
-| `pnpm check` | Run `astro sync` and TypeScript typechecking (`tsc --noEmit`) |
+| `pnpm check` | Run `astro sync`, TypeScript typechecking (`tsc --noEmit`), and `scripts/gen-llms.mjs --check` (every `llms.txt` link resolves) |
 
 `just website-dev`, `just website-build`, `just website-preview`, and `just website-check` run the same commands from the repository root (`pnpm` has to be on `PATH`). Run `just gen-docs` to regenerate the code-derived workspace crate map in `docs/guide/architecture.md` and CLI/REPL tables in `docs/guide/cli.md`.
 
@@ -54,9 +54,9 @@ Then add it to `testimonials` in `src/data/landing.ts`, with `source` linking to
 
 ## Versions
 
-There is no version menu. Ferros has no tagged release (every crate is `0.0.0`), so the docs track `trunk` and nothing else.
+There is no version menu. Releases use semver tags (the first is the `0.1.0-beta.1` pre-release), but the docs track `trunk` and nothing else; a per-release docs selector is tracked in #504.
 
-Releases will use semver (`0.1.0`, `0.2.0`, ...), not calendar versions. When the first release is tagged, add [`starlight-versions`](https://github.com/HiDeoo/starlight-versions) and archive the docs at that commit with a numbered slug such as `0.1` (label `v0.1`). Do not archive a snapshot for a commit that is not a release.
+When versioned docs land, add [`starlight-versions`](https://github.com/HiDeoo/starlight-versions) and archive the docs at a stable release commit with a numbered slug such as `0.1` (label `v0.1`). Do not archive a snapshot for a commit that is not a release.
 
 ## Deploy
 

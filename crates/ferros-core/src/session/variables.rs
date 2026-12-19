@@ -24,7 +24,10 @@ impl Session
     /// returns an empty list. Unavailable values have a reason on their own entry.
     /// Arguments precede locals, and outer lexical scopes precede nested scopes. The
     /// compiler's own resume argument of an `async fn` or `async` block body
-    /// (`_task_context`) is not a source variable and is not listed.
+    /// (`_task_context`) is not a source variable and is not listed. Such a body lists each
+    /// captured argument once: the local it was moved into when that holds the live value,
+    /// else the capture when its bytes still read as the value moved out (no pointer inside),
+    /// else neither.
     ///
     /// # Errors
     ///
@@ -94,6 +97,9 @@ impl Session
         )
         .map_err(debug_info_error)?;
         variables.retain(|variable| !is_coroutine_resume_argument(&image, variable));
+        if let Some(function) = frame.symbol.as_ref().map(|symbol| symbol.display_name().to_owned()) {
+            variables = self.live_resume_variables(&image, &function, variables);
+        }
         Ok(variables)
     }
 
@@ -285,7 +291,7 @@ fn is_coroutine_resume_argument(image: &BinaryImage, variable: &Variable) -> boo
         .is_some_and(|ty| ty.name.as_deref() == Some(RESUME_TY))
 }
 
-fn memory_address(variable: &Variable) -> Option<Address>
+pub(super) fn memory_address(variable: &Variable) -> Option<Address>
 {
     match variable.value.location {
         Some(ValueLocation::Memory(address)) => Some(address),

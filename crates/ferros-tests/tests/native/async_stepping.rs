@@ -3,6 +3,7 @@
 //! threads, concurrent tasks polling the same `async fn` do not hijack the continuation,
 //! `finish` out of an awaited `async fn` stops in its awaiting caller, `step` skips
 //! executor poll dispatch, and continuation traps are cleaned up on interrupt or kill.
+//! A running `async fn` body lists each argument once, with its live value (issue #1235).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
@@ -231,5 +232,80 @@ fn continuation_trap_cleaned_up_on_interrupt_and_kill()
             "continuation trap must be removed after interrupt"
         );
         d.kill().expect("kill");
+    });
+}
+
+/// The selected frame's variables, by name and rendered value, in order.
+fn frame_values(session: &mut Session) -> Vec<(String, String)>
+{
+    let variables = session.selected_frame_variables().expect("frame variables");
+    variables
+        .iter()
+        .map(|variable| {
+            let value = session.format_variable(variable, FormatOptions::default());
+            (variable.name.clone(), value.text)
+        })
+        .collect()
+}
+
+fn names(values: &[(String, String)]) -> Vec<&str>
+{
+    values.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+fn value<'a>(values: &'a [(String, String)], name: &str) -> &'a str
+{
+    values
+        .iter()
+        .find(|(found, _)| found == name)
+        .map_or_else(|| panic!("no variable {name} in {values:?}"), |(_, value)| value.as_str())
+}
+
+/// Issue #1235: a resume function's frame describes each argument twice, as the captured
+/// upvar and as the local the body moves it into. Before the first `.await` the local is
+/// listed; after the poll resumes from one, a local on the stack is stale, so the upvar is
+/// listed when its bytes survive the move (`tag`), the local rustc saved in the coroutine
+/// is listed (`started`), and an argument moved out (`rx`, into the awaited receiver) is
+/// not listed at all.
+#[test]
+fn running_async_fn_lists_each_argument_once_with_its_live_value()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_stepping");
+        let mut d = t.launch_with_args(&fixture, &["step"]);
+
+        start_at(&mut d, &fixture, "step_before");
+        let first_poll = frame_values(&mut d);
+        assert_eq!(names(&first_poll), ["tag", "started", "rx"], "{first_poll:?}");
+        assert_eq!(value(&first_poll, "tag"), "7", "{first_poll:?}");
+        assert!(
+            value(&first_poll, "rx").starts_with("tokio::sync::oneshot::Receiver<u32> { inner: Some("),
+            "{first_poll:?}"
+        );
+
+        start_at(&mut d, &fixture, "step_after");
+        let resumed = frame_values(&mut d);
+        assert_eq!(names(&resumed), vec!["tag", "started", "prefix", "received"], "{resumed:?}");
+        assert_eq!(value(&resumed, "tag"), "7", "{resumed:?}");
+        assert!(value(&resumed, "started").ends_with(" true"), "{resumed:?}");
+        assert_eq!(value(&resumed, "prefix"), "70", "{resumed:?}");
+        assert_eq!(value(&resumed, "received"), "42", "{resumed:?}");
+    });
+}
+
+/// Issue #1235: after an awaited `async fn` returns, the caller's frame lists its integer
+/// argument once, with the value it was called with, and not the arguments it moved into
+/// the call.
+#[test]
+fn async_fn_after_await_omits_arguments_moved_into_the_call()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_stepping");
+        let mut d = t.launch_with_args(&fixture, &["finish"]);
+        start_at(&mut d, &fixture, "finish_outer_after");
+        let values = frame_values(&mut d);
+        assert_eq!(names(&values), ["tag", "got"], "{values:?}");
+        assert_eq!(value(&values, "tag"), "4", "{values:?}");
+        assert_eq!(value(&values, "got"), "45", "{values:?}");
     });
 }

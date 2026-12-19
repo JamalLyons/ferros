@@ -50,6 +50,10 @@ A program that embeds Ferros sets the level with `Session::set_step_filter`, `Co
 
 A frame can also be left without returning: a panic caught further out unwinds through it, and `longjmp` jumps past it. Ferros traps those exits too, using the platform's knowledge of the system unwinder and `longjmp`, so `finish` stops where the thread lands instead of running on.
 
+## Across `.await`
+
+Inside an `async fn`, `async` block, or `async` closure, `next` over an `.await` that returns `Poll::Pending` stops on the next line of the same future when it is polled again, even on another worker thread; other tasks running the same function do not end the step. `step` follows the step filter across the `.await`, and `finish` returns to the awaiting caller. Ctrl-C cancels a step whose `.await` never wakes. See [Async debugging](/docs/async/#await-aware-stepping).
+
 ## One instruction: `stepi`
 
 `stepi` executes a single instruction of the selected thread with the CPU's hardware single-step and prints:

@@ -49,12 +49,14 @@ pub(crate) mod ipc_counts
     static SETS: AtomicU64 = AtomicU64::new(0);
 
     /// One `thread_get_state` call.
+    #[cfg(target_arch = "aarch64")]
     pub(crate) fn note_get()
     {
         GETS.fetch_add(1, Ordering::Relaxed);
     }
 
     /// One `thread_set_state` call.
+    #[cfg(target_arch = "aarch64")]
     pub(crate) fn note_set()
     {
         SETS.fetch_add(1, Ordering::Relaxed);
@@ -67,7 +69,9 @@ pub(crate) mod ipc_counts
     }
 }
 
-/// Count one `thread_get_state` call (a no-op outside tests).
+/// Count one `thread_get_state` call (a no-op outside tests). Arm64 only: the register
+/// state calls exist only there.
+#[cfg(target_arch = "aarch64")]
 #[inline]
 pub(crate) fn note_get_state()
 {
@@ -75,7 +79,8 @@ pub(crate) fn note_get_state()
     ipc_counts::note_get();
 }
 
-/// Count one `thread_set_state` call (a no-op outside tests).
+/// Count one `thread_set_state` call (a no-op outside tests). Arm64 only, as above.
+#[cfg(target_arch = "aarch64")]
 #[inline]
 pub(crate) fn note_set_state()
 {

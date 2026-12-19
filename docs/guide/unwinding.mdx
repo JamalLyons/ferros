@@ -3,8 +3,6 @@ title: Unwinding
 description: How Ferros walks an arm64 stack from compact unwind, DWARF CFI, prologue analysis, and the frame-pointer chain.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
 A backtrace starts from the stopped thread's registers and works outward, one caller at a time. For each frame, the unwinder has to answer the same question: given this function's registers, what were the caller's registers when it made the call? The answer gives the caller's program counter (where it will resume) and stack pointer (where its frame is), and the process repeats.
 
 The compiler records how to answer that question in several places, and none of them covers every case:
@@ -14,7 +12,7 @@ The compiler records how to answer that question in several places, and none of 
 - **The frame-pointer chain** links each frame to its caller's through the `x29` register. It is simple and nearly always present on arm64 macOS, but says nothing about other saved registers.
 - **The instructions themselves** can be decoded when the program is stopped in the middle of a prologue or epilogue, where the tables do not apply yet or any more.
 
-Ferros combines them in a fixed order, described below. The code is in `ferros-core` ([`symbols/unwind/`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/symbols/unwind/mod.rs)) and handles arm64. A frame is either derived from unwind information or not produced at all: Ferros never guesses by scanning the stack for things that look like return addresses.
+Ferros combines them in a fixed order, described below, and handles arm64. A frame is either derived from unwind information or not produced at all: Ferros never guesses by scanning the stack for things that look like return addresses. If a backtrace ends earlier than you expect, start with [When a backtrace looks incomplete](#when-a-backtrace-looks-incomplete).
 
 ## Sources, in order
 
@@ -49,11 +47,7 @@ Every recovered return address has its pointer-authentication bits stripped. The
 
 A kernel delivers a signal by saving the interrupted registers on the stack, or on an alternate signal stack, and starting a trampoline that calls the handler. Following the trampoline's frame record would skip the interrupted function.
 
-Before any other rule, the unwinder asks the session's `TargetRuntime` whether a caller frame is a signal trampoline. On macOS, `MacOSRuntime` recognizes xnu's `_sigtramp` frame and returns where the saved state is. The interrupted frame then gets every register restored from it and is treated like an innermost frame: its pc is the interrupted instruction, not a return address.
-
-<Aside type="note">
-`ferros-core` names no system library and no signal-frame layout. Those come from the platform's `TargetRuntime`, so the unwinder itself stays portable.
-</Aside>
+Before any other rule, Ferros checks whether a caller frame is the signal trampoline (on macOS, `_sigtramp`). If it is, the interrupted frame gets every register restored from the saved state and is treated like an innermost frame: its pc is the interrupted instruction, not a return address. A backtrace from inside a signal handler therefore continues into the code the signal interrupted.
 
 ## Inlined frames
 
@@ -72,6 +66,16 @@ The walk stops cleanly, without an error, when:
 
 That is how the thread's base, its entry point or the loader's entry on the main thread, ends a trace.
 
-## Tests
+## When a backtrace looks incomplete
 
-The unwinder is covered by real-process backtraces in `tests/native/backtrace.rs`, and by `tests/unwind_eh_frame.rs`, which builds a synthetic image in `MockObjectFormat` with fake memory and runs on any OS.
+A backtrace that stops early, or shows frames without source lines, usually has one of these causes:
+
+- **Missing debug information.** Frames in your code show a function name and address but no `file:line`, and `frame <n>` shows no variables. The unwinder itself still works from the binary's unwind tables, but source lines and inlined frames come from DWARF. See [Fixing `no_debug_info`](/docs/object-files/#fixing-no_debug_info).
+- **System libraries and stripped binaries.** Libraries that live only in macOS's shared cache have no file Ferros loads, so their frames are named from the in-memory symbol table and walked with the frame-pointer chain alone. A binary run through `strip` keeps its unwind tables but loses function names, so its frames show addresses only.
+- **Frame-pointer-only frames.** When a frame is recovered from the frame-pointer chain, only `pc`, `sp`, and `fp` are known for the caller; other saved registers are not. A variable the compiler kept in such a register shows as unavailable in that caller. Hand-written assembly or foreign code that does not keep `x29` linked can end the chain early.
+- **The end of the thread.** Every trace ends at the thread's base: its entry point, or the loader's entry on the main thread. A short trace on a newly spawned thread is often complete.
+- **A corrupted stack.** If memory was overwritten, the walk stops at the first frame whose return address or stack pointer is invalid (see [When the walk ends](#when-the-walk-ends)). Ferros never guesses past that point, so the frames it does show are real.
+
+## Internals note
+
+This section is for contributors. The unwinder is in `ferros-core` ([`symbols/unwind/`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/symbols/unwind/mod.rs)). It names no system library and no signal-frame layout: before the other rules, it asks the session's `TargetRuntime` whether a caller frame is a signal trampoline. On macOS, `MacOSRuntime` recognizes xnu's `_sigtramp` frame and returns where the saved state is, so the unwinder itself stays portable. Tests are real-process backtraces in `crates/ferros-tests/tests/native/backtrace.rs`, and `crates/ferros-tests/tests/unwind_eh_frame.rs`, which builds a synthetic image in `MockObjectFormat` with fake memory and runs on any OS.

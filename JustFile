@@ -27,21 +27,37 @@ run-setup-tests:
 
 # Check if prerequisites are installed
 check-prerequisites:
-    @echo "Setting up Ferros development environment..."
-    @echo ""
-    @echo "Checking prerequisites..."
-    @command -v git >/dev/null 2>&1 || { echo "git is not installed. Please install git first."; exit 1; }
-    @echo "  git found"
-    @command -v rustup >/dev/null 2>&1 || { echo "  rustup not found - will install"; exit 0; }
-    @echo "  rustup found"
-    @command -v cargo >/dev/null 2>&1 || { echo "  cargo not found - will install with rustup"; exit 0; }
-    @echo "  cargo found"
-    @command -v cargo-nextest >/dev/null 2>&1 || { echo "  cargo-nextest not found. Install it with: brew install cargo-nextest"; exit 1; }
-    @echo "  cargo-nextest found"
-    @command -v cargo-public-api >/dev/null 2>&1 || { echo "  cargo-public-api not found. Install it with: brew install cargo-public-api"; exit 1; }
-    @echo "  cargo-public-api found"
-    @command -v cargo-ws >/dev/null 2>&1 || { echo "  cargo-ws not found (optional, install with: cargo install cargo-workspaces)"; exit 0; }
-    @echo "  cargo-ws found"
+    #!/usr/bin/env sh
+    set -eu
+    echo "Setting up Ferros development environment..."
+    echo ""
+    echo "Checking prerequisites..."
+    missing=0
+    if command -v git >/dev/null 2>&1; then
+        echo "  git found"
+    else
+        echo "  git not found. Please install git first."
+        missing=1
+    fi
+    if command -v rustup >/dev/null 2>&1; then
+        echo "  rustup found"
+    else
+        echo "  rustup not found - will install"
+    fi
+    if command -v cargo >/dev/null 2>&1; then
+        echo "  cargo found"
+    else
+        echo "  cargo not found - will install with rustup"
+    fi
+    for tool in cargo-nextest cargo-public-api jq; do
+        if command -v "$tool" >/dev/null 2>&1; then
+            echo "  $tool found"
+        else
+            echo "  $tool not found. Install it with: brew install $tool"
+            missing=1
+        fi
+    done
+    exit "$missing"
 
 # Install the toolchain pinned by rust-toolchain.toml (channel, profile, components) via rustup
 install-rust:
@@ -87,31 +103,32 @@ install-nightly:
 
 # Verify that everything is set up correctly
 verify-setup:
-    @echo ""
-    @echo "Verifying setup..."
-    @echo "Verifying Rust installation..."
-    @rustc --version || { echo "  rustc not found"; exit 1; }
-    @echo "  rustc: $(rustc --version | cut -d' ' -f2)"
-    
-    @echo "Verifying cargo..."
-    @cargo --version || { echo "  cargo not found"; exit 1; }
-    @echo "  cargo: $(cargo --version | cut -d' ' -f2)"
-    
-    @echo "Verifying nightly toolchain..."
-    @rustup toolchain list | grep -q nightly || { echo "  nightly toolchain not found"; exit 1; }
-    @echo "  nightly toolchain installed"
-    
-    @echo "Verifying nightly rustfmt..."
-    @cargo +nightly fmt --version >/dev/null 2>&1 || { echo "  rustfmt not found"; exit 1; }
-    @echo "  rustfmt: $(cargo +nightly fmt --version | cut -d' ' -f2)"
-    
-    @echo "Verifying clippy..."
-    @cargo clippy --version >/dev/null 2>&1 || { echo "  clippy not found (optional)"; exit 0; }
-    @echo "  clippy: $(cargo clippy --version | cut -d' ' -f2)"
-    
-    @echo "Verifying cargo-workspaces..."
-    @cargo ws --version >/dev/null 2>&1 || { echo "  cargo-ws not found (optional)"; exit 0; }
-    @echo "  cargo-ws: $(cargo ws --version | cut -d' ' -f2)"
+    #!/usr/bin/env sh
+    set -eu
+    echo ""
+    echo "Verifying setup..."
+    fail() { echo "  $1"; exit 1; }
+    echo "Verifying Rust installation..."
+    rustc --version >/dev/null 2>&1 || fail "rustc not found"
+    echo "  rustc: $(rustc --version | cut -d' ' -f2)"
+    echo "Verifying cargo..."
+    cargo --version >/dev/null 2>&1 || fail "cargo not found"
+    echo "  cargo: $(cargo --version | cut -d' ' -f2)"
+    echo "Verifying nightly toolchain..."
+    rustup toolchain list | grep -q nightly || fail "nightly toolchain not found"
+    echo "  nightly toolchain installed"
+    echo "Verifying nightly rustfmt..."
+    nightly_fmt=$(rustup which --toolchain nightly cargo-fmt 2>/dev/null) || fail "nightly rustfmt not found"
+    echo "  rustfmt: $("$nightly_fmt" --version | cut -d' ' -f2)"
+    echo "Verifying clippy..."
+    if cargo clippy --version >/dev/null 2>&1; then
+        echo "  clippy: $(cargo clippy --version | cut -d' ' -f2)"
+    else
+        echo "  clippy not found (optional)"
+    fi
+    echo "Verifying jq..."
+    command -v jq >/dev/null 2>&1 || fail "jq not found. Install it with: brew install jq"
+    echo "  jq: $(jq --version)"
 
 # Format all code
 fmt:
@@ -621,74 +638,6 @@ clean:
     @echo "Cleaning build artifacts..."
     @cargo clean
 
-# Show project information
-info:
-    @echo "Ferros Development Information"
-    @echo ""
-    @echo "Rust version: $(rustc --version)"
-    @echo "Cargo version: $(cargo --version)"
-    @echo "Toolchain: $(rustup show active-toolchain 2>/dev/null || echo 'unknown')"
-    @echo ""
-    @echo "Workspace crates:"
-    @cargo ws list
-
-# List workspace crates using cargo-ws
-list:
-    @echo "Workspace crates:"
-    @cargo ws list 2>/dev/null || { \
-        echo "  cargo-ws failed. This may be due to workspace configuration issues."; \
-        echo "  Try running 'just clean' to remove build artifacts."; \
-        exit 1; \
-    }
-
-# List crates that have changed since last tagged release
-changed:
-    @echo "Changed crates since last release:"
-    @cargo ws changed
-
-# Execute a command in each crate (usage: just exec "cargo test")
-exec COMMAND:
-    @echo "Executing '{{COMMAND}}' in each crate..."
-    @cargo ws exec {{COMMAND}}
-
-# Bump version of crates (usage: just version patch|minor|major)
-version LEVEL:
-    @echo "Bumping {{LEVEL}} version across workspace..."
-    @cargo ws version {{LEVEL}}
-
-# Show publishing plan
-plan:
-    @echo "Publishing order:"
-    @cargo ws plan 2>&1 | grep -v "^error: config value" || true
-
-# Publish all crates in the workspace (with version bumping)
-# Usage: just publish [BUMP]
-# Examples:
-#   just publish              # Interactive version bump and publish
-#   just publish patch        # Bump patch version and publish
-#   just publish minor        # Bump minor version and publish
-#   just publish major        # Bump major version and publish
-# Note: For additional options (--yes, --allow-dirty, etc.), use cargo ws publish directly
-publish BUMP="":
-    @echo "Publishing workspace crates..."
-    @if [ -z "{{BUMP}}" ]; then \
-        cargo ws publish; \
-    else \
-        cargo ws publish {{BUMP}}; \
-    fi
-
-# Publish crates without versioning (from current git state)
-publish-as-is:
-    @echo "Publishing workspace crates as-is (no version bump)..."
-    @cargo ws publish --publish-as-is
-
-# Publish with a delay between crates to avoid rate limiting
-# Usage: just publish-with-delay [BUMP] [SECONDS]
-# Example: just publish-with-delay patch 10
-publish-with-delay BUMP="patch" SECONDS="10":
-    @echo "Publishing workspace crates with {{SECONDS}}s delay between publishes..."
-    @cargo ws publish {{BUMP}} --publish-interval {{SECONDS}}
-
 # Website (Astro + Starlight in website/). pnpm only; the lockfile is pnpm-lock.yaml.
 
 # Run the site in development mode
@@ -853,8 +802,8 @@ sign-debugger BINARY_PATH="target/debug/ferros":
         exit 1; \
     fi
     @codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - {{quote(BINARY_PATH)}} || { \
-        echo "Failed to sign binary. Make sure you have a code signing certificate."; \
-        echo "   Create one with: Keychain Access > Certificate Assistant > Create a Certificate"; \
+        echo "Failed to ad-hoc sign" {{quote(BINARY_PATH)}}"; codesign output is above."; \
+        echo "   Ad-hoc signing needs no certificate. Run 'just doctor' if the cause is unclear."; \
         exit 1; \
     }
     @echo "Binary signed successfully:" {{quote(BINARY_PATH)}}

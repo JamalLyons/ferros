@@ -21,7 +21,7 @@ files; the first time Ferros debugs the program it links them into a `.dSYM` wit
 start fast. The `split-debuginfo = "packed"` line below is optional: it makes Cargo write
 the `.dSYM` bundle next to the executable itself, which skips that first `dsymutil` run
 and keeps working after `cargo clean` removes the object files or when you copy the
-binary elsewhere. [Object files and DWARF](/docs/object-files/#mach-o-on-macos) has the
+binary elsewhere. [Object files and DWARF](/docs/object-files/#where-ferros-finds-debug-information) has the
 search order.
 
 ```sh

@@ -37,6 +37,22 @@
 //! [`AsyncFrameVariables::locals`]. DWARF does not tell that implicit move from a
 //! user-written `let x = x + 1;` that shadows the argument, so the engine does not guess.
 //!
+//! A suspended `async fn` no longer owns an upvar it moved out (into an awaited call, or
+//! into a local the coroutine does not save): such an upvar is not listed, unless its
+//! bytes still read as the value it held (a value with no pointer inside, such as an
+//! integer argument), which stays listed with that value. rustc records no move, so the
+//! engine cannot tell a moved-out `Copy` argument from one still in use.
+//!
+//! ## A running `async fn` body
+//!
+//! A stopped resume function lists each upvar twice: the capture, read from the coroutine,
+//! and the local the body moved it into, which shadows it. [`Session::frame_variables`]
+//! reports one entry per argument: the local when it holds the live value (rustc saved it
+//! in the coroutine, or this is the first poll, before any `.await`, so the local's stack
+//! slot is current), and otherwise the upvar, if its bytes survive the move as above.
+//! After a poll resumes from an `.await`, a local on the stack was written by an earlier
+//! poll and holds nothing current.
+//!
 //! Decision (#1098): front ends present an async frame's upvars and locals together, as one
 //! list of the frame's variables (upvars first, then locals, each in DWARF order), and do
 //! not label upvars "arguments" or imply that a local is not one. The split stays in the
@@ -46,15 +62,18 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 
 use super::Session;
-use super::variables::variable_storage;
+use super::variables::{memory_address, variable_storage};
 use crate::error::{DebuggerError, Result};
 use crate::symbols::{BinaryImage, ImageId};
 use crate::types::{Address, SourceLocation};
 use crate::values::FormatOptions;
-use crate::values::path::Place;
-use crate::values::pretty::{CoroutineFrame, CoroutineState, FieldRole, coroutine_chain, coroutine_frame};
+use crate::values::path::{Place, Storage};
+use crate::values::pretty::{
+    CoroutineFrame, CoroutineState, FieldRole, coroutine_chain, coroutine_frame, resume_layout, survives_move,
+};
 use crate::values::scope::Variable;
 use crate::values::tree::{self, ValueNode};
+use crate::values::types::{DieOffset, TypeId};
 
 /// One coroutine of a logical async call chain: its metadata. Its variables are read
 /// with [`Session::async_frame_variables`] in the stop the frame was made in.
@@ -196,6 +215,107 @@ impl Session
             .collect();
         frames.reverse();
         Ok(frames)
+    }
+
+    /// `variables`, read from a frame running `function`, with each upvar of the coroutine
+    /// whose resume function `function` is and the local the body moved it into reported
+    /// once (see the module docs). Unchanged when `function` is no coroutine's resume
+    /// function or the coroutine cannot be found in memory.
+    pub(super) fn live_resume_variables(
+        &mut self,
+        image: &Arc<BinaryImage>,
+        function: &str,
+        mut variables: Vec<Variable>,
+    ) -> Vec<Variable>
+    {
+        let Ok(types) = image.types() else {
+            return variables;
+        };
+        let Some(layout) = resume_layout(function, types) else {
+            return variables;
+        };
+
+        // Types compare by name: each compilation unit describes its own copy.
+        let type_name = |ty: TypeId| types.get(types.strip_aliases(ty)).and_then(|ty| ty.name.clone());
+        let type_of = |variable: &Variable| {
+            variable
+                .type_offset
+                .and_then(|offset| types.type_at(DieOffset(offset.0 as u64)))
+                .and_then(type_name)
+        };
+        // Each upvar's entry is the variable of its name and type at its offset in the
+        // coroutine, and every upvar found must agree on where the coroutine is.
+        let mut coroutine: Option<Address> = None;
+        let mut upvars = Vec::new();
+        for &(ref name, ty, offset) in &layout.upvars {
+            let Some(ty_name) = type_name(ty) else {
+                continue;
+            };
+            let same = |variable: &Variable| variable.name == *name && type_of(variable).as_ref() == Some(&ty_name);
+            let found = variables.iter().enumerate().find_map(|(index, variable)| {
+                let start = memory_address(variable)?.checked_sub(offset)?;
+                same(variable).then_some((index, start))
+            });
+            let Some((index, start)) = found else {
+                continue;
+            };
+            if coroutine.is_some_and(|known| known != start) {
+                return variables;
+            }
+            coroutine = Some(start);
+            let local = variables
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .find(|(_, variable)| same(variable))
+                .map(|(local, _)| local);
+            upvars.push((index, local, ty));
+        }
+        let Some(coroutine) = coroutine else {
+            return variables;
+        };
+        let place = Place {
+            ty: layout.ty,
+            storage: Storage::Memory(coroutine),
+        };
+        let state = self
+            .with_formatter(image, FormatOptions::default(), &OnceCell::new(), |formatter| {
+                coroutine_frame(&place, formatter).map(|frame| frame.state)
+            })
+            .flatten();
+        let Some(state) = state else {
+            return variables;
+        };
+        let first_poll = state == CoroutineState::Unresumed;
+        let saved = |variable: &Variable| {
+            memory_address(variable).is_some_and(|address| {
+                address >= coroutine
+                    && layout
+                        .size
+                        .and_then(|size| coroutine.checked_add(size))
+                        .is_none_or(|end| address < end)
+            })
+        };
+        let mut hidden = vec![false; variables.len()];
+        for (upvar, local, ty) in upvars {
+            let moved = match local {
+                Some(local) if first_poll || saved(&variables[local]) => {
+                    hidden[upvar] = true;
+                    continue;
+                }
+                Some(local) => {
+                    hidden[local] = true;
+                    true
+                }
+                None => layout.moves_upvars && !first_poll,
+            };
+            if moved && !survives_move(ty, types) {
+                hidden[upvar] = true;
+            }
+        }
+        let mut hidden = hidden.into_iter();
+        variables.retain(|_| !hidden.next().unwrap_or(false));
+        variables
     }
 
     /// The live locals, upvars and awaited future of `frame`, from [`Self::async_frames`]

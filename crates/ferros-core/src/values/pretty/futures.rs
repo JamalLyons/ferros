@@ -6,6 +6,17 @@
 //! `Panicked`, and `Suspend0`, `Suspend1`, ... (one per `.await`, holding the locals live
 //! across it, the awaited future as `__awaitee`, and the upvars). This module renders the
 //! state by name with the fields that are live in it, instead of the raw discriminant.
+//!
+//! # Map of this file
+//!
+//! - `---- Coroutine states ----`: `CoroutineState`, `coroutine_state`, `is_coroutine`,
+//!   `coroutine_for_resume`, `active_state`.
+//! - `---- Async call chains ----`: `FieldRole`, `CoroutineFrame`, `coroutine_chain`,
+//!   `coroutine_function`, `coroutine_place`, `field_roles`, `coroutine_frame`.
+//! - `---- Moved upvars ----`: `moves_upvars`, `survives_move`, `ResumeLayout`,
+//!   `resume_layout`.
+//! - `---- Printer ----`: `CoroutinePrinter`.
+//! - `---- Tests ----`: `mod tests`.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -19,6 +30,7 @@ use crate::values::path::Place;
 use crate::values::tree::{self, Child, Children};
 use crate::values::types::{Member, RustEnum, Type, TypeId, TypeKind, TypeTable, Variant};
 
+// ---- Coroutine states ----
 /// The suffix of a coroutine's payload struct for the state before its first poll.
 const UNRESUMED: &str = "Unresumed";
 
@@ -282,12 +294,7 @@ pub(crate) fn coroutine_chain(root: Place, formatter: &mut ValueFormatter<'_>) -
 /// name of no known kind is returned as is.
 pub(crate) fn coroutine_function(type_name: &str) -> String
 {
-    // The innermost coroutine segment: an `async` block inside an `async fn` names both.
-    let found = ENV_KINDS
-        .iter()
-        .filter_map(|kind| Some((last_top(type_name, &format!("::{{{kind}#"))?, *kind)))
-        .max_by_key(|&(at, _)| at);
-    let Some((at, kind)) = found else {
+    let Some((at, kind)) = innermost_env(type_name) else {
         return type_name.to_owned();
     };
     let (parent, rest) = type_name.split_at(at);
@@ -300,6 +307,16 @@ pub(crate) fn coroutine_function(type_name: &str) -> String
     } else {
         format!("{parent}{}{generics}", env.replacen("_env#", "#", 1))
     }
+}
+
+/// Where the innermost coroutine segment of `type_name` starts, and its kind: an `async`
+/// block inside an `async fn` names both.
+fn innermost_env(type_name: &str) -> Option<(usize, &'static str)>
+{
+    ENV_KINDS
+        .iter()
+        .filter_map(|kind| Some((last_top(type_name, &format!("::{{{kind}#"))?, *kind)))
+        .max_by_key(|&(at, _)| at)
 }
 
 /// Byte index of the last `needle` in `text` outside brackets.
@@ -438,7 +455,9 @@ fn is_unnamed_local(member: &Member) -> bool
 }
 
 /// The state, source location and live fields of the coroutine at `place`. Compiler-saved
-/// locals without a source name (see [`is_unnamed_local`]) are not among the fields.
+/// locals without a source name (see [`is_unnamed_local`]) are not among the fields, nor,
+/// in a suspended `async fn`, an upvar its body moved out (see [`moves_upvars`]) whose
+/// bytes do not [survive the move](survives_move).
 pub(crate) fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<CoroutineFrame>
 {
     let ty = formatter.types().get(place.ty)?;
@@ -461,19 +480,18 @@ pub(crate) fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>)
             None => (&[][..], 0),
         };
         let members = payload.fields();
-        let roles = field_roles(
-            members,
-            base,
-            unresumed,
-            unresumed_base,
-            matches!(state, CoroutineState::Suspend(_)),
-        );
+        let suspended = matches!(state, CoroutineState::Suspend(_));
+        let roles = field_roles(members, base, unresumed, unresumed_base, suspended);
+        let moves_upvars = suspended && moves_upvars(&type_name);
         members
             .iter()
             .zip(roles)
             .filter_map(|(member, role)| {
                 let role = role?;
                 if role == FieldRole::Local && is_unnamed_local(member) {
+                    return None;
+                }
+                if role == FieldRole::Upvar && moves_upvars && !member.ty.is_some_and(|ty| survives_move(ty, types)) {
                     return None;
                 }
                 let [child] = tree::fields(place, std::slice::from_ref(member), base, types)
@@ -493,6 +511,96 @@ pub(crate) fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>)
         address: tree::address(place),
         source: variant.source.clone(),
         fields,
+    })
+}
+
+// ---- Moved upvars ----
+/// Whether the body of the coroutine named `type_name` begins by moving each upvar into a
+/// local of its name: rustc lowers `async fn f(x: T)` to a coroutine whose body begins
+/// `let x = x;`. Once such a coroutine has been resumed, an upvar is moved-from storage:
+/// when the local is live across a suspension point rustc saves it (and describes the
+/// upvar at its offset), and when it is not, nothing owns the upvar's bytes any more. An
+/// `async` block uses its captures in place and is not such a coroutine.
+pub(crate) fn moves_upvars(type_name: &str) -> bool
+{
+    innermost_env(type_name).is_some_and(|(_, kind)| kind.ends_with("fn_env"))
+}
+
+/// The most nested types [`survives_move`] looks through: a bound on deep or cyclic types.
+const MAX_MOVE_DEPTH: usize = 16;
+
+/// Whether a moved-from value of type `ty` still reads as the value it held: a value
+/// with no pointer inside it (integers, floats, `bool`, `char`, and structs, tuples,
+/// arrays and enums of them). A moved-from pointer, `Box`, `Arc`, `Vec` or `String`
+/// aliases what its new owner holds, or what it has already freed, and does not.
+pub(crate) fn survives_move(ty: TypeId, types: &TypeTable) -> bool
+{
+    fn walk(ty: TypeId, types: &TypeTable, depth: usize) -> bool
+    {
+        let Some(depth) = depth.checked_sub(1) else {
+            return false;
+        };
+        let Some(ty) = types.get(types.strip_aliases(ty)) else {
+            return false;
+        };
+        let members = |members: &[Member]| {
+            members
+                .iter()
+                .all(|member| member.ty.is_some_and(|ty| walk(ty, types, depth)))
+        };
+        match &ty.kind {
+            TypeKind::Base(_) | TypeKind::Enumeration(_) => true,
+            TypeKind::Struct(composite) | TypeKind::Tuple(composite) => !ty.declaration && members(&composite.members),
+            TypeKind::Enum(layout) => {
+                !ty.declaration
+                    && members(&layout.members)
+                    && layout.variants.iter().all(|variant| members(&variant.members))
+            }
+            TypeKind::Array(array) => array.element.is_some_and(|element| walk(element, types, depth)),
+            _ => false,
+        }
+    }
+    walk(ty, types, MAX_MOVE_DEPTH)
+}
+
+/// The captured upvars of the coroutine whose resume function a stopped frame runs.
+pub(crate) struct ResumeLayout
+{
+    /// The coroutine's type.
+    pub(crate) ty: TypeId,
+    /// The coroutine's size in bytes, when DWARF records it.
+    pub(crate) size: Option<u64>,
+    /// Whether its body moves each upvar into a local of its name (see [`moves_upvars`]).
+    pub(crate) moves_upvars: bool,
+    /// Each upvar: name, type, and byte offset in the coroutine.
+    pub(crate) upvars: Vec<(String, TypeId, u64)>,
+}
+
+/// The coroutine whose resume function `function` (a demangled symbol such as
+/// `crate::f::{closure#0}`) is, and its upvars as the `Unresumed` state lays them out.
+pub(crate) fn resume_layout(function: &str, types: &TypeTable) -> Option<ResumeLayout>
+{
+    let id = coroutine_for_resume(function, types)?;
+    let ty = types.get(id)?;
+    let (TypeKind::Enum(layout), Some(name)) = (&ty.kind, ty.name.as_deref()) else {
+        return None;
+    };
+    let (_, payload) = layout
+        .variants
+        .iter()
+        .filter_map(|variant| coroutine_state(variant, name, types))
+        .find(|(state, _)| *state == CoroutineState::Unresumed)?;
+    let base = payload.member.offset.unwrap_or(0);
+    let upvars = payload
+        .fields()
+        .iter()
+        .filter_map(|member| Some((member.name.clone()?, member.ty?, member.offset?.checked_add(base)?)))
+        .collect();
+    Some(ResumeLayout {
+        ty: id,
+        size: ty.size,
+        moves_upvars: moves_upvars(name),
+        upvars,
     })
 }
 
@@ -547,6 +655,7 @@ impl PrettyPrinter for CoroutinePrinter
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests
 {
@@ -614,6 +723,17 @@ mod tests
         }
         assert_eq!(CoroutineState::Suspend(7).suspend_index(), Some(7));
         assert_eq!(CoroutineState::Unresumed.suspend_index(), None);
+    }
+
+    #[test]
+    fn only_async_fn_bodies_move_their_upvars()
+    {
+        assert!(moves_upvars("app::leaf::{async_fn_env#0}"));
+        assert!(moves_upvars("app::Foo::run::{async_fn_env#0}<app::g::{async_block_env#0}>"));
+        assert!(!moves_upvars("app::main::{async_block_env#2}"));
+        assert!(!moves_upvars("app::f::{async_fn_env#0}::{async_block_env#1}"));
+        assert!(moves_upvars("app::main::{async_block_env#0}::{async_fn_env#0}"));
+        assert!(!moves_upvars("app::Plain"));
     }
 
     #[test]

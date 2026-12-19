@@ -3,7 +3,8 @@
 //! current-thread runtimes and a `LocalSet`, parked tasks with their logical async call chains, and a
 //! program without Tokio reports no runtime instead of an error. Tasks and task
 //! backtraces are cached for a stop and dropped when target memory is written, and a
-//! `Controller` serves them (issue #1078).
+//! `Controller` serves them (issue #1078). A parked frame does not list an argument its
+//! body moved out (issue #1235).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
@@ -257,5 +258,41 @@ fn controller_serves_async_tasks_and_backtraces()
 
         let error = controller.async_backtrace(u64::MAX).expect_err("no such task");
         assert!(matches!(error, DebuggerError::InvalidArgument(_)), "{error}");
+    });
+}
+
+/// Issue #1235: `parked_outer` moved `wake` into `parked_leaf`, which moved it into the
+/// receiver it awaits, so neither frame lists it; `index`, an integer, keeps its value, and
+/// `ready`, live across the `.await`, is the local rustc saved.
+#[test]
+fn parked_frames_omit_arguments_moved_out()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_tokio");
+        let (mut d, _) = stop_in_running_task(t, &fixture, &["current"]);
+        let tasks = d.async_tasks().expect("async tasks");
+        let task = parked_task(&tasks.tasks).clone();
+        let frames = d.async_backtrace(task.id).expect("backtrace");
+        assert_eq!(frames.len(), 2, "{frames:?}");
+        let names =
+            |nodes: &[ferros_core::values::ValueNode]| nodes.iter().map(|node| node.name.clone()).collect::<Vec<_>>();
+        let leaf = d
+            .async_frame_variables(&frames[0], FormatOptions::default())
+            .expect("the leaf's variables");
+        assert_eq!(
+            (names(&leaf.locals), names(&leaf.upvars)),
+            (vec!["scaled".to_owned()], vec!["index".to_owned()])
+        );
+        let outer = d
+            .async_frame_variables(&frames[1], FormatOptions::default())
+            .expect("the outer frame's variables");
+        assert_eq!(
+            (names(&outer.locals), names(&outer.upvars)),
+            (vec!["ready".to_owned()], vec!["index".to_owned()])
+        );
+        let leaf_index = &leaf.upvars[0].summary;
+        let scaled: u32 = leaf.locals[0].summary.parse().expect("scaled");
+        assert_eq!(leaf_index, &(scaled / 10).to_string(), "{leaf:?}");
+        assert_eq!(&outer.upvars[0].summary, leaf_index, "{outer:?}");
     });
 }

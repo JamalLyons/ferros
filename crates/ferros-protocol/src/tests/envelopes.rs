@@ -66,6 +66,7 @@ fn response_breakpoint()
                 line: Some(42),
                 image: None,
             }],
+            hardware: false,
         }),
     );
     golden(

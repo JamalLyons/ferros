@@ -50,8 +50,9 @@ use ferros_core::{BreakpointLocation, DebuggerError, HitCondition, LogicalBreakp
 use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{
     Breakpoint, BreakpointEventBody, BreakpointEventReason, ExceptionBreakMode, ExceptionInfoArguments,
-    ExceptionInfoResponseBody, OutputCategory, OutputEventBody, RUST_PANIC_FILTER, Request, SetBreakpointsArguments,
-    SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments, Source, StoppedEventBody,
+    ExceptionInfoResponseBody, HARDWARE_BREAKPOINT_MODE, OutputCategory, OutputEventBody, RUST_PANIC_FILTER, Request,
+    SetBreakpointsArguments, SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments,
+    Source, StoppedEventBody,
 };
 
 use super::lifecycle::arguments;
@@ -106,6 +107,8 @@ struct Conditions
     hit_condition: Option<HitCondition>,
     condition: Option<ValueCondition>,
     log_message: Option<LogMessage>,
+    /// Its `mode` is [`HARDWARE_BREAKPOINT_MODE`].
+    hardware: bool,
 }
 
 impl Conditions
@@ -117,6 +120,7 @@ impl Conditions
             hit_condition: self.hit_condition,
             condition: self.condition.clone(),
             log_message: self.log_message.clone(),
+            hardware: self.hardware,
         }
     }
 }
@@ -570,9 +574,19 @@ fn parse_hit_condition(text: &str) -> Result<HitCondition, String>
     }
 }
 
-/// Parse a breakpoint's optional `condition`, `hitCondition`, and `logMessage`.
-fn parse_options(condition: Option<&str>, hit_condition: Option<&str>, log_message: Option<&str>) -> Options
+/// Parse a breakpoint's optional `condition`, `hitCondition`, `logMessage` and `mode`.
+fn parse_options(
+    condition: Option<&str>,
+    hit_condition: Option<&str>,
+    log_message: Option<&str>,
+    mode: Option<&str>,
+) -> Options
 {
+    let hardware = match mode {
+        None => false,
+        Some(HARDWARE_BREAKPOINT_MODE) => true,
+        Some(other) => return Options::Invalid(format!("unknown breakpoint mode '{other}'")),
+    };
     let condition = match condition.map(str::trim).filter(|text| !text.is_empty()) {
         Some(text) => match ValueCondition::parse(text) {
             Ok(parsed) => Some(parsed),
@@ -598,6 +612,7 @@ fn parse_options(condition: Option<&str>, hit_condition: Option<&str>, log_messa
         hit_condition,
         condition,
         log_message,
+        hardware,
     })
 }
 
@@ -622,6 +637,7 @@ fn set_breakpoints(server: &mut Server, request: &Request) -> Reply
             breakpoint.condition.as_deref(),
             breakpoint.hit_condition.as_deref(),
             breakpoint.log_message.as_deref(),
+            breakpoint.mode.as_deref(),
         );
         wanted.push((key, options));
     }
@@ -642,7 +658,12 @@ fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
         .breakpoints
         .iter()
         .map(|breakpoint| {
-            let options = parse_options(breakpoint.condition.as_deref(), breakpoint.hit_condition.as_deref(), None);
+            let options = parse_options(
+                breakpoint.condition.as_deref(),
+                breakpoint.hit_condition.as_deref(),
+                None,
+                breakpoint.mode.as_deref(),
+            );
             (Key::Function(breakpoint.name.clone()), options)
         })
         .collect();
@@ -869,7 +890,7 @@ mod tests
     #[test]
     fn changed_options_replace_the_entry()
     {
-        let cond = parse_options(Some("x == 1"), None, None);
+        let cond = parse_options(Some("x == 1"), None, None, None);
         let invalid = Options::Invalid("bad condition".to_owned());
         let entries = vec![
             entry(1, line(10), Some(1), plain()),

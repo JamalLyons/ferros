@@ -85,6 +85,7 @@ pub fn ferros_protocol::breakpoint::HitCondition::fmt(&self, &mut core::fmt::For
 pub struct ferros_protocol::breakpoint::Breakpoint
 pub ferros_protocol::breakpoint::Breakpoint::condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::breakpoint::Breakpoint::enabled: bool
+pub ferros_protocol::breakpoint::Breakpoint::hardware: bool
 pub ferros_protocol::breakpoint::Breakpoint::hit_condition: core::option::Option<ferros_protocol::breakpoint::HitCondition>
 pub ferros_protocol::breakpoint::Breakpoint::hit_count: u64
 pub ferros_protocol::breakpoint::Breakpoint::id: u64
@@ -124,6 +125,11 @@ pub ferros_protocol::dap::breakpoints::Breakpoint::verified: bool
 pub struct ferros_protocol::dap::breakpoints::BreakpointEventBody
 pub ferros_protocol::dap::breakpoints::BreakpointEventBody::breakpoint: ferros_protocol::dap::breakpoints::Breakpoint
 pub ferros_protocol::dap::breakpoints::BreakpointEventBody::reason: ferros_protocol::dap::breakpoints::BreakpointEventReason
+pub struct ferros_protocol::dap::breakpoints::BreakpointMode
+pub ferros_protocol::dap::breakpoints::BreakpointMode::applies_to: alloc::vec::Vec<alloc::string::String>
+pub ferros_protocol::dap::breakpoints::BreakpointMode::description: core::option::Option<alloc::string::String>
+pub ferros_protocol::dap::breakpoints::BreakpointMode::label: alloc::string::String
+pub ferros_protocol::dap::breakpoints::BreakpointMode::mode: alloc::string::String
 pub struct ferros_protocol::dap::breakpoints::ContinueResponseBody
 pub ferros_protocol::dap::breakpoints::ContinueResponseBody::all_threads_continued: bool
 pub struct ferros_protocol::dap::breakpoints::ExceptionInfoArguments
@@ -135,6 +141,7 @@ pub ferros_protocol::dap::breakpoints::ExceptionInfoResponseBody::exception_id: 
 pub struct ferros_protocol::dap::breakpoints::FunctionBreakpoint
 pub ferros_protocol::dap::breakpoints::FunctionBreakpoint::condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::dap::breakpoints::FunctionBreakpoint::hit_condition: core::option::Option<alloc::string::String>
+pub ferros_protocol::dap::breakpoints::FunctionBreakpoint::mode: core::option::Option<alloc::string::String>
 pub ferros_protocol::dap::breakpoints::FunctionBreakpoint::name: alloc::string::String
 pub struct ferros_protocol::dap::breakpoints::SetBreakpointsArguments
 pub ferros_protocol::dap::breakpoints::SetBreakpointsArguments::breakpoints: alloc::vec::Vec<ferros_protocol::dap::breakpoints::SourceBreakpoint>
@@ -157,9 +164,11 @@ pub ferros_protocol::dap::breakpoints::SourceBreakpoint::condition: core::option
 pub ferros_protocol::dap::breakpoints::SourceBreakpoint::hit_condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::dap::breakpoints::SourceBreakpoint::line: i64
 pub ferros_protocol::dap::breakpoints::SourceBreakpoint::log_message: core::option::Option<alloc::string::String>
+pub ferros_protocol::dap::breakpoints::SourceBreakpoint::mode: core::option::Option<alloc::string::String>
 pub struct ferros_protocol::dap::breakpoints::ThreadArguments
 pub ferros_protocol::dap::breakpoints::ThreadArguments::single_thread: core::option::Option<bool>
 pub ferros_protocol::dap::breakpoints::ThreadArguments::thread_id: i64
+pub const ferros_protocol::dap::breakpoints::HARDWARE_BREAKPOINT_MODE: &str
 pub const ferros_protocol::dap::breakpoints::RUST_PANIC_FILTER: &str
 pub mod ferros_protocol::dap::disassemble
 pub enum ferros_protocol::dap::disassemble::DisassembledInstructionPresentationHint
@@ -312,6 +321,7 @@ pub mod ferros_protocol::dap::requests
 pub struct ferros_protocol::dap::requests::AttachArguments
 pub ferros_protocol::dap::requests::AttachArguments::pid: u32
 pub struct ferros_protocol::dap::requests::Capabilities
+pub ferros_protocol::dap::requests::Capabilities::breakpoint_modes: alloc::vec::Vec<ferros_protocol::dap::breakpoints::BreakpointMode>
 pub ferros_protocol::dap::requests::Capabilities::exception_breakpoint_filters: alloc::vec::Vec<ferros_protocol::dap::requests::ExceptionBreakpointsFilter>
 pub ferros_protocol::dap::requests::Capabilities::support_suspend_debuggee: bool
 pub ferros_protocol::dap::requests::Capabilities::supports_conditional_breakpoints: bool
@@ -401,7 +411,13 @@ pub ferros_protocol::dap::Breakpoint::verified: bool
 pub struct ferros_protocol::dap::BreakpointEventBody
 pub ferros_protocol::dap::BreakpointEventBody::breakpoint: ferros_protocol::dap::breakpoints::Breakpoint
 pub ferros_protocol::dap::BreakpointEventBody::reason: ferros_protocol::dap::breakpoints::BreakpointEventReason
+pub struct ferros_protocol::dap::BreakpointMode
+pub ferros_protocol::dap::BreakpointMode::applies_to: alloc::vec::Vec<alloc::string::String>
+pub ferros_protocol::dap::BreakpointMode::description: core::option::Option<alloc::string::String>
+pub ferros_protocol::dap::BreakpointMode::label: alloc::string::String
+pub ferros_protocol::dap::BreakpointMode::mode: alloc::string::String
 pub struct ferros_protocol::dap::Capabilities
+pub ferros_protocol::dap::Capabilities::breakpoint_modes: alloc::vec::Vec<ferros_protocol::dap::breakpoints::BreakpointMode>
 pub ferros_protocol::dap::Capabilities::exception_breakpoint_filters: alloc::vec::Vec<ferros_protocol::dap::requests::ExceptionBreakpointsFilter>
 pub ferros_protocol::dap::Capabilities::support_suspend_debuggee: bool
 pub ferros_protocol::dap::Capabilities::supports_conditional_breakpoints: bool
@@ -476,6 +492,7 @@ pub ferros_protocol::dap::ExitedEventBody::exit_code: i64
 pub struct ferros_protocol::dap::FunctionBreakpoint
 pub ferros_protocol::dap::FunctionBreakpoint::condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::dap::FunctionBreakpoint::hit_condition: core::option::Option<alloc::string::String>
+pub ferros_protocol::dap::FunctionBreakpoint::mode: core::option::Option<alloc::string::String>
 pub ferros_protocol::dap::FunctionBreakpoint::name: alloc::string::String
 pub struct ferros_protocol::dap::InitializeArguments
 pub ferros_protocol::dap::InitializeArguments::adapter_id: alloc::string::String
@@ -539,6 +556,7 @@ pub ferros_protocol::dap::SourceBreakpoint::condition: core::option::Option<allo
 pub ferros_protocol::dap::SourceBreakpoint::hit_condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::dap::SourceBreakpoint::line: i64
 pub ferros_protocol::dap::SourceBreakpoint::log_message: core::option::Option<alloc::string::String>
+pub ferros_protocol::dap::SourceBreakpoint::mode: core::option::Option<alloc::string::String>
 pub struct ferros_protocol::dap::StackFrame
 pub ferros_protocol::dap::StackFrame::column: i64
 pub ferros_protocol::dap::StackFrame::id: i64
@@ -592,6 +610,7 @@ pub ferros_protocol::dap::VariablesArguments::start: core::option::Option<i64>
 pub ferros_protocol::dap::VariablesArguments::variables_reference: i64
 pub struct ferros_protocol::dap::VariablesResponseBody
 pub ferros_protocol::dap::VariablesResponseBody::variables: alloc::vec::Vec<ferros_protocol::dap::inspect::Variable>
+pub const ferros_protocol::dap::HARDWARE_BREAKPOINT_MODE: &str
 pub const ferros_protocol::dap::RUST_PANIC_FILTER: &str
 pub mod ferros_protocol::disassembly
 pub struct ferros_protocol::disassembly::Disassembly
@@ -876,6 +895,7 @@ pub ferros_protocol::params::BreakParams::address: core::option::Option<ferros_p
 pub ferros_protocol::params::BreakParams::condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::params::BreakParams::file: core::option::Option<alloc::string::String>
 pub ferros_protocol::params::BreakParams::function: core::option::Option<alloc::string::String>
+pub ferros_protocol::params::BreakParams::hardware: bool
 pub ferros_protocol::params::BreakParams::hit_condition: core::option::Option<ferros_protocol::breakpoint::HitCondition>
 pub ferros_protocol::params::BreakParams::line: core::option::Option<u32>
 pub ferros_protocol::params::BreakParams::log_message: core::option::Option<alloc::string::String>
@@ -1443,6 +1463,7 @@ pub fn ferros_protocol::async_task::AsyncTasksList::from(&ferros_core::async_rt:
 pub struct ferros_protocol::Breakpoint
 pub ferros_protocol::Breakpoint::condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::Breakpoint::enabled: bool
+pub ferros_protocol::Breakpoint::hardware: bool
 pub ferros_protocol::Breakpoint::hit_condition: core::option::Option<ferros_protocol::breakpoint::HitCondition>
 pub ferros_protocol::Breakpoint::hit_count: u64
 pub ferros_protocol::Breakpoint::id: u64

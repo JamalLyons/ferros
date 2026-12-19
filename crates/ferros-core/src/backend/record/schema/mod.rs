@@ -164,6 +164,14 @@ pub enum BackendCall
         /// The watchpoints programmed, replacing any before.
         watchpoints: Vec<TraceWatchpoint>,
     },
+    /// [`Backend::hardware_breakpoint_slots`](crate::backend::Backend::hardware_breakpoint_slots).
+    HardwareBreakpointSlots,
+    /// [`Backend::set_hardware_breakpoints`](crate::backend::Backend::set_hardware_breakpoints).
+    SetHardwareBreakpoints
+    {
+        /// The breakpoint addresses programmed, replacing any before.
+        addresses: Vec<u64>,
+    },
     /// [`Backend::architecture`](crate::backend::Backend::architecture).
     Architecture,
     /// [`Backend::arch`](crate::backend::Backend::arch).
@@ -210,6 +218,8 @@ pub enum BackendOutcome
     ImageLoadNotifier(Option<TraceImageLoadNotifier>),
     /// Hardware watchpoint count returned by `watchpoint_slots`.
     WatchpointSlots(usize),
+    /// Hardware breakpoint count returned by `hardware_breakpoint_slots`.
+    HardwareBreakpointSlots(usize),
     /// Architecture returned by `architecture`.
     Architecture(TraceArchitecture),
     /// Configured architecture descriptor returned by `arch`.

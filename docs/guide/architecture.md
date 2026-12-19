@@ -165,7 +165,7 @@ On macOS, `MacOSBackend` produces these from a Mach exception-port loop that que
 
 #### Breakpoints
 
-`Session` manages logical breakpoints (`session/breakpoints.rs`, `session/location.rs`, `breakpoints/mod.rs`) covering `file:line`, function paths, and raw addresses, plus hit-count/value conditions, logpoints, and Rust panic catchpoints. `BreakpointStore` is an address-keyed `HashMap` with `&mut self` methods owned by the single thread running `Session`. Hardware watchpoints are `Session` operations (`session/watchpoints.rs`) over `Backend::watchpoint_slots` and `Backend::set_watchpoints`. Hardware execution breakpoints are not implemented.
+`Session` manages logical breakpoints (`session/breakpoints.rs`, `session/location.rs`, `breakpoints/mod.rs`) covering `file:line`, function paths, and raw addresses, plus hit-count/value conditions, logpoints, and Rust panic catchpoints. `BreakpointStore` is an address-keyed `HashMap` with `&mut self` methods owned by the single thread running `Session`. Hardware watchpoints are `Session` operations (`session/watchpoints.rs`) over `Backend::watchpoint_slots` and `Backend::set_watchpoints`. Hardware execution breakpoints are logical breakpoints with `hardware` set (`session/hardware_breakpoints.rs`) over `Backend::hardware_breakpoint_slots` and `Backend::set_hardware_breakpoints`; the step-over of `session/stepping.rs` clears them for the step.
 
 #### Symbols, images, and unwinding
 

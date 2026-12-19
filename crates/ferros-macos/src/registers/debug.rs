@@ -1,13 +1,14 @@
 //! # macOS Debug Register Manipulation
 //!
 //! Functions to read and write CPU debug registers for hardware single-step
-//! ([`set_single_step`]) and hardware watchpoints (`set_thread_watchpoints`,
-//! `set_task_watchpoints`).
+//! ([`set_single_step`]), and hardware watchpoints and execution breakpoints
+//! (`set_thread_debug`, `set_task_debug`).
 //!
 //! ## Flavors
 //!
-//! - **ARM64**: `ARM_DEBUG_STATE64` (flavor 15) - `MDSCR_EL1.SS`, and the watchpoint value
-//!   and control registers `DBGWVR<n>_EL1` / `DBGWCR<n>_EL1`
+//! - **ARM64**: `ARM_DEBUG_STATE64` (flavor 15) - `MDSCR_EL1.SS`, the watchpoint value and
+//!   control registers `DBGWVR<n>_EL1` / `DBGWCR<n>_EL1`, and the breakpoint value and
+//!   control registers `DBGBVR<n>_EL1` / `DBGBCR<n>_EL1`
 //!
 //! ## See Also
 #![cfg_attr(target_arch = "aarch64", doc = "- [`super::arm64`] for general-purpose ARM64 registers")]
@@ -16,6 +17,7 @@ use ferros_core::backend::{HardwareWatchpoint, WatchAccess};
 #[cfg(not(target_arch = "aarch64"))]
 use ferros_core::error::DebuggerError;
 use ferros_core::error::Result;
+use ferros_core::types::Address;
 use ferros_core::{BackendError, BackendResult};
 #[cfg(target_arch = "aarch64")]
 use libc::natural_t;
@@ -149,6 +151,87 @@ pub(crate) fn hardware_watchpoint_slots() -> usize
     usize::try_from(count).map_or(0, |count| count.min(MAX_WATCHPOINTS))
 }
 
+/// Most execution breakpoints `ARM_DEBUG_STATE64` holds; the hardware may have fewer
+/// (`hw.optional.breakpoint`).
+pub(crate) const MAX_BREAKPOINTS: usize = 16;
+
+/// How many hardware execution breakpoints this machine has: `hw.optional.breakpoint`,
+/// capped at [`MAX_BREAKPOINTS`]; 0 when it cannot be read.
+pub(crate) fn hardware_breakpoint_slots() -> usize
+{
+    let mut count: u32 = 0;
+    let mut size = std::mem::size_of::<u32>();
+    // SAFETY: the name is NUL-terminated, and `count`/`size` describe a writable `u32`.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"hw.optional.breakpoint".as_ptr(),
+            (&raw mut count).cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 || size != std::mem::size_of::<u32>() {
+        return 0;
+    }
+    usize::try_from(count).map_or(0, |count| count.min(MAX_BREAKPOINTS))
+}
+
+/// `DBGBCR_EL1.E`: the breakpoint is enabled.
+const BCR_ENABLE: u64 = 1;
+/// `DBGBCR_EL1.PMC` = `0b10`: match EL0 (user) execution only. XNU forces it anyway.
+const BCR_EL0: u64 = 0b10 << 1;
+/// `DBGBCR_EL1.BAS` = `0b1111`: match the whole A64 instruction at the address.
+const BCR_BAS_A64: u64 = 0b1111 << 5;
+
+/// One programmed execution breakpoint: its `DBGBVR` (instruction address) and `DBGBCR`
+/// values. `DBGBCR.BT` is 0: an unlinked instruction address match.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct BreakRegisters
+{
+    pub(crate) value: u64,
+    pub(crate) control: u64,
+}
+
+/// Encode an execution breakpoint at each of `addresses`, one per slot, checking that they
+/// fit in `slots` and that each is an A64 instruction address (4-byte aligned).
+///
+/// ## Errors
+///
+/// `BackendError::Unsupported` for too many breakpoints or an unaligned address.
+pub(crate) fn encode_breakpoints(addresses: &[Address], slots: usize) -> BackendResult<Vec<BreakRegisters>>
+{
+    if addresses.len() > slots.min(MAX_BREAKPOINTS) {
+        return Err(BackendError::Unsupported(format!(
+            "{} hardware breakpoints requested, but the hardware has {slots}",
+            addresses.len()
+        )));
+    }
+    addresses
+        .iter()
+        .map(|address| {
+            let address = address.value();
+            if address & 3 != 0 {
+                return Err(BackendError::Unsupported(format!(
+                    "cannot set a hardware breakpoint at {address:#x}: an arm64 instruction address is 4-byte aligned"
+                )));
+            }
+            Ok(BreakRegisters {
+                value: address,
+                control: BCR_ENABLE | BCR_EL0 | BCR_BAS_A64,
+            })
+        })
+        .collect()
+}
+
+/// The watchpoints and execution breakpoints a process's debug registers hold, encoded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DebugRegisters
+{
+    pub(crate) watchpoints: Vec<WatchRegisters>,
+    pub(crate) breakpoints: Vec<BreakRegisters>,
+}
+
 /// `DBGWCR_EL1.E`: the watchpoint is enabled.
 const WCR_ENABLE: u64 = 1;
 /// `DBGWCR_EL1.PAC` = `0b10`: match EL0 (user) accesses only. XNU forces it anyway.
@@ -209,19 +292,20 @@ pub(crate) fn encode_watchpoints(watchpoints: &[HardwareWatchpoint], slots: usiz
         .collect()
 }
 
-/// Program `watchpoints` (from [`encode_watchpoints`]) into `thread`'s debug registers,
-/// clearing every other watchpoint slot and keeping its breakpoints and `MDSCR_EL1`.
+/// Program `registers` (from [`encode_watchpoints`] and [`encode_breakpoints`]) into
+/// `thread`'s debug registers, clearing every other watchpoint and breakpoint slot and
+/// keeping `MDSCR_EL1`.
 ///
 /// The thread must be stopped.
 ///
 /// ## Errors
 ///
 /// As for [`set_single_step`].
-pub(crate) fn set_thread_watchpoints(thread: thread_act_t, watchpoints: &[WatchRegisters]) -> Result<()>
+pub(crate) fn set_thread_debug(thread: thread_act_t, registers: &DebugRegisters) -> Result<()>
 {
     #[cfg(not(target_arch = "aarch64"))]
     {
-        let _ = (thread, watchpoints);
+        let _ = (thread, registers);
         Err(DebuggerError::InvalidArgument(
             "watchpoints are only supported on arm64 macOS".to_string(),
         ))
@@ -244,7 +328,7 @@ pub(crate) fn set_thread_watchpoints(thread: thread_act_t, watchpoints: &[WatchR
                 return Err(mach_failure("thread_get_state", kr).into());
             }
             super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
-            fill_watchpoints(&mut state, watchpoints);
+            fill(&mut state, registers);
             super::note_set_state();
             let kr = ffi::thread_set_state(
                 thread,
@@ -260,17 +344,17 @@ pub(crate) fn set_thread_watchpoints(thread: thread_act_t, watchpoints: &[WatchR
     }
 }
 
-/// Program `watchpoints` as `task`'s task-wide debug state, which XNU copies into every
-/// thread the task creates afterwards. Task-wide breakpoints are cleared.
+/// Program `registers` as `task`'s task-wide debug state, which XNU copies into every
+/// thread the task creates afterwards.
 ///
 /// ## Errors
 ///
 /// `DebuggerError::Backend` keeping the `kern_return_t` if `task_set_state` fails.
-pub(crate) fn set_task_watchpoints(task: libc::mach_port_t, watchpoints: &[WatchRegisters]) -> Result<()>
+pub(crate) fn set_task_debug(task: libc::mach_port_t, registers: &DebugRegisters) -> Result<()>
 {
     #[cfg(not(target_arch = "aarch64"))]
     {
-        let _ = (task, watchpoints);
+        let _ = (task, registers);
         Err(DebuggerError::InvalidArgument(
             "watchpoints are only supported on arm64 macOS".to_string(),
         ))
@@ -278,7 +362,7 @@ pub(crate) fn set_task_watchpoints(task: libc::mach_port_t, watchpoints: &[Watch
     #[cfg(target_arch = "aarch64")]
     {
         let mut state = ArmDebugState64::default();
-        fill_watchpoints(&mut state, watchpoints);
+        fill(&mut state, registers);
         // SAFETY: `state` is a correctly sized `ARM_DEBUG_STATE64` buffer that outlives the
         // call; `task` is a task send right the caller holds.
         let kr = unsafe {
@@ -297,13 +381,19 @@ pub(crate) fn set_task_watchpoints(task: libc::mach_port_t, watchpoints: &[Watch
 }
 
 #[cfg(target_arch = "aarch64")]
-fn fill_watchpoints(state: &mut ArmDebugState64, watchpoints: &[WatchRegisters])
+fn fill(state: &mut ArmDebugState64, registers: &DebugRegisters)
 {
     state.wvr = [0; 16];
     state.wcr = [0; 16];
-    for (slot, watchpoint) in watchpoints.iter().take(MAX_WATCHPOINTS).enumerate() {
+    for (slot, watchpoint) in registers.watchpoints.iter().take(MAX_WATCHPOINTS).enumerate() {
         state.wvr[slot] = watchpoint.value;
         state.wcr[slot] = watchpoint.control;
+    }
+    state.bvr = [0; 16];
+    state.bcr = [0; 16];
+    for (slot, breakpoint) in registers.breakpoints.iter().take(MAX_BREAKPOINTS).enumerate() {
+        state.bvr[slot] = breakpoint.value;
+        state.bcr[slot] = breakpoint.control;
     }
 }
 
@@ -348,7 +438,7 @@ mod tests
     use ferros_core::backend::{HardwareWatchpoint, WatchAccess};
     use ferros_core::types::Address;
 
-    use super::{WatchRegisters, encode_watchpoints};
+    use super::{BreakRegisters, WatchRegisters, encode_breakpoints, encode_watchpoints};
 
     fn watch(address: u64, len: u8, access: WatchAccess) -> HardwareWatchpoint
     {
@@ -401,6 +491,36 @@ mod tests
         assert!(empty.is_err());
         let full = encode_watchpoints(&[watch(0x1000, 1, WatchAccess::Write); 3], 2).expect_err("over the slots");
         assert!(full.to_string().contains("has 2"), "{full}");
+    }
+
+    #[test]
+    fn encodes_an_el0_a64_instruction_match()
+    {
+        let encoded = encode_breakpoints(&[Address::new(0x1_0000_0a00), Address::new(0x1_0000_0a04)], 6).expect("encodable");
+        assert_eq!(
+            encoded,
+            vec![
+                // E | PMC=EL0 | BAS=0b1111
+                BreakRegisters {
+                    value: 0x1_0000_0a00,
+                    control: 1 | (0b10 << 1) | (0b1111 << 5),
+                },
+                BreakRegisters {
+                    value: 0x1_0000_0a04,
+                    control: 0x1e5,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_breakpoints_the_hardware_cannot_hold()
+    {
+        let unaligned = encode_breakpoints(&[Address::new(0x1002)], 6).expect_err("unaligned");
+        assert!(unaligned.to_string().contains("4-byte aligned"), "{unaligned}");
+        let full = encode_breakpoints(&[Address::new(0x1000), Address::new(0x1004)], 1).expect_err("over the slots");
+        assert!(full.to_string().contains("has 1"), "{full}");
+        assert!(encode_breakpoints(&[], 0).expect("none").is_empty());
     }
 
     /// A thread of this process, parked and `thread_suspend`ed; resumed and joined on drop.

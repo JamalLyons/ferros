@@ -96,9 +96,11 @@
 //!
 //! ## Out of scope
 //!
-//! Hardware breakpoints and asynchronous APIs are not part of this interface yet.
-//! Hardware watchpoints are: [`Backend::watchpoint_slots`] and
-//! [`Backend::set_watchpoints`], reported as [`StopEvent::Watchpoint`].
+//! Asynchronous APIs are not part of this interface yet. Hardware watchpoints are:
+//! [`Backend::watchpoint_slots`] and [`Backend::set_watchpoints`], reported as
+//! [`StopEvent::Watchpoint`]. So are hardware execution breakpoints:
+//! [`Backend::hardware_breakpoint_slots`] and [`Backend::set_hardware_breakpoints`],
+//! reported as [`StopEvent::Breakpoint`] like a trap.
 //!
 //! ## Testing without a process
 //!
@@ -544,6 +546,60 @@ pub trait Backend: Send
         } else {
             Err(BackendError::Unsupported(
                 "this backend has no hardware watchpoints".to_string(),
+            ))
+        }
+    }
+
+    /// How many hardware execution breakpoints
+    /// [`set_hardware_breakpoints`](Self::set_hardware_breakpoints) can hold at once in the
+    /// current process.
+    ///
+    /// The default returns `Ok(0)`: no hardware breakpoints.
+    ///
+    /// # Preconditions
+    ///
+    /// The target is *Stopped*.
+    ///
+    /// # Errors
+    ///
+    /// - [`BackendError::InvalidState`] with no process or while running.
+    /// - [`BackendError::Os`] if the count cannot be read.
+    fn hardware_breakpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        Ok(0)
+    }
+
+    /// Replace the process's hardware execution breakpoints with one at each of
+    /// `addresses`, on every thread, including threads created later. An empty slice
+    /// clears them. Target memory is not touched.
+    ///
+    /// A thread about to execute the instruction at one of them stops before executing it,
+    /// and [`wait`](Self::wait) reports [`StopEvent::Breakpoint`] with that pc, as for a
+    /// trap. Resuming it with the breakpoint still set stops it there again: the engine
+    /// clears the hardware breakpoints, steps that thread alone over the instruction, and
+    /// programs them again. The backend keeps no other state for them, and the engine
+    /// clears them before [`detach`](Self::detach).
+    ///
+    /// The default accepts only an empty list.
+    ///
+    /// # Preconditions
+    ///
+    /// The target is *Stopped*.
+    ///
+    /// # Errors
+    ///
+    /// - [`BackendError::InvalidState`] with no process or while running.
+    /// - [`BackendError::Unsupported`] for more addresses than
+    ///   [`hardware_breakpoint_slots`](Self::hardware_breakpoint_slots), or one the
+    ///   hardware cannot express (an unaligned instruction address); nothing changes.
+    /// - [`BackendError::Os`] if a thread's debug state cannot be written.
+    fn set_hardware_breakpoints(&mut self, addresses: &[Address]) -> BackendResult<()>
+    {
+        if addresses.is_empty() {
+            Ok(())
+        } else {
+            Err(BackendError::Unsupported(
+                "this backend has no hardware breakpoints".to_string(),
             ))
         }
     }

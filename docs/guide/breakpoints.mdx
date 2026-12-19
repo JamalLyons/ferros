@@ -5,7 +5,7 @@ description: Set breakpoints by source line, function, or address, and manage th
 
 import { Aside } from '@astrojs/starlight/components';
 
-A breakpoint stops the program when a thread reaches an address. Ferros sets software breakpoints: it saves the original instruction, writes an arm64 `BRK` trap in its place, and restores the original bytes when the breakpoint is removed or the session ends.
+A breakpoint stops the program when a thread reaches an address. By default Ferros sets software breakpoints: it saves the original instruction, writes an arm64 `BRK` trap in its place, and restores the original bytes when the breakpoint is removed or the session ends. A [hardware breakpoint](#hardware-breakpoints) (`break --hw`) uses the CPU's breakpoint registers instead and writes nothing.
 
 ## Setting a breakpoint
 
@@ -62,7 +62,7 @@ breakpoint <id>: <n> locations
 
 | Command | What it does |
 | --- | --- |
-| `breakpoints` | List every breakpoint as `<id> <requested location> <enabled\|disabled> hits=<count>`. A breakpoint with several locations adds one line per location. A breakpoint that could not be resolved shows `pending: <reason>`. |
+| `breakpoints` | List every breakpoint as `<id> <requested location> <enabled\|disabled> hits=<count>`, followed by `hardware` for a [hardware breakpoint](#hardware-breakpoints). A breakpoint with several locations adds one line per location. A breakpoint that could not be resolved shows `pending: <reason>`. |
 | `disable <id>` | Stop trapping at every location of the breakpoint, but keep it in the list. |
 | `enable <id>` | Re-arm every location of a disabled breakpoint. |
 | `condition <id> ...` | Set or clear a hit-count condition, value condition, or logpoint message (alias `cond`). See [Conditions, logpoints and panics](#conditions-logpoints-and-panics). |
@@ -191,6 +191,20 @@ While a breakpoint is enabled, the program's code contains a trap instruction. `
 
 When you resume from a breakpoint, Ferros steps the stopped thread over it: it restores the original instruction, executes that one instruction with hardware single-step while every other thread stays suspended, writes the trap back, and then resumes normally. You do not need to disable a breakpoint to get past it.
 
-<Aside type="note" title="Not supported">
-There are no hardware breakpoints; every breakpoint is a software trap. Hardware [watchpoints](#watchpoints) are supported. Hardware breakpoints are on the [roadmap](/docs/roadmap/).
-</Aside>
+## Hardware breakpoints
+
+`break --hw` sets a hardware execution breakpoint: the CPU's breakpoint registers (`DBGBVR`/`DBGBCR` on arm64) stop the thread before it executes the instruction, and nothing is written into the program's code. Use one where code cannot or should not be patched, such as read-only or shared-cache pages, or code that checksums itself.
+
+```text
+(ferros) break --hw parse
+breakpoint 1 at 0x100000f2c: my_app::parse at src/main.rs:9 (hardware)
+(ferros) break --hw main.rs:17 hits >= 3
+```
+
+It takes every location form and clause `break` does (`file:line`, function, `*address`, `hits`, `if`, `log`), resolves again across runs like any source breakpoint, and is listed, disabled, enabled and deleted the same way; `breakpoints` marks it `hardware`. Continuing or stepping from one clears the hardware breakpoints, executes that one instruction, and sets them again.
+
+Limits:
+
+- The hardware has few slots: 6 on Apple silicon. Each distinct address takes one (two hardware breakpoints at one address share it), so a function or line with several locations takes several. Asking for more is an error (`ResourceExhausted`, code `resource_exhausted` in JSON) and adds nothing. A source breakpoint that no longer fits when the program is relaunched stays pending with that reason.
+- In JSON and `ferros rpc` mode a breakpoint has `"hardware": true`, and a structured `break` takes `"hardware": true`. `ferros dap` offers a `hardware` breakpoint mode (`breakpointModes`) for source and function breakpoints.
+- The terminal UI sets one with `:break --hw <location>`.

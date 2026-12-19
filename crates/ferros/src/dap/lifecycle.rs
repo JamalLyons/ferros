@@ -17,8 +17,9 @@ use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMo
 use ferros_core::backend::{DetachMode, Environment, ProcessGroup, StdioSpec};
 use ferros_core::{LaunchSpec, ProcessId, SessionState};
 use ferros_protocol::dap::{
-    AttachArguments, Capabilities, DisconnectArguments, ExceptionBreakpointsFilter, InitializeArguments, LaunchArguments,
-    RUST_PANIC_FILTER, Request, StoppedEventBody, Thread, ThreadsResponseBody,
+    AttachArguments, BreakpointMode, Capabilities, DisconnectArguments, ExceptionBreakpointsFilter,
+    HARDWARE_BREAKPOINT_MODE, InitializeArguments, LaunchArguments, RUST_PANIC_FILTER, Request, StoppedEventBody, Thread,
+    ThreadsResponseBody,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -62,6 +63,14 @@ pub(super) fn capabilities() -> Capabilities
         exception_breakpoint_filters: vec![ExceptionBreakpointsFilter {
             filter: RUST_PANIC_FILTER.to_owned(),
             label: "Rust panic".to_owned(),
+        }],
+        breakpoint_modes: vec![BreakpointMode {
+            mode: HARDWARE_BREAKPOINT_MODE.to_owned(),
+            label: "Hardware".to_owned(),
+            description: Some(
+                "Stop with a CPU breakpoint register instead of a trap written into the code (few slots)".to_owned(),
+            ),
+            applies_to: vec!["source".to_owned()],
         }],
         ..Capabilities::default()
     }

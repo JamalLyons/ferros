@@ -27,6 +27,7 @@ pub(super) fn pending_breakpoint() -> Breakpoint
         log_message: None,
         pending: Some("no process".into()),
         sites: Vec::new(),
+        hardware: false,
     }
 }
 

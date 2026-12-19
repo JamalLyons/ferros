@@ -171,6 +171,10 @@ impl fmt::Display for CallSummary
             BackendCall::ImageLoadNotifier => f.write_str("image_load_notifier()"),
             BackendCall::WatchpointSlots => f.write_str("watchpoint_slots()"),
             BackendCall::SetWatchpoints { watchpoints } => write!(f, "set_watchpoints({watchpoints:?})"),
+            BackendCall::HardwareBreakpointSlots => f.write_str("hardware_breakpoint_slots()"),
+            BackendCall::SetHardwareBreakpoints { addresses } => {
+                write!(f, "set_hardware_breakpoints({addresses:#x?})")
+            }
             BackendCall::Architecture => f.write_str("architecture()"),
             BackendCall::Arch => f.write_str("arch()"),
         }
@@ -694,6 +698,21 @@ impl Backend for ReplayBackend
     {
         self.unit(BackendCall::SetWatchpoints {
             watchpoints: watchpoints.iter().map(TraceWatchpoint::from).collect(),
+        })
+    }
+
+    fn hardware_breakpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        self.answer(BackendCall::HardwareBreakpointSlots, |outcome| match outcome {
+            BackendOutcome::HardwareBreakpointSlots(slots) => Ok(slots),
+            other => Err(wrong_kind("hardware breakpoint slot count", &other)),
+        })
+    }
+
+    fn set_hardware_breakpoints(&mut self, addresses: &[Address]) -> BackendResult<()>
+    {
+        self.unit(BackendCall::SetHardwareBreakpoints {
+            addresses: addresses.iter().map(|address| address.value()).collect(),
         })
     }
 

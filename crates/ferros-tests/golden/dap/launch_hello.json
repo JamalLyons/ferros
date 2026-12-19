@@ -1,6 +1,16 @@
 [
   {
     "body": {
+      "breakpointModes": [
+        {
+          "appliesTo": [
+            "source"
+          ],
+          "description": "Stop with a CPU breakpoint register instead of a trap written into the code (few slots)",
+          "label": "Hardware",
+          "mode": "hardware"
+        }
+      ],
       "exceptionBreakpointFilters": [
         {
           "filter": "rust-panic",

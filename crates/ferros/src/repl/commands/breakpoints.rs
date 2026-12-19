@@ -1,5 +1,6 @@
 //! Breakpoints: `break`, `condition`, `delete`, `enable`, `disable`, `breakpoints`.
 
+use ferros_controller::BreakpointSpec;
 use ferros_core::values::{LogMessage, ValueCondition};
 use ferros_core::{BreakpointLocation, HitCondition, LogicalBreakpointId};
 use ferros_protocol::params::{BreakParams, BreakpointIdParams};
@@ -211,14 +212,26 @@ struct BreakArgs
     hit_condition: Option<HitCondition>,
     condition: Option<ValueCondition>,
     log_message: Option<LogMessage>,
+    /// `--hw`: a hardware execution breakpoint.
+    hardware: bool,
 }
 
-/// Parse `break` arguments: `<location> [hits <op> <n>] [if <condition>] [log <message>]`.
+/// The flag of `break` that asks for a hardware execution breakpoint.
+const HARDWARE_FLAG: &str = "--hw";
+
+/// Parse `break` arguments: `[--hw] <location> [hits <op> <n>] [if <condition>] [log
+/// <message>]`.
 fn parse_break_args(args: &str) -> Result<BreakArgs, CommandError>
 {
+    let args = args.trim();
+    let (hardware, args) = match first_word(args) {
+        (HARDWARE_FLAG, rest) => (true, rest),
+        _ => (false, args),
+    };
     // A keyword starts a clause only after whitespace, so `break hits` names a function.
     let (location_text, clauses) = split_clauses(args)?;
     Ok(BreakArgs {
+        hardware,
         location: parse_location(location_text)?,
         hit_condition: clauses.hits.map(parse_hit_condition).transpose()?,
         condition: clauses.condition.map(parse_value_condition).transpose()?,
@@ -241,6 +254,7 @@ impl BreakArgs
             hit_condition,
             condition: params.condition.as_deref().map(parse_value_condition).transpose()?,
             log_message: params.log_message.as_deref().map(parse_log_template).transpose()?,
+            hardware: params.hardware,
         })
     }
 
@@ -252,8 +266,17 @@ impl BreakArgs
             hit_condition,
             condition,
             log_message,
+            hardware,
         } = self;
-        let breakpoint = if condition.is_some() || log_message.is_some() {
+        let breakpoint = if hardware {
+            ctx.controller().set_breakpoint_from_spec(BreakpointSpec {
+                location,
+                hit_condition,
+                condition,
+                log_message,
+                hardware,
+            })?
+        } else if condition.is_some() || log_message.is_some() {
             ctx.controller()
                 .set_conditional_breakpoint(location, hit_condition, condition, log_message)?
         } else if hit_condition.is_some() {
@@ -307,18 +330,21 @@ impl ReplCommand for Break
 
     fn summary(&self) -> &'static str
     {
-        "add a breakpoint: break <file:line | function | *address> [hits <op> <n>] [if <cond>] [log <msg>]"
+        "add a breakpoint: break [--hw] <file:line | function | *address> [hits <op> <n>] [if <cond>] [log <msg>]"
     }
 
     fn help(&self) -> &'static str
     {
-        "break <file:line | function | *address> [hits <== | >= | %> <n>] [if <condition>] [log <message>] (alias: \
-         b)\n\nAdd a breakpoint at:\n  <file>:<line>  a source line; <file> is a full path or its last components \
+        "break [--hw] <file:line | function | *address> [hits <== | >= | %> <n>] [if <condition>] [log <message>] \
+         (alias: b)\n\nAdd a breakpoint at:\n  <file>:<line>  a source line; <file> is a full path or its last components \
          (main.rs, src/main.rs); your project's files win over dependency and standard library files that \
          also match. A line with no code uses the next line that has code in the same function, and says so; a line outside \
          every function is an error. A trailing :<column> is accepted and ignored.\n  <function>     a Rust function path (parse, my_crate::parse, \
          Counter::bump); the breakpoint is after the function's prologue.\n  *<address>     a runtime address, as \
-         0x-prefixed hex or decimal.\n\nClauses, in any order (or set them later with 'condition'):\n  hits <op> <n>  \
+         0x-prefixed hex or decimal.\n\n--hw makes it a hardware execution breakpoint: the CPU's breakpoint registers \
+         stop the program instead of a trap written into its code, so it works where code cannot be patched \
+         (read-only or shared pages, self-checksumming code). Each location takes one of the few hardware slots \
+         (6 on Apple silicon); asking for more is an error. Conditions, hit counts and logpoints work the same.\n\nClauses, in any order (or set them later with 'condition'):\n  hits <op> <n>  \
          stop only when the hit count satisfies == <n>, >= <n> or % <n>.\n  if <condition>  stop only when \
          <path> <op> <literal> holds at the hit.\n  log <message>   print <message> at each hit instead of \
          stopping; it is a \"quoted string\" or the rest of the line, and each {path} in it is replaced by the \
@@ -666,6 +692,7 @@ mod tests
             hit_condition,
             condition: None,
             log_message: None,
+            hardware: false,
         }
     }
 
@@ -697,6 +724,20 @@ mod tests
         );
         assert!(parse_break_args("loop_counter.rs:40 hits").is_err());
         assert!(parse_break_args("loop_counter.rs:40 hits % 0").is_err());
+    }
+
+    #[test]
+    fn break_args_parse_the_hardware_flag()
+    {
+        let args = parse_break_args("--hw loop_counter.rs:40 hits == 2").expect("--hw");
+        assert!(args.hardware);
+        assert_eq!(args.location, line(40));
+        assert_eq!(args.hit_condition, Some(HitCondition::Equal(2)));
+        let args = parse_break_args("  --hw   *0x1000").expect("--hw address");
+        assert!(args.hardware);
+        assert_eq!(args.location, BreakpointLocation::Address(Address::new(0x1000)));
+        assert!(!parse_break_args("loop_counter.rs:40").expect("software").hardware);
+        assert!(parse_break_args("--hw").is_err(), "no location");
     }
 
     #[test]

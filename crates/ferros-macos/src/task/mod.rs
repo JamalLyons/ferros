@@ -485,6 +485,9 @@ pub struct MacOSBackend
     last_step: Option<(thread_act_t, u64)>,
     /// The request of the last resume, started again past a repeated step.
     last_resume: Option<ResumeRequest>,
+    /// The hardware watchpoints and breakpoints programmed into the target's debug
+    /// registers, so setting one kind keeps the other.
+    debug_registers: crate::registers::DebugRegisters,
 }
 
 /// Reports the target's identity and contract state; leaves out the memory cache,
@@ -616,6 +619,7 @@ impl MacOSBackend
             suspended_threads: Vec::new(),
             stepping_threads: Vec::new(),
             last_step: None,
+            debug_registers: crate::registers::DebugRegisters::default(),
             last_resume: None,
         }
     }

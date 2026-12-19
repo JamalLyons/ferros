@@ -241,7 +241,7 @@ Type part of a name (the characters in order, any case; an exact function name o
 
 The list is read at each stop where `o` is pressed (a library loaded since may add to it); while the program runs, `o` opens the last stop's list. `Esc` closes the picker.
 
-To add a condition, a hit count or a log message, use the REPL command: `:break src/main.rs:30 if count == 3`, `:break src/main.rs:30 log "count={count}"`. See [Breakpoints](/docs/breakpoints/).
+To add a condition, a hit count or a log message, use the REPL command: `:break src/main.rs:30 if count == 3`, `:break src/main.rs:30 log "count={count}"`. `:break --hw src/main.rs:30` sets a [hardware breakpoint](/docs/breakpoints/#hardware-breakpoints), which writes nothing into the program's code. See [Breakpoints](/docs/breakpoints/).
 
 ### Search
 

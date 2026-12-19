@@ -13,7 +13,7 @@ Open first: `src/lib.rs` (`new_session` pairs `MachOFormat` with `MacOSBackend`;
 - `images.rs`: `Backend::images`, the dyld image list.
 - `macho/`: `MachOFormat`, the `ObjectFormat` implementor. `image.rs`: segment layout and slices; `symtab.rs`: `LC_SYMTAB` names; `debuginfo.rs`: DWARF discovery (embedded, `.dSYM`); `compact_unwind.rs`: `__unwind_info`; `fuzz.rs`: `cargo-fuzz` checks and corpus replay (`cfg(any(test, fuzzing))`); `tests.rs`: through a `Session` on the mock backend.
 - `runtime.rs`: `MacOSRuntime` (libunwind, `__longjmp`, `_sigtramp` frame, `pthread_mutex_t` lock state).
-- `registers/`: thread-state access (`arm64.rs`, `debug.rs` for single-step and watchpoint debug state).
+- `registers/`: thread-state access (`arm64.rs`, `debug.rs` for single-step, watchpoint and hardware breakpoint debug state).
 - `launch.rs`: `posix_spawn` and `PipeCapture`. `pty.rs`: `PtyCapture`, a launch on a pseudo-terminal whose input the controller writes. `lifecycle.rs`: death notification and reaping. `threads.rs`: thread listing.
 - `guards.rs`: RAII guards. `terminal.rs`: job control for the CLI.
 - `resign.rs`: `resigned_copy`, a copy of a hardened or platform program ad-hoc signed with only `get-task-allow` (`ferros launch --resign`).

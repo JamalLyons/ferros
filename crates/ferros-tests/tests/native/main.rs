@@ -41,6 +41,7 @@ mod exit_watcher;
 mod fixture_staging;
 mod fixtures;
 mod frames;
+mod hardware_breakpoints;
 mod harness;
 mod launch_errors;
 mod lifecycle;

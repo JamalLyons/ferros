@@ -33,7 +33,6 @@ Everything below is covered by automated tests, most of which debug real process
 ## What it does not do yet
 
 - No expression evaluation: there is no `expr` command, and `print` does not call functions or apply operators.
-- No hardware breakpoints. Hardware watchpoints (`watch`) are supported.
 - No support for Intel Macs, Linux, or Windows.
 - No understanding of ownership, lifetimes, or the compiler's MIR. Those are long-term goals.
 - Async task discovery supports Tokio 1.x only; other executors (`async-std`, `smol`) are not yet discovered by `tasks` (though coroutine pretty-printing and await-aware stepping work for any Rust `async fn` or `async` block). Tokio task names are not shown, and a parked task cannot be stepped directly. See [Async debugging](/docs/async/).

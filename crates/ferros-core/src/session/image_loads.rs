@@ -177,7 +177,7 @@ impl Session
             let location = self.logical[index].location.clone();
             let resolved = self.resolve_location(&location).and_then(|sites| {
                 if self.logical[index].enabled {
-                    self.insert_sites(&sites)?;
+                    self.arm_sites(self.logical[index].hardware, &sites)?;
                 }
                 Ok(sites)
             });

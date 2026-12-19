@@ -219,6 +219,7 @@ pub fn ferros_core::backend::mock::MockBackend::arch(&self) -> ferros_core::Back
 pub fn ferros_core::backend::mock::MockBackend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::mock::MockBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::mock::MockBackend::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::mock::MockBackend::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -230,6 +231,7 @@ pub fn ferros_core::backend::mock::MockBackend::pending_stops(&mut self) -> ferr
 pub fn ferros_core::backend::mock::MockBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::mock::MockBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::mock::MockBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::mock::MockBackend::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::mock::MockBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -293,6 +295,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::arch(&self) -> ferro
 pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -304,6 +307,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::pending_stops(&mut s
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -341,6 +345,7 @@ pub ferros_core::backend::record::schema::BackendCall::Attach
 pub ferros_core::backend::record::schema::BackendCall::Attach::pid: u32
 pub ferros_core::backend::record::schema::BackendCall::Detach
 pub ferros_core::backend::record::schema::BackendCall::Detach::mode: ferros_core::backend::record::TraceDetachMode
+pub ferros_core::backend::record::schema::BackendCall::HardwareBreakpointSlots
 pub ferros_core::backend::record::schema::BackendCall::HoldAttachedOnDrop
 pub ferros_core::backend::record::schema::BackendCall::ImageLoadNotifier
 pub ferros_core::backend::record::schema::BackendCall::Images
@@ -357,6 +362,8 @@ pub ferros_core::backend::record::schema::BackendCall::ReadRegisters
 pub ferros_core::backend::record::schema::BackendCall::ReadRegisters::thread: u64
 pub ferros_core::backend::record::schema::BackendCall::Resume
 pub ferros_core::backend::record::schema::BackendCall::Resume::request: ferros_core::backend::record::TraceResumeRequest
+pub ferros_core::backend::record::schema::BackendCall::SetHardwareBreakpoints
+pub ferros_core::backend::record::schema::BackendCall::SetHardwareBreakpoints::addresses: alloc::vec::Vec<u64>
 pub ferros_core::backend::record::schema::BackendCall::SetWatchpoints
 pub ferros_core::backend::record::schema::BackendCall::SetWatchpoints::watchpoints: alloc::vec::Vec<ferros_core::backend::record::TraceWatchpoint>
 pub ferros_core::backend::record::schema::BackendCall::ThreadName
@@ -375,6 +382,7 @@ pub enum ferros_core::backend::record::schema::BackendOutcome
 pub ferros_core::backend::record::schema::BackendOutcome::Arch(ferros_core::backend::record::TraceArch)
 pub ferros_core::backend::record::schema::BackendOutcome::Architecture(ferros_core::backend::record::TraceArchitecture)
 pub ferros_core::backend::record::schema::BackendOutcome::Bytes(alloc::string::String)
+pub ferros_core::backend::record::schema::BackendOutcome::HardwareBreakpointSlots(usize)
 pub ferros_core::backend::record::schema::BackendOutcome::ImageLoadNotifier(core::option::Option<ferros_core::backend::record::TraceImageLoadNotifier>)
 pub ferros_core::backend::record::schema::BackendOutcome::Images(alloc::vec::Vec<ferros_core::backend::record::TraceLoadedImage>)
 pub ferros_core::backend::record::schema::BackendOutcome::MemoryRegions(alloc::vec::Vec<ferros_core::backend::record::TraceMemoryRegion>)
@@ -638,6 +646,7 @@ pub ferros_core::backend::record::BackendCall::Attach
 pub ferros_core::backend::record::BackendCall::Attach::pid: u32
 pub ferros_core::backend::record::BackendCall::Detach
 pub ferros_core::backend::record::BackendCall::Detach::mode: ferros_core::backend::record::TraceDetachMode
+pub ferros_core::backend::record::BackendCall::HardwareBreakpointSlots
 pub ferros_core::backend::record::BackendCall::HoldAttachedOnDrop
 pub ferros_core::backend::record::BackendCall::ImageLoadNotifier
 pub ferros_core::backend::record::BackendCall::Images
@@ -654,6 +663,8 @@ pub ferros_core::backend::record::BackendCall::ReadRegisters
 pub ferros_core::backend::record::BackendCall::ReadRegisters::thread: u64
 pub ferros_core::backend::record::BackendCall::Resume
 pub ferros_core::backend::record::BackendCall::Resume::request: ferros_core::backend::record::TraceResumeRequest
+pub ferros_core::backend::record::BackendCall::SetHardwareBreakpoints
+pub ferros_core::backend::record::BackendCall::SetHardwareBreakpoints::addresses: alloc::vec::Vec<u64>
 pub ferros_core::backend::record::BackendCall::SetWatchpoints
 pub ferros_core::backend::record::BackendCall::SetWatchpoints::watchpoints: alloc::vec::Vec<ferros_core::backend::record::TraceWatchpoint>
 pub ferros_core::backend::record::BackendCall::ThreadName
@@ -672,6 +683,7 @@ pub enum ferros_core::backend::record::BackendOutcome
 pub ferros_core::backend::record::BackendOutcome::Arch(ferros_core::backend::record::TraceArch)
 pub ferros_core::backend::record::BackendOutcome::Architecture(ferros_core::backend::record::TraceArchitecture)
 pub ferros_core::backend::record::BackendOutcome::Bytes(alloc::string::String)
+pub ferros_core::backend::record::BackendOutcome::HardwareBreakpointSlots(usize)
 pub ferros_core::backend::record::BackendOutcome::ImageLoadNotifier(core::option::Option<ferros_core::backend::record::TraceImageLoadNotifier>)
 pub ferros_core::backend::record::BackendOutcome::Images(alloc::vec::Vec<ferros_core::backend::record::TraceLoadedImage>)
 pub ferros_core::backend::record::BackendOutcome::MemoryRegions(alloc::vec::Vec<ferros_core::backend::record::TraceMemoryRegion>)
@@ -865,6 +877,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::arch(&self) -> ferros_
 pub fn ferros_core::backend::record::RecordingBackend<B>::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::record::RecordingBackend<B>::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::RecordingBackend<B>::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::record::RecordingBackend<B>::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::record::RecordingBackend<B>::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -876,6 +889,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::pending_stops(&mut sel
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::RecordingBackend<B>::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::RecordingBackend<B>::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -896,6 +910,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::arch(&self) -> ferro
 pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -907,6 +922,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::pending_stops(&mut s
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -1255,6 +1271,7 @@ pub fn ferros_core::backend::Backend::arch(&self) -> ferros_core::BackendResult<
 pub fn ferros_core::backend::Backend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::Backend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::Backend::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::Backend::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -1266,6 +1283,7 @@ pub fn ferros_core::backend::Backend::pending_stops(&mut self) -> ferros_core::B
 pub fn ferros_core::backend::Backend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::Backend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::Backend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::Backend::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::Backend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -1278,6 +1296,7 @@ pub fn ferros_core::backend::mock::MockBackend::arch(&self) -> ferros_core::Back
 pub fn ferros_core::backend::mock::MockBackend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::mock::MockBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::mock::MockBackend::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::mock::MockBackend::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -1289,6 +1308,7 @@ pub fn ferros_core::backend::mock::MockBackend::pending_stops(&mut self) -> ferr
 pub fn ferros_core::backend::mock::MockBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::mock::MockBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::mock::MockBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::mock::MockBackend::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::mock::MockBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -1301,6 +1321,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::arch(&self) -> ferro
 pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -1312,6 +1333,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::pending_stops(&mut s
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -1324,6 +1346,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::arch(&self) -> ferros_
 pub fn ferros_core::backend::record::RecordingBackend<B>::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::record::RecordingBackend<B>::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::RecordingBackend<B>::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::record::RecordingBackend<B>::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::record::RecordingBackend<B>::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -1335,6 +1358,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::pending_stops(&mut sel
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::RecordingBackend<B>::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::RecordingBackend<B>::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -1799,6 +1823,7 @@ pub ferros_core::session::DisassembledInstruction::symbol_offset: core::option::
 pub struct ferros_core::session::LogicalBreakpoint
 pub ferros_core::session::LogicalBreakpoint::condition: core::option::Option<ferros_core::ValueCondition>
 pub ferros_core::session::LogicalBreakpoint::enabled: bool
+pub ferros_core::session::LogicalBreakpoint::hardware: bool
 pub ferros_core::session::LogicalBreakpoint::hit_condition: core::option::Option<ferros_core::HitCondition>
 pub ferros_core::session::LogicalBreakpoint::hit_count: u64
 pub ferros_core::session::LogicalBreakpoint::id: ferros_core::LogicalBreakpointId
@@ -1932,6 +1957,8 @@ pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros
 pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::set_hardware_breakpoint(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::Static>>
 pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Static>>
 pub fn ferros_core::session::Session::statics_page(&mut self, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::Static>)>
@@ -2029,6 +2056,7 @@ pub fn ferros_core::spi::Backend::arch(&self) -> ferros_core::BackendResult<allo
 pub fn ferros_core::spi::Backend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::spi::Backend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::spi::Backend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Backend::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::spi::Backend::hold_attached_on_drop(&mut self)
 pub fn ferros_core::spi::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::spi::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -2040,6 +2068,7 @@ pub fn ferros_core::spi::Backend::pending_stops(&mut self) -> ferros_core::Backe
 pub fn ferros_core::spi::Backend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::spi::Backend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::spi::Backend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Backend::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::spi::Backend::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::spi::Backend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::spi::Backend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -2052,6 +2081,7 @@ pub fn ferros_core::backend::mock::MockBackend::arch(&self) -> ferros_core::Back
 pub fn ferros_core::backend::mock::MockBackend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::mock::MockBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::mock::MockBackend::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::mock::MockBackend::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -2063,6 +2093,7 @@ pub fn ferros_core::backend::mock::MockBackend::pending_stops(&mut self) -> ferr
 pub fn ferros_core::backend::mock::MockBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::mock::MockBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::mock::MockBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::mock::MockBackend::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::mock::MockBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -2075,6 +2106,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::arch(&self) -> ferro
 pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -2086,6 +2118,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::pending_stops(&mut s
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -2098,6 +2131,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::arch(&self) -> ferros_
 pub fn ferros_core::backend::record::RecordingBackend<B>::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::backend::record::RecordingBackend<B>::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::RecordingBackend<B>::hardware_breakpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::backend::record::RecordingBackend<B>::hold_attached_on_drop(&mut self)
 pub fn ferros_core::backend::record::RecordingBackend<B>::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
@@ -2109,6 +2143,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::pending_stops(&mut sel
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::RecordingBackend<B>::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::RecordingBackend<B>::set_hardware_breakpoints(&mut self, &[ferros_core::Address]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::set_watchpoints(&mut self, &[ferros_core::HardwareWatchpoint]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -3424,6 +3459,7 @@ pub fn ferros_core::LogMessage::fmt(&self, &mut core::fmt::Formatter<'_>) -> cor
 pub struct ferros_core::LogicalBreakpoint
 pub ferros_core::LogicalBreakpoint::condition: core::option::Option<ferros_core::ValueCondition>
 pub ferros_core::LogicalBreakpoint::enabled: bool
+pub ferros_core::LogicalBreakpoint::hardware: bool
 pub ferros_core::LogicalBreakpoint::hit_condition: core::option::Option<ferros_core::HitCondition>
 pub ferros_core::LogicalBreakpoint::hit_count: u64
 pub ferros_core::LogicalBreakpoint::id: ferros_core::LogicalBreakpointId
@@ -3672,6 +3708,8 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::ValueCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
+impl ferros_core::session::Session
+pub fn ferros_core::session::Session::set_hardware_breakpoint(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::Static>>
 pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Static>>

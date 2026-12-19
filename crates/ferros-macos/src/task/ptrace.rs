@@ -125,6 +125,7 @@ impl MacOSBackend
         self.pending_interrupt = false;
         self.last_step = None;
         self.last_resume = None;
+        self.debug_registers = crate::registers::DebugRegisters::default();
         self.clear_stop_caches();
         self.mapped_uuids.clear();
         *lock_shared(&self.exception_state) = ExceptionSharedState::new();

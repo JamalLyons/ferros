@@ -185,6 +185,7 @@ pub fn ferros_macos::task::MacOSBackend::arch(&self) -> ferros_core::error::back
 pub fn ferros_macos::task::MacOSBackend::architecture(&self) -> ferros_core::types::process::Architecture
 pub fn ferros_macos::task::MacOSBackend::attach(&mut self, ferros_core::types::process::ProcessId) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::task::MacOSBackend::detach(&mut self, ferros_core::backend::types::DetachMode) -> ferros_core::error::backend::BackendResult<()>
+pub fn ferros_macos::task::MacOSBackend::hardware_breakpoint_slots(&mut self) -> ferros_core::error::backend::BackendResult<usize>
 pub fn ferros_macos::task::MacOSBackend::hold_attached_on_drop(&mut self)
 pub fn ferros_macos::task::MacOSBackend::image_load_notifier(&mut self) -> ferros_core::error::backend::BackendResult<core::option::Option<ferros_core::backend::types::ImageLoadNotifier>>
 pub fn ferros_macos::task::MacOSBackend::images(&mut self) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<ferros_core::backend::types::LoadedImage>>
@@ -196,6 +197,7 @@ pub fn ferros_macos::task::MacOSBackend::pending_stops(&mut self) -> ferros_core
 pub fn ferros_macos::task::MacOSBackend::read_memory(&mut self, ferros_core::types::address::Address, usize) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_macos::task::MacOSBackend::read_registers(&mut self, ferros_core::types::process::ThreadId) -> ferros_core::error::backend::BackendResult<ferros_core::types::registers::Registers>
 pub fn ferros_macos::task::MacOSBackend::resume(&mut self, &ferros_core::backend::types::ResumeRequest) -> ferros_core::error::backend::BackendResult<()>
+pub fn ferros_macos::task::MacOSBackend::set_hardware_breakpoints(&mut self, &[ferros_core::types::address::Address]) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::task::MacOSBackend::set_watchpoints(&mut self, &[ferros_core::backend::types::HardwareWatchpoint]) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::task::MacOSBackend::thread_name(&mut self, ferros_core::types::process::ThreadId) -> ferros_core::error::backend::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_macos::task::MacOSBackend::threads(&mut self) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<ferros_core::types::process::ThreadId>>
@@ -248,6 +250,7 @@ pub fn ferros_macos::task::MacOSBackend::arch(&self) -> ferros_core::error::back
 pub fn ferros_macos::task::MacOSBackend::architecture(&self) -> ferros_core::types::process::Architecture
 pub fn ferros_macos::task::MacOSBackend::attach(&mut self, ferros_core::types::process::ProcessId) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::task::MacOSBackend::detach(&mut self, ferros_core::backend::types::DetachMode) -> ferros_core::error::backend::BackendResult<()>
+pub fn ferros_macos::task::MacOSBackend::hardware_breakpoint_slots(&mut self) -> ferros_core::error::backend::BackendResult<usize>
 pub fn ferros_macos::task::MacOSBackend::hold_attached_on_drop(&mut self)
 pub fn ferros_macos::task::MacOSBackend::image_load_notifier(&mut self) -> ferros_core::error::backend::BackendResult<core::option::Option<ferros_core::backend::types::ImageLoadNotifier>>
 pub fn ferros_macos::task::MacOSBackend::images(&mut self) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<ferros_core::backend::types::LoadedImage>>
@@ -259,6 +262,7 @@ pub fn ferros_macos::task::MacOSBackend::pending_stops(&mut self) -> ferros_core
 pub fn ferros_macos::task::MacOSBackend::read_memory(&mut self, ferros_core::types::address::Address, usize) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_macos::task::MacOSBackend::read_registers(&mut self, ferros_core::types::process::ThreadId) -> ferros_core::error::backend::BackendResult<ferros_core::types::registers::Registers>
 pub fn ferros_macos::task::MacOSBackend::resume(&mut self, &ferros_core::backend::types::ResumeRequest) -> ferros_core::error::backend::BackendResult<()>
+pub fn ferros_macos::task::MacOSBackend::set_hardware_breakpoints(&mut self, &[ferros_core::types::address::Address]) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::task::MacOSBackend::set_watchpoints(&mut self, &[ferros_core::backend::types::HardwareWatchpoint]) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::task::MacOSBackend::thread_name(&mut self, ferros_core::types::process::ThreadId) -> ferros_core::error::backend::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_macos::task::MacOSBackend::threads(&mut self) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<ferros_core::types::process::ThreadId>>

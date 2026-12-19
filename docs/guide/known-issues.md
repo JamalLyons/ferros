@@ -33,7 +33,7 @@ Every item below links to the documentation or GitHub issue that explains it. Qu
 - **No `expr` command, function calls, or operators.** `print` reads DWARF and target memory without executing code in the target ([Inspecting values](/docs/values/#print), [Roadmap](/docs/roadmap/)).
 - **`print` supports value paths only.** You can inspect locals, arguments, and statics via `.field`, `.0`, `[index]`, `[key]`, and `*` ([Inspecting values](/docs/values/#print)).
 - **Breakpoint conditions are path comparisons.** `break ... if ...` compares a path to an integer, boolean, char, or string; function calls, arithmetic, and floating-point comparisons are not supported ([Breakpoints](/docs/breakpoints/#stop-when-a-value-matches)).
-- **No hardware execution breakpoints.** Every breakpoint is a software trap ([#1088](https://github.com/JamalLyons/ferros/issues/1088), [Breakpoints](/docs/breakpoints/)). Hardware watchpoints work, up to Apple Silicon's 4-slot hardware limit ([Breakpoints](/docs/breakpoints/#watchpoints)).
+- **Few hardware slots.** Hardware execution breakpoints (`break --hw`) are limited to Apple Silicon's 6 breakpoint slots, and hardware watchpoints to its 4 watchpoint slots ([Breakpoints](/docs/breakpoints/#hardware-breakpoints)).
 - **Other value and register limits.** `globals` does not list thread-locals ([Inspecting values](/docs/values/#globals)), and `registers` does not yet display vector or floating-point registers ([Roadmap](/docs/roadmap/)).
 
 ## No MIR or borrow tracking
@@ -50,7 +50,7 @@ Every item below links to the documentation or GitHub issue that explains it. Qu
 ## Open issues
 
 - **Known bugs.** See the [open bug issues](https://github.com/JamalLyons/ferros/issues?q=is%3Aissue+is%3Aopen+label%3Abug) on GitHub for the current list, and search there before reporting a new one.
-- **Tracked gaps.** Major missing features are tracked on GitHub: hardware execution breakpoints ([#1088](https://github.com/JamalLyons/ferros/issues/1088)), notarized macOS release binaries ([#757](https://github.com/JamalLyons/ferros/issues/757)), crates.io publishing ([#1089](https://github.com/JamalLyons/ferros/issues/1089)), and the overall milestone tracker ([#41](https://github.com/JamalLyons/ferros/issues/41)).
+- **Tracked gaps.** Major missing features are tracked on GitHub: notarized macOS release binaries ([#757](https://github.com/JamalLyons/ferros/issues/757)), crates.io publishing ([#1089](https://github.com/JamalLyons/ferros/issues/1089)), and the overall milestone tracker ([#41](https://github.com/JamalLyons/ferros/issues/41)).
 
 ## Reporting problems
 

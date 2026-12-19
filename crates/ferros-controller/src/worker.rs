@@ -463,6 +463,7 @@ impl Worker
             | Request::SetBreakpointWithCondition { .. }
             | Request::SetBreakpointHitCondition { .. }
             | Request::SetBreakpointWithConditions { .. }
+            | Request::SetBreakpointFromSpec(_)
             | Request::SetBreakpointCondition { .. }
             | Request::SetBreakpointLogMessage { .. }
             | Request::DeleteBreakpoint(_)

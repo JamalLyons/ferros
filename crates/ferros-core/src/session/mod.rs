@@ -84,6 +84,7 @@ mod conditions;
 mod disassemble;
 mod exits;
 mod frames;
+mod hardware_breakpoints;
 mod image_loads;
 mod images;
 mod inline_exit;
@@ -247,6 +248,9 @@ pub struct Session
     breakpoint_changes: Vec<LogicalBreakpoint>,
     /// Hardware watchpoints of the current process (see `watchpoints`).
     watches: watchpoints::Watches,
+    /// The hardware execution breakpoint addresses programmed into the backend now (see
+    /// `hardware_breakpoints`).
+    hardware_armed: Vec<Address>,
 }
 
 /// How the session got its process, which decides what dropping the session does.
@@ -312,7 +316,11 @@ impl Drop for Session
                     self.stop_for_release();
                 }
                 match self.state {
-                    SessionState::Stopped => match self.restore_all_traps().and_then(|()| self.release_watchpoints()) {
+                    SessionState::Stopped => match self
+                        .restore_all_traps()
+                        .and_then(|()| self.release_watchpoints())
+                        .and_then(|()| self.release_hardware_breakpoints())
+                    {
                         Ok(()) => {
                             let _ = self.backend.detach(crate::backend::DetachMode::Resume);
                         }
@@ -442,6 +450,7 @@ impl Session
             dropped_logs: 0,
             breakpoint_changes: Vec::new(),
             watches: watchpoints::Watches::default(),
+            hardware_armed: Vec::new(),
         }
     }
 
@@ -691,6 +700,7 @@ impl Session
         self.detach_intent = None;
         self.breakpoints.drain();
         self.watches.clear_process();
+        self.hardware_armed.clear();
         self.forget_logical_sites();
         self.invalidate_stack_cache();
         // Handles hold images and value bytes; none outlive the process.

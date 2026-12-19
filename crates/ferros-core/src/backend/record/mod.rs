@@ -454,6 +454,31 @@ impl<B: Backend> Backend for RecordingBackend<B>
         result
     }
 
+    fn hardware_breakpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        let result = self.inner.hardware_breakpoint_slots();
+        let trace_result = match &result {
+            Ok(slots) => TraceResult::Ok(BackendOutcome::HardwareBreakpointSlots(*slots)),
+            Err(err) => TraceResult::Err(err.into()),
+        };
+        self.record_call(BackendCall::HardwareBreakpointSlots, trace_result);
+        result
+    }
+
+    fn set_hardware_breakpoints(&mut self, addresses: &[Address]) -> BackendResult<()>
+    {
+        let call = BackendCall::SetHardwareBreakpoints {
+            addresses: addresses.iter().map(|address| address.value()).collect(),
+        };
+        let result = self.inner.set_hardware_breakpoints(addresses);
+        let trace_result = match &result {
+            Ok(()) => TraceResult::Ok(BackendOutcome::Unit),
+            Err(err) => TraceResult::Err(err.into()),
+        };
+        self.record_call(call, trace_result);
+        result
+    }
+
     fn architecture(&self) -> Architecture
     {
         let arch = self.inner.architecture();

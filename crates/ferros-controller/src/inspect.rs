@@ -14,8 +14,7 @@ use ferros_core::session::{
 };
 use ferros_core::types::{Address, ThreadId};
 use ferros_core::values::{
-    FormatOptions, FormattedValue, LogMessage, Path, PathError, ValueChildren, ValueCondition, ValueLocation, ValueNode,
-    Variable, VariableKind,
+    FormatOptions, FormattedValue, Path, PathError, ValueChildren, ValueLocation, ValueNode, Variable, VariableKind,
 };
 
 /// Where a [`RenderedValue`] lives.
@@ -210,17 +209,23 @@ pub(super) fn set_breakpoint_hit_condition(
         .ok_or_else(|| DebuggerError::Io(std::io::Error::other("the breakpoint disappeared")))
 }
 
-/// Add a breakpoint with its hit condition, value condition and log message, in one
-/// worker turn, and return its record. A failure to condition it deletes it again.
-pub(super) fn set_conditional_breakpoint(
-    session: &mut Session,
-    location: BreakpointLocation,
-    hit_condition: Option<HitCondition>,
-    condition: Option<ValueCondition>,
-    log_message: Option<LogMessage>,
-) -> Result<LogicalBreakpoint>
+/// Add a breakpoint, software or hardware, with its hit condition, value condition and log
+/// message, in one worker turn, and return its record. A failure to condition it deletes
+/// it again.
+pub(super) fn set_conditional_breakpoint(session: &mut Session, spec: crate::BreakpointSpec) -> Result<LogicalBreakpoint>
 {
-    let id = session.set_breakpoint_with_condition(location, hit_condition)?;
+    let crate::BreakpointSpec {
+        location,
+        hit_condition,
+        condition,
+        log_message,
+        hardware,
+    } = spec;
+    let id = if hardware {
+        session.set_hardware_breakpoint(location, hit_condition)?
+    } else {
+        session.set_breakpoint_with_condition(location, hit_condition)?
+    };
     let conditioned = session
         .set_breakpoint_condition(id, condition)
         .and_then(|()| session.set_breakpoint_log_message(id, log_message));

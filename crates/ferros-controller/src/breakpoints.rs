@@ -230,8 +230,18 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
             hit_condition,
             condition,
             log_message,
-        } => inspect::set_conditional_breakpoint(session, location, hit_condition, condition, log_message)
-            .map(Response::Breakpoint),
+        } => inspect::set_conditional_breakpoint(
+            session,
+            super::BreakpointSpec {
+                location,
+                hit_condition,
+                condition,
+                log_message,
+                hardware: false,
+            },
+        )
+        .map(Response::Breakpoint),
+        Request::SetBreakpointFromSpec(spec) => inspect::set_conditional_breakpoint(session, spec).map(Response::Breakpoint),
         Request::SetBreakpointCondition { id, condition } => {
             inspect::update_breakpoint(session, id, |session| session.set_breakpoint_condition(id, condition))
                 .map(Response::Breakpoint)
@@ -256,15 +266,7 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
             let deleted = delete.into_iter().map(|id| session.delete_breakpoint(id).err()).collect();
             let added = add
                 .into_iter()
-                .map(|spec| {
-                    inspect::set_conditional_breakpoint(
-                        session,
-                        spec.location,
-                        spec.hit_condition,
-                        spec.condition,
-                        spec.log_message,
-                    )
-                })
+                .map(|spec| inspect::set_conditional_breakpoint(session, spec))
                 .collect();
             Ok(Response::BreakpointEdits(super::BreakpointEdits { deleted, added }))
         }
@@ -282,6 +284,7 @@ pub(super) fn is_edit(request: &Request) -> bool
             | Request::SetBreakpointWithCondition { .. }
             | Request::SetBreakpointHitCondition { .. }
             | Request::SetBreakpointWithConditions { .. }
+            | Request::SetBreakpointFromSpec(_)
             | Request::SetBreakpointCondition { .. }
             | Request::SetBreakpointLogMessage { .. }
             | Request::DeleteBreakpoint(_)

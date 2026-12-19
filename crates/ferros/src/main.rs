@@ -6,7 +6,7 @@
 //! In source order:
 //!
 //! - `---- CLI arguments ----`: `AFTER_HELP`, `Cli`, `Commands`, `RpcTarget`, `TuiOptions`, `Streams`, `Script`.
-//! - `---- Entry point and dispatch ----`: `choose_ui`, `QUICKSTART`, `parse_cli`, `main`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
+//! - `---- Entry point and dispatch ----`: `choose_ui`, `QUICKSTART`, `parse_cli`, `main`, `build_cargo_target`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
 //! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resigned_copy_notice`, `prepare_launch_options`, `LogSetup`, `opens_tui`, `Notices`.
 //! - `---- Subcommand runners ----`: `run_tui_command`, `run_tui_launcher`, `start_launcher_choice`, `run_dap`, `print_log_directory`, `start_error_hint`.
 //! - `---- Session execution ----`: `Mode`, `debuggee_stdin`, `Start`, `run_session`.
@@ -15,6 +15,7 @@
     test,
     allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
 )]
+mod cargo;
 mod clean;
 mod config;
 mod dap;
@@ -83,6 +84,10 @@ struct Cli
     command: Commands,
 }
 
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "the derived `Subcommand` code builds arrays of `&str` (a known false positive)"
+)]
 #[derive(Subcommand, Debug)]
 enum Commands
 {
@@ -100,6 +105,47 @@ enum Commands
         /// Path to the executable to launch
         program: PathBuf,
         /// Arguments passed to the program (after `--`)
+        #[arg(last = true, value_name = "ARGS")]
+        args: Vec<String>,
+    },
+    /// Build the Cargo project's binary and debug it, stopped at its entry
+    ///
+    /// Runs `cargo build` in the current directory (or `--manifest-path`) and launches the
+    /// one binary it produced, as `ferros launch` would; `--bin` or `--example` picks one
+    /// when the project has several. Program arguments go after `--`.
+    Run
+    {
+        #[command(flatten)]
+        target: cargo::RunTarget,
+        #[command(flatten)]
+        script: Script,
+        #[command(flatten)]
+        streams: Streams,
+        #[command(flatten)]
+        launch: LaunchOptions,
+        /// Arguments passed to the program (after `--`)
+        #[arg(last = true, value_name = "ARGS")]
+        args: Vec<String>,
+    },
+    /// Build a Cargo test binary and debug it, stopped at its entry
+    ///
+    /// Runs `cargo test --no-run` and launches the one test binary it produced with
+    /// `[FILTER] --nocapture`, then the arguments after `--`; `--lib`, `--bin` or `--test`
+    /// picks one when the project has several.
+    Test
+    {
+        #[command(flatten)]
+        target: cargo::TestTarget,
+        #[command(flatten)]
+        script: Script,
+        #[command(flatten)]
+        streams: Streams,
+        #[command(flatten)]
+        launch: LaunchOptions,
+        /// Run only the tests whose name contains FILTER (passed to the test binary)
+        #[arg(value_name = "FILTER")]
+        filter: Option<String>,
+        /// Arguments passed to the test binary after FILTER and `--nocapture` (after `--`)
         #[arg(last = true, value_name = "ARGS")]
         args: Vec<String>,
     },
@@ -380,6 +426,8 @@ fn choose_ui(command: &mut Commands, terminals: bool, default_ui: Option<config:
         }
         Commands::Attach { script, .. } => script.tui = script.opens_tui(false, terminals, default_ui),
         Commands::Tui { .. }
+        | Commands::Run { .. }
+        | Commands::Test { .. }
         | Commands::Rpc { .. }
         | Commands::Dap { .. }
         | Commands::FindLogs
@@ -425,10 +473,13 @@ fn parse_cli() -> Result<Cli, ExitCode>
 
 fn main() -> ExitCode
 {
-    let cli = match parse_cli() {
+    let mut cli = match parse_cli() {
         Ok(cli) => cli,
         Err(code) => return code,
     };
+    if let Err(code) = build_cargo_target(&mut cli.command) {
+        return code;
+    }
     if let Commands::Report {
         json,
         issue_url,
@@ -457,6 +508,58 @@ fn main() -> ExitCode
     let code = run(cli, &mut logging);
     info!("ferros exiting");
     code
+}
+
+/// Turn `ferros run` or `ferros test` into the `ferros launch` of the executable Cargo
+/// built ([`cargo::build`]); any other command is left as it is. A failed build or an
+/// ambiguous pick is reported (in `--json`'s wire format when given) and exits non-zero.
+fn build_cargo_target(command: &mut Commands) -> Result<(), ExitCode>
+{
+    let placeholder = Commands::FindLogs;
+    let (build, script, streams, launch, args) = match std::mem::replace(command, placeholder) {
+        Commands::Run {
+            target,
+            script,
+            streams,
+            launch,
+            args,
+        } => (cargo::Build::Run(target), script, streams, launch, args),
+        Commands::Test {
+            target,
+            script,
+            streams,
+            launch,
+            filter,
+            args,
+        } => (
+            cargo::Build::Test(target),
+            script,
+            streams,
+            launch,
+            cargo::test_args(filter, args),
+        ),
+        other => {
+            *command = other;
+            return Ok(());
+        }
+    };
+    let wire = script.json.then_some(Framing::Lines);
+    let program = cargo::build(&build).map_err(|error| {
+        let code = match error {
+            cargo::CargoError::Ambiguous(_) | cargo::CargoError::NoExecutable(_) => ErrorCode::InvalidArgument,
+            cargo::CargoError::Spawn(_) | cargo::CargoError::Failed(_) => ErrorCode::IoError,
+        };
+        report_error(wire, code, error.to_string());
+        ExitCode::FAILURE
+    })?;
+    *command = Commands::Launch {
+        script,
+        streams,
+        launch,
+        program,
+        args,
+    };
+    Ok(())
 }
 
 /// Run `ferros config <action>` on this process's config file.
@@ -763,6 +866,8 @@ fn session_parts(
             }
         }
         Commands::Tui { .. }
+        | Commands::Run { .. }
+        | Commands::Test { .. }
         | Commands::FindLogs
         | Commands::Clean { .. }
         | Commands::Config { .. }
@@ -777,7 +882,10 @@ fn session_parts(
 fn wire_format(command: &Commands) -> Option<Framing>
 {
     match command {
-        Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
+        Commands::Launch { script, .. }
+        | Commands::Run { script, .. }
+        | Commands::Test { script, .. }
+        | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
         Commands::Rpc { .. } => Some(Framing::JsonRpc),
         Commands::Tui { .. }
         | Commands::FindLogs
@@ -846,7 +954,9 @@ fn opens_tui(command: &Commands, terminals: bool) -> bool
     let tui = match command {
         Commands::Tui(_) => true,
         Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.tui,
-        Commands::Rpc { .. }
+        Commands::Run { .. }
+        | Commands::Test { .. }
+        | Commands::Rpc { .. }
         | Commands::Dap { .. }
         | Commands::FindLogs
         | Commands::Clean { .. }

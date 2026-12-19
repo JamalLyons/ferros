@@ -43,6 +43,12 @@ The stop has `"reason":"panic"`, its `location` is the first frame in your code,
 ## Recipe: debug a failing test
 
 ```sh
+ferros test --json -c 'catch panic' -c continue -c locals -c quit test_name
+```
+
+`ferros test` runs `cargo test --no-run`, launches the test binary with `test_name --nocapture`, and with several test binaries prints the `--lib` / `--bin` / `--test` flag that picks each. Without it, find the binary yourself:
+
+```sh
 cargo test --no-run --message-format=json | jq -r 'select(.executable != null) | .target.name + " " + .executable'
 ferros launch --json -c 'catch panic' -c continue -c locals -c quit <test-binary> -- test_name
 ```

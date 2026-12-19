@@ -11,8 +11,9 @@
 //   taskport-rule         the system.privilege.taskport authorization rule task_for_pid asks
 //   devtools-security     Developer Tools access (DevToolsSecurity -status)
 //   developer-group       the user is in the rule's group (_developer by default)
-//   rustup, rust-toolchain, nightly-rustfmt, cargo-nextest, just, cargo-public-api
+//   rustup, rust-toolchain, nightly-rustfmt, cargo-nextest, just, jq, cargo-public-api
 //                         what `just setup` installs and rust-toolchain.toml pins
+//                         (jq: `just test-scripts` and `just check` need it)
 //
 // Signatures are read with Security.framework (SecStaticCodeCreateWithPath,
 // SecStaticCodeCheckValidity, SecCodeCopySigningInformation), the rule with
@@ -113,7 +114,8 @@ enum Doctor {
     /// Every check id, in output order.
     static let ids = [
         "debugger-signature", "debugger-entitlement", "runner-copies", "taskport-rule", "devtools-security",
-        "developer-group", "rustup", "rust-toolchain", "nightly-rustfmt", "cargo-nextest", "just", "cargo-public-api",
+        "developer-group", "rustup", "rust-toolchain", "nightly-rustfmt", "cargo-nextest", "just", "jq",
+        "cargo-public-api",
     ]
 
     // MARK: - Arguments (pure)
@@ -676,6 +678,12 @@ enum Doctor {
             "crates/ferros-core/public-api.default.txt",
             "crates/ferros-controller/public-api.txt",
             "crates/ferros-controller/public-api.default.txt",
+            "crates/ferros-macos/public-api.txt",
+            "crates/ferros-macos/public-api.default.txt",
+            "crates/ferros-protocol/public-api.txt",
+            "crates/ferros-protocol/public-api.default.txt",
+            "crates/ferros-sdk/public-api.txt",
+            "crates/ferros-sdk/public-api.default.txt",
         ]
         let expectedPublicApi = publicApiSnapshots.lazy
             .compactMap { try? String(contentsOfFile: root + "/" + $0, encoding: .utf8) }
@@ -728,6 +736,10 @@ enum Doctor {
             }),
             ("just", {
                 toolCheck("just", path: which("just"), required: true, why: "runs every recipe", fix: "brew install just")
+            }),
+            ("jq", {
+                toolCheck("jq", path: which("jq"), required: true, why: "`just test-scripts` and `just check` need it",
+                          fix: "brew install jq")
             }),
             ("cargo-public-api", {
                 let path = which("cargo-public-api")

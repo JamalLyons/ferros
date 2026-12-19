@@ -37,7 +37,7 @@ Install:
 - **[`just`](https://github.com/casey/just)**, the task runner: `brew install just`.
 - **[`cargo-nextest`](https://nexte.st)**, the test runner: `brew install cargo-nextest`.
 - **[`cargo-public-api`](https://github.com/cargo-public-api/cargo-public-api)**, which checks the public API snapshots of `ferros-core`, `ferros-controller`, `ferros-macos`, `ferros-protocol` and `ferros-sdk`: `brew install cargo-public-api`. `just public-api` and `just check` need it, at the version the snapshots record.
-- **[`jq`](https://jqlang.org)**, used by `just test-scripts` and `just score-pr`: `brew install jq`.
+- **[`jq`](https://jqlang.org)**, used by `just test-scripts`, `just check` and `just score-pr`: `brew install jq`.
 
 `just setup` checks for these, installs the Rust toolchains, and runs a short smoke test. `just doctor` checks your machine at any time; see [Troubleshooting](#troubleshooting).
 
@@ -429,7 +429,7 @@ Runs `cargo build -p ferros` and prints the absolute path of `<exe>-signed`, a c
 <a id="runner"></a>
 ### `runner`
 
-`.cargo/config.toml` sets `scripts/cargo-test-runner.sh` as the target runner for `aarch64-apple-darwin`, so Cargo calls it for every executable it runs (`cargo test`, `cargo nextest run`, `cargo run`, doctests). Once `ferros-dev` is built, the script hands off to `ferros-dev runner <executable> [args...]`; before the first Swift build it does the same work itself. The runner ad-hoc signs a copy of the executable with `crates/ferros-macos/ferros.entitlements`, caches it under `<exe dir>/.ferros-runner/<exe>/{signed,unsigned}/` with a `.stamp` naming the file identities it was made from, and `execvp`s it so exit status and signals pass through. A warm cache hit runs no subprocess. `FERROS_TEST_UNSIGNED=1` runs without the debugger entitlement; `FERROS_RUNNER_SKIP=1` execs the executable unchanged. `just doctor`'s `runner-copies` check reads this cache.
+`.cargo/config.toml` sets `scripts/cargo-test-runner.sh` as the target runner for `aarch64-apple-darwin`, so Cargo calls it for every executable it runs (`cargo test`, `cargo nextest run`, `cargo run`, doctests). When `ferros-dev` is built and newer than every `tools/ferros-dev` source and `Package.swift`, the script hands off to `ferros-dev runner <executable> [args...]`; otherwise (before the first Swift build, or with stale sources) it does the same work itself. The runner ad-hoc signs a copy of the executable with `crates/ferros-macos/ferros.entitlements`, caches it under `<exe dir>/.ferros-runner/<exe>/{signed,unsigned}/` with a `.stamp` naming the file identities it was made from, and `execvp`s it so exit status and signals pass through. A warm cache hit runs no subprocess. `FERROS_TEST_UNSIGNED=1` runs without the debugger entitlement; `FERROS_RUNNER_SKIP=1` execs the executable unchanged. `just doctor`'s `runner-copies` check reads this cache.
 
 ### Manual walkthroughs and demos
 
@@ -493,7 +493,7 @@ Repo-local skills are not part of the submodule. They live in `.agents/skills/<n
 - **`runner-copies`:** the Cargo runner's cached signed copies carry the entitlement. These are under `<exe dir>/.ferros-runner/<exe>/signed/`; only the copy the cache's `.stamp` names, for executables that still exist, is checked. Skipped when there are none yet.
 - **`taskport-rule`:** the `system.privilege.taskport` authorization rule that task_for_pid consults, read with `AuthorizationRightGet`. It passes for `allow` (what CI writes), for a rule that admits `_developer` members without a prompt, and for the macOS default (class `user`, group `_developer`, `authenticate-user`) in a session with a screen, where you approve the "Developer Tools Access" dialog once. It warns for that default in a session without a screen (SSH, CI), because launches hang there. It fails for `deny`.
 - **`devtools-security`, `developer-group`:** `DevToolsSecurity -status` reports enabled, and you are in the group the taskport rule names (`_developer` by default).
-- **`rustup`, `rust-toolchain`, `nightly-rustfmt`, `cargo-nextest`, `just`, `cargo-public-api`:** what `just setup` installs, including the channel and components in `rust-toolchain.toml`. A missing `cargo-public-api`, or one whose version differs from the one the public-api snapshots record, fails, because `just public-api` and `just check` need it. Nothing is downloaded or built.
+- **`rustup`, `rust-toolchain`, `nightly-rustfmt`, `cargo-nextest`, `just`, `jq`, `cargo-public-api`:** what `just setup` installs, including the channel and components in `rust-toolchain.toml`. `jq` is needed by `just test-scripts` and `just check`. `cargo-public-api` must be the version that generated the checked-in `public-api*.txt` snapshots; a missing or mismatched one fails. Nothing is downloaded or built.
 
 It exits 1 if any check fails (warnings and skips do not count) and also prints the macOS version and architecture. `just doctor --json` prints `{"checks":[{"detail","fix","id","status"}],"ok","schema","system":{"arch","os"}}` with sorted keys (`fix` is `null` when there is nothing to run). `--skip <id>` leaves a check out. The `integration-macos` CI job runs it as its "Debugging permission status" step.
 

@@ -3,11 +3,16 @@
 # when it finds stale text. Run from anywhere: the script cds to the repo root.
 # Usage: just docs-drift
 #        sh scripts/docs-drift.sh
+#
+# Environment:
+#   DOCS_DRIFT_WATCH  space-separated issue numbers to check with `gh` even when
+#                     no current doc cites them (default: none).
+#   DOCS_DRIFT_ROOT   tree to scan instead of the repository root (tests use it).
 
 set -eu
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-cd "$script_dir/.."
+cd "${DOCS_DRIFT_ROOT:-$script_dir/..}"
 
 echo "== docs-drift evidence =="
 echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -35,7 +40,7 @@ find . \
   -path './website/dist' -prune -o \
   -path './website/.astro' -prune -o \
   -path './website/.wrangler' -prune -o \
-  -type f \( -name '*.md' -o -name 'JustFile' -o -name 'justfile' \) -print |
+  -type f \( -name '*.md' -o -name '*.mdx' -o -name 'JustFile' -o -name 'justfile' \) -print |
   sed 's#^\./##' |
   sort |
   while IFS= read -r path; do
@@ -66,8 +71,16 @@ find crates/ferros-tests/tests crates/ferros/tests \
 echo
 
 echo "== stale-pattern hits =="
-# Patterns that have gone stale before. A hit is a lead, not a verdict.
-pattern='sudo ferros|Run with sudo|with `sudo`|with sudo|72 of 75|still open|gated on|marks the end of Phase 1|tracking epic|Phase 1\.5|hybrid MIR|MIR-Level|interpreted execution|async tasks directly|Memory Safety Visualization|Zero-Cost Breakpoints'
+# Kinds of text that go stale, one extended regex per line. A hit is a lead,
+# not a verdict. Keep these general: a pattern that names one release, phase
+# or issue goes stale itself.
+#   sudo: debugging and tests run signed (AGENTS.md "Sign"), never under sudo.
+#   status claims: "still open", "coming soon" and the like outlive the work.
+# shellcheck disable=SC2016 # the backticks are literal text to match
+patterns='sudo ferros|Run with sudo|with `sudo`|with sudo
+still open|gated on|tracking epic|blocked on #[0-9]+
+not yet (implemented|supported)|coming soon|planned for|work in progress'
+pattern=$(printf '%s\n' "$patterns" | paste -s -d '|' -)
 # Current docs plus the website. Historical reviews are skipped here so a
 # snapshot of an old tree does not look like a fresh claim.
 find . \
@@ -88,7 +101,7 @@ find . \
 echo
 
 echo "== issue numbers cited by current docs =="
-# Markdown only. Rust comments cite the issue that added a line; those are not
+# Markdown and MDX only. Rust comments cite the issue that added a line; those are not
 # documentation claims, and a bare "#0" also matches assembly immediates.
 cited=$(
   find README.md ROADMAP.md AGENTS.md CONTRIBUTING.md docs crates website \
@@ -99,7 +112,7 @@ cited=$(
     -path 'website/dist' -prune -o \
     -path 'website/.astro' -prune -o \
     -path 'website/.wrangler' -prune -o \
-    -name '*.md' -type f -print 2>/dev/null |
+    -type f \( -name '*.md' -o -name '*.mdx' \) -print 2>/dev/null |
     while IFS= read -r path; do
       # Issue links and bare "#123" (two or more digits). A single digit is an
       # assembly immediate in these docs (`brk #1`). A match must also end at a
@@ -118,9 +131,9 @@ else
 fi
 echo
 
-# Phase issues the roadmap and planning note depend on, even when a doc has
-# dropped one of them. Live `gh` output wins over this list.
-watch="26 40 41 182 183 188 210"
+# Extra issues to check even when no current doc cites them, such as an epic
+# a doc dropped. Live `gh` output wins over any doc.
+watch=${DOCS_DRIFT_WATCH:-}
 
 echo "== GitHub issue state =="
 if ! command -v gh >/dev/null 2>&1; then

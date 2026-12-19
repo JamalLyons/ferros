@@ -15,7 +15,7 @@ So Ferros has to be signed with that entitlement before it can debug anything. T
 | An installed binary, for example from an editor | Nothing after `brew install jamallyons/tap/ferros`: the formula signs it. From a clone, run `just install` once; it installs a signed copy to `~/.cargo/bin/ferros`. |
 | `target/debug/ferros` directly | Run `just sign-debugger target/debug/ferros` after every build. |
 
-You never need `sudo`.
+Never run `ferros` under `sudo`. The only `sudo` a new Mac needs is the one-time `sudo DevToolsSecurity -enable`, which turns on Developer Mode; `ferros report` prints it when Developer Mode is off.
 
 ## Why the debug build loses its signature
 
@@ -101,7 +101,9 @@ If you have a clone of the repository, run `just doctor` first. It checks the de
 
 ### Launch does not return within 5 seconds
 
-If the error says the session did not return within 5 seconds, macOS is waiting for you to approve a **Developer Tools Access** dialog. It may be hidden behind other windows. Approve it once and it will not ask again.
+If a launch or attach is still waiting after 5 seconds, `ferros` prints `note: still waiting for macOS to allow debugging; look for a Developer Tools Access dialog` and keeps waiting; it is a reminder, not a timeout. macOS is waiting for you to approve a **Developer Tools Access** dialog, which may be hidden behind other windows. Approve it once and it will not ask again. Ctrl-C stops the wait.
+
+Ferros's own integration tests do give up: their harness fails with `Session::launch did not return within 5s` for the same cause.
 
 > **Machines with nobody at the screen:** On a CI runner, or a Mac you reach over SSH, nobody can answer that dialog. The `integration-macos` job in [`.github/workflows/rust.yml`](https://github.com/JamalLyons/ferros/blob/trunk/.github/workflows/rust.yml) shows the setup step that removes it.
 

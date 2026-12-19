@@ -9,11 +9,7 @@ There is no Ferros extension on the VS Code marketplace yet. VS Code only starts
 
 ## 1. Install a signed `ferros`
 
-```sh
-brew install jamallyons/tap/ferros
-```
-
-This puts a signed copy at `/opt/homebrew/bin/ferros`. From a clone, `just install` puts one at `~/.cargo/bin/ferros` instead; use that path below. [Editor integrations](/docs/editors/#before-you-start) explains why editors should use this copy and not `target/debug/ferros`.
+Follow [Installation](/docs/installation/). The examples below use the Homebrew path, `/opt/homebrew/bin/ferros`; if `command -v ferros` prints a different path, use that one. [Before you start](/docs/editors/#before-you-start) explains why.
 
 ## 2. Install a minimal local extension
 

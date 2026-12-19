@@ -15,7 +15,7 @@ All three were tested on macOS arm64 on 2026-12-09 ([results](https://github.com
 
 ## Before you start
 
-1. **Install a signed `ferros`.** Run `brew install jamallyons/tap/ferros`, which installs `/opt/homebrew/bin/ferros`. From a clone of the repository, `just install` installs `~/.cargo/bin/ferros` instead. Editors need the full path because they do not expand `~`; `command -v ferros` prints it. Use this copy rather than `target/debug/ferros`, which loses its signature every time you rebuild. [Signing and permissions](/docs/signing/) explains why.
+1. **Install a signed `ferros`** as [Installation](/docs/installation/) describes. Editors need its full path because they do not expand `~`; `command -v ferros` prints it. Do not point an editor at `target/debug/ferros`, which loses its signature every time you rebuild ([Signing and permissions](/docs/signing/)).
 
 2. **Build your program with debug information.** Cargo's default `dev` profile already includes it. Adding `split-debuginfo = "packed"` under `[profile.dev]` in your `Cargo.toml` keeps the debug information in a `.dSYM` bundle next to the executable, which Ferros reads.
 
@@ -33,9 +33,10 @@ All three were tested on macOS arm64 on 2026-12-09 ([results](https://github.com
 | Locals, statics and registers, with large values loaded page by page | Yes |
 | Disassembly view, including the instructions before the pc | Yes (arm64) |
 | Hover, watch and Debug Console evaluation | Yes, for paths such as `point.x` or `numbers[1]`; no function calls or arithmetic |
+| Data breakpoints (watchpoints) | No. `setDataBreakpoints` is not implemented and the Debug Console does not run `watch`; the adapter would report a watchpoint stop with reason `data breakpoint`. Use the [REPL or terminal UI](/docs/breakpoints/#watchpoints) to watch memory. |
 | Program output in the Debug Console | Yes. A launched program's stdin is `/dev/null`. |
 
-Conditions use the same syntax as the command line, described in [Breakpoints](/docs/breakpoints/#conditions-logpoints-and-panics). A condition Ferros cannot parse leaves the breakpoint unverified, with the error as its message.
+Conditions and hit counts use the same syntax as the command line's `if` and `hits` clauses, described in [Breakpoints](/docs/breakpoints/#conditions-logpoints-and-panics). A condition Ferros cannot parse leaves the breakpoint unverified, with the error as its message.
 
 The panic filter catches panics whether or not `catch_unwind` later recovers them. The stop's text is `panic: <message>`, and editors that request exception info show it. The setting persists across launches.
 

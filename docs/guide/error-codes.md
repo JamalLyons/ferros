@@ -10,6 +10,8 @@ Every failure Ferros reports has a stable `code`: a `snake_case` string that kee
 - **`--json`**: an `error` line, `{"version":1,"kind":"error","id":...,"command":"...","error":{"code":"...","message":"...","detail":{...}}}`.
 - **`ferros rpc`**: a JSON-RPC 2.0 error, `{"jsonrpc":"2.0","id":...,"error":{"code":-32009,"message":"...","data":{"version":1,"code":"permission_denied","detail":{...}}}}`. The numeric `error.code` is the JSON-RPC code in the table below; `error.data.code` is the string code.
 - **The REPL**: `error: <message>` on stderr, followed by `hint: <next step>` when the code has one.
+- **The [terminal UI](/docs/tui/)**: the same `error: <message>` and `hint: <next step>` lines, in the Console pane for a `:` command and on the launcher's message line for a failed start.
+- **`ferros dap`**: a failed DAP response whose `message` is the error text. DAP responses carry no string `code` or `remedy`; read the message, or reproduce the step with `--json` or `ferros rpc` to get the code.
 
 `detail` holds the structured facts that apply: `pid`, `breakpoint_id`, `thread_id`, `os_code`, `path`, and `remedy`. It is `null` when none apply. `remedy` is the next step from the table below, in plain words, for the codes that have one. Its wording may change between releases; the code does not.
 
@@ -28,7 +30,6 @@ Rows marked "sent" carry that text in `detail.remedy` and in the REPL's `hint:` 
 | `not_stopped` | `-32002` | The command needs the program stopped, and it is running (or a step is still running). | Sent: The program is running. Send `interrupt`, or wait for a `stopped` event, then retry the command. |
 | `already_attached` | `-32003` | A program is already being debugged in this session. | Sent: A program is already being debugged. Run `kill` or `detach` first. |
 | `not_running` | `-32004` | The command needs the program running, and it is stopped. | Sent: The program is already stopped. Run `continue` to resume it. |
-| `process_not_found` | `-32005` | Reserved; nothing reports it. A missing process is `not_found`. | None. |
 | `not_found` | `-32022` | The program, process or thread does not exist. | Sent: Check the program path (relative to the current directory) or the pid, and that `cargo build` ran. |
 | `thread_not_found` | `-32006` | No thread has that id or index. | Sent: Run `threads` to list the live thread ids. |
 | `no_thread_selected` | `-32007` | The command works on one thread and none is selected. | Sent: Select a thread with `thread <n>`; `threads` lists them. |
@@ -47,6 +48,14 @@ Rows marked "sent" carry that text in `detail.remedy` and in the REPL's `hint:` 
 | `invalid_state` | `-32020` | The debugger is in the wrong state for the operation. | Run `status`, then retry; if it repeats, [report it](https://github.com/JamalLyons/ferros/issues). |
 | `stale_handle` | `-32021` | A frame or value handle came from an earlier stop. | Sent: The handle is from an earlier stop. Run `locals` or `backtrace` again. |
 | `internal_error` | `-32603` | A bug in Ferros. | [Report it](https://github.com/JamalLyons/ferros/issues) with `ferros report` and the log from `ferros find-logs`. |
+
+### Reserved
+
+Nothing reports this code; it keeps its JSON-RPC number so a future release can use it.
+
+| Code | JSON-RPC | Meaning | Next step |
+|---|---|---|---|
+| `process_not_found` | `-32005` | Reserved. A missing process is `not_found`. | None. |
 
 ## See also
 

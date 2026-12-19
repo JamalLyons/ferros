@@ -1,6 +1,6 @@
 //! `ferros run` and `ferros test` (#1142): build a Cargo project's binary or test binary
 //! and launch it, with no `target/debug/...` path typed; several candidates are an error
-//! that names the `--bin` / `--test` flag for each.
+//! that names the `--bin` / `--test` flag for each, unless the package sets `default-run`.
 #![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
@@ -162,6 +162,31 @@ fn several_candidates_name_the_flag_that_picks_each()
         let stdout = text(&output.stdout);
         assert!(output.status.success(), "{stdout}\n{}", text(&output.stderr));
         assert!(stdout.contains("integration ran"), "{stdout}");
+    });
+}
+
+/// A package with two binaries that sets `default-run` (#1228): `ferros run` launches
+/// that binary, as `cargo run` does, instead of asking for `--bin`; `--bin` still picks
+/// the other.
+#[test]
+fn run_launches_the_default_run_binary()
+{
+    run(|t| {
+        let dir = cargo_project(t, &[("src/bin/other.rs", "fn main() { println!(\"other ran\"); }\n")]);
+        write(
+            &dir.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\ndefault-run = \"other\"\n\n[workspace]\n",
+        );
+        let output = ferros_in(&dir, "run --no-tui -c continue");
+        let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(stdout.contains("other ran"), "{stdout}");
+        assert!(!stderr.contains("pick one"), "{stderr}");
+
+        let output = ferros_in(&dir, "run --bin app --no-tui -c continue");
+        let stdout = text(&output.stdout);
+        assert!(output.status.success(), "{stdout}\n{}", text(&output.stderr));
+        assert!(stdout.contains("app ran with []"), "{stdout}");
     });
 }
 

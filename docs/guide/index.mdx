@@ -9,7 +9,7 @@ Ferros is a debugger for Rust programs, written in Rust. It runs on macOS on App
 
 It does not wrap LLDB or GDB. Ferros does the low-level work itself: it receives the kernel's notifications when a program stops, reads the program's executable and debug information (parsing DWARF with [gimli](https://docs.rs/gimli/)), unwinds the stack, and writes its own breakpoint instructions into the program's memory.
 
-You use it through the `ferros` command. It has an interactive prompt and a full-screen [terminal UI](/docs/tui/) (`--tui`), and it can also speak JSON (`--json`), JSON-RPC 2.0 (`ferros rpc`) for scripts and AI agents ([Coding agents](/docs/agents/)), and the Debug Adapter Protocol (`ferros dap`) for editors.
+You use it through the `ferros` command. On a terminal, `ferros launch` and `ferros attach` open a full-screen [terminal UI](/docs/tui/); `--no-tui` (or `default_ui = "repl"` in the [config file](/docs/configuration/)) gives the line prompt instead, which also opens when input or output is a pipe. It can also speak JSON (`--json`), JSON-RPC 2.0 (`ferros rpc`) for scripts and AI agents ([Coding agents](/docs/agents/)), and the Debug Adapter Protocol (`ferros dap`) for editors.
 
 These pages track the `trunk` branch. The latest release is `0.1.0-beta.1`, a pre-release; the [changelog](https://github.com/JamalLyons/ferros/blob/trunk/CHANGELOG.md) lists what changed since.
 
@@ -26,8 +26,8 @@ Everything below is covered by automated tests, most of which debug real process
 - **Stepping.** By source line (`next` over calls, `step` into them, `finish` out of the current function)—including across pending `.await` points—and by machine instruction (`stepi`).
 - **Backtraces.** Symbolicated call stacks with demangled names, source lines, and inlined frames, from compact unwind and DWARF call frame information.
 - **Values.** Frame selection (`frame`, `up`, `down`), `locals`, `print <path>` into fields, elements, map values, and pointees, and `globals` for statics. Standard library types such as `Vec`, `HashMap`, `Rc`, and `Option` are pretty-printed, as are `async fn` and `async` block state machines.
-- **Async debugging.** Stable Tokio 1.x task discovery (`tasks`, `task <id>`, `bt --async`), await-aware stepping across `.await`, parked Tokio tasks as separate DAP threads, and the TUI's Async Tasks view. See [Async debugging](/docs/async/).
-- **Terminal UI.** `--tui` shows source, variables, stack, threads, breakpoints, output and a console in one screen, with single-key stepping, mouse support, search, and layouts from 60×16 up. See [Terminal UI](/docs/tui/).
+- **Async debugging.** Stable Tokio 1.x task discovery on the multi-thread and current-thread runtimes and `LocalSet` (`tasks`, `task <id>`), spawn locations when built with `--cfg tokio_unstable`, await-aware backtraces (`bt --async`) and stepping across `.await`, async tasks in `--json` and `ferros rpc`, parked Tokio tasks as separate DAP threads, and the TUI's Async Tasks view. See [Async debugging](/docs/async/).
+- **Terminal UI.** The default on a terminal (`ferros tui` opens a launch-or-attach dialog). It shows source, variables, stack, threads, breakpoints, output and a console in one screen, with single-key stepping, mouse support, search, and layouts from 60×16 up. See [Terminal UI](/docs/tui/).
 - **Machine and editor interfaces.** `--json` (batch or interactive JSON-lines), `ferros rpc` (JSON-RPC 2.0 on stdio), and `ferros dap` (Debug Adapter Protocol for [VS Code, Zed, and Neovim](/docs/editors/)).
 
 ## What it does not do yet
@@ -36,7 +36,7 @@ Everything below is covered by automated tests, most of which debug real process
 - No hardware breakpoints. Hardware watchpoints (`watch`) are supported.
 - No support for Intel Macs, Linux, or Windows.
 - No understanding of ownership, lifetimes, or the compiler's MIR. Those are long-term goals.
-- Async task discovery supports Tokio 1.x only; other executors (`async-std`, `smol`) are not yet discovered by `tasks` (though coroutine pretty-printing and await-aware stepping work for any Rust `async fn` or `async` block). See [Async debugging](/docs/async/).
+- Async task discovery supports Tokio 1.x only; other executors (`async-std`, `smol`) are not yet discovered by `tasks` (though coroutine pretty-printing and await-aware stepping work for any Rust `async fn` or `async` block). Tokio task names are not shown, and a parked task cannot be stepped directly. See [Async debugging](/docs/async/).
 
 See [Known issues and limitations](/docs/known-issues/) for the full list of platform, signing, and feature limits, and how to report problems with `ferros report`.
 
@@ -63,7 +63,7 @@ Two design choices shape the code:
 ## Where to go next
 
 <CardGrid>
-  <LinkCard title="Install and build" href="/docs/installation/" description="Requirements, building from source, and a first session." />
+  <LinkCard title="Install and build" href="/docs/installation/" description="Homebrew install, building from source, requirements, and a first session." />
   <LinkCard title="Walkthrough" href="/docs/walkthrough/" description="A complete session on a small program, step by step." />
   <LinkCard title="Command reference" href="/docs/cli/" description="Every REPL command, alias, CLI flag, RPC, and DAP." />
   <LinkCard title="Architecture" href="/docs/architecture/" description="How the CLI, controller, engine, and macOS backend fit together." />

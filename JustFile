@@ -180,7 +180,7 @@ public-api MODE="check":
 
 # Check advisories, licenses, bans and sources (needs `brew install cargo-deny`)
 deny:
-    @cargo deny check
+    @cargo deny --all-features check
 
 # Run clippy linter
 lint:
@@ -575,14 +575,13 @@ score-pr PR *ARGS:
 changelog *ARGS:
     @sh scripts/changelog.sh "$@"
 
-# Run the shell-script tests in scripts/tests (needs git and jq)
+# Run every shell-script test in scripts/tests, as CI's build-linux job does (needs git and jq)
 test-scripts:
-    @sh scripts/tests/score-pr.sh
-    @sh scripts/tests/changelog.sh
-    @sh scripts/tests/dwarfdump.sh
-    @sh scripts/tests/mutants-cargo.sh
-    @sh scripts/tests/demo.sh
-    @sh scripts/tests/update-homebrew-formula.sh
+    #!/usr/bin/env sh
+    set -eu
+    for t in scripts/tests/*.sh; do
+        sh "$t"
+    done
 
 # Run the pre-commit checks from AGENTS.md (changes no tracked file; step logs
 # go to target/check-logs/; use `just fmt` to format). test-tools (Swift) runs on macOS only.

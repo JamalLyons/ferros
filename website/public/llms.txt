@@ -1,6 +1,6 @@
 # Ferros
 
-> Ferros is a debugger for Rust programs, written in Rust, for macOS on Apple Silicon (arm64). It has a REPL, a terminal UI, one-JSON-object-per-line output (`--json`), a JSON-RPC 2.0 server (`ferros rpc`) and a Debug Adapter Protocol server (`ferros dap`). Install with `brew install jamallyons/tap/ferros`. It is in its 0.1 beta.
+> Ferros is a debugger for Rust programs, written in Rust, for macOS on Apple Silicon (arm64). It has a terminal UI (the default on a terminal; `--no-tui` gives a line REPL), one-JSON-object-per-line output (`--json`), a JSON-RPC 2.0 server (`ferros rpc`) and a Debug Adapter Protocol server (`ferros dap`). Install with `brew install jamallyons/tap/ferros`. It is in its 0.1 beta.
 
 Agents: build the program with `cargo build` (debug info is required), then run `ferros launch --json -c 'break my_crate::func' -c continue -c locals -c 'bt 8' -c quit ./target/debug/my_app`. Each command answers with one JSON line; an `error` line's `code` says what failed and its `detail.remedy` says what to do next. For `permission_denied`, run `ferros report` and follow its `fix:` lines. Never use sudo.
 
@@ -23,6 +23,8 @@ Agents: build the program with `cargo build` (debug info is required), then run 
 ## Reference
 
 - [Command reference](https://ferros.jamallyons.com/docs/cli/): every subcommand, flag, REPL command and alias
+- [Async debugging](https://ferros.jamallyons.com/docs/async/): Tokio 1.x task discovery, await-aware backtraces and stepping, `async fn` state machines
+- [Terminal UI](https://ferros.jamallyons.com/docs/tui/): the default interface on a terminal, its panes, keys and `ferros tui`
 - [Configuration](https://ferros.jamallyons.com/docs/configuration/): config.toml tables and environment variables
 - [Known issues](https://ferros.jamallyons.com/docs/known-issues/): what the beta does not support yet and how to report problems
 - [Platform support](https://ferros.jamallyons.com/docs/platforms/): supported OS and architectures

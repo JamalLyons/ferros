@@ -5,7 +5,21 @@ description: Debug in a full-screen terminal UI with source, variables, watches,
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ferros launch` and `ferros attach` open a full-screen terminal UI when stdin and stdout are both a terminal, and `ferros tui` opens it with a dialog to choose what to launch or attach to. It shows the source around the stop, the variables with your watch expressions and the program's statics, the stack, the named threads, the breakpoints, the program's output in its own colors and a console in one screen, and it runs the program with single keys. Registers, memory and the loaded images are one key away, `H` lists every stop so far, `o` finds a file or function, and a [config file](#config-file) rebinds keys and recolors the screen. Every command of the [line REPL](/docs/cli/) still works after `:`.
+`ferros launch` and `ferros attach` open a full-screen terminal UI when stdin and stdout are both a terminal. `ferros tui` opens it with a dialog to choose what to launch or attach to. Every command of the [line REPL](/docs/cli/) still works after `:`.
+
+## First 60 seconds
+
+1. `ferros launch target/debug/my_app` opens the TUI, stopped at the program's entry.
+2. Type `:break main` and `Enter` to set a breakpoint, then press `c` to run to it.
+3. `n` steps over a line, `s` steps into a call, `f` runs to the caller.
+4. `Tab` or `1`-`7` change pane, `j`/`k` move, `Enter` opens a value in Variables.
+5. `?` lists every key; `q` quits.
+
+One screen shows the source around the stop, the variables with your watch expressions and the program's statics, the stack, the named threads, the breakpoints, the program's output in its own colors, and a console. Single keys run the program.
+
+- Registers (`8`), memory (`9`) and the loaded images (`0`) are one key away.
+- `H` lists every stop so far, and `o` finds a file or function.
+- The [config file](#config-file) rebinds keys and recolors the screen.
 
 ## Start it
 
@@ -22,14 +36,22 @@ ferros tui
 ferros launch --tui -c 'break my_app::main' -c continue target/debug/my_app
 ```
 
-The TUI is the default on an interactive terminal. The line REPL's `(ferros)` prompt opens instead with `--no-tui`, with `default_ui = "repl"` in the [config file](#config-file), or when stdin or stdout is not a terminal (a pipe), and `--batch`, `--command` without `--tui`, `--json` and `--terminal` keep their own modes. `--tui` asks for the TUI explicitly, over the config file. It needs a terminal on both stdin and stdout; otherwise ferros exits with `--tui needs a terminal: stdin and stdout must both be a terminal`. It cannot be combined with `--terminal` (see [Program output and stdin](#program-output-and-stdin)).
+The TUI is the default on an interactive terminal. The line REPL's `(ferros)` prompt opens instead:
+
+- with `--no-tui`;
+- with `default_ui = "repl"` in the [config file](#config-file);
+- when stdin or stdout is not a terminal (a pipe).
+
+`--batch`, `--command` without `--tui`, `--json` and `--terminal` keep their own modes.
+
+`--tui` asks for the TUI explicitly, over the config file. It needs a terminal on both stdin and stdout; otherwise ferros exits with `--tui needs a terminal: stdin and stdout must both be a terminal`. It cannot be combined with `--terminal` (see [Program output and stdin](#program-output-and-stdin)).
 
 | Flag | Effect |
 | --- | --- |
 | `--color <never\|auto\|always>` | When to use color. `auto` (the default) uses color unless `NO_COLOR` is set and non-empty. |
 | `--ascii` | ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing. `FERROS_ASCII=1` does the same. |
 | `--no-mouse` | Start with mouse capture off, so the terminal selects text as usual. |
-| `--stdin <FILE>` | Feed FILE to the launched program's stdin (otherwise `/dev/null`). `--stdin tty` runs the program on a terminal of its own that you type into from the Output pane (see [Program output and stdin](#program-output-and-stdin)). |
+| `--stdin <FILE>` | Feed FILE to the launched program's stdin (otherwise `/dev/null`). `--stdin tty` runs the program on a terminal of its own that you type into from the Output pane; it works whenever the TUI opens, so no `--tui` is needed on a terminal (see [Program output and stdin](#program-output-and-stdin)). |
 
 The full flag list is in the [command reference](/docs/cli/#subcommand-options).
 
@@ -42,7 +64,19 @@ ferros tui
 ferros tui -c 'break my_app::main' -c continue
 ```
 
-**Launch** has four fields: `Program` (the binary), `Args` (split as a shell splits words, so quotes group), `Cwd` (the working directory; empty means ferros's own) and `Env` (`KEY=VALUE` words). `~` at the start of `Program` or `Cwd` is your home directory. The `Options` row under them has two toggles: `Resign copy` launches a re-signed copy of the program, as `ferros launch --resign` does ([Hardened and system programs](/docs/signing/#hardened-and-system-programs)), and `Interactive stdin` runs the program on a terminal of its own that the Output pane types into, as `ferros launch --tui --stdin tty` does. Below them, **Recent** lists the last 20 launches that started, newest first, kept in `recent.json` next to the [config file](#config-file); a relative `Program` or `Cwd` is kept joined to the directory ferros started in, so the entry launches from anywhere. An entry keeps its toggles, shown after it as `[--resign]` or `[--stdin tty]`.
+**Launch** has four fields. `~` at the start of `Program` or `Cwd` is your home directory.
+
+- `Program`: the binary.
+- `Args`: split as a shell splits words, so quotes group.
+- `Cwd`: the working directory; empty means ferros's own.
+- `Env`: `KEY=VALUE` words.
+
+The `Options` row under them has two toggles:
+
+- `Resign copy` launches a re-signed copy of the program, as `ferros launch --resign` does ([Hardened and system programs](/docs/signing/#hardened-and-system-programs)).
+- `Interactive stdin` runs the program on a terminal of its own that the Output pane types into, as `ferros launch --stdin tty` does.
+
+Below them, **Recent** lists the last 20 launches that started, newest first, kept in `recent.json` next to the [config file](#config-file). A relative `Program` or `Cwd` is kept joined to the directory ferros started in, so the entry launches from anywhere. An entry keeps its toggles, shown after it as `[--resign]` or `[--stdin tty]`.
 
 | Key | Action |
 | --- | --- |
@@ -55,7 +89,13 @@ ferros tui -c 'break my_app::main' -c continue
 
 A field edits with `←→`, `Home`/`End` (`Ctrl-A`/`Ctrl-E`), `Ctrl-B`/`Ctrl-F`, `Ctrl-Left`/`Ctrl-Right` (or `Alt-Left`/`Alt-Right`) a word, `Backspace`, `Delete` (`Ctrl-D`), `Ctrl-W` (or `Alt-Backspace`), `Ctrl-U` and `Ctrl-K`, as the [`:` line](#commands) does; a paste goes into the focused field. Without `Interactive stdin`, the launched program's stdin is `/dev/null`.
 
-**Attach** lists the running processes with their pid, user, name and path, attachable ones first, then newest first. Type to filter: the query's characters must appear in order, in any case, in the name, pid, path or user. Among the attachable (or the non-attachable) processes, an exact pid comes first, and a name match weighs more than a pid, path or user match. A process ferros cannot attach to stays in the list with the reason in brackets (`[current process]`, `[different user]`, `[system protected]`, `[already traced]`, `[unsupported architecture]`), and `Enter` on it explains instead of trying. macOS refuses every debugger a `[system protected]` process (a hardened app or an Apple system binary such as `/bin/zsh`), so its row offers the one thing that works: `Ctrl-O` launches a re-signed copy of its program, with no arguments, as `ferros launch --resign` does ([Hardened and system programs](/docs/signing/#hardened-and-system-programs)). The running original is not touched, and such a launch is not added to Recent.
+**Attach** lists the running processes with their pid, user, name and path, attachable ones first, then newest first.
+
+Type to filter: the query's characters must appear in order, in any case, in the name, pid, path or user. Among the attachable (or the non-attachable) processes, an exact pid comes first, and a name match weighs more than a pid, path or user match.
+
+A process ferros cannot attach to stays in the list with the reason in brackets (`[current process]`, `[different user]`, `[system protected]`, `[already traced]`, `[unsupported architecture]`), and `Enter` on it explains instead of trying.
+
+macOS refuses every debugger a `[system protected]` process (a hardened app or an Apple system binary such as `/bin/zsh`). Its row offers the one thing that works: `Ctrl-O` launches a re-signed copy of its program, with no arguments, as `ferros launch --resign` does ([Hardened and system programs](/docs/signing/#hardened-and-system-programs)). The running original is not touched, and such a launch is not added to Recent.
 
 | Key | Action |
 | --- | --- |
@@ -110,12 +150,12 @@ A medium-size terminal (120×34), stopped at a breakpoint:
 | 1 | Source | The selected frame's file: line numbers, breakpoint marks, `▶` on the current line, `›` on the cursor line, Rust token coloring. The title names the file relative to the program's directory (`std/…` for the standard library); the bottom border shows `line/lines`, and `source is newer than the binary` when the file changed after the build. |
 | 2 | Variables | The selected frame's arguments and locals as a tree. Children load a page at a time as they come on screen. Open values stay open by path across steps. Long standard-library type names are shortened (`Vec<u64>`, `HashMap<&str, u32>`); the last line shows the selected row's full type. After the frame's values, a closed `Statics` row opens to the main executable's statics (what `:globals` lists), read a page at a time; each opens like a local, and a long qualified name keeps its tail (`…config::LIMIT`). Watch expressions (`:display <path>`) sit in a Watch section above the frame's values. |
 | 3 | Stack | The selected thread's frames, `[inlined]` frames marked. Runtime frames after your `main` and thread start-up frames fold into one `┄ N runtime frames` row. |
-| 4 | Threads | Every thread, its name and where it is; each thread that stopped carries its stop's mark (`● bp 4`), so two workers at one breakpoint are both marked. `a` switches to the **Async Tasks** view (title `async tasks N`): each live Tokio task's id, state (`running`, `scheduled`, `idle`, `complete`), the function it waits in, the thread polling a running task, and the `file:line` of the `.await` it waits at, or why there are none (no supported runtime linked). `Enter` on a task inspects it: Stack lists its await chain (titled `task <id>`), Source shows the selected frame's `.await` line, and Variables its upvars and locals. `u`/`d` move along the chain. `Enter` on the selected thread in the thread view, selecting another thread, or the next stop goes back to the thread. |
+| 4 | Threads | Every thread, its name and where it is; each thread that stopped carries its stop's mark (`● bp 4`), so two workers at one breakpoint are both marked. `a` switches to the **Async Tasks** view: each live Tokio task with its state and the `.await` it waits at; `Enter` inspects a task's await chain in Stack, Source and Variables. See [Async debugging](/docs/async/). |
 | 5 | Breakpoints | Each breakpoint's mark, id, location, condition or log message (or `pending:` and the reason), hit count; then each watchpoint (`◉`) with its id, the path it watches, its access (`write`, `read` or `access`) and the value's type, and hit count; and a `catch panic: on\|off` row. |
 | 6 | Output | The program's stdout, stderr (marked `!`), logpoint messages (marked `◆`), and `… 12.4 KB dropped` rows. Follows the tail (`follow` on the border) until you scroll up. |
 | 7 | Console | What ferros said at start (config errors, the `--resign` copy's path, a missing-entitlement warning), then the `:` commands you ran and the REPL text they printed. Follows the tail. |
 | 8 | Registers | The selected frame's registers: frame 0 as `:registers` prints them (`pc`, `sp`, `fp`, `lr`, `cpsr`, `x0`-`x28`), a caller frame the registers the unwind recovered for it. A register whose value changed since the last stop is marked `•` (`*` in ASCII) and colored. `x` switches between hex and decimal; the bottom border names the base, and the frame when it is a caller. An extra pane: `8` adds it. |
-| 9 | Memory | Memory in hex and ASCII, 16 bytes a row (8 or 4 when the pane is narrow), at an address from `:memory <address or path>` or `m` on a Variables row (for a value, the data it points at or owns: a pointer's, reference's or `Box`'s target, or the elements of a slice or `Vec`, or the bytes of a `String` or `&str`); the shown address's byte is selected and the title names it. Only the rows on screen are read, again at each stop. A row that cannot be read (an unmapped page) shows `??`. While the program runs, the last stop's bytes stay, dimmed. |
+| 9 | Memory | Memory in hex and ASCII, 16 bytes a row (8 or 4 when the pane is narrow), at an address from `:memory <address or path>` or `m` on a Variables row (for a value, the data it points at or owns: a pointer's, reference's, `Box`'s, `Rc`'s or `Arc`'s target, the elements of a slice or `Vec`, or the bytes of a `String` or `&str`); the shown address's byte is selected and the title names it. Only the rows on screen are read, again at each stop. A row that cannot be read (an unmapped page) shows `??`. While the program runs, the last stop's bytes stay, dimmed. |
 | 0 | Images | The loaded executable and libraries, in the loader's order: load address, `dbg` when the image has source debug information (a `file:line` breakpoint can resolve in it), and the path, `~` for your home directory and the start elided to fit. An image loaded since the last stop (a `dlopen`) is marked `•` (`*` in ASCII) and colored for that stop. `U` shows each image's UUID under its row. The bottom border counts the images and those with debug information. An extra pane: `0` adds it. |
 
 The focused pane has a heavy border and its number in brackets (`[1 Source]`), so focus never depends on color. While the program runs, Variables and Stack show a one-line placeholder instead of stale data and Source dims the last file under the title `program running`. After it exits, the last stop's data stays, dimmed.
@@ -166,7 +206,14 @@ A global key works in every pane. A pane that is taking text (the `:` line, the 
 
 To run to your code instead of stepping from the entry stop, type `:start`: it runs the program to the first line of `main` without leaving a breakpoint behind, relaunching it first after it exited. `ferros launch --stop-at-main` opens the TUI at that stop.
 
-F-keys are alternates because terminals and tmux often take them. Some terminals send `Shift-F11` as `F23` (VS Code) or `F19` (Terminal.app); all of them work. VS Code keeps `F5` and `F6` for its own debugger: use `c` and `Ctrl-C` there. Inside tmux in Terminal.app, `Shift-F11` reaches ferros as `Shift-F9`, which does nothing: use `f`. macOS binds `F11` to Show Desktop by default (System Settings → Keyboard → Keyboard Shortcuts → Mission Control); turn that off to use `F11`. While a resume or relaunch is in flight, or the program is running, a run key does nothing but say why on the message line.
+While a resume or relaunch is in flight, or the program is running, a run key does nothing but say why on the message line.
+
+F-keys are alternates because terminals and tmux often take them:
+
+- Some terminals send `Shift-F11` as `F23` (VS Code) or `F19` (Terminal.app); all of them work.
+- VS Code keeps `F5` and `F6` for its own debugger: use `c` and `Ctrl-C` there.
+- Inside tmux in Terminal.app, `Shift-F11` reaches ferros as `Shift-F9`, which does nothing: use `f`.
+- macOS binds `F11` to Show Desktop by default (System Settings → Keyboard → Keyboard Shortcuts → Mission Control); turn that off to use `F11`.
 
 ### Navigate
 
@@ -188,7 +235,11 @@ F-keys are alternates because terminals and tmux often take them. Some terminals
 
 `b` previews where the breakpoint lands before it adds one: a line without code slides to the next line with code in the same function, and the message line says so (`line 29 has no code: breakpoint 2 will be at line 30`). If that line already has a breakpoint, `b` removes it instead of adding a second one. A line the engine refuses (between functions, no symbols) is reported without a change. Breakpoint edits work while the program runs; during a step they are refused with `a step is running: Ctrl-C to stop it, then edit`.
 
-To break in a function before the program runs, press `o` at the entry stop: the picker lists every source file and function with line information in the program and its loaded libraries with debug info. Type part of a name (the characters in order, any case; an exact function name or file name comes first, then the program's own code), move with `↑↓` (or `Ctrl-P`/`Ctrl-N`, `PgUp`/`PgDn`), and `Enter` shows the file or the function's line in Source. Then `b` puts a breakpoint there and `c` runs to it. The list is read at each stop where `o` is pressed (a library loaded since may add to it); while the program runs, `o` opens the last stop's list. `Esc` closes the picker.
+To break in a function before the program runs, press `o` at the entry stop: the picker lists every source file and function with line information in the program and its loaded libraries with debug info.
+
+Type part of a name (the characters in order, any case; an exact function name or file name comes first, then the program's own code), move with `↑↓` (or `Ctrl-P`/`Ctrl-N`, `PgUp`/`PgDn`), and `Enter` shows the file or the function's line in Source. Then `b` puts a breakpoint there and `c` runs to it.
+
+The list is read at each stop where `o` is pressed (a library loaded since may add to it); while the program runs, `o` opens the last stop's list. `Esc` closes the picker.
 
 To add a condition, a hit count or a log message, use the REPL command: `:break src/main.rs:30 if count == 3`, `:break src/main.rs:30 log "count={count}"`. See [Breakpoints](/docs/breakpoints/).
 
@@ -298,7 +349,7 @@ Editing keys on the `:` line follow the REPL's emacs-style editor:
 | `Tab` | Complete the command name; several matches extend to their common prefix. |
 | `Enter` / `Esc` | Run / cancel. |
 
-The history is the REPL's own file (`~/.ferros_history`, or `$FERROS_HISTORY`), so a line typed in either front end is in the other's history.
+The history is the REPL's own file, so a line typed in either front end is in the other's history. It is `~/.ferros_history` unless `$FERROS_HISTORY` or [`repl.history`](/docs/configuration/#repl) in the config file names another (the variable wins).
 
 ## Mouse
 
@@ -323,46 +374,39 @@ Color is never the only signal: the current line has `▶`, breakpoints have the
 
 ## Config file
 
-The TUI's settings are the `[tui]`, `[tui.keys]` and `[tui.theme]` tables of ferros's one config file, `config.toml` (`~/.config/ferros/config.toml`, or `$XDG_CONFIG_HOME/ferros/config.toml` when that variable is an absolute path). [Configuration](/docs/configuration/) covers where the file is, which setting wins over which, and every key of every table. The TUI reads its tables at start, and again on `:config reload`. Every key is optional; a missing file means the defaults.
+The TUI's settings are the `[tui]`, `[tui.keys]` and `[tui.theme]` tables of ferros's one config file, `config.toml` (`~/.config/ferros/config.toml`, or `$XDG_CONFIG_HOME/ferros/config.toml` when that variable is an absolute path). The TUI reads them at start, and again on `:config reload` (except `color` and `ascii`, read at start only). Every key is optional; a missing file means the defaults.
 
-```toml
-default_ui = "tui"   # top level: "tui" or "repl", which interface launch and attach start on a terminal
+[Configuration](/docs/configuration/#tui) is the reference: every `[tui]` key, the table of all rebindable actions with their default keys, the key syntax, conflicts, and the theme roles and colors. The help overlay and the hints line show the keys in use.
 
-[tui]
-layout = "auto"      # auto, wide, medium, compact or narrow, as :layout
-mouse = true         # --no-mouse still turns it off
-output_colors = true # the program's ANSI colors in the Output pane, as :output colors
-color = "auto"       # auto, always or never, as --color; --color and NO_COLOR win
-ascii = false        # as --ascii; --ascii and FERROS_ASCII win
+A `[tui]` table with any error (an unknown key, a bad value, a conflict) is not used at all:
 
-[tui.keys]
-# action = key, or a list of keys. The list replaces all of the action's default keys.
-step_over = ["N", "F10"]
-continue = "Ctrl-G"
+- The TUI starts with its defaults.
+- The first error stays on the message line, and every error is listed in the Console pane, named by its full key path (`tui.keys.step_over: ...`).
+- An error in another table leaves `[tui]` in use; a file that is not TOML is not used at all.
 
-[tui.theme]
-# role = one of the 16 named colors, or "default" (the terminal's own color)
-error = "light_red"
-current_line = "blue"
-```
-
-`color` and `ascii` are read at start only; `:config reload` applies the others.
-
-- **Actions** in `[tui.keys]`: `continue`, `step_over`, `step_into`, `step_out`, `step_instruction`, `relaunch`, `focus_next`, `focus_previous`, `zoom`, `caller`, `callee`, `toggle_breakpoint`, `catch_panic`, `command_line`, `help`, `history`, `open_file`, `quit`, `search`, `next_match`, `previous_match`. `Esc`, `Ctrl-C`, `F6`, `Ctrl-L`, `Ctrl-Z` and the pane numbers (`1-7`, `8/9/0`) always work and cannot be rebound.
-- **Shift-F11.** Some terminals send it as `F23` or `F19`; the default `step_out` keys include both, so a rebind that should work there lists them too: `step_out = ["f", "S-F11", "F19", "F23"]`.
-- **Keys** are one character (`j`, `N`, `?`), `F1`-`F24`, or a named key (`Tab`, `Enter`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PgUp`, `PgDn`, `Up`, `Down`, `Left`, `Right`), with an optional `Ctrl-`, `Alt-` or `S-` (Shift) in front: `Ctrl-G`, `S-F11`, `S-Tab`.
-- **Conflicts.** A key may do one thing. A rebound key that is already another global key, or a key a pane uses (`j`, `k`, `g`, `Enter`, the arrows, `PgUp`/`PgDn`, `Home`/`End`, `Delete`, ...), is an error naming both: `tui.keys: j is bound to both step_over and 'move' in Source, Variables, ...`. Rebind the other action too to free its key.
-- **Theme roles**: `normal`, `current_line`, `breakpoint`, `pending`, `disabled`, `error`, `warning`, `stderr`, `logpoint`, `focus`, `dim`, `selection`, `match`, `comment`, `string`, `keyword`, `number`, `lifetime`. **Colors**: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `dark_gray`, `light_red`, `light_green`, `light_yellow`, `light_blue`, `light_magenta`, `light_cyan`, `white`, `default`. A role keeps its bold, dim, reverse or underline; `NO_COLOR` and `--color never` still turn every color off.
-
-A `[tui]` table with any error (an unknown key, a bad value, a conflict) is not used at all: the TUI starts with its defaults, the first error stays on the message line, and every error is listed in the Console pane. Errors in other tables, the `--resign` copy's path and a missing-entitlement warning go to the Console too, the first error or warning on the message line, since the TUI's screen would hide stderr. With `--no-tui`, `--batch`, `--json`, `rpc` and `dap` they stay on stderr. Each error names its full key path (`tui.keys.step_over: ...`). An error in another table leaves `[tui]` in use; a file that is not TOML is not used at all. The help overlay and the hints line show the keys in use.
+Since the TUI's screen would hide stderr, errors in other tables, the `--resign` copy's path and a missing-entitlement warning also go to the Console, the first error or warning on the message line. With `--no-tui`, `--batch`, `--json`, `rpc` and `dap` they stay on stderr.
 
 ## Program output and stdin
 
-On launch the TUI always captures the program's stdout and stderr, so nothing the program writes can draw over the screen. Output goes to the Output pane, which keeps the last 10,000 lines. The program's colors and styles (SGR sequences, as `cargo` and most CLIs print them) show in the pane: the 16 named colors and bold, dim, italic and underline. RGB and 256-color values, backgrounds and blinking are dropped, and `NO_COLOR` keeps only the styles. Every other escape sequence (cursor movement, clearing, window titles, links) and every control character except backspace is stripped, so output can never move the cursor or change the terminal. `:output colors off` (or `output_colors = false` in the config file) shows the output plain. A carriage return restarts the line, so progress output such as `50%\r60%\r` shows `60%`. A backspace moves back one character on that open line, so `abx\b \bc` shows `abc`. If the program writes faster than ferros can read, the dropped amount is shown as a `… N KB dropped` row. An attached process keeps writing wherever its output already went.
+On launch the TUI always captures the program's stdout and stderr, so nothing the program writes can draw over the screen. Output goes to the Output pane, which keeps the last 10,000 lines. An attached process keeps writing wherever its output already went.
+
+- **Colors.** The program's colors and styles (SGR sequences, as `cargo` and most CLIs print them) show in the pane: the 16 named colors and bold, dim, italic and underline. RGB and 256-color values, backgrounds and blinking are dropped, and `NO_COLOR` keeps only the styles. `:output colors off` (or `output_colors = false` in the config file) shows the output plain.
+- **Other escapes.** Every other escape sequence (cursor movement, clearing, window titles, links) and every control character except backspace is stripped, so output can never move the cursor or change the terminal.
+- **Progress lines.** A carriage return restarts the line, so `50%\r60%\r` shows `60%`. A backspace moves back one character on that open line, so `abx\b \bc` shows `abc`.
+- **Overflow.** If the program writes faster than ferros can read, the dropped amount is shown as a `… N KB dropped` row.
 
 The launched program's stdin is `/dev/null`, or the file given with `--stdin FILE`. It cannot read the terminal while the TUI owns it, so `--terminal` is rejected with `--tui` and opens the line REPL without it.
 
-With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its stdin, stdout and stderr are that terminal (`isatty` is true), and everything it writes shows in the Output pane as stdout. Focus Output (`6`) and press `Enter` to type to it: the border shows `INPUT (Esc leaves)`, and every key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` goes to the program as a terminal sends it (`Enter` ends the line, `Backspace` erases, `Ctrl-D` is end of file). The terminal echoes what you type, so it shows in the pane. `Esc` leaves input mode and gives the keys back to the TUI; so does the program's exit. You can type while the program runs or while it is stopped; it reads the input when it next runs. `--stdin tty` needs `--tui`. The terminal is also the program's controlling terminal, so `/dev/tty` opens in the program.
+With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its stdin, stdout and stderr are that terminal (`isatty` is true), and everything it writes shows in the Output pane as stdout. The terminal is also the program's controlling terminal, so `/dev/tty` opens in the program.
+
+`--stdin tty` works whenever the TUI opens: on an interactive terminal, the default, `ferros launch --stdin tty target/debug/my_app` is enough. Only when the line REPL would open instead (`--no-tui`, `default_ui = "repl"`, `--batch`, a pipe) does ferros refuse it with `--stdin tty needs --tui`.
+
+To type to the program, focus Output (`6`) and press `Enter`:
+
+- The border shows `INPUT (Esc leaves)`, and every key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` goes to the program as a terminal sends it (`Enter` ends the line, `Backspace` erases, `Ctrl-D` is end of file).
+- The terminal echoes what you type, so it shows in the pane.
+- `Esc` leaves input mode and gives the keys back to the TUI; so does the program's exit.
+- You can type while the program runs or while it is stopped; it reads the input when it next runs.
 
 ## Errors, exits and suspend
 
@@ -374,7 +418,7 @@ With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its
 
 ## Known limits
 
-- **Interactive stdin needs `--stdin tty`.** Without it a program that reads the terminal gets `/dev/null` or `--stdin FILE` only. The `ferros tui` launch dialog gives the program `/dev/null`.
+- **Interactive stdin needs `--stdin tty`.** Without it a program that reads the terminal gets `/dev/null` or `--stdin FILE` only. In the `ferros tui` launch dialog, the `Interactive stdin` toggle does the same.
 - **`s` enters only closures defined in the function you step from.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` stops inside the closure. A named function passed to a skipped call (`map(double)`) runs with the call; set a breakpoint in it, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
 - **`W` watchpoints stop on writes only.** For a read or access watchpoint, type `:watch <path> read` or `:watch <path> access`.
 

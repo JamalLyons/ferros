@@ -33,7 +33,7 @@ There is no `ferros-linux` or `ferros-windows` crate. Ownership, lifetimes, and 
 ## Layers
 
 ```text
-ferros (CLI: REPL, --json, ferros rpc, ferros dap)
+ferros (CLI: REPL, TUI and ferros tui, --json, ferros rpc, ferros dap)
    │  Controller requests and events
 ferros-controller
    │  Controller ─ owns ─▶ worker thread ─ owns ─▶ Session
@@ -57,7 +57,41 @@ The `ferros` binary parses arguments with `clap` in [`crates/ferros/src/main.rs`
 - **REPL ([`src/repl/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/repl)):** `ferros launch` and `ferros attach` in interactive (rustyline), piped, or `--batch`/`--command` mode. Commands are registered in `src/repl/commands/mod.rs`, one module per area. See [Command reference](/docs/cli/).
 - **JSON-lines and JSON-RPC 2.0 ([`src/rpc/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/rpc)):** `ferros launch --json` / `attach --json` (batch or interactive JSON-lines) and `ferros rpc launch` / `rpc attach` (JSON-RPC 2.0 on stdio). A stdin reader thread feeds requests to a loop that owns the controller and writes its events between requests, so `interrupt`, breakpoint edits, and `status` are served while the program runs. `wire.rs` parses and writes both framings over the REPL's command layer.
 - **Debug Adapter Protocol ([`src/dap/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/dap)):** `ferros dap [--port PORT]` serves DAP over stdio (or one TCP client on `127.0.0.1:PORT`). `transport.rs` frames messages, `mod.rs` dispatches requests and converts controller events into DAP events, and per-area modules handle lifecycle (`lifecycle.rs`), breakpoints (`breakpoints.rs`), execution control (`execution.rs`), and inspection (`inspect.rs` with stop-scoped handles in `handles.rs`). See [Editor integrations](/docs/editors/).
-- **Terminal UI ([`src/tui/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/tui)):** `ferros launch` and `attach` on an interactive terminal (or with `--tui`; `--no-tui` opts out) take over the terminal (`terminal.rs`, restored on quit, a panic, `SIGTERM`, `SIGHUP` and `Ctrl-Z` until `fg`; `signals.rs` turns those signals into messages through a watcher `platform.rs` starts), read it on one input thread (`input.rs`), and redraw on change at most every 16 ms. A driver thread (`driver.rs`) owns the `Debugger`, wakes on commands and controller events, and sends a stamped stop snapshot after each stop; `Ctrl-C` interrupts through an `Interrupter` the UI thread holds and never ends ferros. The UI thread applies each message to an `AppState` (`state/`). Each of the seven panes (Source, Variables, Stack, Threads, Breakpoints, Output, Console) is a `Pane` in `panes/`, and three extra panes (Registers, Memory, Images, keys `8`, `9`, `0`) join a tab group the first time they are focused and read nothing until then (Registers, `panes/registers.rs`, asks the driver for the selected frame's registers and marks values changed since the last stop; Memory, `panes/memory.rs`, reads only its rows on screen through `driver/memory.rs`; Images, `panes/images.rs`, lists the stop's images, asks which have debug information and marks those loaded since the last stop); Variables draws the lazy value tree in `tree.rs`, which keeps expansion by path across stops and asks for pages of children only for the rows on screen; watch expressions (`watch.rs`, the list the UI keeps and the driver evaluates in each stop snapshot) are a Watch section above the frame's values (`panes/watch.rs`). `layout.rs` picks a size class (wide, medium, compact, narrow) and tab groups, `keymap.rs` routes keys (run control in `actions/`), `help.rs` builds the `?` overlay and hints line from the same key tables, `search.rs` serves `/`, `picker.rs` is the `o` overlay (a fuzzy picker over the source files and functions `driver/listing.rs` reads at a stop, whose choice Source shows), `mouse.rs` hit-tests clicks, and `theme.rs`/`glyphs.rs` map roles to the 16 ANSI colors and Unicode or ASCII glyphs. A `:` line runs through the REPL's command registry on the driver (`driver/commands.rs`, resuming commands answer at once as in `ferros rpc`), and its REPL text goes to the Console pane; the few commands the TUI adds (`:mouse`, `:layout`, `:expand <path>`, `:display <path>`, `:undisplay <n>`, `:memory <address or path>`, which takes the REPL's `memory` name but leaves `memory <address> <len>` to it, and `:help` with no argument, which opens the help overlay) are looked up first in `commands.rs` and run on the UI thread. User guide: [Terminal UI](/docs/tui/). Thread model and message types (`msg.rs`): [TUI design](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/tui.md), section 4.
+- **Terminal UI ([`src/tui/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/tui)):** the default front end on an interactive terminal, and the `ferros tui` launcher. See [Terminal UI](#terminal-ui) below.
+
+### Terminal UI
+
+**Location:** [`crates/ferros/src/tui/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/tui). User guide: [Terminal UI](/docs/tui/). Thread model and message types (`msg.rs`): [TUI design](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/tui.md), section 4.
+
+`ferros launch` and `attach` on an interactive terminal (or with `--tui`; `--no-tui` opts out) run the terminal UI. `ferros tui` (and bare `ferros` on a terminal, unless config sets `default_ui = "repl"`) opens a launcher first.
+
+#### Lifecycle and signals
+
+- `terminal.rs` takes over the terminal and restores it on quit, a panic, `SIGTERM`, `SIGHUP`, and `Ctrl-Z` until `fg`.
+- `signals.rs` turns those signals into messages through a watcher that `platform.rs` starts.
+- `Ctrl-C` interrupts the program through an `Interrupter` the UI thread holds; it never ends ferros.
+
+#### Input and event loop
+
+- One input thread (`input.rs`) reads the terminal. The UI thread redraws on change, at most every 16 ms.
+- A driver thread (`driver.rs`) owns the `Debugger`, wakes on commands and controller events, and sends a stamped stop snapshot after each stop. The UI thread applies each message to an `AppState` (`state/`).
+- `keymap.rs` routes keys (run control in `actions/`), `help.rs` builds the `?` overlay and hints line from the same key tables, `search.rs` serves `/`, `picker.rs` is the `o` overlay (a fuzzy picker over the source files and functions `driver/listing.rs` reads at a stop), and `mouse.rs` hit-tests clicks.
+- A `:` line runs through the REPL's command registry on the driver (`driver/commands.rs`; resuming commands answer at once, as in `ferros rpc`), and its text goes to the Console pane. The commands the TUI adds are looked up first in `commands.rs` and run on the UI thread: `:mouse`, `:output colors on|off`, `:layout`, `:expand <path>`, `:display <path>`, `:undisplay <n>`, `:memory <address or path>` (the REPL keeps `memory <address> <len>`), `:config path|reload`, and `:help` with no argument, which opens the help overlay.
+
+#### Panes
+
+- Each pane is a `Pane` in `panes/`. Seven are always laid out: Source, Variables, Stack, Threads, Breakpoints, Output, Console. Three extra panes (Registers, Memory, Images; keys `8`, `9`, `0`) join a tab group the first time they are focused and read nothing until then.
+- Source (`panes/source.rs`) shows the selected frame's file, or with `D` its disassembly (`panes/disasm.rs`, read by `driver/disasm.rs`).
+- Variables draws the lazy value tree in `tree.rs`, which keeps expansion by path across stops and asks for pages of children only for the rows on screen. Watch expressions (`watch.rs`, evaluated by the driver in each stop snapshot) sit in a Watch section above the frame's values (`panes/watch.rs`), and a Statics section follows them (`panes/statics.rs`).
+- Threads switches to an Async Tasks view (`driver/tasks.rs`) over [`AsyncRuntime`](#async-runtimes) discovery.
+- Registers (`panes/registers.rs`) asks the driver for the selected frame's registers and marks values changed since the last stop. Memory (`panes/memory.rs`) reads only its rows on screen through `driver/memory.rs`. Images (`panes/images.rs`) lists the stop's images, which have debug information, and which loaded since the last stop.
+- Output shows program stdout and stderr, with their ANSI colors unless `:output colors off`; with `--stdin tty` it also forwards typed input to the program.
+- `layout.rs` picks a size class (wide, medium, compact, narrow) and tab groups. `theme.rs` and `glyphs.rs` map roles to the 16 ANSI colors and to Unicode or ASCII glyphs.
+
+#### Launcher and config
+
+- `launcher.rs` (and `launcher/`) is the `ferros tui` dialog: launch a binary with arguments, working directory and environment (path completion, persisted recent launches, re-signed copy, interactive stdin), or attach to a process picked from a fuzzy-searched process list. The chosen target starts on a worker thread behind a spinner, and the dialog hands its terminal to the debugging TUI without leaving the alternate screen.
+- `config.rs` reads the `[tui]` tables of the unified `config.toml` (keymap overrides, theme colors, default layout, mouse, output colors, color, ASCII) at start and again on `:config reload`. Reference: [Configuration](/docs/configuration/).
 
 ### `ferros-controller`
 
@@ -80,7 +114,7 @@ Interrupter         ── Request ──▶   requests are served between slice
 - Concurrency uses plain `std::thread` and `std::sync::mpsc`, with no async runtime.
 - Dropping a `Controller` kills a launched process and detaches a stopped attached process (a running attach is interrupted and detached by `Session`'s drop).
 - `ferros-controller` depends on `ferros-core` only and is held to core's boundary rules (no OS API, no object-file format, no `unsafe`). The output-capture traits (`StdioCapture`, `StreamProbe`) live in `ferros-core::backend::capture`, so `ferros-macos` does not depend on `ferros-controller`.
-- Its clients are the REPL, JSON-lines / `ferros rpc`, and `ferros dap` in `ferros`, plus `ferros-protocol`, `ferros-sdk` and `ferros-tests`.
+- Its clients are the REPL, the terminal UI, JSON-lines / `ferros rpc`, and `ferros dap` in `ferros`, plus `ferros-protocol`, `ferros-sdk` and `ferros-tests`.
 
 ### `ferros-sdk`
 
@@ -101,6 +135,7 @@ The portable debugging engine splits policy from mechanism:
 | `Arch` | **CPU knowledge** independent of the OS: trap bytes, which register is the pc, how to adjust the pc after a trap. | [`ferros-core/src/arch/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/arch) |
 | `ObjectFormat` | **Format-neutral image trait** (ADR 0001): segments, build identity, symbol tables, DWARF sections, per-function unwind hints. | [`ferros-core/src/objfile/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/objfile) |
 | `TargetRuntime` | **Runtime knowledge:** non-local exit hooks (unwinder resumes, `longjmp`), signal trampoline saved state, system mutex lock state. | [`ferros-core/src/runtime/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/runtime) |
+| `AsyncRuntime` | **Executor knowledge:** an async runtime's live tasks, read from target memory and DWARF types (today Tokio). | [`ferros-core/src/async_rt/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/async_rt) |
 
 A backend never interprets what it is asked to do. Software breakpoints show the split: `Session` reads the original bytes with `Backend::read_memory`, writes the trap from `Arch::trap_instruction` with `Backend::write_memory`, and keeps the original bytes in its own `BreakpointStore`. The backend knows nothing about breakpoints; it reports a trap as `StopEvent::Breakpoint` with the raw pc, and `Session` maps that pc with `Arch::pc_after_trap` and counts the hit.
 
@@ -151,6 +186,17 @@ The `values` module ([`crates/ferros-core/src/values/`](https://github.com/Jamal
 - **Statics (`values/statics.rs`):** indexes fixed-address variables (excluding thread-locals) under qualified names, following the image's load slide.
 - **Value trees (`values/tree.rs`, `session/value_tree.rs`):** stop-scoped `ValueHandle`s and paged `ValueNode` expansion used by DAP `variables`.
 
+#### Async runtimes
+
+The `async_rt` module ([`crates/ferros-core/src/async_rt/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/async_rt)) finds an executor's live tasks in a stopped program without running target code:
+
+- **`AsyncRuntime`:** one executor's task layout. `RUNTIMES` lists the runtimes discovery tries, in order; the first that finds itself linked into the program answers. Today that is `Tokio` (stable Tokio 1.x: multi-thread and current-thread schedulers and `LocalSet`s); a `tokio_unstable` build adds each task's spawn location.
+- **`TaskTarget`:** the stopped program a runtime reads (stack frames and their variables, memory, image types). Only the engine builds it, so a runtime adapter needs no OS API.
+- **`Session::async_tasks`:** the discovered `AsyncTasks`, cached per stop. No supported runtime linked (or none running) is an empty list with a diagnostic, not an error.
+- **`Session::async_backtrace`:** a task's await chain from its root future, read the way `Session::async_frames` reads one from a variable (`session/async_frames.rs`, `session/async_tasks.rs`).
+
+`Controller::async_tasks` serves these to front ends: the REPL's task commands and the TUI's Async Tasks view. See [Async debugging](/docs/async/).
+
 ### `ferros-protocol`
 
 **Location:** [`crates/ferros-protocol/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-protocol)
@@ -187,7 +233,7 @@ The macOS arm64 platform crate and the only workspace crate permitted to use `un
 
 ### Launching and attaching
 
-1. The front end (`ferros launch`, `attach`, `rpc`, or `dap`) creates a `Session` via `platform::create_session()` and wraps it in a `Controller`.
+1. The front end (`ferros launch`, `attach`, `tui`, `rpc`, or `dap`) creates a `Session` via `platform::create_session()` and wraps it in a `Controller`.
 2. `launch` spawns the target suspended at entry (`posix_spawn` on macOS) and publishes `Launched`; `attach` acquires the task port, stops the process, and publishes `Attached`.
 3. Commands run against the stopped target through `Controller` requests until `quit`, `disconnect`, or EOF.
 4. On exit, a launched process is killed (`Session::kill`); an attached process is released with `Session::detach` (resumed by default, or left suspended with `DetachMode::LeaveSuspended`).
@@ -265,4 +311,3 @@ Every engine change lands with an integration test in `crates/ferros-tests` that
 
 - **MIR integration (`ferros-mir`):** correlating machine state with Rust MIR (drops, pattern matches, borrow/lifetime visualization, async state machines).
 - **Remote debugging:** TCP or Unix socket transport for `ferros-protocol` beyond local stdio.
-- **Terminal UI, later tiers:** interactive program stdin, registers, memory, disassembly and watch panes, and a config file (TUI epics [#845](https://github.com/JamalLyons/ferros/issues/845) and [#864](https://github.com/JamalLyons/ferros/issues/864)).

@@ -699,6 +699,23 @@ impl Requester
         }
     }
 
+    /// Add the breakpoint `spec` describes, software or hardware, with its conditions, in
+    /// one edit ([`Request::SetBreakpointFromSpec`]) and return it.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, for example
+    /// [`DebuggerError::ResourceExhausted`] when a hardware breakpoint's sites do not fit
+    /// in the hardware breakpoint slots; a breakpoint that could not be conditioned is not
+    /// left behind.
+    pub fn set_breakpoint_from_spec(&self, spec: BreakpointSpec) -> Result<LogicalBreakpoint>
+    {
+        match self.request(Request::SetBreakpointFromSpec(spec))? {
+            Response::Breakpoint(breakpoint) => Ok(breakpoint),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Set or clear a breakpoint's value condition ([`Request::SetBreakpointCondition`])
     /// and return the updated breakpoint.
     ///

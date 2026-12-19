@@ -613,6 +613,7 @@ Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` ho
 
 There is no adapter capability for paging `variables`: `supportsVariablePaging` is a client capability sent in `initialize`. The adapter always honours `start` and `count`, and an omitted or zero `count` returns every child, as the spec requires. Values with children, and the Statics scope, report their child count in `indexedVariables` or `namedVariables` so a client can page.
 | `exceptionBreakpointFilters` | `[{"filter": "rust-panic", "label": "Rust panic"}]` | Maps to `Controller::set_break_on_panic` ([#592](https://github.com/JamalLyons/ferros/issues/592)). |
+| `breakpointModes` | `[{"mode": "hardware", "label": "Hardware", "appliesTo": ["source"]}]` | A source or function breakpoint with `mode: "hardware"` is a hardware execution breakpoint (`Session::set_hardware_breakpoint`, [#1088](https://github.com/JamalLyons/ferros/issues/1088)); an unknown mode is reported unverified. |
 
 ### Requests and Events by Epic Task
 

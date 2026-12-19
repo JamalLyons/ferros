@@ -1,4 +1,9 @@
-//! Resumable, serial software-breakpoint step-overs.
+//! Resumable, serial step-overs of software breakpoints and hardware breakpoint sites.
+//!
+//! A thread resumed from a trap or a hardware breakpoint site would stop there again
+//! without running. Each such thread is stepped alone first, with the trap's original
+//! instruction back in memory, or with the hardware breakpoints cleared (see
+//! `hardware_breakpoints`), and then the trap or the hardware breakpoints are put back.
 
 use std::collections::VecDeque;
 
@@ -14,7 +19,12 @@ use crate::types::{Address, ThreadId};
 pub(super) struct StepSite
 {
     thread: ThreadId,
-    entry: BreakpointEntry,
+    /// The thread's pc: the site.
+    address: Address,
+    /// The enabled software trap there, if any.
+    pub(super) entry: Option<BreakpointEntry>,
+    /// Whether an enabled hardware breakpoint is there too.
+    pub(super) hardware: bool,
 }
 
 /// A step-resume whose signal handler stopped before returning (another breakpoint, an
@@ -97,13 +107,19 @@ impl Session
     {
         let registers = self.backend.read_registers(thread)?;
         let pc = self.arch()?.pc(&registers);
-        Ok(self
+        let entry = self
             .breakpoints
             .id_for_kind(pc, BreakpointKind::Software)
             .and_then(|id| self.breakpoints.get(id))
             .filter(|entry| entry.info.enabled)
-            .cloned()
-            .map(|entry| StepSite { thread, entry }))
+            .cloned();
+        let hardware = self.hardware_breakpoints_armed() && self.hardware_site_at(pc);
+        Ok((entry.is_some() || hardware).then_some(StepSite {
+            thread,
+            address: pc,
+            entry,
+            hardware,
+        }))
     }
 
     /// A successful resume consumes held signals for the threads it starts.
@@ -130,11 +146,12 @@ impl Session
 
     pub(super) fn start_continue(&mut self, request: ResumeRequest) -> Result<()>
     {
-        if !self
-            .breakpoints
-            .list()
-            .iter()
-            .any(|info| info.enabled && info.kind == BreakpointKind::Software)
+        if !self.hardware_breakpoints_armed()
+            && !self
+                .breakpoints
+                .list()
+                .iter()
+                .any(|info| info.enabled && info.kind == BreakpointKind::Software)
         {
             return Ok(self.resume_backend(&request)?);
         }
@@ -177,7 +194,7 @@ impl Session
 
     #[tracing::instrument(level = "debug", name = "breakpoint_step_over", skip_all, fields(
         thread = plan.current.thread.raw(),
-        address = %plan.current.entry.info.address,
+        address = %plan.current.address,
         remaining = plan.remaining.len(),
     ))]
     fn start_plan(&mut self, mut plan: StepPlan) -> Result<()>
@@ -202,10 +219,8 @@ impl Session
             plan.signal_return_sp = None;
             // Removing the trap gives up a stopped handler's rendezvous there (see
             // `restore_original`), but only once the step really runs.
-            rendezvous = self
-                .handler_return
-                .take_if(|pending| pending.address == site.entry.info.address);
-            if let Err(error) = self.restore_original(&site.entry) {
+            rendezvous = self.handler_return.take_if(|pending| pending.address == site.address);
+            if let Err(error) = self.lift_site(site) {
                 self.put_back_rendezvous(rendezvous);
                 return Err(error);
             }
@@ -213,7 +228,7 @@ impl Session
         if let Err(error) = self.resume_backend(&request) {
             // The backend guarantees that a failed resume ran nothing: with the trap back,
             // the handler can still return to it.
-            let rearmed = self.rearm(&site.entry);
+            let rearmed = self.rearm(site);
             if rearmed.is_ok() {
                 self.put_back_rendezvous(rendezvous);
             }
@@ -450,17 +465,6 @@ impl Session
         // A refused start discards its copy of the plan. A retry still needs that
         // thread's signal in the final request.
         self.retry_refused(|session| session.start_plan(plan.clone()))
-    }
-
-    fn rearm(&mut self, entry: &BreakpointEntry) -> Result<()>
-    {
-        let trap = self.arch()?.trap_instruction();
-        if let Err(error) = self.write_backend_memory(entry.info.address, trap) {
-            // Memory still contains originals. Disable the entry and all logical owners.
-            self.mark_disabled(entry.info.id);
-            return Err(error);
-        }
-        Ok(())
     }
 
     /// Execute one instruction of `thread`, leaving every other thread suspended.
@@ -918,9 +922,7 @@ impl Session
                 }
                 // A user breakpoint at the landing is that breakpoint's hit; the continue
                 // must not step over it.
-                if let Some(id) = self.breakpoints.id_for_kind(pc, BreakpointKind::Software)
-                    && self.breakpoints.get(id).is_some_and(|entry| entry.info.enabled)
-                {
+                if self.armed_site_at(pc) {
                     return Ok(Follow::Report(StopEvent::Breakpoint { thread, pc }));
                 }
                 Ok(Follow::Continue)
@@ -940,7 +942,7 @@ impl Session
         if let Some(sp) = plan.signal_return_sp {
             if let StopEvent::Breakpoint { thread, pc } = event
                 && thread == plan.current.thread
-                && self.arch()?.pc_after_trap(pc) == plan.current.entry.info.address
+                && self.arch()?.pc_after_trap(pc) == plan.current.address
                 && self.backend.read_registers(thread)?.sp == sp
             {
                 // This trap is the step-resume rendezvous, not another user hit.
@@ -951,13 +953,14 @@ impl Session
             // return to this trap, in this frame, is not reported as a second hit.
             self.handler_return = Some(HandlerReturn {
                 thread: plan.current.thread,
-                address: plan.current.entry.info.address,
+                address: plan.current.address,
                 sp,
                 request: None,
             });
             return Ok(Some(event));
         }
-        self.rearm(&plan.current.entry)?;
+        let site = plan.current.clone();
+        self.rearm(&site)?;
         if event
             != (StopEvent::SingleStep {
                 thread: plan.current.thread,

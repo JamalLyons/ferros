@@ -11,10 +11,10 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 ## `src/session/`
 - `mod.rs`: `Session` and the process state machine.
 - `lifecycle.rs`: `launch`, `attach`, `detach`, `resume`, `kill`, `wait`.
-- `breakpoints.rs`: software-breakpoint table (file, function, address).
+- `breakpoints.rs`: logical breakpoints (file, function, address) and the software-breakpoint table.
 - `disassemble.rs`: `Session::disassemble`: decoded instructions with `symbol + offset` and source lines, breakpoint traps masked.
 - `conditions.rs`: judging a breakpoint hit: hit conditions, value conditions and logpoints (`LogpointMessage`).
-- `stepping.rs`: step-over of software breakpoints.
+- `stepping.rs`: step-over of software breakpoints and hardware breakpoint sites.
 - `line_stepping.rs`: source-line step over, into, and out.
 - `step_closures.rs`: `step_into`'s traps on the starting function's closures while it runs over a call.
 - `inline_exit.rs`: `step_out` of an inlined frame: the frame it leaves and when it has left.
@@ -32,6 +32,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `async_frames.rs`: `Session::async_frames` (and the place-based `async_frames_at`) and `AsyncFrame`: a future's logical async call chain as frame metadata (function, `CoroutineState`, `.await` file and line, address); `Session::async_frame_variables` reads a frame's locals, upvars and awaitee on demand.
 - `async_stepping.rs`: await-aware continuation traps for `line_stepping` (`next`, `step`, `finish`) across `.await` suspension points, filtered by coroutine pointer across OS worker threads and concurrent tasks.
 - `async_tasks.rs`: `Session::async_tasks` (an async runtime's live tasks) and `Session::async_backtrace` (a task's async call chain by id), both cached per stop in `AsyncCache`; answers `async_rt::Target` for the runtimes.
+- `hardware_breakpoints.rs`: hardware execution breakpoints (`Session::set_hardware_breakpoint`): programming the debug registers, slot checks, and clearing them for a step-over.
 - `watchpoints.rs`: hardware watchpoints (`Session::set_watchpoint`), and stepping a thread over the access a watchpoint stop reports.
 - `tests.rs`: shared `Session` unit-test helpers on `MockBackend`.
 - `tests/breakpoints.rs`: breakpoint unit tests.

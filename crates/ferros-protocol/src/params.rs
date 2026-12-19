@@ -148,6 +148,11 @@ pub struct BreakParams
     /// A logpoint message template (`i={i}`), taken as written: no quoting or escapes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_message: Option<String>,
+    /// `true` for a hardware execution breakpoint (the CLI's `break --hw`): no trap is
+    /// written into target memory, and each site takes one of the CPU's few breakpoint
+    /// slots.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hardware: bool,
 }
 
 impl BreakParams

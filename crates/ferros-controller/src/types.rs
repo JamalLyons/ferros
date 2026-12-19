@@ -292,6 +292,25 @@ pub struct BreakpointSpec
     pub condition: Option<ValueCondition>,
     /// A logpoint's message; `None` for a breakpoint that stops.
     pub log_message: Option<LogMessage>,
+    /// Whether its sites are hardware execution breakpoints
+    /// ([`Session::set_hardware_breakpoint`]) instead of traps.
+    pub hardware: bool,
+}
+
+impl BreakpointSpec
+{
+    /// A software breakpoint at `location` that stops on every hit.
+    #[must_use]
+    pub fn new(location: BreakpointLocation) -> Self
+    {
+        Self {
+            location,
+            hit_condition: None,
+            condition: None,
+            log_message: None,
+            hardware: false,
+        }
+    }
 }
 
 /// The answer to [`Request::EditBreakpoints`] and [`Request::EditConditionalBreakpoints`]:
@@ -559,6 +578,10 @@ pub enum Request
         /// A logpoint's message; `None` for a breakpoint that stops.
         log_message: Option<LogMessage>,
     },
+    /// Add the breakpoint a [`BreakpointSpec`] describes, software or hardware
+    /// ([`Session::set_hardware_breakpoint`]), with its conditions, in one edit. Answered
+    /// with [`Response::Breakpoint`].
+    SetBreakpointFromSpec(BreakpointSpec),
     /// Set or clear a breakpoint's value condition
     /// ([`Session::set_breakpoint_condition`]). Answered with [`Response::Breakpoint`].
     SetBreakpointCondition

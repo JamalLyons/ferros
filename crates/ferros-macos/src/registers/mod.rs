@@ -33,7 +33,10 @@ pub use arm64::{read_registers_arm64, write_registers_arm64};
 pub use debug::set_single_step;
 #[cfg(all(target_arch = "aarch64", any(test, feature = "test-util")))]
 pub(crate) use debug::single_step_enabled;
-pub(crate) use debug::{encode_watchpoints, hardware_watchpoint_slots, set_task_watchpoints, set_thread_watchpoints};
+pub(crate) use debug::{
+    DebugRegisters, encode_breakpoints, encode_watchpoints, hardware_breakpoint_slots, hardware_watchpoint_slots,
+    set_task_debug, set_thread_debug,
+};
 
 /// Process-wide counts of the `thread_get_state` and `thread_set_state` calls this module
 /// makes, so tests can show how many IPCs a stop costs. Tests only.

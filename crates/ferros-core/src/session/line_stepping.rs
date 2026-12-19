@@ -678,9 +678,7 @@ impl Session
             ExitStep::Landed { pc, sp } => {
                 // A user breakpoint on the landing's first instruction is that breakpoint's
                 // hit, as on any line-step stop; it must not be stepped over by the continue.
-                if let Some(id) = self.breakpoints.id_for_kind(pc, BreakpointKind::Software)
-                    && self.breakpoints.get(id).is_some_and(|entry| entry.info.enabled)
-                {
+                if self.armed_site_at(pc) {
                     return Ok(Some(StopEvent::Breakpoint { thread, pc }));
                 }
                 if sp >= guarded {
@@ -791,6 +789,10 @@ impl Session
         }
         let arch = self.arch()?;
         let address = arch.pc_after_trap(pc);
+        // A hardware breakpoint stop has no trap in memory; it is real while one is set.
+        if self.hardware_site_at(address) {
+            return Ok(false);
+        }
         if let Some(id) = self.breakpoints.id_for_kind(address, BreakpointKind::Software) {
             if self.breakpoint_at(address).is_some() || self.is_panic_trap(address) || self.is_image_load_trap(address) {
                 return Ok(false);
@@ -956,8 +958,7 @@ impl Session
         // the site is still on the line being stepped, in the same frame: a call line
         // has a site before the call and one after it returns (#580), and stopping at
         // the second would end `next` on the line it started from.
-        if let Some(id) = self.breakpoints.id_for_kind(registers.pc, BreakpointKind::Software)
-            && self.breakpoints.get(id).is_some_and(|entry| entry.info.enabled)
+        if self.armed_site_at(registers.pc)
             && !self.on_stepped_line(plan, registers.pc)
             && !self.swallow_image_load_hit(plan.thread, registers.pc)
             && !self.swallow_breakpoint_hit(plan.thread, registers.pc)

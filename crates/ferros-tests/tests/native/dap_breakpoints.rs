@@ -604,3 +604,58 @@ fn logpoint_emits_console_output_without_stopping()
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }
+
+/// `initialize` offers the `hardware` breakpoint mode, and a source breakpoint with
+/// `mode: "hardware"` stops at its line like a software one; an unknown mode is reported
+/// unverified and set nowhere.
+#[test]
+fn hardware_breakpoint_mode_stops_at_its_line()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("loop_counter");
+        let line = fixture.marker_line("tick_body");
+        let mut dap = DapClient::start();
+
+        let initialize = dap.request("initialize", json!({"adapterID": "ferros"}));
+        assert_eq!(initialize["success"], true, "{initialize}");
+        let modes = initialize["body"]["breakpointModes"].as_array().expect("breakpointModes");
+        assert_eq!(modes.len(), 1, "{initialize}");
+        assert_eq!(modes[0]["mode"], "hardware", "{initialize}");
+        assert_eq!(modes[0]["appliesTo"], json!(["source"]), "{initialize}");
+
+        launch(&mut dap, &fixture, &["2", tag.as_str()]);
+        let response = dap.request(
+            "setBreakpoints",
+            json!({"source": {"path": source(&fixture)}, "breakpoints": [
+                {"line": line, "mode": "hardware"},
+                {"line": fixture.marker_line("loop_sleep"), "mode": "turbo"},
+            ]}),
+        );
+        assert_eq!(response["success"], true, "{response}");
+        let breakpoints = response["body"]["breakpoints"].as_array().expect("breakpoints");
+        assert_eq!(breakpoints[0]["verified"], true, "{response}");
+        assert_eq!(breakpoints[1]["verified"], false, "{response}");
+        assert!(
+            breakpoints[1]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("unknown breakpoint mode 'turbo'")),
+            "{response}"
+        );
+        let id = breakpoints[0]["id"].as_i64().expect("an id");
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+
+        for _ in 0..2 {
+            let hit = stopped(&mut dap);
+            assert_eq!(hit["reason"], "breakpoint", "{hit}");
+            assert_eq!(hit["hitBreakpointIds"], json!([id]), "{hit}");
+            assert_at(&hit, &fixture, "tick", "tick_body");
+            let resumed = dap.request("continue", json!({"threadId": thread_of(&hit)}));
+            assert_eq!(resumed["success"], true, "{resumed}");
+        }
+        let exited = dap.wait_event("exited");
+        assert_eq!(exited["body"]["exitCode"], 0, "{exited}");
+        dap.wait_event("terminated");
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}

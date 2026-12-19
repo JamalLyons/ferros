@@ -766,19 +766,31 @@ impl Backend for MacOSBackend
     {
         self.require_stopped("set_watchpoints")?;
         let encoded = crate::registers::encode_watchpoints(watchpoints, crate::registers::hardware_watchpoint_slots())?;
-        crate::registers::set_task_watchpoints(self.task, &encoded).map_err(backend_error)?;
-        self.threads = threads::ThreadManager::refresh_thread_list(self.task, &self.threads).map_err(backend_error)?;
-        for port in self.threads.clone() {
-            if let Err(error) = crate::registers::set_thread_watchpoints(port, &encoded) {
-                // A thread that exited since the listing has no registers to set.
-                self.threads =
-                    threads::ThreadManager::refresh_thread_list(self.task, &self.threads).map_err(backend_error)?;
-                if self.threads.contains(&port) {
-                    return Err(backend_error(error));
-                }
-            }
-        }
-        Ok(())
+        let registers = crate::registers::DebugRegisters {
+            watchpoints: encoded,
+            breakpoints: self.debug_registers.breakpoints.clone(),
+        };
+        self.program_debug_registers(registers)
+    }
+
+    /// `hw.optional.breakpoint`: 6 on Apple silicon so far.
+    fn hardware_breakpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        self.require_stopped("hardware_breakpoint_slots")?;
+        Ok(crate::registers::hardware_breakpoint_slots())
+    }
+
+    /// Writes an EL0 instruction-address match per address into every thread's
+    /// `ARM_DEBUG_STATE64` and into the task's, keeping the watchpoints.
+    fn set_hardware_breakpoints(&mut self, addresses: &[Address]) -> BackendResult<()>
+    {
+        self.require_stopped("set_hardware_breakpoints")?;
+        let encoded = crate::registers::encode_breakpoints(addresses, crate::registers::hardware_breakpoint_slots())?;
+        let registers = crate::registers::DebugRegisters {
+            watchpoints: self.debug_registers.watchpoints.clone(),
+            breakpoints: encoded,
+        };
+        self.program_debug_registers(registers)
     }
 
     fn architecture(&self) -> Architecture
@@ -817,5 +829,29 @@ impl Drop for MacOSBackend
         } else if let Err(err) = self.detach_target(DetachMode::Resume) {
             tracing::error!("backend drop could not detach: {err}");
         }
+    }
+}
+
+impl MacOSBackend
+{
+    /// Write `registers` into the task's debug state and every thread's, then keep them.
+    /// A thread that exited since the listing is skipped. On failure the kept registers
+    /// stay as they were.
+    fn program_debug_registers(&mut self, registers: crate::registers::DebugRegisters) -> BackendResult<()>
+    {
+        crate::registers::set_task_debug(self.task, &registers).map_err(backend_error)?;
+        self.threads = threads::ThreadManager::refresh_thread_list(self.task, &self.threads).map_err(backend_error)?;
+        for port in self.threads.clone() {
+            if let Err(error) = crate::registers::set_thread_debug(port, &registers) {
+                // A thread that exited since the listing has no registers to set.
+                self.threads =
+                    threads::ThreadManager::refresh_thread_list(self.task, &self.threads).map_err(backend_error)?;
+                if self.threads.contains(&port) {
+                    return Err(backend_error(error));
+                }
+            }
+        }
+        self.debug_registers = registers;
+        Ok(())
     }
 }

@@ -32,10 +32,10 @@ pub mod requests;
 mod tests;
 
 pub use breakpoints::{
-    Breakpoint, BreakpointEventBody, BreakpointEventReason, ContinueResponseBody, ExceptionBreakMode,
-    ExceptionInfoArguments, ExceptionInfoResponseBody, FunctionBreakpoint, RUST_PANIC_FILTER, SetBreakpointsArguments,
-    SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments, Source, SourceBreakpoint,
-    ThreadArguments,
+    Breakpoint, BreakpointEventBody, BreakpointEventReason, BreakpointMode, ContinueResponseBody, ExceptionBreakMode,
+    ExceptionInfoArguments, ExceptionInfoResponseBody, FunctionBreakpoint, HARDWARE_BREAKPOINT_MODE, RUST_PANIC_FILTER,
+    SetBreakpointsArguments, SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments,
+    Source, SourceBreakpoint, ThreadArguments,
 };
 pub use disassemble::{
     DisassembleArguments, DisassembleResponseBody, DisassembledInstruction, DisassembledInstructionPresentationHint,

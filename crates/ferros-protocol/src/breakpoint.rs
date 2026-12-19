@@ -185,6 +185,10 @@ pub struct Breakpoint
     pub pending: Option<String>,
     /// Its resolved traps.
     pub sites: Vec<BreakpointSite>,
+    /// `true` when its sites are hardware execution breakpoints instead of traps; absent
+    /// for a software breakpoint (added after v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hardware: bool,
 }
 
 impl From<&LogicalBreakpoint> for Breakpoint
@@ -201,6 +205,7 @@ impl From<&LogicalBreakpoint> for Breakpoint
             log_message: breakpoint.log_message.as_ref().map(ToString::to_string),
             pending: breakpoint.pending.clone(),
             sites: breakpoint.sites.iter().map(BreakpointSite::from).collect(),
+            hardware: breakpoint.hardware,
         }
     }
 }

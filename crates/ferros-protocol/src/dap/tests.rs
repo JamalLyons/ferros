@@ -122,7 +122,8 @@ fn capabilities_state_every_flag()
     assert_eq!(json["supportsSingleThreadExecutionRequests"], false);
     assert_eq!(json["supportSuspendDebuggee"], false);
     assert_eq!(json["exceptionBreakpointFilters"], json!([]));
-    assert_eq!(json.as_object().unwrap().len(), 20, "{json}");
+    assert_eq!(json["breakpointModes"], json!([]));
+    assert_eq!(json.as_object().unwrap().len(), 21, "{json}");
 }
 
 #[test]

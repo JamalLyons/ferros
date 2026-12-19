@@ -100,6 +100,7 @@ impl MacOSBackend
         self.peeked.clear();
         self.last_step = None;
         self.last_resume = None;
+        self.debug_registers = crate::registers::DebugRegisters::default();
 
         if let Err(err) = self.start_exception_handler() {
             let _ = self.stop_exception_handler(true);

@@ -177,16 +177,23 @@ impl Session
             let location = self.logical[index].location.clone();
             let resolved = self.resolve_location(&location).and_then(|sites| {
                 if self.logical[index].enabled {
-                    self.insert_sites(&sites)?;
+                    self.arm_sites(self.logical[index].hardware, &sites)?;
                 }
                 Ok(sites)
             });
-            if let Ok(sites) = resolved {
-                let breakpoint = &mut self.logical[index];
-                breakpoint.sites = sites;
-                breakpoint.pending = None;
-                let snapshot = breakpoint.clone();
-                self.breakpoint_changes.push(snapshot);
+            match resolved {
+                Ok(sites) => {
+                    let breakpoint = &mut self.logical[index];
+                    breakpoint.sites = sites;
+                    breakpoint.pending = None;
+                    let snapshot = breakpoint.clone();
+                    self.breakpoint_changes.push(snapshot);
+                }
+                // A hardware breakpoint that resolved but does not fit the slots says so.
+                Err(error @ crate::error::DebuggerError::ResourceExhausted(_)) => {
+                    self.logical[index].pending = Some(error.to_string());
+                }
+                Err(_) => {}
             }
         }
     }

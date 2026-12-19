@@ -265,10 +265,14 @@ fn condition_updated(text: &mut String, breakpoint: &Breakpoint)
     }
 }
 
-/// The ` (if hits == 5) (if i == 7) (log "i={i}")` suffix naming a breakpoint's conditions.
+/// The ` (hardware) (if hits == 5) (if i == 7) (log "i={i}")` suffix naming a breakpoint's
+/// kind and conditions.
 fn conditions_suffix(breakpoint: &Breakpoint) -> String
 {
     let mut suffix = String::new();
+    if breakpoint.hardware {
+        suffix.push_str(" (hardware)");
+    }
     if let Some(condition) = breakpoint.hit_condition {
         let _ = write!(suffix, " (if hits {condition})");
     }
@@ -324,6 +328,9 @@ fn breakpoints(text: &mut String, breakpoints: &[Breakpoint])
         let state = if breakpoint.enabled { "enabled" } else { "disabled" };
         let head = format!("{} {}", breakpoint.id, requested(&breakpoint.location));
         let _ = write!(text, "{head} {state} hits={}", breakpoint.hit_count);
+        if breakpoint.hardware {
+            text.push_str(" hardware");
+        }
         if let Some(condition) = breakpoint.hit_condition {
             let _ = write!(text, " if hits {condition}");
         }

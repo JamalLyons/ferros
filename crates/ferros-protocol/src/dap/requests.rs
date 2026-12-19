@@ -154,4 +154,6 @@ pub struct Capabilities
     pub support_suspend_debuggee: bool,
     /// The exception breakpoint filters offered.
     pub exception_breakpoint_filters: Vec<ExceptionBreakpointsFilter>,
+    /// The breakpoint modes offered, besides the default (software) one.
+    pub breakpoint_modes: Vec<super::BreakpointMode>,
 }

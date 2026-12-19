@@ -147,7 +147,7 @@ Ferros is early and under active development. Everything listed as working below
 - Async debugging for Tokio 1.x: inspecting future state machines, listing live tasks (`tasks`, `task <id>`, `bt --async`), await-aware stepping across `.await`, parked tasks as DAP threads, and the TUI's Async Tasks view ([Async debugging](./docs/guide/async.mdx)).
 - Launching a copy of a hardened or system program re-signed for debugging (`launch --resign`), and `ferros report` for bug-report diagnostics.
 
-**Not yet:** hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async runtimes other than Tokio 1.x (`async-std`, `smol`), Intel Macs, Linux and Windows. See [Known issues and limitations](./docs/guide/known-issues.md) for the full list and how to report problems.
+**Not yet:** expression evaluation (`print` cannot call functions or do arithmetic), async runtimes other than Tokio 1.x (`async-std`, `smol`), Intel Macs, Linux and Windows. See [Known issues and limitations](./docs/guide/known-issues.md) for the full list and how to report problems.
 
 **Milestones:**
 

@@ -207,6 +207,9 @@ pub struct LogicalBreakpoint
     /// Why it has no sites: `None` once resolved in the current process, otherwise the
     /// reason (no process yet, or the lookup error of the last attempt).
     pub pending: Option<String>,
+    /// Whether its sites are hardware execution breakpoints (see
+    /// [`Session::set_hardware_breakpoint`]) rather than trap instructions in memory.
+    pub hardware: bool,
 }
 
 impl LogicalBreakpoint
@@ -460,7 +463,7 @@ impl Session
             entry.info.enabled = false;
             let address = entry.info.address;
             for breakpoint in &mut self.logical {
-                if breakpoint.site_at(address).is_some() {
+                if !breakpoint.hardware && breakpoint.site_at(address).is_some() {
                     breakpoint.enabled = false;
                 }
             }
@@ -631,6 +634,17 @@ impl Session
         hit_condition: Option<HitCondition>,
     ) -> Result<LogicalBreakpointId>
     {
+        self.add_logical_breakpoint(location, hit_condition, false)
+    }
+
+    /// Add a logical breakpoint, with hardware sites when `hardware` is set.
+    pub(super) fn add_logical_breakpoint(
+        &mut self,
+        location: BreakpointLocation,
+        hit_condition: Option<HitCondition>,
+        hardware: bool,
+    ) -> Result<LogicalBreakpointId>
+    {
         if let Some(condition) = hit_condition {
             condition.validate()?;
         }
@@ -638,7 +652,7 @@ impl Session
             super::SessionState::Running => return Err(DebuggerError::NotStopped),
             super::SessionState::Stopped => match self.resolve_location(&location) {
                 Ok(sites) => {
-                    self.insert_sites(&sites)?;
+                    self.arm_sites(hardware, &sites)?;
                     (sites, None)
                 }
                 Err(error) => match pending_until_load(&error) {
@@ -666,6 +680,7 @@ impl Session
             log_message: None,
             sites,
             pending,
+            hardware,
         });
         if is_pending && self.state == super::SessionState::Stopped {
             self.sync_image_load_hook();
@@ -711,11 +726,19 @@ impl Session
     {
         self.require_not_running()?;
         let index = self.logical_index(id)?;
-        // Also for a disabled breakpoint: a trap entry it shared with breakpoints since
-        // deleted must not outlive the last of them.
-        let addresses = self.site_addresses(index);
-        self.release_sites(id, &addresses)?;
-        self.logical.remove(index);
+        if self.logical[index].hardware {
+            let removed = self.logical.remove(index);
+            if let Err(error) = self.sync_hardware_breakpoints() {
+                self.logical.insert(index, removed);
+                return Err(error);
+            }
+        } else {
+            // Also for a disabled breakpoint: a trap entry it shared with breakpoints since
+            // deleted must not outlive the last of them.
+            let addresses = self.site_addresses(index);
+            self.release_sites(id, &addresses)?;
+            self.logical.remove(index);
+        }
         if self.state == super::SessionState::Stopped {
             self.sync_image_load_hook();
         }
@@ -755,7 +778,7 @@ impl Session
             } else {
                 self.logical[index].sites.clone()
             };
-            self.insert_sites(&sites)?;
+            self.arm_sites(self.logical[index].hardware, &sites)?;
             let breakpoint = &mut self.logical[index];
             breakpoint.sites = sites;
             breakpoint.pending = None;
@@ -781,6 +804,14 @@ impl Session
             intent.retain(|&enabled| enabled != id);
         }
         if !self.logical[index].enabled {
+            return Ok(());
+        }
+        if self.logical[index].hardware {
+            self.logical[index].enabled = false;
+            if let Err(error) = self.sync_hardware_breakpoints() {
+                self.logical[index].enabled = true;
+                return Err(error);
+            }
             return Ok(());
         }
         let addresses = self.site_addresses(index);
@@ -874,7 +905,7 @@ impl Session
             let location = self.logical[index].location.clone();
             let resolved = self.resolve_location(&location).and_then(|sites| {
                 if self.logical[index].enabled {
-                    self.insert_sites(&sites)?;
+                    self.arm_sites(self.logical[index].hardware, &sites)?;
                 }
                 Ok(sites)
             });
@@ -913,6 +944,17 @@ impl Session
     fn site_addresses(&self, index: usize) -> Vec<Address>
     {
         self.logical[index].sites.iter().map(|site| site.address).collect()
+    }
+
+    /// Arm every site: hardware breakpoints when `hardware` is set (see
+    /// `hardware_breakpoints`), otherwise traps (`insert_sites`). All or nothing.
+    pub(super) fn arm_sites(&mut self, hardware: bool, sites: &[BreakpointSite]) -> Result<()>
+    {
+        if hardware {
+            self.arm_hardware_sites(sites)
+        } else {
+            self.insert_sites(sites)
+        }
     }
 
     /// Insert (or re-enable) a trap at every site and claim any pending internal cleanup
@@ -981,10 +1023,9 @@ impl Session
         let mut demoted_panics: Vec<(Address, bool)> = Vec::new();
         let mut demoted_image_loads: Vec<(Address, bool)> = Vec::new();
         for &address in addresses {
-            let others = self
-                .logical
-                .iter()
-                .filter(|breakpoint| breakpoint.id != owner && breakpoint.sites.iter().any(|site| site.address == address));
+            let others = self.logical.iter().filter(|breakpoint| {
+                breakpoint.id != owner && !breakpoint.hardware && breakpoint.sites.iter().any(|site| site.address == address)
+            });
             let (mut shared, mut enabled) = (false, false);
             for other in others {
                 shared = true;

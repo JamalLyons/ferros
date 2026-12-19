@@ -54,6 +54,10 @@ pub struct SourceBreakpoint
     /// instead of stopping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_message: Option<String>,
+    /// One of the adapter's `breakpointModes`: [`HARDWARE_BREAKPOINT_MODE`] for a hardware
+    /// execution breakpoint; absent for a software breakpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// `setBreakpoints` arguments: the complete list of breakpoints of one source.
@@ -84,6 +88,30 @@ pub struct FunctionBreakpoint
     /// A hit count condition (`<n>`, `== <n>`, `>= <n>`, or `% <n>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_condition: Option<String>,
+    /// One of the adapter's `breakpointModes`: [`HARDWARE_BREAKPOINT_MODE`] for a hardware
+    /// execution breakpoint; absent for a software breakpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// The `mode` of a hardware execution breakpoint: it uses one of the CPU's few
+/// breakpoint registers instead of a trap written into the program's code.
+pub const HARDWARE_BREAKPOINT_MODE: &str = "hardware";
+
+/// One breakpoint mode the adapter offers (`Capabilities.breakpointModes`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BreakpointMode
+{
+    /// The mode's id, sent back as a breakpoint's `mode`.
+    pub mode: String,
+    /// Its name in the client's UI.
+    pub label: String,
+    /// A longer explanation, shown as a tooltip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The breakpoint kinds it applies to (`source`, `exception`, `data`, `instruction`).
+    pub applies_to: Vec<String>,
 }
 
 /// `setFunctionBreakpoints` arguments: the complete list of function breakpoints.

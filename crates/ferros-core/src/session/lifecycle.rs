@@ -133,6 +133,7 @@ impl Session
         self.detach_intent = Some(enabled.clone());
         self.restore_all_traps()?;
         self.release_watchpoints()?;
+        self.release_hardware_breakpoints()?;
         let detached = match self.backend.detach(mode) {
             Err(err @ BackendError::DetachCleanup(_)) => Err(err),
             Err(err) => return Err(err.into()),

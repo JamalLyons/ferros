@@ -213,6 +213,7 @@ pub ferros_controller::Request::SetBreakpoint(ferros_core::session::location::Br
 pub ferros_controller::Request::SetBreakpointCondition
 pub ferros_controller::Request::SetBreakpointCondition::condition: core::option::Option<ferros_core::values::condition::ValueCondition>
 pub ferros_controller::Request::SetBreakpointCondition::id: ferros_core::session::breakpoints::LogicalBreakpointId
+pub ferros_controller::Request::SetBreakpointFromSpec(ferros_controller::BreakpointSpec)
 pub ferros_controller::Request::SetBreakpointHitCondition
 pub ferros_controller::Request::SetBreakpointHitCondition::condition: core::option::Option<ferros_core::session::breakpoints::HitCondition>
 pub ferros_controller::Request::SetBreakpointHitCondition::id: ferros_core::session::breakpoints::LogicalBreakpointId
@@ -349,9 +350,12 @@ impl core::clone::Clone for ferros_controller::BreakpointEdits
 pub fn ferros_controller::BreakpointEdits::clone(&self) -> Self
 pub struct ferros_controller::BreakpointSpec
 pub ferros_controller::BreakpointSpec::condition: core::option::Option<ferros_core::values::condition::ValueCondition>
+pub ferros_controller::BreakpointSpec::hardware: bool
 pub ferros_controller::BreakpointSpec::hit_condition: core::option::Option<ferros_core::session::breakpoints::HitCondition>
 pub ferros_controller::BreakpointSpec::location: ferros_core::session::location::BreakpointLocation
 pub ferros_controller::BreakpointSpec::log_message: core::option::Option<ferros_core::values::condition::LogMessage>
+impl ferros_controller::BreakpointSpec
+pub fn ferros_controller::BreakpointSpec::new(ferros_core::session::location::BreakpointLocation) -> Self
 pub struct ferros_controller::Controller
 impl ferros_controller::Controller
 pub fn ferros_controller::Controller::continue_and_wait(&self, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::backend::types::StopEvent>>
@@ -470,6 +474,7 @@ pub fn ferros_controller::Requester::selected_frame(&self) -> ferros_core::error
 pub fn ferros_controller::Requester::set_break_on_panic(&self, bool) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::set_breakpoint(&self, ferros_core::session::location::BreakpointLocation) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_breakpoint_condition(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::values::condition::ValueCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
+pub fn ferros_controller::Requester::set_breakpoint_from_spec(&self, ferros_controller::BreakpointSpec) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_breakpoint_hit_condition(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_breakpoint_log_message(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_breakpoint_with_condition(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>

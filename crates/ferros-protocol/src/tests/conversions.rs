@@ -411,6 +411,7 @@ fn breakpoint_from_logical_breakpoint()
             image: None,
         }],
         pending: None,
+        hardware: false,
     };
     golden(
         &Breakpoint::from(&logical),
@@ -690,6 +691,7 @@ fn payloads_from_core()
         log_message: None,
         sites: Vec::new(),
         pending: Some("no process".into()),
+        hardware: false,
     };
     let started = Started::new(ferros_core::ProcessId::new(10), &[pending]);
     assert_eq!((started.pid, started.pending_breakpoints.len()), (10, 1));
@@ -775,6 +777,7 @@ fn events_from_controller_events()
         log_message: None,
         sites: Vec::new(),
         pending: None,
+        hardware: false,
     };
     assert_eq!(
         EventData::from_controller(&ControllerEvent::BreakpointChanged(Box::new(resolved.clone()))),

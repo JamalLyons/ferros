@@ -194,6 +194,7 @@ fn breakpoint_object()
             line: Some(40),
             image: None,
         }],
+        hardware: false,
     };
     golden(
         &breakpoint,
@@ -225,6 +226,7 @@ fn breakpoint_object()
         log_message: None,
         pending: Some("no process".into()),
         sites: Vec::new(),
+        hardware: false,
     };
     golden(
         &pending,

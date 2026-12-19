@@ -607,3 +607,58 @@ fn async_frames_are_metadata_whose_variables_read_on_demand_in_their_stop()
         assert!(matches!(error, DebuggerError::StaleHandle), "got {error:?}");
     });
 }
+
+/// Compiler-saved fields without a source name, such as the drop flag rustc keeps for a
+/// parameter an `.await` moves (DWARF `__2`), are not an async frame's locals (#1234).
+#[test]
+fn an_async_frame_lists_no_compiler_saved_fields()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_futures");
+        let (mut d, variables) = stop_at_inspect(t);
+        let frames = d.async_frames(variable(&variables, "consuming")).expect("async frames");
+        assert_eq!(
+            frame_summaries(&frames),
+            vec![(
+                format!("{FIXTURE}::consume").as_str(),
+                CoroutineState::Suspend(0),
+                Some(fixture.marker_line("consume_await"))
+            )]
+        );
+        let read = frame_variables(&mut d, &frames);
+        let [consume] = read.as_slice() else {
+            panic!("one frame: {frames:?}");
+        };
+        let names = |nodes: &[ValueNode]| -> Vec<String> { nodes.iter().map(|node| node.name.clone()).collect() };
+        assert_eq!(names(&consume.locals), vec!["scaled".to_owned()], "{consume:?}");
+        assert!(names(&consume.upvars).contains(&"index".to_owned()), "{consume:?}");
+        assert!(
+            consume.locals.iter().chain(&consume.upvars).all(|node| !node
+                .name
+                .trim_start_matches('_')
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())),
+            "{consume:?}"
+        );
+    });
+}
+
+/// The locals of a running `async fn` body omit rustc's resume argument `_task_context`
+/// (#1234).
+#[test]
+fn a_running_async_fn_lists_no_task_context()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_futures");
+        let mut d = t.launch(&fixture);
+        d.set_breakpoint(fixture.marker_location("running_body"))
+            .expect("break in the async fn body");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+        let variables = d.selected_frame_variables().expect("async fn locals");
+        let names: Vec<&str> = variables.iter().map(|variable| variable.name.as_str()).collect();
+        assert!(names.contains(&"seed"), "{names:?}");
+        assert!(!names.contains(&"_task_context"), "{names:?}");
+    });
+}

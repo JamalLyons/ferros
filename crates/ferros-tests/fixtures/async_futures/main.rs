@@ -8,7 +8,9 @@
 //! local shadows its parameter. The `in_*` futures sit inside standard library wrappers
 //! (`ManuallyDrop`, `UnsafeCell`, `Cell`, `RefCell`) for the wrapper-following test
 //! (#1097); safe code cannot poll a future through a wrapper, so those held inline are
-//! never polled.
+//! never polled. `consume` awaits a parameter with drop glue, so rustc saves a drop flag
+//! for it in its state (an unnamed field), and `running` breaks inside a polled `async fn`
+//! body, whose resume function takes rustc's `_task_context` (#1234).
 
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::future::Future;
@@ -93,6 +95,48 @@ async fn shadow(id: u32) -> u32
     id
 }
 
+/// Pending on its first poll, ready with its payload on the next; owns heap memory, so a
+/// coroutine holding one keeps a drop flag for it.
+struct Gate
+{
+    yielded: bool,
+    payload: Box<u32>,
+}
+
+impl Future for Gate
+{
+    type Output = u32;
+
+    fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<u32>
+    {
+        if self.yielded {
+            Poll::Ready(*self.payload)
+        } else {
+            self.yielded = true;
+            Poll::Pending
+        }
+    }
+}
+
+/// Awaits its own parameter: the `.await` moves `gate`, so rustc tracks whether it still
+/// owns it with a drop flag saved across the suspension point.
+#[inline(never)]
+async fn consume(index: u32, gate: Gate) -> u32
+{
+    let scaled = index * 10;
+    let woken = gate.await; // BREAK: consume_await
+    scaled + woken
+}
+
+/// Breaks inside a polled `async fn` body, whose resume function takes `_task_context`.
+#[inline(never)]
+async fn running(seed: u32) -> u32
+{
+    let bumped = black_box(seed + 1); // BREAK: running_body
+    yield_once().await;
+    bumped
+}
+
 #[inline(never)]
 async fn explode(fuse: u32) -> u32
 {
@@ -132,6 +176,18 @@ fn main()
 
     let mut shadowed = Box::pin(shadow(20));
     let _ = poll_once(shadowed.as_mut());
+
+    let mut consuming = Box::pin(consume(
+        2,
+        Gate {
+            yielded: false,
+            payload: Box::new(5),
+        },
+    ));
+    let _ = poll_once(consuming.as_mut());
+
+    let mut run = Box::pin(running(50));
+    let _ = poll_once(run.as_mut());
 
     let mut finished = Box::pin(leaf(1));
     while poll_once(finished.as_mut()).is_pending() {}
@@ -174,6 +230,6 @@ fn main()
         &not_a_future,
     );
     let futures = (&unresumed, &first_await, &second_await, &boxed, &awaits_dyn, &nested);
-    let finished_futures = (&finished, &panicked, &block, &shadowed);
+    let finished_futures = (&finished, &panicked, &block, &shadowed, &consuming, &run);
     black_box((futures, finished_futures, wrapped)); // BREAK: inspect
 }

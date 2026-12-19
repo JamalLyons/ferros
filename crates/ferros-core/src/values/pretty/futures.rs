@@ -424,7 +424,21 @@ fn field_roles(
         .collect()
 }
 
-/// The state, source location and live fields of the coroutine at `place`.
+/// Whether `member`, a field of a suspended state that is no upvar, is one rustc saves
+/// without a source name: `__` and its index among the coroutine's saved locals (`__2`),
+/// such as a drop flag for a moved upvar or a temporary live across an `.await`. Such a
+/// field is no variable of the source and is not listed with the frame's locals.
+fn is_unnamed_local(member: &Member) -> bool
+{
+    member
+        .name
+        .as_deref()
+        .and_then(|name| name.strip_prefix("__"))
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// The state, source location and live fields of the coroutine at `place`. Compiler-saved
+/// locals without a source name (see [`is_unnamed_local`]) are not among the fields.
 pub(crate) fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<CoroutineFrame>
 {
     let ty = formatter.types().get(place.ty)?;
@@ -458,10 +472,14 @@ pub(crate) fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>)
             .iter()
             .zip(roles)
             .filter_map(|(member, role)| {
+                let role = role?;
+                if role == FieldRole::Local && is_unnamed_local(member) {
+                    return None;
+                }
                 let [child] = tree::fields(place, std::slice::from_ref(member), base, types)
                     .try_into()
                     .ok()?;
-                Some((child, role?))
+                Some((child, role))
             })
             .collect()
     } else {
@@ -720,6 +738,18 @@ mod tests
             field_roles(&suspend, 0, &unresumed, 0, true),
             vec![Some(Local), Some(Local), Some(Upvar)]
         );
+    }
+
+    #[test]
+    fn only_index_named_fields_are_unnamed_locals()
+    {
+        // rustc names a saved local it has no source name for (a drop flag) `__` and its
+        // index; any other name is a source variable.
+        assert!(is_unnamed_local(&member("__2", 1, 0)));
+        assert!(is_unnamed_local(&member("__17", 1, 0)));
+        for name in ["__", "__x", "_2", "2", "__2a", "x__2", AWAITEE] {
+            assert!(!is_unnamed_local(&member(name, 1, 0)), "{name}");
+        }
     }
 
     /// The chain of a coroutine `app::f::{async_fn_env#0}` of `bytes` bytes at `0x1000`

@@ -11,10 +11,18 @@ The commands work from any directory. From a Ferros clone without an installed c
 
 ## Build a small example project
 
-This creates a small standalone project in a temporary directory. The
-`split-debuginfo = "packed"` setting writes the debug information to a `.dSYM` bundle
-next to the executable, which is where Ferros looks for source lines and variable
-information. Keep this shell open: the later commands use the `FERROS_DEMO` variable.
+This creates a small standalone project in a temporary directory. Keep this shell open:
+the later commands use the `FERROS_DEMO` variable.
+
+Cargo's default `dev` profile already works. On macOS it uses
+`split-debuginfo = "unpacked"`, which leaves the debug information in the build's object
+files; the first time Ferros debugs the program it links them into a `.dSYM` with
+`dsymutil` and keeps that in its cache (`~/.cache/ferros/debuginfo`), so later sessions
+start fast. The `split-debuginfo = "packed"` line below is optional: it makes Cargo write
+the `.dSYM` bundle next to the executable itself, which skips that first `dsymutil` run
+and keeps working after `cargo clean` removes the object files or when you copy the
+binary elsewhere. [Object files and DWARF](/docs/object-files/#mach-o-on-macos) has the
+search order.
 
 ```sh
 FERROS_DEMO=$(mktemp -d -t ferros-walkthrough)
@@ -59,6 +67,30 @@ static GREETING: &str = "hello";
 RUST
 cargo build --manifest-path "$FERROS_DEMO/Cargo.toml"
 ```
+
+## Try it in the terminal UI
+
+Start with the interactive screen. On a terminal, `ferros launch` opens the full-screen
+[terminal UI](/docs/tui/):
+
+```sh
+ferros launch "$FERROS_DEMO/target/debug/ferros_walkthrough"
+```
+
+The program starts paused at its entry, before any of its code runs. Then:
+
+1. Type `:break ferros_walkthrough::main` and press `Enter`. The `:` line takes any
+   `(ferros)` command.
+2. Press `c` to continue. The Source pane shows `main.rs` stopped on line 8.
+3. Press `n` to step over line 8, then `s` to step into `add_one`. The Stack pane now
+   shows `add_one` above `main`, and Variables shows `value: u64 = 40`.
+4. Press `f` to finish `add_one` and return to `main`, then `c` to run to the end. The
+   Output pane shows `result: 41`.
+5. Press `q` to quit.
+
+`?` lists every key. The rest of this page runs the same commands from batch files
+instead, so the output can be shown here and checked line by line. Every command in them
+works on the TUI's `:` line and at the `(ferros)` prompt.
 
 ## Launch, break, inspect and step
 
@@ -158,7 +190,9 @@ While `next` or `finish` runs over a call, the program's other threads run too, 
 call that waits on another thread still returns. [Stepping](/docs/stepping/) explains
 the details.
 
-To try it interactively, leave out `--batch` and type the same commands at the prompt.
+To try it interactively, leave out `--batch`. On a terminal that opens the
+[terminal UI](/docs/tui/), where you type the same commands after `:`; add `--no-tui`
+to get the `(ferros)` prompt and type them there.
 
 ## Inspect values
 
@@ -497,9 +531,10 @@ value: u64 = 21
 
 `break plugin_double`, the function form, works the same way. A library the program
 links, rather than `dlopen`s, behaves alike: at the entry stop the loader has not mapped
-it yet, so a breakpoint in it is pending until it is. Like the main program, the library
-needs its debug information in a `.dSYM` next to it, which `split-debuginfo = "packed"`
-gives.
+it yet, so a breakpoint in it is pending until it is. The library finds its debug
+information as the main program does: a `.dSYM` next to it, which
+`split-debuginfo = "packed"` gives, or one Ferros links with `dsymutil` from the
+library's object files and caches, as with Cargo's default `unpacked` setting.
 
 ## Break only on some hits
 

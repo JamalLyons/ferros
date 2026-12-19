@@ -87,9 +87,9 @@ fn unsigned_ferros_warns_before_task_for_pid_fails()
     assert!(line_start < error_at, "warning must precede the error:\n{stderr}");
     let warning_line = stderr[line_start..].lines().next().unwrap_or("");
     assert!(warning_line.starts_with("warning: "), "{warning_line}");
-    // A copy outside a ferros checkout and outside Homebrew (#1135): a `codesign` fix,
-    // never the repository's `just` recipes.
-    assert!(warning_line.contains("codesign --force --sign -"), "{warning_line}");
+    // A copy outside a ferros checkout and outside Homebrew (#1135): it can sign itself
+    // with `ferros setup` (#1108), never the repository's `just` recipes.
+    assert!(warning_line.contains("run `ferros setup`"), "{warning_line}");
     assert!(!warning_line.contains("just "), "{warning_line}");
     assert!(warning_line.contains(&dest.display().to_string()), "{warning_line}");
     let error_line = stderr[error_at..].lines().next().unwrap_or("");

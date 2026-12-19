@@ -14,6 +14,7 @@ So Ferros has to be signed with that entitlement before it can debug anything. T
 | `cargo run -p ferros -- ...` from the repository | Nothing. Cargo signs it for you. |
 | An installed binary, for example from an editor | Nothing after `brew install jamallyons/tap/ferros`: the formula signs it. From a clone, run `just install` once; it installs a signed copy to `~/.cargo/bin/ferros`. |
 | `target/debug/ferros` directly | Run `just sign-debugger target/debug/ferros` after every build. |
+| Any other copy you start yourself, such as one from `cargo install --path crates/ferros` | Run `ferros setup` once. It signs that binary in place. |
 
 Never run `ferros` under `sudo`. The only `sudo` a new Mac needs is the one-time `sudo DevToolsSecurity -enable`, which turns on Developer Mode; `ferros report` prints it when Developer Mode is off.
 
@@ -46,6 +47,18 @@ codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign -
 `--sign -` makes an ad-hoc signature, so no certificate is needed. Rebuilding replaces the binary, so sign it again after each build. `just build-sign` builds the workspace and signs `target/debug/ferros` in one step.
 
 `just install` avoids that cycle. It builds a release `ferros`, signs it, and writes it to `~/.cargo/bin/ferros` (pass a path, as in `just install /other/path`, or set `FERROS_INSTALL_PATH` to install elsewhere). A later debug build does not replace that file, so editors should use it.
+
+## Letting ferros sign itself
+
+`ferros setup` signs the `ferros` binary you run it with, wherever it is installed. The entitlements file is built into the binary, so this works without a clone of the repository:
+
+```sh
+ferros setup
+```
+
+It writes the entitlements to a temporary file and runs `codesign --force --sign - --entitlements <file>` on its own executable. That needs `codesign` from the Xcode command-line tools, which building Rust on macOS already requires, and no `sudo`. Running it again is a no-op: when the binary's signature already grants `com.apple.security.cs.debugger`, it says so and changes nothing. It refuses a Homebrew install (run `brew reinstall ferros` instead, which restores the formula's signature) and a binary that you cannot write. `ferros report` names `ferros setup` as the fix when an installed binary outside Homebrew and outside a Cargo `target/` directory lacks the entitlement.
+
+`ferros setup` only signs the binary it is run as. A rebuild still replaces `target/debug/ferros` with an unsigned file, so the debug-build steps above still apply.
 
 ## Programs you debug
 
@@ -84,7 +97,7 @@ If you have a clone of the repository, run `just doctor` first. It checks the de
 
 ### `task_for_pid` was denied
 
-- **The binary is not signed with the debugger entitlement.** Run `ferros report` or `codesign -d --entitlements - "$(command -v ferros)"` to confirm `com.apple.security.cs.debugger` is present. For a Homebrew install, `brew reinstall ferros` rebuilds and re-signs `/opt/homebrew/bin/ferros`. From a clone, `target/debug/ferros` loses its signature on every rebuild; sign it with `just sign-debugger target/debug/ferros`, run it through `cargo run`, or use the copy from `just install`.
+- **The binary is not signed with the debugger entitlement.** Run `ferros report` or `codesign -d --entitlements - "$(command -v ferros)"` to confirm `com.apple.security.cs.debugger` is present. For a Homebrew install, `brew reinstall ferros` rebuilds and re-signs `/opt/homebrew/bin/ferros`. For any other installed copy, run `ferros setup`. From a clone, `target/debug/ferros` loses its signature on every rebuild; sign it with `just sign-debugger target/debug/ferros`, run it through `cargo run`, or use the copy from `just install`.
 - **Developer Mode is off.** Check it and enable it if disabled:
 
   ```sh

@@ -57,6 +57,7 @@ mod repl_pty;
 mod replay;
 mod resign;
 mod sdk;
+mod setup;
 mod shared_lib_breakpoints;
 mod signal_tracing;
 mod single_step;

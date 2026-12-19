@@ -16,7 +16,7 @@
 //!   `architecture_warning`).
 //! - `---- Code signing and self checks ----`: `CodeSignInfo`, `probe_codesign`,
 //!   `parse_codesign_details`, install-specific fixes (`signature_fix_hint`,
-//!   `entitlement_fix_hint`, over `entitlement::is_homebrew_install`), `probe_self_signature`,
+//!   `entitlement_fix_hint`, over `entitlement::InstallKind`), `probe_self_signature`,
 //!   `evaluate_self_signature`, `probe_self_entitlement`, and `evaluate_self_entitlement`.
 //! - `---- Host policy probes ----`: `DevToolsSecurity`, `system.privilege.taskport`
 //!   authorization rule parsing and evaluation, and `csrutil` SIP status.
@@ -32,7 +32,9 @@ use std::process::{Command, Stdio};
 use ferros_core::report::{CheckStatus, ReportCheck, SystemInfo, TargetInfo};
 use object::{Object as _, ObjectKind};
 
-use crate::entitlement::{BREW_REINSTALL_FIX, DEBUGGER_ENTITLEMENT, DebuggerAccess, debugger_access, is_homebrew_install};
+use crate::entitlement::{
+    BREW_REINSTALL_FIX, DEBUGGER_ENTITLEMENT, DebuggerAccess, FERROS_SETUP_FIX, InstallKind, debugger_access,
+};
 use crate::macho::debuginfo::{
     CompanionSearch, DebugInfoOptions, discover_companion, has_debug_map, has_dwarf, universal_slices,
 };
@@ -376,19 +378,22 @@ fn parse_codesign_details(stderr: &str) -> CodeSignInfo
 
 fn signature_fix_hint(exe: &Path) -> String
 {
-    if is_homebrew_install(exe) {
-        BREW_REINSTALL_FIX.to_owned()
-    } else {
-        format!("just sign-debugger {}", exe.display())
+    match InstallKind::of(exe) {
+        InstallKind::Homebrew => BREW_REINSTALL_FIX.to_owned(),
+        InstallKind::Source => format!("just sign-debugger {}", exe.display()),
+        InstallKind::Standalone => FERROS_SETUP_FIX.to_owned(),
     }
 }
 
 fn entitlement_fix_hint(exe: Option<&Path>) -> String
 {
-    match exe {
-        Some(path) if is_homebrew_install(path) => BREW_REINSTALL_FIX.to_owned(),
-        Some(path) => format!("just install (or `just sign-debugger {}`)", path.display()),
-        None => "just install".to_owned(),
+    let Some(path) = exe else {
+        return "just install".to_owned();
+    };
+    match InstallKind::of(path) {
+        InstallKind::Homebrew => BREW_REINSTALL_FIX.to_owned(),
+        InstallKind::Source => format!("just install (or `just sign-debugger {}`)", path.display()),
+        InstallKind::Standalone => FERROS_SETUP_FIX.to_owned(),
     }
 }
 
@@ -881,6 +886,7 @@ fn run_quiet_path(program: &str, args: &[&str], path: &Path) -> Option<std::proc
 mod tests
 {
     use super::*;
+    use crate::entitlement::is_homebrew_install;
 
     #[test]
     fn parse_codesign_adhoc_and_hardened_runtime()
@@ -1148,5 +1154,26 @@ mod tests
         let none_ent = evaluate_self_entitlement(DebuggerAccess::Missing, None);
         assert_eq!(none_ent.status, CheckStatus::Fail);
         assert_eq!(none_ent.fix.as_deref(), Some("just install"));
+    }
+
+    /// A standalone install (`cargo install ferros`) can sign itself, so its fix is
+    /// `ferros setup` (issue #1108).
+    #[test]
+    fn standalone_signature_and_entitlement_hints_name_ferros_setup()
+    {
+        let cargo_exe = Path::new("/Users/alice/.cargo/bin/ferros");
+        let entitlement = evaluate_self_entitlement(DebuggerAccess::Missing, Some(cargo_exe));
+        assert_eq!(entitlement.status, CheckStatus::Fail);
+        assert_eq!(entitlement.fix.as_deref(), Some("ferros setup"));
+        let unsigned = CodeSignInfo {
+            valid: Some(false),
+            unsigned: true,
+            adhoc: false,
+            authority: None,
+            hardened_runtime: Some(false),
+            invalid_reason: None,
+        };
+        let signature = evaluate_self_signature(cargo_exe, unsigned);
+        assert_eq!(signature.fix.as_deref(), Some("ferros setup"));
     }
 }

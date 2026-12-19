@@ -7,7 +7,9 @@
 //!
 //! The fix each message names depends on how the binary was installed
 //! (`InstallKind`): `brew reinstall ferros` for Homebrew, `just sign-debugger` for a
-//! build inside a ferros checkout, and a plain `codesign` command otherwise.
+//! build inside a ferros checkout, and otherwise `ferros setup` in CLI output
+//! ([`missing_debugger_entitlement_warning`]) or a plain `codesign` command in the
+//! front-end-neutral `task_for_pid` hint an embedder also sees.
 
 use std::ffi::{c_char, c_void};
 use std::path::{Component, Path};
@@ -17,6 +19,10 @@ pub const DEBUGGER_ENTITLEMENT: &str = "com.apple.security.cs.debugger";
 
 /// Fix for a Homebrew-managed `ferros` binary.
 pub(crate) const BREW_REINSTALL_FIX: &str = "brew reinstall ferros";
+
+/// Fix for a standalone `ferros` binary (such as `cargo install ferros`): it signs itself
+/// ([`crate::setup::sign_current_exe`]).
+pub(crate) const FERROS_SETUP_FIX: &str = "ferros setup";
 
 /// `kCFStringEncodingUTF8` from `CFString.h`.
 const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
@@ -183,7 +189,7 @@ fn codesign_command(target: &str) -> String
 /// it is root or the entitlement is present.
 ///
 /// The fix depends on the install (`InstallKind`): `brew reinstall ferros`, `just
-/// install` or `just sign-debugger` with this executable's path, or a `codesign` command,
+/// install` or `just sign-debugger` with this executable's path, or `ferros setup`,
 /// so a direct run of an unsigned `ferros` says how to fix it before `task_for_pid` fails.
 #[must_use]
 pub fn missing_debugger_entitlement_warning() -> Option<String>
@@ -203,9 +209,7 @@ fn debugger_entitlement_warning(exe: Option<&Path>) -> String
     let target = exe.map_or_else(|| "<path>".to_owned(), shell_quote);
     let fix = match exe.map(InstallKind::of) {
         Some(InstallKind::Homebrew) => format!("run `{BREW_REINSTALL_FIX}`"),
-        Some(InstallKind::Standalone) => {
-            format!("reinstall ferros or re-sign it with `{}`", codesign_command(&target))
-        }
+        Some(InstallKind::Standalone) => format!("run `{FERROS_SETUP_FIX}` to sign it"),
         Some(InstallKind::Source) | None => format!("run `just install` or `just sign-debugger {target}`"),
     };
     format!("warning: {which} lacks {DEBUGGER_ENTITLEMENT}, so task_for_pid will fail; {fix}")
@@ -530,20 +534,23 @@ mod tests
     }
 
     #[test]
-    fn standalone_warning_and_hint_give_codesign_not_just()
+    fn standalone_warning_names_ferros_setup_and_hint_gives_codesign()
     {
         let exe = Path::new("/Users/alice/bin/my ferros");
         let line = debugger_entitlement_warning(Some(exe));
+        assert!(line.contains("run `ferros setup` to sign it"), "{line}");
         let hint = host_hint(Some(exe));
+        // The `task_for_pid` hint also reaches embedders, whose host is not `ferros`.
+        assert!(
+            hint.contains(
+                "`codesign --force --sign - --entitlements <plist granting com.apple.security.cs.debugger> \
+                 '/Users/alice/bin/my ferros'`"
+            ),
+            "{hint}"
+        );
+        assert!(hint.contains("reinstall"), "{hint}");
+        assert!(!hint.contains("ferros setup"), "{hint}");
         for text in [&line, &hint] {
-            assert!(
-                text.contains(
-                    "`codesign --force --sign - --entitlements <plist granting com.apple.security.cs.debugger> \
-                     '/Users/alice/bin/my ferros'`"
-                ),
-                "{text}"
-            );
-            assert!(text.contains("reinstall"), "{text}");
             assert!(!text.contains("just sign-debugger"), "{text}");
             assert!(!text.contains("just install"), "{text}");
             assert!(!text.contains("brew"), "{text}");

@@ -219,13 +219,13 @@ $(tail -n 5 "$work/r2.log")"
 elif [ "$local_check" = 1 ]; then
     emit R2 "Checks pass on head" pass "PR body cites just check at $short"
 else
-    if [ -n "$ci_pending" ]; then
+    if ! has '\.rs$|Cargo\.(toml|lock)$|^scripts/|^\.cargo/'; then
+        emit R2 "Checks pass on head" na "no change the checks cover"
+    elif [ -n "$ci_pending" ]; then
         emit R2 "Checks pass on head" review "CI still running at $short:$ci_pending"
     elif [ "$(ci integration-macos)" = SUCCESS ] && [ "$(ci macos)" = SUCCESS ]; then
         emit R2 "Checks pass on head" pass "CI passed at $short:$(awk -F '\t' '$1 == "SUCCESS" { printf " %s", $2 }' "$work/ci")
 $(ci_url integration-macos)"
-    elif ! has '\.rs$|Cargo\.(toml|lock)$|^scripts/|^\.cargo/'; then
-        emit R2 "Checks pass on head" na "no change the checks cover"
     else
         emit R2 "Checks pass on head" review "no evidence at $short: cite 'just check' with the head SHA, CI, or pass --run-checks"
     fi

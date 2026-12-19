@@ -1,5 +1,6 @@
 #!/bin/sh
-# Run the shared platform boundary and ferros-core layering checks on Linux and macOS.
+# Run the shared platform boundary, ferros-core layering and docs invariant checks
+# (platform_boundary.rs, core_layers.rs, docs_invariants.rs) on Linux and macOS.
 set -eu
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)

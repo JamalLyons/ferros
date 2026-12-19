@@ -45,7 +45,7 @@ find . \
   sort |
   while IFS= read -r path; do
     case "$path" in
-      docs/reviews/*|crates/ferros-tests/*-validation.md)
+      docs/reviews/*)
         printf '%s\thistorical-or-note\n' "$path"
         ;;
       *)
@@ -106,7 +106,6 @@ echo "== issue numbers cited by current docs =="
 cited=$(
   find README.md ROADMAP.md AGENTS.md CONTRIBUTING.md docs crates website \
     -path 'docs/reviews' -prune -o \
-    -path 'crates/ferros-tests/*-validation.md' -prune -o \
     -path '.agents' -prune -o \
     -path 'website/node_modules' -prune -o \
     -path 'website/dist' -prune -o \

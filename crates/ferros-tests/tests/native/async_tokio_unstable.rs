@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use ferros_core::{AsyncTask, StopEvent};
 use ferros_tests::fixture::Fixture;
+use ferros_tests::transcript::Interactive;
 use ferros_tests::{fixture, harness};
 
 /// The tasks the fixture holds where its running task calls `task_running`.
@@ -72,5 +73,75 @@ fn stable_tokio_tasks_have_no_spawn_location()
             assert!(task.future.is_some(), "{task:?}");
             assert_eq!((&task.name, &task.spawn_location), (&None, &None), "{task:?}");
         }
+    });
+}
+
+#[test]
+fn repl_tasks_prints_spawn_locations_only_when_present()
+{
+    harness::run(|t| {
+        let unstable = fixture!("async_tokio_unstable");
+        let task_running = unstable.marker_line("task_running");
+        let parked_line = unstable.marker_line("spawn_parked");
+        let running_line = unstable.marker_line("spawn_running");
+        let tag = t.tag();
+        let mut ferros = Interactive::launch(&tag, &unstable, &[]);
+
+        let reply = ferros.send(&format!("break {}:{task_running}", unstable.source_path().display()));
+        assert!(reply.starts_with("breakpoint 1 at "), "{reply:?}");
+        let reply = ferros.send("continue");
+        assert!(reply.starts_with("stopped: breakpoint 1 at 0x"), "{reply:?}");
+
+        let list = ferros.send("tasks");
+        let lines: Vec<&str> = list.lines().collect();
+        assert_eq!(lines.len(), 3, "two parked and the running one:\n{list}");
+        for line in &lines {
+            let expected_line = if line.contains("async_tokio_unstable::parked") {
+                parked_line
+            } else if line.contains("async_tokio_unstable::running") {
+                running_line
+            } else {
+                panic!("unexpected task line:\n{line}\nfull output:\n{list}");
+            };
+            let (_, tail) = line
+                .split_once(" (spawned at ")
+                .unwrap_or_else(|| panic!("expected spawn location in:\n{line}"));
+            let location = tail
+                .strip_suffix(')')
+                .unwrap_or_else(|| panic!("expected closing paren in:\n{line}"));
+            let (file_and_line, col) = location
+                .rsplit_once(':')
+                .unwrap_or_else(|| panic!("expected file:line:column in {location:?}"));
+            let col_num: u32 = col
+                .parse()
+                .unwrap_or_else(|_| panic!("expected numeric column in {location:?}"));
+            assert!(col_num > 0, "expected positive column in {location:?}");
+            assert!(
+                file_and_line.ends_with(&format!("async_tokio_unstable/main.rs:{expected_line}")),
+                "expected spawn location at line {expected_line}, got {location:?} in:\n{line}"
+            );
+        }
+
+        let _ = ferros.send("kill");
+        let _ = ferros.finish();
+
+        // Stable Tokio reports no spawn locations, so REPL `tasks` prints nothing extra.
+        let stable = fixture!("async_tokio");
+        let stable_running = stable.marker_line("task_running");
+        let mut ferros_stable = Interactive::launch(&tag, &stable, &["current"]);
+        let reply = ferros_stable.send(&format!("break {}:{stable_running}", stable.source_path().display()));
+        assert!(reply.starts_with("breakpoint 1 at "), "{reply:?}");
+        let reply = ferros_stable.send("continue");
+        assert!(reply.starts_with("stopped: breakpoint 1 at 0x"), "{reply:?}");
+
+        let stable_list = ferros_stable.send("tasks");
+        assert_eq!(stable_list.lines().count(), 5, "{stable_list}");
+        assert!(
+            !stable_list.contains("spawned at"),
+            "stable Tokio tasks must not print spawn locations:\n{stable_list}"
+        );
+
+        let _ = ferros_stable.send("kill");
+        let _ = ferros_stable.finish();
     });
 }

@@ -25,8 +25,8 @@ impl ReplCommand for Tasks
 
     fn help(&self) -> &'static str
     {
-        "tasks\n\nList the live tasks of the program's async runtime (Tokio) with their id, state, and current \
-         await point. '*' marks the selected task; 'task <id>' selects one."
+        "tasks\n\nList the live tasks of the program's async runtime (Tokio) with their id, state, current \
+         await point, and spawn location (when recorded). '*' marks the selected task; 'task <id>' selects one."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult

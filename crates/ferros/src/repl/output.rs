@@ -699,7 +699,7 @@ fn async_task_state_name(state: AsyncTaskState) -> &'static str
     }
 }
 
-/// `tasks`: `<marker> task <id> <state>[ (thread <tid>)][ "<name>"][ <function>[ at <file>:<line>]]`.
+/// `tasks`: `<marker> task <id> <state>[ (thread <tid>)][ "<name>"][ <function>[ at <file>:<line>]][ (spawned at <file>[:<line>[:<column>]])]`.
 fn async_tasks(text: &mut String, list: &AsyncTasksList, async_ctx: &AsyncRenderContext<'_>)
 {
     if list.tasks.is_empty() {
@@ -730,6 +730,16 @@ fn async_tasks(text: &mut String, list: &AsyncTasksList, async_ctx: &AsyncRender
             }
         } else if let Some(future) = &task.future {
             let _ = write!(text, " {}", future.function);
+        }
+        if let Some(spawn) = &task.spawn_location {
+            let _ = write!(text, " (spawned at {}", spawn.file);
+            if let Some(number) = spawn.line {
+                let _ = write!(text, ":{number}");
+                if let Some(column) = spawn.column {
+                    let _ = write!(text, ":{column}");
+                }
+            }
+            text.push(')');
         }
         text.push('\n');
     }
@@ -1192,6 +1202,91 @@ mod tests
         assert_eq!(
             rendered,
             "* task 1 idle app::leaf at /w/src/main.rs:69\n  task 2 running (thread 77) \"bg\" app::worker\n"
+        );
+    }
+
+    #[test]
+    fn async_tasks_render_spawn_location_when_present()
+    {
+        let text = Text { background_io: &[] };
+        let list = AsyncTasksList {
+            runtime: Some("tokio".into()),
+            tasks: vec![
+                ferros_protocol::AsyncTask {
+                    id: 1,
+                    state: AsyncTaskState::Idle,
+                    thread_id: None,
+                    address: HexAddress(0x1000),
+                    future: Some(ferros_protocol::TaskFuture {
+                        type_name: "app::parked::{async_fn_env#0}".into(),
+                        function: "app::parked".into(),
+                        address: HexAddress(0x1040),
+                    }),
+                    name: None,
+                    spawn_location: Some(ferros_protocol::FrameLocation {
+                        file: "src/main.rs".into(),
+                        line: Some(75),
+                        column: Some(21),
+                    }),
+                },
+                ferros_protocol::AsyncTask {
+                    id: 2,
+                    state: AsyncTaskState::Running,
+                    thread_id: Some(77),
+                    address: HexAddress(0x2000),
+                    future: Some(ferros_protocol::TaskFuture {
+                        type_name: "app::running::{async_fn_env#0}".into(),
+                        function: "app::running".into(),
+                        address: HexAddress(0x2040),
+                    }),
+                    name: None,
+                    spawn_location: Some(ferros_protocol::FrameLocation {
+                        file: "src/main.rs".into(),
+                        line: Some(82),
+                        column: None,
+                    }),
+                },
+                ferros_protocol::AsyncTask {
+                    id: 3,
+                    state: AsyncTaskState::Scheduled,
+                    thread_id: None,
+                    address: HexAddress(0x3000),
+                    future: Some(ferros_protocol::TaskFuture {
+                        type_name: "app::plain::{async_fn_env#0}".into(),
+                        function: "app::plain".into(),
+                        address: HexAddress(0x3040),
+                    }),
+                    name: None,
+                    spawn_location: None,
+                },
+            ],
+            diagnostic: None,
+        };
+        let mut await_points = HashMap::new();
+        await_points.insert(
+            1,
+            AsyncFrame {
+                index: 0,
+                function: "app::parked".into(),
+                coroutine_type: "app::parked::{async_fn_env#0}".into(),
+                state: CoroutineState::Suspended { index: 0 },
+                await_location: Some(ferros_protocol::FrameLocation {
+                    file: "/w/src/main.rs".into(),
+                    line: Some(20),
+                    column: None,
+                }),
+                address: Some(HexAddress(0x1080)),
+            },
+        );
+        let ctx = AsyncRenderContext {
+            selected_async_frame: None,
+            task_await_points: Some(&await_points),
+        };
+        let rendered = text.render_with_async("tasks", "", &ResponseData::AsyncTasksList(list), &ctx);
+        assert_eq!(
+            rendered,
+            "  task 1 idle app::parked at /w/src/main.rs:20 (spawned at src/main.rs:75:21)\n  task 2 running (thread 77) \
+             app::running (spawned at src/main.rs:82)\n  task 3 scheduled app::plain\n"
         );
     }
 

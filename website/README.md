@@ -1,6 +1,6 @@
 # Ferros website
 
-The public site for Ferros: a custom landing page at `/` and Starlight docs at `/docs`. One Astro project, built to static HTML and deployed to [GitHub Pages](https://docs.github.com/en/pages) at `ferros.jamallyons.com`.
+The public site for Ferros: a custom landing page at `/`, a blog at `/blog` (with RSS at `/blog/rss.xml`), and Starlight docs at `/docs`. One Astro project, built to static HTML and deployed to [GitHub Pages](https://docs.github.com/en/pages) at `ferros.jamallyons.com`.
 
 It stays outside the Cargo workspace. pnpm is the package manager (`pnpm-lock.yaml`).
 
@@ -25,8 +25,11 @@ From `website/`:
 docs/guide/                   # Canonical published docs (loaded directly by Starlight at /docs/...)
 website/
   astro.config.mjs            # Starlight, sitemap, sidebar
-  src/content.config.ts       # Loads ../docs/guide via Astro's glob loader
+  src/content.config.ts       # Loads ../docs/guide and ./src/content/blog via Astro's glob loader
+  src/content/blog/           # Blog posts (.md/.mdx); _template.md and _topics.md are ignored by the loader
+  src/lib/blog.ts             # Blog collection filtering (hides draft: true in prod) and formatting
   src/pages/index.astro       # Landing page. Not a Starlight page.
+  src/pages/blog/             # /blog/, /blog/<slug>/, and /blog/rss.xml
   src/data/landing.ts         # Landing copy: comparison table, testimonials (approved only), FAQ
   src/data/compare-sources.md # Internal: a source for every comparison cell (not published)
   src/data/tests.ts           # Counts #[test]s in ../crates at build time for the test chart
@@ -42,6 +45,14 @@ scripts/gen-llms.mjs          # Writes llms-full.txt and checks every llms.txt l
 The docs are whatever is deployed from `trunk`.
 
 `docs/guide/` is the single canonical source of truth for user and public architecture documentation. Starlight loads those files directly via `website/src/content.config.ts` with no copy or sync script. Internal engineering docs (`docs/adr/`, `docs/design/`, `docs/reviews/`) stay outside `docs/guide/` and are not published to the website.
+
+## Blog
+
+Posts live in `website/src/content/blog/` as Markdown or MDX files and are served at `/blog/<slug>/` with a list at `/blog/` and an RSS 2.0 feed at `/blog/rss.xml`. Files starting with `_` (`_template.md`, `_topics.md`) are skipped by the content loader.
+
+- **Drafts:** Set `draft: true` in frontmatter until Jamal has rewritten and approved the final text. Production builds (`pnpm build`) exclude `draft: true` posts from `/blog/`, `/blog/<slug>/`, and `/blog/rss.xml`, so unapproved drafts are never deployed on pushes to `trunk`. Preview drafts locally with `pnpm dev` or `SHOW_DRAFTS=1 pnpm build && pnpm preview`.
+- **New posts:** Copy `website/src/content/blog/_template.md` and check `website/src/content/blog/_topics.md` for planned topics.
+- **Release posts:** Credit contributors in the `contributors` frontmatter array (`name`, optional `url`) so the post renders the Contributors section.
 
 ## Testimonials
 

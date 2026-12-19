@@ -12,6 +12,7 @@ Cargo workspace members under `crates/`, one purpose each:
 - `ferros-core`: portable engine. No OS API, no object-file format, no OS `cfg`, no `unsafe`.
 - `ferros-controller`: the `Controller` front ends hold: a worker thread that owns the `Session`. Depends on `ferros-core` only; held to core's rules (no OS, no format, no `unsafe`).
 - `ferros-lints`: zero-fixture workspace boundary, layering, and doc-invariant lints (`platform_boundary`, `core_layers`, `docs_invariants`) run by `just check-boundary`.
+- `ferros-mcp`: `ferros-mcp` binary, a Model Context Protocol server (stdio) that drives a `ferros rpc` child per session (#1069). Depends only on `serde_json`; no engine crate, no OS API.
 - `ferros-macos`: macOS `Backend` and all Mach-O knowledge. The only crate allowed to use `unsafe`.
 - `ferros-tests`: fixture binaries, integration harness, tests that debug real processes.
 - `ferros-utils`: shared logging (`tracing`).

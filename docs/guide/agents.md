@@ -1,9 +1,27 @@
 ---
 title: Coding agents
-description: Let a coding agent debug Rust with ferros, with the ferros-debug skill or an AGENTS.md snippet to paste into your project.
+description: Let a coding agent debug Rust with ferros, with the ferros-mcp server, the ferros-debug skill or an AGENTS.md snippet to paste into your project.
 ---
 
 A coding agent can run Ferros the same way a script does: `--json` prints one JSON object per line, and `ferros rpc` keeps a session open over JSON-RPC 2.0. An agent only reaches for a tool it knows about, so give it one of these.
+
+## The MCP server
+
+`ferros-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. An MCP client calls its tools: `launch`, `attach`, `break`, `continue`, `step_over`, `step_into`, `step_out`, `wait`, `interrupt`, `backtrace`, `locals`, `print`, `command` (any other ferros command) and `quit`. A resume tool returns the stop it leads to, so one call answers "where did it stop". Each session runs `ferros rpc` underneath, so the signed `ferros` binary does the debugging and `ferros-mcp` needs no entitlement of its own.
+
+The Homebrew formula installs it beside `ferros` from the first release that includes it; until then, build it from a checkout with `cargo install --locked --path crates/ferros-mcp`. Register it with your client, for example Claude Code:
+
+```sh
+claude mcp add ferros -- /opt/homebrew/bin/ferros-mcp
+```
+
+or a client configured with `mcpServers` JSON:
+
+```json
+{"mcpServers": {"ferros": {"command": "/opt/homebrew/bin/ferros-mcp"}}}
+```
+
+`ferros-mcp` runs the `ferros` next to it, or the one named by `--ferros <path>` or `FERROS_BIN`. Tool results are the same payloads `ferros rpc` returns; a Ferros error sets `isError` and keeps its `code` and `detail.remedy`. The [crate README](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-mcp/README.md) lists every tool's arguments.
 
 ## The ferros-debug skill
 

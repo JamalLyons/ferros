@@ -47,6 +47,7 @@ mod launch_errors;
 mod lifecycle;
 mod live_breakpoints;
 mod macos_crate;
+mod mcp;
 mod memory_reads;
 mod no_debug_info;
 mod non_ascii_input;

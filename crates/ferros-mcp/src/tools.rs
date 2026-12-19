@@ -1,0 +1,425 @@
+//! The MCP tools: their schemas ([`list`]) and what each call sends to `ferros rpc`
+//! ([`Tools::call`]).
+//!
+//! Each tool maps to one rpc method. Tools that let the program run (`continue`,
+//! `step_over`, `step_into`, `step_out`) send the command, then wait for the stop it leads
+//! to, so one tool call returns where the program stopped. A stop that does not come within
+//! `timeout_ms` leaves the program running; `wait` waits again and `interrupt` stops it.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use crate::session::{Reply, RpcSession};
+
+/// How long a request (not a resume) may take.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long `launch` and `attach` wait for the session to start.
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long a resume waits for its stop when the call names no `timeout_ms`.
+const DEFAULT_STOP_TIMEOUT_MS: u64 = 30_000;
+
+/// A tool's result: JSON for the client and whether it is an error.
+pub struct Outcome
+{
+    pub value: Value,
+    pub is_error: bool,
+}
+
+impl Outcome
+{
+    fn ok(value: Value) -> Self
+    {
+        Self { value, is_error: false }
+    }
+
+    fn error(message: impl Into<String>) -> Self
+    {
+        Self {
+            value: json!({"error": {"code": "mcp", "message": message.into()}}),
+            is_error: true,
+        }
+    }
+
+    fn reply(reply: &Reply) -> Self
+    {
+        Self {
+            value: reply.to_json(),
+            is_error: matches!(reply, Reply::Err { .. }),
+        }
+    }
+}
+
+/// The tools' state: the `ferros` binary and the open session, if any.
+pub struct Tools
+{
+    ferros: PathBuf,
+    session: Option<RpcSession>,
+}
+
+/// Commands that let the program run, by tool name.
+const RESUMES: &[(&str, &str)] = &[
+    ("continue", "continue"),
+    ("step_over", "next"),
+    ("step_into", "step"),
+    ("step_out", "finish"),
+];
+
+impl Tools
+{
+    #[must_use]
+    pub fn new(ferros: PathBuf) -> Self
+    {
+        Self { ferros, session: None }
+    }
+
+    /// Run tool `name` with `arguments`; `None` for a tool that does not exist.
+    pub fn call(&mut self, name: &str, arguments: &Map<String, Value>) -> Option<Outcome>
+    {
+        let outcome = match name {
+            "launch" => self.launch(arguments),
+            "attach" => self.attach(arguments),
+            "break" => match string(arguments, "location") {
+                Some(location) => self.forward("break", &json!({"args": location})),
+                None => Outcome::error("`location` is required: a function, file:line or address"),
+            },
+            "backtrace" => match arguments.get("limit").and_then(Value::as_u64) {
+                Some(limit) => self.forward("backtrace", &json!({"limit": limit})),
+                None => self.forward("backtrace", &json!({})),
+            },
+            "locals" => self.forward("locals", &json!({})),
+            "print" => match string(arguments, "expression") {
+                Some(expression) => self.forward("print", &json!({"args": expression})),
+                None => Outcome::error("`expression` is required: a variable or path such as `point.x`"),
+            },
+            "interrupt" => self.forward("interrupt", &json!({})),
+            "wait" => self.wait(timeout(arguments)),
+            "command" => match string(arguments, "command") {
+                Some(command) => {
+                    let args = string(arguments, "args").unwrap_or_default();
+                    self.forward(&command, &json!({"args": args}))
+                }
+                None => Outcome::error("`command` is required: a ferros command such as `breakpoints`"),
+            },
+            "quit" => self.quit(),
+            _ => {
+                let (_, command) = RESUMES.iter().find(|(tool, _)| *tool == name)?;
+                self.resume(command, timeout(arguments))
+            }
+        };
+        Some(self.with_output(outcome))
+    }
+
+    /// Add program output received since the last call to `outcome`.
+    fn with_output(&mut self, mut outcome: Outcome) -> Outcome
+    {
+        let Some(session) = self.session.as_mut() else {
+            return outcome;
+        };
+        let output = session.take_output();
+        if !output.is_empty()
+            && let Some(object) = outcome.value.as_object_mut()
+        {
+            object.insert("program_output".to_owned(), Value::String(output));
+        }
+        if session.ended() {
+            self.session = None;
+        }
+        outcome
+    }
+
+    fn launch(&mut self, arguments: &Map<String, Value>) -> Outcome
+    {
+        let Some(program) = string(arguments, "program") else {
+            return Outcome::error("`program` is required: the path of a debug build, such as ./target/debug/my_app");
+        };
+        let mut args = vec!["rpc".to_owned(), "launch".to_owned()];
+        if let Some(cwd) = string(arguments, "cwd") {
+            args.extend(["--cwd".to_owned(), cwd]);
+        }
+        if let Some(env) = arguments.get("env").and_then(Value::as_object) {
+            for (key, value) in env {
+                let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                args.extend(["--env".to_owned(), format!("{key}={value}")]);
+            }
+        }
+        if let Some(stdin) = string(arguments, "stdin") {
+            args.extend(["--stdin".to_owned(), stdin]);
+        }
+        let stop_at_main = arguments.get("stop_at_main").and_then(Value::as_bool).unwrap_or(false);
+        if stop_at_main {
+            args.push("--stop-at-main".to_owned());
+        }
+        args.push(program);
+        args.push("--".to_owned());
+        if let Some(list) = arguments.get("args").and_then(Value::as_array) {
+            args.extend(
+                list.iter()
+                    .map(|arg| arg.as_str().map_or_else(|| arg.to_string(), str::to_owned)),
+            );
+        }
+        self.start(&args, "launched", stop_at_main)
+    }
+
+    fn attach(&mut self, arguments: &Map<String, Value>) -> Outcome
+    {
+        let Some(pid) = arguments.get("pid").and_then(Value::as_u64) else {
+            return Outcome::error("`pid` is required: the process id to attach to");
+        };
+        let args: Vec<String> = ["rpc", "attach"]
+            .map(str::to_owned)
+            .into_iter()
+            .chain([pid.to_string()])
+            .collect();
+        self.start(&args, "attached", false)
+    }
+
+    /// Start a session with `args`, closing any open one, and wait for `event`.
+    fn start(&mut self, args: &[String], event: &str, then_stop: bool) -> Outcome
+    {
+        self.session = None;
+        let mut session = match RpcSession::spawn(&self.ferros, args) {
+            Ok(session) => session,
+            Err(message) => return Outcome::error(message),
+        };
+        let started = match session.wait_event(&[event], START_TIMEOUT) {
+            Ok((_, data)) => data,
+            Err(message) => return Outcome::error(message),
+        };
+        let mut value = json!({event: started});
+        if then_stop {
+            match session.wait_stop(START_TIMEOUT) {
+                Ok(Some((name, data))) => {
+                    value[name] = data;
+                }
+                Ok(None) => value["state"] = json!("running"),
+                Err(message) => return Outcome::error(message),
+            }
+        } else {
+            value["state"] = json!("stopped");
+            value["next"] = json!("set breakpoints with `break`, then call `continue`");
+        }
+        self.session = Some(session);
+        Outcome::ok(value)
+    }
+
+    fn session(&mut self) -> Result<&mut RpcSession, Outcome>
+    {
+        self.session
+            .as_mut()
+            .ok_or_else(|| Outcome::error("no debug session: call `launch` or `attach` first"))
+    }
+
+    fn forward(&mut self, method: &str, params: &Value) -> Outcome
+    {
+        let session = match self.session() {
+            Ok(session) => session,
+            Err(outcome) => return outcome,
+        };
+        match session.request(method, params, REQUEST_TIMEOUT) {
+            Ok(reply) => Outcome::reply(&reply),
+            Err(message) => Outcome::error(message),
+        }
+    }
+
+    fn resume(&mut self, command: &str, timeout: Duration) -> Outcome
+    {
+        let session = match self.session() {
+            Ok(session) => session,
+            Err(outcome) => return outcome,
+        };
+        session.clear_stops();
+        let reply = match session.request(command, &json!({}), REQUEST_TIMEOUT) {
+            Ok(reply) => reply,
+            Err(message) => return Outcome::error(message),
+        };
+        match &reply {
+            Reply::Ok { kind, data } if kind == "status" && data["state"] == "running" => self.wait(timeout),
+            _ => Outcome::reply(&reply),
+        }
+    }
+
+    fn wait(&mut self, timeout: Duration) -> Outcome
+    {
+        let session = match self.session() {
+            Ok(session) => session,
+            Err(outcome) => return outcome,
+        };
+        match session.wait_stop(timeout) {
+            Ok(Some((name, data))) => Outcome::ok(json!({name: data})),
+            Ok(None) => Outcome::ok(json!({
+                "state": "running",
+                "next": "the program has not stopped yet: call `wait` again, or `interrupt` to stop it",
+            })),
+            Err(message) => Outcome::error(message),
+        }
+    }
+
+    fn quit(&mut self) -> Outcome
+    {
+        let Some(mut session) = self.session.take() else {
+            return Outcome::ok(json!({"state": "no_session"}));
+        };
+        let outcome = match session.request("quit", &json!({}), REQUEST_TIMEOUT) {
+            Ok(reply) => Outcome::reply(&reply),
+            Err(message) => Outcome::error(message),
+        };
+        let output = session.take_output();
+        let mut outcome = outcome;
+        if !output.is_empty()
+            && let Some(object) = outcome.value.as_object_mut()
+        {
+            object.insert("program_output".to_owned(), Value::String(output));
+        }
+        outcome
+    }
+}
+
+fn string(arguments: &Map<String, Value>, key: &str) -> Option<String>
+{
+    arguments.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn timeout(arguments: &Map<String, Value>) -> Duration
+{
+    Duration::from_millis(
+        arguments
+            .get("timeout_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_STOP_TIMEOUT_MS),
+    )
+}
+
+/// The `tools/list` result.
+#[must_use]
+#[expect(clippy::too_many_lines, reason = "one schema per tool, in the order clients list them")]
+pub fn list() -> Value
+{
+    let timeout = json!({
+        "type": "integer",
+        "minimum": 0,
+        "description": "How long to wait for the program to stop, in milliseconds (default 30000). If it is still running then, the call returns `state: running`.",
+    });
+    let resume = |description: &str| {
+        json!({
+            "description": description,
+            "inputSchema": {"type": "object", "properties": {"timeout_ms": timeout}},
+        })
+    };
+    let no_args =
+        |description: &str| json!({"description": description, "inputSchema": {"type": "object", "properties": {}}});
+    let tools = vec![
+        (
+            "launch",
+            json!({
+                "description": "Start a program under the debugger, stopped at its entry point. Build it with debug info first (`cargo build`). Ends any open session.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "program": {"type": "string", "description": "Path of the executable, such as ./target/debug/my_app."},
+                        "args": {"type": "array", "items": {"type": "string"}, "description": "Program arguments."},
+                        "cwd": {"type": "string", "description": "Working directory for the program."},
+                        "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Extra environment variables."},
+                        "stdin": {"type": "string", "description": "File to feed the program on stdin."},
+                        "stop_at_main": {"type": "boolean", "description": "Run to the program's main function before returning."},
+                    },
+                    "required": ["program"],
+                },
+            }),
+        ),
+        (
+            "attach",
+            json!({
+                "description": "Attach to a running process by pid and stop it. Ends any open session.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"pid": {"type": "integer", "minimum": 1, "description": "Process id."}},
+                    "required": ["pid"],
+                },
+            }),
+        ),
+        (
+            "break",
+            json!({
+                "description": "Set a breakpoint at a function (`my_crate::parse`), a source line (`main.rs:42`) or an address (`0x100003f40`).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"location": {"type": "string", "description": "Function, file:line or address."}},
+                    "required": ["location"],
+                },
+            }),
+        ),
+        (
+            "continue",
+            resume("Resume the program and wait until it stops (breakpoint, panic, signal) or exits."),
+        ),
+        (
+            "step_over",
+            resume("Run to the next source line in this function, stepping over calls."),
+        ),
+        (
+            "step_into",
+            resume("Run to the next source line, entering a called function."),
+        ),
+        ("step_out", resume("Run until the current function returns.")),
+        (
+            "wait",
+            resume("Wait for a running program to stop, after a resume returned `state: running`."),
+        ),
+        ("interrupt", no_args("Stop the running program where it is.")),
+        (
+            "backtrace",
+            json!({
+                "description": "The call stack of the stopped thread, innermost frame first.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"limit": {"type": "integer", "minimum": 1, "description": "Most frames to return."}},
+                },
+            }),
+        ),
+        (
+            "locals",
+            no_args("Arguments and local variables of the selected frame, with their values."),
+        ),
+        (
+            "print",
+            json!({
+                "description": "Print a variable or a path into one (`point.x`, `items[2]`) in the selected frame.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"expression": {"type": "string", "description": "Variable or path."}},
+                    "required": ["expression"],
+                },
+            }),
+        ),
+        (
+            "command",
+            json!({
+                "description": "Run any other ferros command (for example `breakpoints`, `delete 1`, `frame 2`, `threads`, `catch panic`, `memory`, `disassemble`) with its arguments in CLI syntax. Resume commands answer `state: running` at once; call `wait` for the stop.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "command": {"type": "string", "description": "Command name, such as `frame`."},
+                        "args": {"type": "string", "description": "Arguments as typed at the ferros prompt, such as `2`."},
+                    },
+                    "required": ["command"],
+                },
+            }),
+        ),
+        (
+            "quit",
+            no_args("End the session: a launched program is killed, an attached one released."),
+        ),
+    ];
+    let tools: Vec<Value> = tools
+        .into_iter()
+        .map(|(name, mut tool)| {
+            tool["name"] = json!(name);
+            tool
+        })
+        .collect();
+    json!({"tools": tools})
+}

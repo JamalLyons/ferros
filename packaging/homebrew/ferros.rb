@@ -24,6 +24,13 @@ class Ferros < Formula
     system "codesign", "--force", "--sign", "-",
            "--entitlements", "crates/ferros-macos/ferros.entitlements",
            bin/"ferros"
+
+    # The MCP server (issue #1069) runs the signed `ferros` beside it for every session, so it
+    # needs no entitlement of its own. Releases before the crate existed have no
+    # crates/ferros-mcp; drop this check once the published tarball has it.
+    return unless File.exist?("crates/ferros-mcp/Cargo.toml")
+
+    system "cargo", "install", *std_cargo_args(path: "crates/ferros-mcp")
   end
 
   def caveats
@@ -35,6 +42,8 @@ class Ferros < Formula
       `sudo DevToolsSecurity -enable`), then run `ferros report` again.
       Editors need the absolute path to the binary for DAP:
         #{opt_bin}/ferros
+      MCP clients (coding agents) start the MCP server by its absolute path:
+        #{opt_bin}/ferros-mcp
       To remove logs, caches, and saved session state before uninstalling
       (`ferros clean` ships after 0.1.0-beta.1):
         ferros clean                  # keeps ~/.config/ferros/config.toml
@@ -46,5 +55,8 @@ class Ferros < Formula
     assert_equal "ferros #{version}\n", shell_output("#{bin}/ferros --version")
     entitlements = shell_output("codesign -d --entitlements - #{bin}/ferros 2>&1")
     assert_match "com.apple.security.cs.debugger", entitlements
+    if (bin/"ferros-mcp").exist?
+      assert_equal "ferros-mcp #{version}\n", shell_output("#{bin}/ferros-mcp --version")
+    end
   end
 end

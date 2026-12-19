@@ -20,6 +20,7 @@ Ferros is a Cargo workspace with one purpose per crate (generated from [`Cargo.t
 | [`ferros-controller`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-controller) | member | Controller for Ferros: a worker thread that owns the debugging session and serves front ends. |
 | [`ferros-core`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core) | member | Portable debugging engine for Ferros. No OS-specific code. |
 | [`ferros-lints`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-lints) | member | Workspace platform-boundary and layering lints for Ferros. |
+| [`ferros-mcp`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mcp) | member | Model Context Protocol server for Ferros: MCP clients launch, break, step and read state through `ferros rpc`. |
 | [`ferros-macos`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-macos) | member | macOS (Mach) debugger implementation for Ferros. |
 | [`ferros-mir`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir) | member | Reserved, empty crate for a future compiler-IR layer. Not published. |
 | [`ferros-protocol`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-protocol) | member | JSON contract v1 serde types and hand-written DAP types for Ferros (no I/O). |

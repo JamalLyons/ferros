@@ -177,6 +177,7 @@ crates/
 ├── ferros-controller/  runs a debugging session on a worker thread for front ends
 ├── ferros-core/        portable debugging engine (no OS code, no unsafe)
 ├── ferros-macos/       macOS backend: Mach APIs and the Mach-O file format
+├── ferros-mcp/         MCP server for coding agents, over ferros rpc
 ├── ferros-protocol/    JSON and DAP message types
 ├── ferros-sdk/         one-call setup for embedding Ferros in your own tool
 ├── ferros-tests/       integration tests and the small programs they debug

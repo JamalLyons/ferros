@@ -1,0 +1,13 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "io.github.jamallyons/ferros",
+  "title": "Ferros",
+  "description": "Debug Rust programs on macOS arm64: launch, break, step, backtrace, locals and print.",
+  "version": "0.1.0-beta.1",
+  "websiteUrl": "https://ferros.jamallyons.com/docs/agents/",
+  "repository": {
+    "url": "https://github.com/JamalLyons/ferros",
+    "source": "github",
+    "subfolder": "crates/ferros-mcp"
+  }
+}

@@ -487,7 +487,7 @@ fn help_lists_no_stub_subcommands()
         .collect();
     assert_eq!(
         commands.join(" "),
-        "launch attach tui dap rpc find-logs clean config report setup help",
+        "launch run test attach tui dap rpc find-logs clean config report setup help",
         "{help}"
     );
 }

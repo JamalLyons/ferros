@@ -20,6 +20,7 @@ mod async_tokio;
 mod async_tokio_unstable;
 mod backtrace;
 mod breakpoints;
+mod cargo_targets;
 mod cli;
 mod cli_json;
 mod cli_rpc;

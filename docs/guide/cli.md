@@ -17,6 +17,8 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 | Subcommand | What it does |
 | --- | --- |
 | `ferros launch [options] <PROGRAM> [-- <ARGS>...]` | Launch a program, stopped at its entry, and debug it |
+| `ferros run [options] [-- <ARGS>...]` | Build the Cargo project's binary and debug it, stopped at its entry |
+| `ferros test [options] [<FILTER>] [-- <ARGS>...]` | Build a Cargo test binary and debug it, stopped at its entry |
 | `ferros attach [options] <PID>` | Attach to a running process by PID and debug it |
 | `ferros tui [options]` | Open the terminal UI launcher to pick a binary to launch or a running process to attach to |
 | `ferros dap [options]` | Serve the Debug Adapter Protocol for an editor or IDE |
@@ -32,6 +34,18 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 <!-- END GENERATED: cli-subcommands -->
 
 `ferros tui` takes no program or pid: it opens a dialog to type a program to launch (with arguments, working directory, environment and a list of recent launches) or to pick a running process to attach to, then the terminal UI. See [Pick a target](/docs/tui/#pick-a-target-ferros-tui).
+
+`ferros run` and `ferros test` save looking up `target/debug/...` paths in a Cargo project. `ferros run` runs `cargo build` and launches the binary it built; `ferros test [<FILTER>]` runs `cargo test --no-run` and launches the test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows. Cargo's progress and errors print on stderr first. Every `launch` flag works with both, and program arguments go after `--`. A project with several binaries or test binaries is an error that lists the flag picking each one:
+
+```text
+$ ferros test
+error: ferros test: the build produced 3 test binaries; pick one:
+  ferros test --lib
+  ferros test --bin app
+  ferros test --test integration
+```
+
+`--package`, `--release` and `--manifest-path` are passed to Cargo as they are.
 
 `ferros --version` prints the version and `ferros --help` prints usage.
 
@@ -54,23 +68,30 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 <!-- BEGIN GENERATED: cli-subcommand-options -->
 | Flag | Subcommands | Meaning |
 | --- | --- | --- |
-| `--batch <FILE>` | `launch`, `attach` | Run the commands in FILE (one per line; `#` starts a comment), then end the session |
-| `--command <CMD>`, `-c <CMD>` | `launch`, `attach`, `tui` | Run CMD (repeatable; runs after --batch), then end the session. With --tui, run each CMD before the first stop is shown and keep the session open; without it, the TUI does not open |
-| `--json` | `launch`, `attach`, `report` | Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or --command, read one JSON request per line on stdin, served while the program runs. On launch it also turns on output capture |
-| `--tui` | `launch`, `attach` | Open the terminal UI, the default when stdin and stdout are both a terminal and no --batch, --command, --json, --terminal or --no-tui is given (config `default_ui = "repl"` turns that default off). Needs a terminal on stdin and stdout. On launch it also turns on output capture, and the program's stdin is /dev/null unless --stdin FILE (or `--stdin tty`) is passed. --command lines run first |
-| `--no-tui` | `launch`, `attach` | Use the line REPL instead of the terminal UI on an interactive terminal |
-| `--color <WHEN>` | `launch`, `attach`, `tui` | In the TUI: when to use color [default: auto]. `auto` uses color unless `NO_COLOR` is set and non-empty; bold, reverse and glyphs carry the meaning without it. Overrides `NO_COLOR` and config `tui.color` |
-| `--ascii` | `launch`, `attach`, `tui` | In the TUI: draw ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing (also `FERROS_ASCII=1` and config `tui.ascii`) |
-| `--no-mouse` | `launch`, `attach`, `tui` | In the TUI: start with mouse capture off, so the terminal selects text as usual (the mouse is on by default; every mouse action also has a key; `:mouse on` turns it on). Overrides config `tui.mouse` |
-| `--stdin <FILE>` | `launch`, `rpc launch` | Feed FILE to the program's stdin. Terminal reads otherwise stop the background program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless `--stdin FILE` is passed; plain batch stdin is inherited. With --tui, `--stdin tty` runs the program on a terminal of its own that the Output pane types into (`Enter` there; `Esc` leaves) |
-| `--terminal` | `launch` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui; keeps the line REPL (config `launch.terminal` does this whenever the line REPL runs on a terminal) |
-| `--no-terminal` | `launch` | Keep the terminal from the program even when config `launch.terminal` is true |
-| `--capture-output` | `launch` | Capture the program's stdout and stderr instead of sharing ferros's: ferros reads both and prints them on its own stderr, in order with its output, so its stdout carries only ferros's lines. Not with --terminal: a program that owns the terminal writes to it directly (also config `launch.capture_output`) |
-| `--no-capture-output` | `launch` | Share ferros's stdout and stderr with the program even when config `launch.capture_output` is true (--json and the TUI still capture) |
-| `--cwd <DIR>` | `launch`, `rpc launch` | Run the program with DIR as its working directory |
-| `--env <KEY=VALUE>` | `launch`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |
-| `--resign` | `launch`, `rpc launch` | Debug a re-signed copy of the program instead of the program itself, for one macOS will not let a debugger control (Hardened Runtime without get-task-allow, or an Apple platform binary such as /bin/zsh). The copy is ad-hoc signed with only get-task-allow and kept under $TMPDIR/ferros-resign (`FERROS_RESIGN_DIR` overrides); the program itself is not changed. An app bundle is copied whole |
-| `--stop-at-main` | `launch`, `rpc launch` | Stop at the first line of `main` instead of the entry point, as the `start` command does: the program runs there once and that breakpoint is deleted at the stop. A program without a `main` stays at its entry point and a warning says so |
+| `--batch <FILE>` | `launch`, `run`, `test`, `attach` | Run the commands in FILE (one per line; `#` starts a comment), then end the session |
+| `--command <CMD>`, `-c <CMD>` | `launch`, `run`, `test`, `attach`, `tui` | Run CMD (repeatable; runs after --batch), then end the session. With --tui, run each CMD before the first stop is shown and keep the session open; without it, the TUI does not open |
+| `--json` | `launch`, `run`, `test`, `attach`, `report` | Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or --command, read one JSON request per line on stdin, served while the program runs. On launch it also turns on output capture |
+| `--tui` | `launch`, `run`, `test`, `attach` | Open the terminal UI, the default when stdin and stdout are both a terminal and no --batch, --command, --json, --terminal or --no-tui is given (config `default_ui = "repl"` turns that default off). Needs a terminal on stdin and stdout. On launch it also turns on output capture, and the program's stdin is /dev/null unless --stdin FILE (or `--stdin tty`) is passed. --command lines run first |
+| `--no-tui` | `launch`, `run`, `test`, `attach` | Use the line REPL instead of the terminal UI on an interactive terminal |
+| `--color <WHEN>` | `launch`, `run`, `test`, `attach`, `tui` | In the TUI: when to use color [default: auto]. `auto` uses color unless `NO_COLOR` is set and non-empty; bold, reverse and glyphs carry the meaning without it. Overrides `NO_COLOR` and config `tui.color` |
+| `--ascii` | `launch`, `run`, `test`, `attach`, `tui` | In the TUI: draw ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing (also `FERROS_ASCII=1` and config `tui.ascii`) |
+| `--no-mouse` | `launch`, `run`, `test`, `attach`, `tui` | In the TUI: start with mouse capture off, so the terminal selects text as usual (the mouse is on by default; every mouse action also has a key; `:mouse on` turns it on). Overrides config `tui.mouse` |
+| `--stdin <FILE>` | `launch`, `run`, `test`, `rpc launch` | Feed FILE to the program's stdin. Terminal reads otherwise stop the background program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless `--stdin FILE` is passed; plain batch stdin is inherited. With --tui, `--stdin tty` runs the program on a terminal of its own that the Output pane types into (`Enter` there; `Esc` leaves) |
+| `--terminal` | `launch`, `run`, `test` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui; keeps the line REPL (config `launch.terminal` does this whenever the line REPL runs on a terminal) |
+| `--no-terminal` | `launch`, `run`, `test` | Keep the terminal from the program even when config `launch.terminal` is true |
+| `--capture-output` | `launch`, `run`, `test` | Capture the program's stdout and stderr instead of sharing ferros's: ferros reads both and prints them on its own stderr, in order with its output, so its stdout carries only ferros's lines. Not with --terminal: a program that owns the terminal writes to it directly (also config `launch.capture_output`) |
+| `--no-capture-output` | `launch`, `run`, `test` | Share ferros's stdout and stderr with the program even when config `launch.capture_output` is true (--json and the TUI still capture) |
+| `--cwd <DIR>` | `launch`, `run`, `test`, `rpc launch` | Run the program with DIR as its working directory |
+| `--env <KEY=VALUE>` | `launch`, `run`, `test`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |
+| `--resign` | `launch`, `run`, `test`, `rpc launch` | Debug a re-signed copy of the program instead of the program itself, for one macOS will not let a debugger control (Hardened Runtime without get-task-allow, or an Apple platform binary such as /bin/zsh). The copy is ad-hoc signed with only get-task-allow and kept under $TMPDIR/ferros-resign (`FERROS_RESIGN_DIR` overrides); the program itself is not changed. An app bundle is copied whole |
+| `--stop-at-main` | `launch`, `run`, `test`, `rpc launch` | Stop at the first line of `main` instead of the entry point, as the `start` command does: the program runs there once and that breakpoint is deleted at the stop. A program without a `main` stays at its entry point and a warning says so |
+| `--bin <NAME>` | `run`, `test` | Build and launch the binary target NAME (Cargo's `--bin`); with `test`, its unit-test binary |
+| `--example <NAME>` | `run` | Build and launch the example NAME (Cargo's `--example`) |
+| `--package <SPEC>`, `-p <SPEC>` | `run`, `test` | Build the target in this workspace package (Cargo's `--package`) |
+| `--release` | `run`, `test` | Build with the release profile (Cargo's `--release`) |
+| `--manifest-path <PATH>` | `run`, `test` | Path to the Cargo.toml of the project to build (Cargo's `--manifest-path`) |
+| `--test <NAME>` | `test` | Build and launch the integration test target NAME (Cargo's `--test`) |
+| `--lib` | `test` | Build and launch the library's unit-test binary (Cargo's `--lib`) |
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
 | `--dry-run`, `-n` | `clean` | Print what would be removed without deleting anything |
 | `--include-config` | `clean` | Also remove `config.toml` (kept by default) |

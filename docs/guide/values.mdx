@@ -135,7 +135,7 @@ Ferros renders each value from its DWARF type, with Rust-specific pretty-printer
 - cells, locks, and atomics,
 - standard library newtypes,
 - trait objects, resolved through the vtable to the concrete type,
-- `async fn` and `async` block futures, shown as their state (`Unresumed`, `Suspend0`, `Suspend1`, ..., `Returned`, `Panicked`) with the fields live in it: captured variables, locals held across the `.await`, and the awaited future as `__awaitee`, including one behind `Pin<Box<dyn Future>>`.
+- `async fn` and `async` block futures, shown as their state (`Unresumed`, `Suspend0`, `Suspend1`, ..., `Returned`, `Panicked`) with the fields live in it: captured variables, locals held across the `.await`, and the awaited future as `__awaitee`, including one behind `Pin<Box<dyn Future>>`. Listing Tokio tasks and their await chains is in [Async debugging](/docs/async/).
 
 Output is bounded: nesting stops at depth 8 and collections show 16 elements by default.
 

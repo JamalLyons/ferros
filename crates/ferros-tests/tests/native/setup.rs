@@ -76,7 +76,9 @@ fn setup_signs_an_unsigned_copy_then_it_reaches_a_breakpoint()
         let mut launch = Command::new(&bin);
         launch
             .env("XDG_CONFIG_HOME", transcript::no_config_home())
-            .args(["launch", "--command", &break_at, "--command", "continue"])
+            .args(["launch", "--command"])
+            .arg(&break_at)
+            .args(["--command", "continue"])
             .arg(hello.path())
             .arg("--")
             .arg(tag.as_str())

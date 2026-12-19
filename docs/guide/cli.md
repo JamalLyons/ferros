@@ -35,7 +35,7 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 
 `ferros tui` takes no program or pid: it opens a dialog to type a program to launch (with arguments, working directory, environment and a list of recent launches) or to pick a running process to attach to, then the terminal UI. See [Pick a target](/docs/tui/#pick-a-target-ferros-tui).
 
-`ferros run` and `ferros test` save looking up `target/debug/...` paths in a Cargo project. `ferros run` runs `cargo build` and launches the binary it built; `ferros test [<FILTER>]` runs `cargo test --no-run` and launches the test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows. Cargo's progress and errors print on stderr first. Every `launch` flag works with both, and program arguments go after `--`. A project with several binaries or test binaries is an error that lists the flag picking each one, except that `ferros run` launches the binary a package names in Cargo's `default-run`, as `cargo run` does:
+`ferros run` and `ferros test` save looking up `target/debug/...` paths in a Cargo project. `ferros run` runs `cargo build` and launches the binary it built; `ferros test [<FILTER>]` runs `cargo test --no-run` and launches the test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows. Cargo's progress and errors print on stderr first. Every `launch` flag works with both, and program arguments go after `--`. A project with several binaries or test binaries is an error that lists the flag picking each one, except that when all the binaries come from one package that sets Cargo's `default-run`, `ferros run` launches that binary, as `cargo run` does:
 
 ```text
 $ ferros test

@@ -36,7 +36,8 @@ Install:
 - **[Git](https://git-scm.com/)** and the **Xcode command-line tools**.
 - **[`just`](https://github.com/casey/just)**, the task runner: `brew install just`.
 - **[`cargo-nextest`](https://nexte.st)**, the test runner: `brew install cargo-nextest`.
-- **[`cargo-public-api`](https://github.com/cargo-public-api/cargo-public-api)**, which checks the public API snapshots of `ferros-core`, `ferros-controller`, `ferros-macos`, `ferros-protocol` and `ferros-sdk`: `brew install cargo-public-api`.
+- **[`cargo-public-api`](https://github.com/cargo-public-api/cargo-public-api)**, which checks the public API snapshots of `ferros-core`, `ferros-controller`, `ferros-macos`, `ferros-protocol` and `ferros-sdk`: `brew install cargo-public-api`. `just public-api` and `just check` need it, at the version the snapshots record.
+- **[`jq`](https://jqlang.org)**, used by `just test-scripts`, `just check` and `just score-pr`: `brew install jq`.
 
 `just setup` checks for these, installs the Rust toolchains, and runs a short smoke test. `just doctor` checks your machine at any time; see [Troubleshooting](#troubleshooting).
 
@@ -62,7 +63,7 @@ You do not need `sudo` for any of this, and you should not use it. Cargo is conf
 
 ```
 crates/
-├── ferros/             command-line interface: the prompt (src/repl/), --json and rpc (src/rpc/), dap (src/dap/); terminal UI planned in src/tui/
+├── ferros/             command-line interface: the prompt (src/repl/), --json and rpc (src/rpc/), dap (src/dap/), terminal UI for --tui (src/tui/)
 ├── ferros-controller/  the Controller front ends hold: a worker thread that owns the debugging Session
 ├── ferros-core/        portable engine: breakpoints, stepping, symbols, unwinding, values (no OS code, no unsafe)
 ├── ferros-lints/       boundary, layering and documentation lints run by `just check-boundary`
@@ -183,7 +184,7 @@ Ferros releases are tagged by the maintainer from `trunk`. All crates share one 
 3. Run `just check`, open the PR, and merge it.
 4. Tag the merge commit with the bare version and push the tag.
 5. Publish the GitHub release with the changelog section as its notes: `just changelog notes <version> > notes.md`, then `gh release create <version> --title "$(just changelog title <version>)" --notes-file notes.md` (add `--prerelease` for a pre-release). `notes` points repository-relative links at the tag. Publishing posts the notes to Discord (`.github/workflows/discord-release.yml`).
-6. Publishing also runs `.github/workflows/homebrew-tap.yml`, which writes the tag's `url`, `sha256` and commit (the `FERROS_GIT_COMMIT` that `ferros report` prints) into the tap's `Formula/ferros.rb`. Check that `ferros report` from `brew install jamallyons/tap/ferros` names the tag's commit, not `commit unknown`, and copy the new `url`, `sha256` and commit into `packaging/homebrew/ferros.rb` so the source formula matches the tap.
+6. Publishing also runs `.github/workflows/homebrew-tap.yml`, which copies `packaging/homebrew/ferros.rb` into the tap and writes the tag's `url`, `sha256` and commit (the `FERROS_GIT_COMMIT` that `ferros report` prints) into the tap's `Formula/ferros.rb`. Nothing in this repository needs updating: the workflow is the only writer of release values, and a later formula-only change on `trunk` re-syncs the tap while keeping its current release `url`, `sha256` and commit. Re-run it for a tag with `gh workflow run homebrew-tap.yml -f tag=<version>`. Check that `ferros report` from `brew install jamallyons/tap/ferros` names the tag's commit, not `commit unknown`.
 
 Questions, bug reports and feature ideas go in [GitHub Issues](https://github.com/JamalLyons/ferros/issues). Please follow the [Rust Code of Conduct](https://www.rust-lang.org/policies/code-of-conduct).
 
@@ -346,7 +347,8 @@ Adding a subcommand: shared helpers (process running, terminal output and tables
 | `log-capture` | `just log-capture` | Collect macOS logs and crash reports for an integration run; see [Troubleshooting](#log-capture). |
 | `oracle` | `just oracle` | Cross-check Ferros's backtraces and images against LLDB. |
 | `bench` | `just bench` | Measure Ferros's own memory and CPU use on fixed scenarios. |
-| `signed-ferros` | | Build `ferros` and print the path of a signed copy. |
+| `signed-ferros` | | Build `ferros` (`--release` for a release build) and print the path of a signed copy. |
+| `runner` | `.cargo/config.toml` via `scripts/cargo-test-runner.sh` | Cargo target runner: ad-hoc sign each executable Cargo runs with the debugger entitlement, then exec it; see [`runner`](#runner). |
 
 ### `reap`
 
@@ -372,7 +374,8 @@ Fixtures already running when the command started are left alone and noted on st
 `oracle` is an independent cross-check of Ferros against LLDB. For one fixture, it runs `ferros launch --json` and `xcrun lldb --batch`, stops both at the line marked `// BREAK: <marker>`, and compares:
 
 - the stopped thread's backtrace: function name, source `file:line`, and whether each frame is inlined;
-- the loaded images: path and UUID.
+- the loaded images: path and UUID;
+- with `--locals` (opt-in), the stopped frame's arguments and locals, against LLDB's `SBFrame.GetVariables`. Known value or availability differences are forgiven by a documented allowlist that `--help` prints.
 
 ```bash
 just oracle                        # every case in tools/ferros-dev/oracle-cases.txt
@@ -402,10 +405,10 @@ It is not a CI gate. A difference that turns out to be a Ferros bug becomes an i
 <a id="bench"></a>
 ### `bench`
 
-`just bench` measures Ferros's own resource use (not the program being debugged) on fixed scenarios: `launch-to-breakpoint`, `backtrace` and `step`. `tools/ferros-dev/run.sh bench --help` lists them. Each scenario is a `ferros launch --json -c ...` session on a staged copy of the `nested_calls` fixture, ending in `kill`. The recipe builds the fixtures first.
+`just bench` measures Ferros's own resource use (not the program being debugged) on seven fixed scenarios: `launch-to-breakpoint`, `backtrace`, `step`, `dwarf-load`, `deep-backtrace`, `value-formatting` and `images-uuid`. `tools/ferros-dev/run.sh bench --help` lists them with what each does. Each scenario is a `ferros launch --json -c ...` session on a staged copy of a fixture (`nested_calls`, `values_paths`, `values_maps` or `recursion`), ending in `kill`. The recipe builds the fixtures first.
 
 ```
-ferros-dev bench [--runs N] [--out FILE] [--baseline FILE] [--update-baseline [--allow-dirty]] [--tolerance PCT]
+ferros-dev bench [--release | --debug] [--runs N] [--out FILE] [--baseline FILE] [--update-baseline [--allow-dirty]] [--tolerance PCT] [--ferros BIN] [--timeout S]
 ```
 
 Each scenario runs once untimed, then N times (default 5). After the Ferros process exits and before it is reaped (`waitid` with `WNOWAIT`), `proc_pid_rusage` (`RUSAGE_INFO_V4`) gives its lifetime peak physical footprint and its user and system CPU time (Mach time converted with `mach_timebase_info`). `wait4` then gives peak RSS. Wall time runs from spawn to exit.
@@ -416,16 +419,28 @@ It prints a table with the median and the min-max range per metric, and writes J
 
 **Updating the baseline.** `--update-baseline` writes the run to the baseline file. Rewrite it on a quiet machine when a change is meant to move the numbers. It refuses (exit 2), both before running and again before writing, if a tracked file other than the baseline has uncommitted changes or `git status` fails, so the baseline always names the commit it measured. `--allow-dirty` writes anyway and records the commit as `<sha>+dirty`.
 
-Ferros is `$FERROS_BIN`, `--ferros <bin>`, or the signed copy from [`signed-ferros`](#signed-ferros).
+It measures a release build by default (`--release`: `cargo build --release -p ferros` and its signed copy; `$FERROS_BIN`, which the test recipes point at a debug build, is ignored). `--debug` measures a debug build, which is `$FERROS_BIN` when set. `--ferros <bin>` overrides either.
 
 <a id="signed-ferros"></a>
 ### `signed-ferros`
 
-Runs `cargo build -p ferros` and prints the absolute path of `<exe>-signed`, a copy signed with `crates/ferros-macos/ferros.entitlements`. It re-signs only when the size or modification time of the binary or the entitlements file has changed since the last signing (the key is stored in `<exe>-signed.key`), so editing the entitlements takes effect without a rebuild. `just test-integration` and `just test-values` export it as `FERROS_BIN` unless that is already set, and `oracle` and `bench` use it when neither `--ferros` nor `FERROS_BIN` is given.
+Runs `cargo build -p ferros` and prints the absolute path of `<exe>-signed`, a copy signed with `crates/ferros-macos/ferros.entitlements`. It re-signs only when the size or modification time of the binary or the entitlements file has changed since the last signing (the key is stored in `<exe>-signed.key`), so editing the entitlements takes effect without a rebuild. `--release` builds and signs a release binary instead. `just test-integration` and `just test-values` export it as `FERROS_BIN` unless that is already set, and `oracle` and `bench` use it when neither `--ferros` nor `FERROS_BIN` is given.
 
-### Zed end-to-end test
+<a id="runner"></a>
+### `runner`
 
-`tools/zed-e2e` is a separate, manual editor smoke test, not part of `ferros-dev`. A Swift script drives Zed's debugger UI with keystrokes and screenshots, a shim logs the DAP traffic, and a small program serves as the debug target. Setup, keys and the checklist are in [`tools/zed-e2e/README.md`](tools/zed-e2e/README.md). It is not a CI gate. Zed's request shapes are pinned by `crates/ferros-tests/tests/native/dap_zed.rs`.
+`.cargo/config.toml` sets `scripts/cargo-test-runner.sh` as the target runner for `aarch64-apple-darwin`, so Cargo calls it for every executable it runs (`cargo test`, `cargo nextest run`, `cargo run`, doctests). When `ferros-dev` is built and newer than every `tools/ferros-dev` source and `Package.swift`, the script hands off to `ferros-dev runner <executable> [args...]`; otherwise (before the first Swift build, or with stale sources) it does the same work itself. The runner ad-hoc signs a copy of the executable with `crates/ferros-macos/ferros.entitlements`, caches it under `<exe dir>/.ferros-runner/<exe>/{signed,unsigned}/` with a `.stamp` naming the file identities it was made from, and `execvp`s it so exit status and signals pass through. A warm cache hit runs no subprocess. `FERROS_TEST_UNSIGNED=1` runs without the debugger entitlement; `FERROS_RUNNER_SKIP=1` execs the executable unchanged. `just doctor`'s `runner-copies` check reads this cache.
+
+### Manual walkthroughs and demos
+
+These are manual tools outside `ferros-dev` and the Cargo workspace. None is a CI gate.
+
+- **[`tools/dx-walkthrough/`](tools/dx-walkthrough/README.md)**: the user-path walkthrough kit run before a release or after a batch of engine and front-end changes. `CHECKLIST.md` lists numbered checks per surface (install, REPL, `--json`, JSON-lines, `ferros rpc`, `ferros dap` in Zed, VS Code and nvim-dap, `ferros-sdk`, the `--tui` terminal matrix, async debugging), `demo/` and `async-demo/` are standalone programs to debug, `drive.swift` drives any GUI app with keystrokes, clicks and screenshots, and `results/` keeps per-run summaries. It replaces the older Zed-only smoke test in `tools/zed-e2e/`, whose `ferros-logged` DAP-logging shim it still reuses. Zed's request shapes are pinned by `crates/ferros-tests/tests/native/dap_zed.rs`.
+- **[`tools/demo/`](tools/demo/README.md)**: `shipyard`, the standalone demo program for the TUI and README recordings (`demo.tape`, checked against `demo.golden.txt`). It shows value inspection, rayon threads, inlined frames, conditional breakpoints and logpoints, and a breakpoint that resolves when a `dlopen`ed plugin loads. Build it with `cargo build --manifest-path tools/demo/Cargo.toml`.
+
+### `ferros-debug` agent skill
+
+[`skills/ferros-debug/SKILL.md`](skills/ferros-debug/SKILL.md) is the user-facing [Agent Skill](https://agentskills.io) that teaches a coding agent to debug a Rust program with the `ferros` CLI's JSON output. It ships for users (installed by copying the folder, as [`docs/guide/agents.md`](docs/guide/agents.md) describes) and is not one of this repository's contributor skills (see [Agent skills](#agent-skills)). Keep its commands and error codes in step with the CLI when either changes.
 
 <a id="website-and-docs-site"></a>
 ## Website and docs site
@@ -478,7 +493,7 @@ Repo-local skills are not part of the submodule. They live in `.agents/skills/<n
 - **`runner-copies`:** the Cargo runner's cached signed copies carry the entitlement. These are under `<exe dir>/.ferros-runner/<exe>/signed/`; only the copy the cache's `.stamp` names, for executables that still exist, is checked. Skipped when there are none yet.
 - **`taskport-rule`:** the `system.privilege.taskport` authorization rule that task_for_pid consults, read with `AuthorizationRightGet`. It passes for `allow` (what CI writes), for a rule that admits `_developer` members without a prompt, and for the macOS default (class `user`, group `_developer`, `authenticate-user`) in a session with a screen, where you approve the "Developer Tools Access" dialog once. It warns for that default in a session without a screen (SSH, CI), because launches hang there. It fails for `deny`.
 - **`devtools-security`, `developer-group`:** `DevToolsSecurity -status` reports enabled, and you are in the group the taskport rule names (`_developer` by default).
-- **`rustup`, `rust-toolchain`, `nightly-rustfmt`, `cargo-nextest`, `just`, `jq`, `cargo-public-api`:** what `just setup` installs, including the channel and components in `rust-toolchain.toml`. `jq` is needed by `just test-scripts` and `just check`. `cargo-public-api` must be the version that generated the checked-in `public-api*.txt` snapshots. Nothing is downloaded or built.
+- **`rustup`, `rust-toolchain`, `nightly-rustfmt`, `cargo-nextest`, `just`, `jq`, `cargo-public-api`:** what `just setup` installs, including the channel and components in `rust-toolchain.toml`. `jq` is needed by `just test-scripts` and `just check`. `cargo-public-api` must be the version that generated the checked-in `public-api*.txt` snapshots; a missing or mismatched one fails. Nothing is downloaded or built.
 
 It exits 1 if any check fails (warnings and skips do not count) and also prints the macOS version and architecture. `just doctor --json` prints `{"checks":[{"detail","fix","id","status"}],"ok","schema","system":{"arch","os"}}` with sorted keys (`fix` is `null` when there is nothing to run). `--skip <id>` leaves a check out. The `integration-macos` CI job runs it as its "Debugging permission status" step.
 

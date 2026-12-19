@@ -27,6 +27,7 @@ sh "$updater" "$copy" "$new_url" "$new_sha"
 grep -qxF "  url \"$new_url\"" "$copy" || fail "url was not updated"
 grep -qxF "  sha256 \"$new_sha\"" "$copy" || fail "sha256 was not updated"
 grep -qF "ferros clean" "$copy" || fail "caveats were lost"
+grep -qxF "        ferros report" "$copy" || fail "ferros report caveat was lost"
 grep -qF 'ENV["FERROS_GIT_COMMIT"]' "$copy" || fail "commit line was lost without a commit argument"
 
 # 1b. With a commit, also rewrites the FERROS_GIT_COMMIT line and keeps the HEAD branch.

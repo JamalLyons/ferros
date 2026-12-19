@@ -28,11 +28,15 @@ class Ferros < Formula
 
   def caveats
     <<~EOS
-      ferros needs Developer Mode to debug other processes. Check it with:
-        DevToolsSecurity -status
+      Run this first to check that ferros can debug other processes:
+        ferros report
+      Every line under `checks:` should say `pass`. If one fails, run the `fix:`
+      command it prints (on a new Mac, Developer Mode is off until you run
+      `sudo DevToolsSecurity -enable`), then run `ferros report` again.
       Editors need the absolute path to the binary for DAP:
         #{opt_bin}/ferros
-      To remove logs, caches, and saved session state before uninstalling:
+      To remove logs, caches, and saved session state before uninstalling
+      (`ferros clean` ships after 0.1.0-beta.1):
         ferros clean                  # keeps ~/.config/ferros/config.toml
         ferros clean --include-config # also removes config.toml
     EOS

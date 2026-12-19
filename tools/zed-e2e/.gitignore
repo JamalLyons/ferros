@@ -1,6 +1,0 @@
-/.build/
-/shots/
-/dap-logs/
-/smoke/target/
-/smoke/Cargo.lock
-/smoke/.zed/settings.json

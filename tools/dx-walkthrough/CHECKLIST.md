@@ -131,12 +131,12 @@ Interactive: `ferros launch --no-tui $BIN [-- <args>]` (without `--no-tui` a ter
 
 ## 6. Zed (C2, C4)
 
-Setup: [editors/zed.md](../../docs/guide/editors/zed.md); open `tools/dx-walkthrough/demo` in Zed with `.zed/debug.json` per the guide (program `$ZED_WORKTREE_ROOT/target/debug/dx-demo`). For DAP logs point `dap.CodeLLDB.binary` at `tools/zed-e2e/ferros-logged` in the project-local `.zed/settings.json` (git-ignored). Drive with `target/dx-drive --app dev.zed.Zed`; keys as in [tools/zed-e2e/README.md](../zed-e2e/README.md#driving-zed). Checks 1-17 are the tools/zed-e2e checklist.
+Setup: [editors/zed.md](../../docs/guide/editors/zed.md); open `tools/dx-walkthrough/demo` in Zed with `.zed/debug.json` per the guide (program `$ZED_WORKTREE_ROOT/target/debug/dx-demo`). For DAP logs point `dap.CodeLLDB.binary` at `tools/dx-walkthrough/ferros-logged` in the project-local `.zed/settings.json` (git-ignored). Drive with `target/dx-drive --app dev.zed.Zed`; keys as in [Driving Zed](README.md#driving-zed). Checks 1-17 are the [editor smoke checklist](README.md#editor-smoke-checklist).
 
 | # | Check | Follows | Target | Expected | Result | Issue |
 |---|---|---|---|---|---|---|
 | Z1 | Launch with the "Ferros: Launch" config | editors/index.md "Supported capabilities"; editors/zed.md setup sections | `dx-demo`, no args | Session starts, program runs to the first breakpoint or exits 0; DAP log shows `initialize`/`launch`/`configurationDone` | | |
-| Z2 | Line breakpoint set before launch | editors/zed.md; tools/zed-e2e/README.md checklist 2 | `BP-VALUES` | Stops at `BP-VALUES`, editor highlights that line; breakpoint shown verified | | |
+| Z2 | Line breakpoint set before launch | editors/zed.md; README.md smoke checklist 2 | `BP-VALUES` | Stops at `BP-VALUES`, editor highlights that line; breakpoint shown verified | | |
 | Z3 | Locals | editors/index.md "Inspection" (`scopes`: Locals) | stop at `BP-VALUES` | Locals scope lists `inventory`, `numbers`, `stock`, `maybe` with values | | |
 | Z4 | Expand a `Vec` | editors/index.md "Inspection" (`variables` paging) | `numbers` at `BP-VALUES` | 16 children `1`..`16`; `stock` expands to 3 entries; `inventory` to 4 fields | | |
 | Z5 | Hover a value | editors/index.md "Inspection" (`evaluate` hover) | hover `inventory.slots` at `BP-VALUES` | Tooltip shows `12` | | |
@@ -144,8 +144,8 @@ Setup: [editors/zed.md](../../docs/guide/editors/zed.md); open `tools/dx-walkthr
 | Z7 | Step out | `stepOut` | from `BP-STEP-IN` | Back in `main` after the `describe` call | | |
 | Z8 | Step over | `next` | from `BP-STEP-CALL` (rerun) | Next line of `main`; `describe` not entered | | |
 | Z9 | Continue | `continue` | any stop | Runs to the next breakpoint or exits 0 | | |
-| Z10 | Breakpoint added while running | tools/zed-e2e/README.md checklist 10 | `dx-demo --loop 60`, add at `BP-TICK` while running | Stops at `BP-TICK` within ~1 s | | |
-| Z11 | Vec length at that stop matches the loop counter | tools/zed-e2e/README.md checklist 11 | `history` vs `tick` at `BP-TICK` | `history` has `tick` elements (push not yet run) | | |
+| Z10 | Breakpoint added while running | README.md smoke checklist 10 | `dx-demo --loop 60`, add at `BP-TICK` while running | Stops at `BP-TICK` within ~1 s | | |
+| Z11 | Vec length at that stop matches the loop counter | README.md smoke checklist 11 | `history` vs `tick` at `BP-TICK` | `history` has `tick` elements (push not yet run) | | |
 | Z12 | Function breakpoint | editors/index.md "Breakpoints" (`setFunctionBreakpoints`) | `dx_demo::describe` | Stops in `describe`; if the editor has no UI for it, record that (Zed 1.31 had none) | | |
 | Z13 | stdout and stderr in the Debug Console | editors/index.md (capture); nvim-dap.md Notes | `dx-demo --loop 5` | `[dx-demo] tick N` lines from both streams in the console | | |
 | Z14 | Pause | `pause` | `dx-demo --loop 60` | Stops; stack shows `run_loop` or `sleep` on the main thread | | |
@@ -172,12 +172,12 @@ Setup: [editors/zed.md](../../docs/guide/editors/zed.md); open `tools/dx-walkthr
 
 ## 7. VS Code (C2, C4)
 
-Setup: [editors/vscode.md](../../docs/guide/editors/vscode.md) (local `ferros-dap` extension, `.vscode/launch.json` in `tools/dx-walkthrough/demo`, git-ignored here). For DAP logs set the extension's `program` to `tools/zed-e2e/ferros-logged`. Drive with `target/dx-drive --app com.microsoft.VSCode`. VS Code is not installed until owner task #759 approves it. Checks 1-17 mirror the tools/zed-e2e checklist.
+Setup: [editors/vscode.md](../../docs/guide/editors/vscode.md) (local `ferros-dap` extension, `.vscode/launch.json` in `tools/dx-walkthrough/demo`, git-ignored here). For DAP logs set the extension's `program` to `tools/dx-walkthrough/ferros-logged`. Drive with `target/dx-drive --app com.microsoft.VSCode`. VS Code is not installed until owner task #759 approves it. Checks 1-17 mirror the [editor smoke checklist](README.md#editor-smoke-checklist).
 
 | # | Check | Follows | Target | Expected | Result | Issue |
 |---|---|---|---|---|---|---|
 | V1 | Launch with the "Ferros: Launch" config | editors/index.md "Supported capabilities"; editors/vscode.md setup sections | `dx-demo`, no args | Session starts, program runs to the first breakpoint or exits 0; DAP log shows `initialize`/`launch`/`configurationDone` | | |
-| V2 | Line breakpoint set before launch | editors/vscode.md; tools/zed-e2e/README.md checklist 2 | `BP-VALUES` | Stops at `BP-VALUES`, editor highlights that line; breakpoint shown verified | | |
+| V2 | Line breakpoint set before launch | editors/vscode.md; README.md smoke checklist 2 | `BP-VALUES` | Stops at `BP-VALUES`, editor highlights that line; breakpoint shown verified | | |
 | V3 | Locals | editors/index.md "Inspection" (`scopes`: Locals) | stop at `BP-VALUES` | Locals scope lists `inventory`, `numbers`, `stock`, `maybe` with values | | |
 | V4 | Expand a `Vec` | editors/index.md "Inspection" (`variables` paging) | `numbers` at `BP-VALUES` | 16 children `1`..`16`; `stock` expands to 3 entries; `inventory` to 4 fields | | |
 | V5 | Hover a value | editors/index.md "Inspection" (`evaluate` hover) | hover `inventory.slots` at `BP-VALUES` | Tooltip shows `12` | | |
@@ -185,8 +185,8 @@ Setup: [editors/vscode.md](../../docs/guide/editors/vscode.md) (local `ferros-da
 | V7 | Step out | `stepOut` | from `BP-STEP-IN` | Back in `main` after the `describe` call | | |
 | V8 | Step over | `next` | from `BP-STEP-CALL` (rerun) | Next line of `main`; `describe` not entered | | |
 | V9 | Continue | `continue` | any stop | Runs to the next breakpoint or exits 0 | | |
-| V10 | Breakpoint added while running | tools/zed-e2e/README.md checklist 10 | `dx-demo --loop 60`, add at `BP-TICK` while running | Stops at `BP-TICK` within ~1 s | | |
-| V11 | Vec length at that stop matches the loop counter | tools/zed-e2e/README.md checklist 11 | `history` vs `tick` at `BP-TICK` | `history` has `tick` elements (push not yet run) | | |
+| V10 | Breakpoint added while running | README.md smoke checklist 10 | `dx-demo --loop 60`, add at `BP-TICK` while running | Stops at `BP-TICK` within ~1 s | | |
+| V11 | Vec length at that stop matches the loop counter | README.md smoke checklist 11 | `history` vs `tick` at `BP-TICK` | `history` has `tick` elements (push not yet run) | | |
 | V12 | Function breakpoint | editors/index.md "Breakpoints" (`setFunctionBreakpoints`) | `dx_demo::describe` | Stops in `describe`; if the editor has no UI for it, record that (Zed 1.31 had none) | | |
 | V13 | stdout and stderr in the Debug Console | editors/index.md (capture); nvim-dap.md Notes | `dx-demo --loop 5` | `[dx-demo] tick N` lines from both streams in the console | | |
 | V14 | Pause | `pause` | `dx-demo --loop 60` | Stops; stack shows `run_loop` or `sleep` on the main thread | | |
@@ -213,12 +213,12 @@ Setup: [editors/vscode.md](../../docs/guide/editors/vscode.md) (local `ferros-da
 
 ## 8. nvim-dap (C2, C4)
 
-Setup: [editors/nvim-dap.md](../../docs/guide/editors/nvim-dap.md). Neovim runs in a terminal, so drive it with `:lua` commands, not dx-drive (e.g. `:lua require("dap").set_exception_breakpoints({"rust-panic"})`, `:lua require("dap").set_breakpoint(nil, "4")` for a hit count, `:lua require("dap").set_breakpoint("step == 7")`, `:lua require("dap").set_breakpoint(nil, nil, "step={step}")`). For DAP logs set `command` to `tools/zed-e2e/ferros-logged`. Checks 1-17 mirror the tools/zed-e2e checklist; "hover" is `require("dap.ui.widgets").hover()`.
+Setup: [editors/nvim-dap.md](../../docs/guide/editors/nvim-dap.md). Neovim runs in a terminal, so drive it with `:lua` commands, not dx-drive (e.g. `:lua require("dap").set_exception_breakpoints({"rust-panic"})`, `:lua require("dap").set_breakpoint(nil, "4")` for a hit count, `:lua require("dap").set_breakpoint("step == 7")`, `:lua require("dap").set_breakpoint(nil, nil, "step={step}")`). For DAP logs set `command` to `tools/dx-walkthrough/ferros-logged`. Checks 1-17 mirror the [editor smoke checklist](README.md#editor-smoke-checklist); "hover" is `require("dap.ui.widgets").hover()`.
 
 | # | Check | Follows | Target | Expected | Result | Issue |
 |---|---|---|---|---|---|---|
 | N1 | Launch with the "Ferros: Launch" config | editors/index.md "Supported capabilities"; editors/nvim-dap.md setup sections | `dx-demo`, no args | Session starts, program runs to the first breakpoint or exits 0; DAP log shows `initialize`/`launch`/`configurationDone` | | |
-| N2 | Line breakpoint set before launch | editors/nvim-dap.md; tools/zed-e2e/README.md checklist 2 | `BP-VALUES` | Stops at `BP-VALUES`, editor highlights that line; breakpoint shown verified | | |
+| N2 | Line breakpoint set before launch | editors/nvim-dap.md; README.md smoke checklist 2 | `BP-VALUES` | Stops at `BP-VALUES`, editor highlights that line; breakpoint shown verified | | |
 | N3 | Locals | editors/index.md "Inspection" (`scopes`: Locals) | stop at `BP-VALUES` | Locals scope lists `inventory`, `numbers`, `stock`, `maybe` with values | | |
 | N4 | Expand a `Vec` | editors/index.md "Inspection" (`variables` paging) | `numbers` at `BP-VALUES` | 16 children `1`..`16`; `stock` expands to 3 entries; `inventory` to 4 fields | | |
 | N5 | Hover a value | editors/index.md "Inspection" (`evaluate` hover) | hover `inventory.slots` at `BP-VALUES` | Tooltip shows `12` | | |
@@ -226,8 +226,8 @@ Setup: [editors/nvim-dap.md](../../docs/guide/editors/nvim-dap.md). Neovim runs 
 | N7 | Step out | `stepOut` | from `BP-STEP-IN` | Back in `main` after the `describe` call | | |
 | N8 | Step over | `next` | from `BP-STEP-CALL` (rerun) | Next line of `main`; `describe` not entered | | |
 | N9 | Continue | `continue` | any stop | Runs to the next breakpoint or exits 0 | | |
-| N10 | Breakpoint added while running | tools/zed-e2e/README.md checklist 10 | `dx-demo --loop 60`, add at `BP-TICK` while running | Stops at `BP-TICK` within ~1 s | | |
-| N11 | Vec length at that stop matches the loop counter | tools/zed-e2e/README.md checklist 11 | `history` vs `tick` at `BP-TICK` | `history` has `tick` elements (push not yet run) | | |
+| N10 | Breakpoint added while running | README.md smoke checklist 10 | `dx-demo --loop 60`, add at `BP-TICK` while running | Stops at `BP-TICK` within ~1 s | | |
+| N11 | Vec length at that stop matches the loop counter | README.md smoke checklist 11 | `history` vs `tick` at `BP-TICK` | `history` has `tick` elements (push not yet run) | | |
 | N12 | Function breakpoint | editors/index.md "Breakpoints" (`setFunctionBreakpoints`) | `dx_demo::describe` | Stops in `describe`; if the editor has no UI for it, record that (Zed 1.31 had none) | | |
 | N13 | stdout and stderr in the Debug Console | editors/index.md (capture); nvim-dap.md Notes | `dx-demo --loop 5` | `[dx-demo] tick N` lines from both streams in the console | | |
 | N14 | Pause | `pause` | `dx-demo --loop 60` | Stops; stack shows `run_loop` or `sleep` on the main thread | | |
@@ -399,7 +399,7 @@ Every epic criterion and Phase 3.5 feature, and the checks that cover it.
 | C3 `--json` batch/command | J1-J9 |
 | C3 interactive JSON-lines | L1-L10 |
 | C3 `ferros rpc` | P1-P12 |
-| C4 Zed / VS Code / nvim-dap smoke (17 tools/zed-e2e checks each) | Z1-Z17, V1-V17, N1-N17; Status lines Z33, V33, N33 |
+| C4 Zed / VS Code / nvim-dap smoke (17 editor smoke checks each) | Z1-Z17, V1-V17, N1-N17; Status lines Z33, V33, N33 |
 | C5 ferros-sdk | S1-S9 |
 | Leftover processes after each session | I12, R34, J9, L10, P12, Z34, V34, N34, S9, U10, M11 |
 | #803 C4 TUI workflows U1-U8 | U1-U8 (U9 start-up refusals) |

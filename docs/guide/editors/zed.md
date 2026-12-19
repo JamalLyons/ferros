@@ -66,4 +66,4 @@ Zed's `tcp_connection` option does not work for connecting to `ferros dap --port
 - **Stop on panics** by enabling the **Rust panic** exception breakpoint. Zed 1.31 does not show the panic message, because it never asks the adapter for exception details. Run `print` in the Debug Console or check the program's output instead.
 - **Function breakpoints** work in `ferros dap`, but Zed 1.31 has no UI to add one. Use a line breakpoint instead.
 
-To repeat the smoke test, see [`tools/zed-e2e`](https://github.com/JamalLyons/ferros/blob/trunk/tools/zed-e2e/README.md).
+To repeat the smoke test, see [`tools/dx-walkthrough`](https://github.com/JamalLyons/ferros/blob/trunk/tools/dx-walkthrough/README.md#editor-smoke-checklist).

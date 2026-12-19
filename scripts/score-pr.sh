@@ -360,7 +360,13 @@ else
     awk '
         /^##[ \t]+Owned paths/ { on = 1; next }
         /^##/ { on = 0 }
-        on && /`[^`]+`/ { s = $0; sub(/^[^`]*`/, "", s); sub(/`.*/, "", s); print s }
+        on {
+            s = $0
+            while (match(s, /`[^`]+`/)) {
+                print substr(s, RSTART + 1, RLENGTH - 2)
+                s = substr(s, RSTART + RLENGTH)
+            }
+        }
     ' "$issue_file" >"$work/owned"
     if [ ! -s "$work/owned" ]; then
         emit R8 "Diff stays in scope" na "linked issue lists no owned paths"

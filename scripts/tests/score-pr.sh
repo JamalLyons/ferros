@@ -283,6 +283,14 @@ printf '## Owned paths\n- `crates/ferros-core/src/lib.rs`\n- `crates/ferros-test
 score "$good_body" "$work/issue.md"
 expect in-scope R8 pass
 
+# --- #1244: every backticked token on an Owned paths line counts -------------------
+printf '## Owned paths\n- `crates/ferros-core/src/other.rs`, `crates/ferros-core/src/lib.rs`, `crates/ferros-tests/tests/native/*.rs`\n' >"$work/issue.md"
+score "$good_body" "$work/issue.md"
+expect in-scope-multi-per-line R8 pass
+printf '## Owned paths\n- `crates/ferros-core/src/other.rs`, `crates/ferros-core/src/lib.rs`\n' >"$work/issue.md"
+score "$good_body" "$work/issue.md"
+expect out-of-scope-multi-per-line R8 review
+
 # --- Front-end change without docs -----------------------------------------------
 new_repo frontend
 printf 'fn main() { println!("new flag"); }\n' >crates/ferros/src/main.rs

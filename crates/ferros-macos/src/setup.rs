@@ -1,6 +1,6 @@
 //! `ferros setup`: sign the running `ferros` binary with the debugger entitlement (issue #1108).
 //!
-//! `cargo install ferros` leaves an executable with only the linker's ad-hoc signature, so
+//! A `cargo install` build leaves an executable with only the linker's ad-hoc signature, so
 //! every `task_for_pid` is refused. The entitlements file is embedded here
 //! ([`DEBUGGER_ENTITLEMENTS_PLIST`]), so [`sign_current_exe`] can write it to a temporary
 //! file and run `codesign --force --sign - --entitlements <file>` on the binary itself. An
@@ -78,7 +78,7 @@ impl fmt::Display for SetupError
             Self::NotWritable(path) => write!(
                 f,
                 "cannot re-sign {}: it or its directory is not writable by this user; reinstall ferros somewhere you own \
-                 (such as with `cargo install ferros`), then run `ferros setup` again",
+                 (such as `~/.cargo/bin`), then run `ferros setup` again",
                 path.display()
             ),
             Self::Io(path, error) => write!(f, "cannot sign {}: {error}", path.display()),

@@ -118,7 +118,8 @@ pub(crate) enum InstallKind
     Homebrew,
     /// A Cargo build under a `target/` directory, as in a ferros checkout: `just sign-debugger`.
     Source,
-    /// Anywhere else (`~/.cargo/bin`, a copied binary, an embedder): a plain `codesign` command.
+    /// Anywhere else (`~/.cargo/bin`, a copied binary, an embedder): `ferros setup` in CLI output, a
+    /// plain `codesign` command in the `task_for_pid` hint embedders also see.
     Standalone,
 }
 

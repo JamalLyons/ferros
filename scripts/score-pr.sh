@@ -316,15 +316,33 @@ fi
 
 tests=$(grep -E '^crates/ferros-tests/|/tests/|tests\.rs$' "$work/files" || true)
 # Failing-before evidence in the body: the non-blank lines under a "Failing
-# before" heading (an empty template section is not evidence), else a line that
-# says a test fails before or without the change (either order: "fails
-# without" or "without the fix it failed"), or names a just mutants run.
+# before" or "Fail-then-pass" heading (an empty template section is not
+# evidence), else a non-heading line that names a `just mutants` run, states
+# in one sentence that a test fails before/without/with the fix disabled or
+# reverted, or states that it failed and passes after/with the change.
 awk '
-    /^#+[ \t]*Fail(s|ed|ing)?[ \t]+(before|without)/ { on = 1; next }
-    /^#/ { on = 0 }
+    { low = tolower($0) }
+    low ~ /^#+[ \t]*fail(s|ed|ing)?[ \t]+(before|without)/ || low ~ /^#+[ \t]*fail-then-pass([^a-z]|$)/ { on = 1; next }
+    /^#/ { on = 0; next }
     on && NF { print }
 ' "$body" >"$work/r6.ev"
-[ -s "$work/r6.ev" ] || grep -iE 'just mutants|fail(s|ed|ing)?([^[:alpha:]][^.]{0,80})?(before|without)|(before|without)([^.]{0,80})fail(s|ed|ing)?([^[:alpha:]]|$)' "$body" | grep -v '^#' >"$work/r6.ev" || true
+[ -s "$work/r6.ev" ] || awk '
+    /^#/ { next }
+    {
+        low = tolower($0)
+        if (low ~ /just mutants/) { print; next }
+        n = split(low, sents, /\.[ \t]+/)
+        for (i = 1; i <= n; i++) {
+            s = sents[i]
+            if (s !~ /(^|[^a-z])fail(s|ed|ing)?([^a-z]|$)/) continue
+            unfixed = (s ~ /(^|[^a-z])(before|without|disabled|reverted|unfixed|undone)([^a-z]|$)/) \
+                || (s ~ /(^|[^a-z])(commented out|prior to)([^a-z]|$)/)
+            pass_after = (s ~ /(^|[^a-z])pass(es|ed|ing)?([^a-z]|$)/) \
+                && (s ~ /(^|[^a-z])(after|with it|with the (fix|change|patch)|now pass|then[^a-z]+pass|fail-then-pass|against the new|on this branch)([^a-z]|$)/)
+            if (unfixed || pass_after) { print; break }
+        }
+    }
+' "$body" >"$work/r6.ev"
 if [ -z "$engine" ] && [ -z "$tests" ]; then
     emit R6 "Fail-then-pass evidence" na "no engine or test change"
 elif [ "$mutants" = 1 ]; then

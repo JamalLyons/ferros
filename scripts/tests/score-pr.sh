@@ -133,6 +133,33 @@ expect check-boundary-not-check R2 review
 score "Closes #1. Without the fix it failed 3/3 at idle; with the fix it passed 5/5."
 expect without-the-fix R6 pass
 
+# --- #1249: fail-then-pass wording beyond "before"/"without" -------------------
+score "Closes #1. The new test fails with the fix disabled."
+expect disabled-fix R6 pass
+score 'Closes #1. Fail-then-pass: with the core marking disabled (`innermost.polling = false`), `async_tokio::multi_thread_runtime_tasks` and `cli::async_tasks_task_selection_and_bt_async_on_tokio` both fail; with it, they pass.'
+expect disabled-fix-pr1248 R6 pass
+score "Closes #1. With the fix reverted, the new test fails."
+expect reverted-fix R6 pass
+score "Closes #1. The new test failed on trunk and passes after the fix."
+expect failed-then-passed-after R6 pass
+score 'Closes #1
+
+## Fail-then-pass
+The new test failed on base and passes with the change.'
+expect fail-then-pass-heading R6 pass
+score 'Closes #1
+
+## Fail-then-pass
+
+## Checks'
+expect empty-fail-then-pass-heading R6 review
+score "Closes #1. Adds a thing. All tests pass."
+expect no-failing-before-evidence R6 review
+score "Closes #1. Returns an error if validation fails; otherwise passes the value through."
+expect fail-pass-not-evidence R6 review
+score "Closes #1. Fixes a crash when reading fails. We also cleaned up docs before merging."
+expect fail-and-before-separate-sentences R6 review
+
 # --- A failing CI job beats a local-check claim (#625) -----------------------------
 checks macos:SUCCESS integration-macos:FAILURE
 score "Closes #1. just check passed at $(printf %.7s "$head")." "" "$work/checks.json"

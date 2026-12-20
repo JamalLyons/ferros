@@ -11,9 +11,9 @@
 #
 # Where fixtures are found (directories from `cargo metadata`, parsed with jq):
 # - Cargo bin targets: `<target>/debug/ferros-fixture-<name>`.
-# - build.rs outputs (`values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`):
+# - build.rs outputs (`values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`, `async_dylib`):
 #   `<build>/debug/build/ferros-tests*/…/out/ferros-fixture-<name>`. A fixture that ships a
-#   library (`out/<name>/lib*.dylib`, as `shared_lib` and `dlopen_lib` do) dumps the binary
+#   library (`out/<name>/lib*.dylib`, as `shared_lib`, `dlopen_lib` and `async_dylib` do) dumps the binary
 #   and that library together; `lib<name>` dumps the library alone.
 # - With `--toolchain TC` (or FERROS_FIXTURE_TOOLCHAIN=TC), the value fixtures build.rs
 #   compiled with that rustup toolchain: `out/fixture-toolchain/<key>/ferros-fixture-<name>`,

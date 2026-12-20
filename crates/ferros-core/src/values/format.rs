@@ -128,7 +128,9 @@ impl<'a> ValueView<'a>
     }
 }
 
-enum Types<'a>
+/// The type table a [`ValueFormatter`] reads types in: the image's own, or another image's
+/// while a value of that image is formatted.
+pub(super) enum Types<'a>
 {
     Borrowed(&'a TypeTable),
     Shared(Arc<TypeTable>),
@@ -365,10 +367,23 @@ impl<'a> ValueFormatter<'a>
 
     pub(super) fn format_at_in(&mut self, types: Arc<TypeTable>, ty: TypeId, address: Address) -> String
     {
-        let previous = std::mem::replace(&mut self.types, Types::Shared(types));
+        let previous = self.replace_types(types);
         let text = self.format_at(ty, address);
-        self.types = previous;
+        self.restore_types(previous);
         text
+    }
+
+    /// Read types in `types`, another image's table, until [`Self::restore_types`] puts back
+    /// the table this returns.
+    pub(super) fn replace_types(&mut self, types: Arc<TypeTable>) -> Types<'a>
+    {
+        std::mem::replace(&mut self.types, Types::Shared(types))
+    }
+
+    /// Read types in `previous`, a table [`Self::replace_types`] returned, again.
+    pub(super) fn restore_types(&mut self, previous: Types<'a>)
+    {
+        self.types = previous;
     }
 
     fn render(&mut self, ty: TypeId, address: Option<Address>, bytes: Option<&[u8]>) -> String

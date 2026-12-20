@@ -702,3 +702,66 @@ fn an_await_line_breakpoint_stops_before_the_drop_glue()
 {
     assert_first_stop_at_await("consume_await", "consume");
 }
+
+/// `async_dylib`'s program awaits a `Pin<Box<dyn Future>>` whose coroutine the library it
+/// `dlopen`s defines (#1099): the chain continues in the library's types, and the
+/// library's frame reads its variables there.
+#[test]
+fn an_async_chain_continues_into_a_dyn_future_another_image_defines()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_dylib");
+        let mut d = t.launch(&fixture);
+        d.set_breakpoint(fixture.marker_location("inspect"))
+            .expect("break with both coroutines suspended");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+        let variables = d.selected_frame_variables().expect("fixture locals");
+
+        let frames = d.async_frames(variable(&variables, "outer")).expect("async frames");
+        let chain: Vec<_> = frames
+            .iter()
+            .map(|frame| {
+                let location = frame.await_location.as_ref().expect("suspended at an .await");
+                let file = location.file.rsplit('/').take(2).collect::<Vec<_>>();
+                (
+                    frame.function.as_str(),
+                    frame.state,
+                    format!("{}/{}", file[1], file[0]),
+                    location.line.expect("a line"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            chain,
+            vec![
+                (
+                    "async_dylib::loaded_leaf",
+                    CoroutineState::Suspend(0),
+                    "async_dylib/lib.rs".to_owned(),
+                    fixture.marker_line_in("async_dylib/lib.rs", "loaded_await"),
+                ),
+                (
+                    "async_dylib_main::awaits_loaded",
+                    CoroutineState::Suspend(0),
+                    "async_dylib/main.rs".to_owned(),
+                    fixture.marker_line("outer_await"),
+                ),
+            ]
+        );
+
+        let [loaded, _] = frames.as_slice() else {
+            panic!("two frames: {frames:?}");
+        };
+        let read = d
+            .async_frame_variables(loaded, FormatOptions::default())
+            .expect("the library frame's variables");
+        assert_eq!(summaries(&read.locals), vec![("tripled", "12")]);
+        assert_eq!(summaries(&read.upvars), vec![("seed", "4")]);
+        assert_eq!(
+            read.awaitee.as_ref().map(|awaitee| awaitee.summary.as_str()),
+            Some("async_dylib::YieldOnce { yielded: true }")
+        );
+    });
+}

@@ -6,10 +6,12 @@ use gimli::RunTimeEndian;
 
 use super::futures::coroutine_for_resume;
 use super::{BOX_NAME, PrettyPrinter, field, raw_layout, thin_pointer, word};
+use crate::symbols::BinaryImage;
 use crate::symbols::functions::{find_top, group_end};
 use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView};
-use crate::values::tree::Children;
+use crate::values::path::{Place, Storage};
+use crate::values::tree::{self, Children};
 use crate::values::types::{Type, TypeId, TypeKind, TypeTable};
 
 pub(super) struct DynTraitPrinter;
@@ -38,12 +40,43 @@ impl PrettyPrinter for DynTraitPrinter
     fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
     {
         let (data, erased, metadata) = DynMetadata::from_pointer(value, formatter.types(), formatter.endian())?;
-        let (types, ty, _) = metadata.concrete(data, erased, formatter)?;
+        let (_, types, ty, _) = metadata.concrete(data, erased, formatter)?;
         if !std::ptr::eq(Arc::as_ptr(&types), formatter.types()) {
             return None;
         }
         Children::pointee(ty, data)
     }
+}
+
+/// The concrete value the trait object pointer at `place` points to, when its type is in
+/// another image than the formatter's types (a `Box<dyn Future>` whose coroutine a loaded
+/// library defines): that image, its type table, and the value, typed in that table.
+pub(super) fn foreign_pointee(
+    place: &Place,
+    formatter: &mut ValueFormatter<'_>,
+) -> Option<(Arc<BinaryImage>, Arc<TypeTable>, Place)>
+{
+    let types = formatter.types();
+    let id = types.strip_aliases(place.ty);
+    if !DynTraitPrinter.matches(&*types.get(id)?, types) {
+        return None;
+    }
+    let bytes = tree::load(place, formatter)?;
+    let view = ValueView {
+        ty: id,
+        bytes: &bytes,
+        address: tree::address(place),
+    };
+    let (data, erased, metadata) = DynMetadata::from_pointer(view, formatter.types(), formatter.endian())?;
+    let (image, types, ty, _) = metadata.concrete(data, erased, formatter)?;
+    if std::ptr::eq(Arc::as_ptr(&types), formatter.types()) {
+        return None;
+    }
+    let place = Place {
+        ty,
+        storage: Storage::Memory(data),
+    };
+    Some((image, types, place))
 }
 
 /// The trait whose futures rustc implements with a coroutine's resume function.
@@ -91,14 +124,15 @@ impl DynMetadata
         align.is_power_of_two().then_some(align)
     }
 
-    /// The concrete type of the object at `data`, the table it is in, and whether it was
-    /// inferred from the vtable's methods rather than read from the vtable's debug info.
+    /// The concrete type of the object at `data`, the image and table it is in, and whether
+    /// it was inferred from the vtable's methods rather than read from the vtable's debug
+    /// info.
     fn concrete(
         &self,
         data: Address,
         erased: TypeId,
         formatter: &mut ValueFormatter<'_>,
-    ) -> Option<(Arc<TypeTable>, TypeId, bool)>
+    ) -> Option<(Arc<BinaryImage>, Arc<TypeTable>, TypeId, bool)>
     {
         let Self {
             address: vtable,
@@ -115,20 +149,20 @@ impl DynMetadata
             .and_then(|types| {
                 let ty = types.concrete_type_for_vtable(image.file_address(vtable)?)?;
                 let concrete = types.get(ty)?;
-                (concrete.size.is_some() && !concrete.declaration).then(|| (types.clone(), ty, false))
+                (concrete.size.is_some() && !concrete.declaration).then(|| (image.clone(), types.clone(), ty, false))
             })
             .or_else(|| {
                 let types = formatter.types();
                 let erased = types.get(types.strip_aliases(erased))?;
                 let table_type = types.get(types.strip_aliases(table_type))?;
                 let (principal, entries) = method_layout(&erased, &table_type)?;
-                from_methods(formatter, vtable, width, entries, principal).map(|(types, ty)| (types, ty, true))
+                from_methods(formatter, vtable, width, entries, principal).map(|(image, types, ty)| (image, types, ty, true))
             })
     }
 
     pub(super) fn format_at(self, data: Address, erased: TypeId, formatter: &mut ValueFormatter<'_>) -> String
     {
-        let Some((types, ty, inferred)) = self.concrete(data, erased, formatter) else {
+        let Some((_, types, ty, inferred)) = self.concrete(data, erased, formatter) else {
             let vtable = self.address;
             return format!("dyn {{ data: {data}, vtable: {vtable} }}");
         };
@@ -177,7 +211,7 @@ fn from_methods(
     width: usize,
     entries: usize,
     principal: &str,
-) -> Option<(Arc<TypeTable>, TypeId)>
+) -> Option<(Arc<BinaryImage>, Arc<TypeTable>, TypeId)>
 {
     if entries <= 3 {
         return None;
@@ -187,19 +221,19 @@ fn from_methods(
     let endian = formatter.endian();
     let size = word(entries.nth(1)?, endian)?;
     let align = word(entries.next()?, endian)?;
-    let mut concrete: Option<(Arc<TypeTable>, TypeId)> = None;
+    let mut concrete: Option<(Arc<BinaryImage>, Arc<TypeTable>, TypeId)> = None;
     for entry in entries {
         let address = Address::new(word(entry, endian)?);
-        let Some((types, ty)) = method_type(formatter, address, principal, size, align) else {
+        let Some((image, types, ty)) = method_type(formatter, address, principal, size, align) else {
             continue;
         };
         if concrete
             .as_ref()
-            .is_some_and(|(previous, id)| !Arc::ptr_eq(previous, &types) || *id != ty)
+            .is_some_and(|(_, previous, id)| !Arc::ptr_eq(previous, &types) || *id != ty)
         {
             return None;
         }
-        concrete = Some((types, ty));
+        concrete = Some((image, types, ty));
     }
     concrete
 }
@@ -210,7 +244,7 @@ fn method_type(
     principal: &str,
     size: u64,
     align: u64,
-) -> Option<(Arc<TypeTable>, TypeId)>
+) -> Option<(Arc<BinaryImage>, Arc<TypeTable>, TypeId)>
 {
     let image = formatter.image_at(address)?;
     let name = image.function_name_at(address)?;
@@ -218,7 +252,7 @@ fn method_type(
     let ty = impl_type(name, principal, types).or_else(|| resume_type(name, principal, types))?;
     let concrete = types.get(ty)?;
     (!concrete.declaration && concrete.size == Some(size) && concrete.alignment.is_none_or(|alignment| alignment == align))
-        .then(|| (types.clone(), ty))
+        .then(|| (image.clone(), types.clone(), ty))
 }
 
 /// The implementing type of `name`, a method `<T as Principal>::method`.

@@ -1,7 +1,7 @@
 //! Builds the assembly and C code linked into individual arm64 macOS fixtures, plus
 //! the dynamic library loaded by the `dyld_aliases` fixture, the standalone packed-DWARF fixture,
 //! the optimized `inlined_calls` fixture, the `shared_lib` fixture with its Rust library,
-//! and the `async_tokio_unstable` fixture with a `tokio_unstable` build of Tokio.
+//! the `dlopen_lib` and `async_dylib` fixtures with the libraries they `dlopen`, and the `async_tokio_unstable` fixture with a `tokio_unstable` build of Tokio.
 //!
 //! It also selects the compiler that builds the value fixtures, the debuggees of the
 //! formatter tests. Cargo builds every fixture with the pinned toolchain. With
@@ -80,8 +80,8 @@ const INLINED_FLAGS: &[&str] = &[
 
 const SHARED_LIB_LIBRARY_SOURCE: &str = "fixtures/shared_lib/lib.rs";
 const SHARED_LIB_MAIN_SOURCE: &str = "fixtures/shared_lib/main.rs";
-const DLOPEN_LIB_LIBRARY_SOURCE: &str = "fixtures/dlopen_lib/lib.rs";
-const DLOPEN_LIB_MAIN_SOURCE: &str = "fixtures/dlopen_lib/main.rs";
+/// Fixtures whose program `dlopen`s their Rust library: see [`build_dlopen_fixture`].
+const DLOPEN_FIXTURES: &[&str] = &["dlopen_lib", "async_dylib"];
 const TOKIO_UNSTABLE_MAIN_SOURCE: &str = "fixtures/async_tokio_unstable/main.rs";
 /// The Tokio features the `async_tokio_unstable` fixture compiles, as in `Cargo.toml`.
 const TOKIO_FEATURES: &[&str] = &["rt", "rt-multi-thread", "sync"];
@@ -140,8 +140,10 @@ fn main()
     println!("cargo::rerun-if-changed={INLINED_SOURCE}");
     println!("cargo::rerun-if-changed={SHARED_LIB_LIBRARY_SOURCE}");
     println!("cargo::rerun-if-changed={SHARED_LIB_MAIN_SOURCE}");
-    println!("cargo::rerun-if-changed={DLOPEN_LIB_LIBRARY_SOURCE}");
-    println!("cargo::rerun-if-changed={DLOPEN_LIB_MAIN_SOURCE}");
+    for name in DLOPEN_FIXTURES {
+        println!("cargo::rerun-if-changed=fixtures/{name}/lib.rs");
+        println!("cargo::rerun-if-changed=fixtures/{name}/main.rs");
+    }
     println!("cargo::rerun-if-changed={TOKIO_UNSTABLE_MAIN_SOURCE}");
     println!("cargo::rerun-if-env-changed={TOOLCHAIN_VAR}");
     println!("cargo::rustc-check-cfg=cfg(fixture_rustc_at_least, values(any()))");
@@ -166,7 +168,9 @@ fn main()
         build_rustc_fixture(&out_dir, "values_packed", PACKED_SOURCE, PACKED_FLAGS);
         build_rustc_fixture(&out_dir, "inlined_calls", INLINED_SOURCE, INLINED_FLAGS);
         build_shared_lib_fixture(&out_dir);
-        build_dlopen_lib_fixture(&out_dir);
+        for name in DLOPEN_FIXTURES {
+            build_dlopen_fixture(&out_dir, name);
+        }
         build_tokio_unstable_fixture(&out_dir);
     }
     if os != "macos" || arch != "aarch64" {
@@ -365,60 +369,54 @@ fn build_shared_lib_fixture(out_dir: &Path)
     );
 }
 
-/// Build the `dlopen_lib` fixture (#599): `fixtures/dlopen_lib/lib.rs` as the `cdylib`
-/// `libdlopen_lib.dylib`, and `fixtures/dlopen_lib/main.rs` (unlinked) which loads it at
-/// runtime via `dlopen` using `FERROS_DLOPEN_LIB_PATH`.
-fn build_dlopen_lib_fixture(out_dir: &Path)
+/// Build a fixture whose program loads a Rust `cdylib` at runtime with `dlopen`:
+/// `fixtures/<name>/lib.rs` as `lib<name>.dylib`, and `fixtures/<name>/main.rs` (not linked
+/// against it), which loads it from `FERROS_DLOPEN_LIB_PATH`. `dlopen_lib` (#599) calls a
+/// function of the library; `async_dylib` (#1099) awaits a future it defines.
+fn build_dlopen_fixture(out_dir: &Path, name: &str)
 {
     let rustc = env::var_os("RUSTC").expect("RUSTC is set by cargo");
     let target = env::var_os("TARGET").expect("TARGET is set by cargo");
-    let library_dir = out_dir.join("dlopen_lib");
+    let library_source = format!("fixtures/{name}/lib.rs");
+    let main_source = format!("fixtures/{name}/main.rs");
+    let library_dir = out_dir.join(name);
     fs::create_dir_all(&library_dir).unwrap_or_else(|err| panic!("create {}: {err}", library_dir.display()));
-    let library = library_dir.join("libdlopen_lib.dylib");
+    let library = library_dir.join(format!("lib{name}.dylib"));
     let library_dsym = dsym_dwarf_path(&library);
     if !is_up_to_date(
         &[&library, &library_dsym],
-        &[Path::new(DLOPEN_LIB_LIBRARY_SOURCE), Path::new("build.rs")],
+        &[Path::new(&library_source), Path::new("build.rs")],
     ) {
         let status = Command::new(&rustc)
             .arg("--target")
             .arg(&target)
-            .args(["--crate-type", "cdylib", "--crate-name", "dlopen_lib"])
+            .args(["--crate-type", "cdylib", "--crate-name", name])
             .args(SHARED_LIB_FLAGS)
-            .arg(DLOPEN_LIB_LIBRARY_SOURCE)
+            .arg(&library_source)
             .arg("-o")
             .arg(&library)
             .status()
-            .unwrap_or_else(|err| panic!("run rustc to build {DLOPEN_LIB_LIBRARY_SOURCE}: {err}"));
-        assert!(
-            status.success(),
-            "rustc failed to build {DLOPEN_LIB_LIBRARY_SOURCE}: {status}"
-        );
+            .unwrap_or_else(|err| panic!("run rustc to build {library_source}: {err}"));
+        assert!(status.success(), "rustc failed to build {library_source}: {status}");
     }
 
-    let binary = out_dir.join("ferros-fixture-dlopen_lib");
+    let binary = out_dir.join(format!("ferros-fixture-{name}"));
     let binary_dsym = dsym_dwarf_path(&binary);
-    if !is_up_to_date(
-        &[&binary, &binary_dsym],
-        &[Path::new(DLOPEN_LIB_MAIN_SOURCE), Path::new("build.rs")],
-    ) {
+    if !is_up_to_date(&[&binary, &binary_dsym], &[Path::new(&main_source), Path::new("build.rs")]) {
         let status = Command::new(&rustc)
             .arg("--target")
             .arg(&target)
-            .args(["--crate-type", "bin", "--crate-name", "dlopen_lib_main"])
+            .args(["--crate-type", "bin", "--crate-name", &format!("{name}_main")])
             .args(SHARED_LIB_FLAGS)
             .env("FERROS_DLOPEN_LIB_PATH", &library)
-            .arg(DLOPEN_LIB_MAIN_SOURCE)
+            .arg(&main_source)
             .arg("-o")
             .arg(&binary)
             .status()
-            .unwrap_or_else(|err| panic!("run rustc to build {DLOPEN_LIB_MAIN_SOURCE}: {err}"));
-        assert!(status.success(), "rustc failed to build {DLOPEN_LIB_MAIN_SOURCE}: {status}");
+            .unwrap_or_else(|err| panic!("run rustc to build {main_source}: {err}"));
+        assert!(status.success(), "rustc failed to build {main_source}: {status}");
     }
-    println!(
-        "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-dlopen_lib={}",
-        binary.display()
-    );
+    println!("cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-{name}={}", binary.display());
 }
 
 /// Build the `async_tokio_unstable` fixture (#1079): Tokio and its one dependency,

@@ -83,7 +83,7 @@ enum Fixtures {
 
     /// The fixture's source files that may hold its markers, relative to `fixtures`, in the
     /// order they are searched: `<name>.rs` (a C fixture's Rust stub), `c/<name>.c`, and a
-    /// multi-file fixture's `<name>/main.rs` and `<name>/lib.rs` (`shared_lib`, `dlopen_lib`).
+    /// multi-file fixture's `<name>/main.rs` and `<name>/lib.rs` (`shared_lib`, `dlopen_lib`, `async_dylib`).
     static func sourceFiles(_ name: String) -> [String] {
         ["\(name).rs", "c/\(name).c", "\(name)/main.rs", "\(name)/lib.rs"]
     }

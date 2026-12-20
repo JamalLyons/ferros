@@ -7,7 +7,9 @@
 //! `ManuallyDrop`, `UnsafeCell`, `Cell` or `RefCell` holding it inline) it is suspended
 //! too, and so on down to a leaf future that is not a coroutine.
 //! [`Session::async_frames`] walks that chain and reports one [`AsyncFrame`] per
-//! coroutine, innermost first, as a backtrace lists frames.
+//! coroutine, innermost first, as a backtrace lists frames. A `dyn Future` whose coroutine
+//! another loaded image (a library) defines continues the chain in that image's types,
+//! read from its vtable; the frame reads its variables with those types.
 //!
 //! Each frame's `.await` location comes from DWARF: rustc gives the member of each
 //! `SuspendN` variant the `DW_AT_decl_file` and `DW_AT_decl_line` of the `.await` (or
@@ -204,6 +206,7 @@ impl Session
                     state,
                     address,
                     source,
+                    image,
                     fields: _,
                 } = frame;
                 AsyncFrame {
@@ -214,7 +217,7 @@ impl Session
                     address,
                     polling: false,
                     source: FrameSource {
-                        image: id,
+                        image: image.map_or(id, |image| image.id()),
                         place,
                         generation,
                     },

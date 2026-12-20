@@ -22,7 +22,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::PrettyPrinter;
+use super::dyn_trait::foreign_pointee;
 use super::enums::{VariantPayload, active_variant, variant_for_tag};
+use crate::symbols::BinaryImage;
 use crate::symbols::functions::find_top;
 use crate::types::{Address, SourceLocation};
 use crate::values::format::{ValueFormatter, ValueView};
@@ -201,7 +203,10 @@ const MAX_INDIRECTION: usize = 16;
 /// struct, and the one that holds the value. A struct of that name with other fields is
 /// not followed, and a user struct of one field is never a wrapper: only these types are
 /// known to hold the value as is. A type with more than one known layout has a row each.
-static TRANSPARENT: [(&str, &[&str], &str); 6] = [
+static TRANSPARENT: [(&str, &[&str], &str); 7] = [
+    // `Pin { pointer: P }`: stepped into so a `Pin<Box<dyn Future>>`'s trait object pointer
+    // is seen, whose coroutine can be another image's.
+    ("core::pin::Pin<", &["pointer"], "pointer"),
     ("core::mem::manually_drop::ManuallyDrop<", &["value"], "value"),
     // Rust 1.94 to 1.99 wrap a `ManuallyDrop`'s value in this tuple struct.
     ("core::mem::maybe_dangling::MaybeDangling<", &["__0"], "__0"),
@@ -239,6 +244,9 @@ pub(crate) struct CoroutineFrame
     pub(crate) function: String,
     /// The coroutine itself: its type and where its bytes are.
     pub(crate) place: Place,
+    /// The image whose types `place` is typed in, when not the formatter's own: a
+    /// coroutine another loaded image defines, reached through a `Box<dyn Future>`.
+    pub(crate) image: Option<Arc<BinaryImage>>,
     /// Its state.
     pub(crate) state: CoroutineState,
     /// Where the coroutine is in target memory; `None` when it is in registers.
@@ -252,35 +260,51 @@ pub(crate) struct CoroutineFrame
 
 /// The chain of coroutines `root` holds, outermost first: `root` itself (through any
 /// pointers and [`TRANSPARENT`] wrappers to it), then the coroutine its `__awaitee`
-/// holds, and so on while each is suspended. Empty when `root` holds no coroutine. A coroutine met twice (a pointer
-/// cycle) ends the chain.
+/// holds, and so on while each is suspended. Empty when `root` holds no coroutine. A
+/// coroutine met twice (a pointer cycle) ends the chain. A `dyn Future` whose coroutine
+/// another loaded image defines continues the chain in that image's types, and each frame
+/// from then on names the image it is typed in.
 pub(crate) fn coroutine_chain(root: Place, formatter: &mut ValueFormatter<'_>) -> Vec<CoroutineFrame>
 {
     let mut chain = Vec::new();
+    // The image the walk reads types in, when not the formatter's own, and the table to
+    // put back when the walk ends.
+    let mut image: Option<Arc<BinaryImage>> = None;
+    let mut previous = None;
     // An inline awaitee at offset 0 shares its parent's address, so a coroutine is its
-    // address and type together.
-    let mut visited: HashSet<(Address, TypeId)> = HashSet::new();
+    // address and type together, in its table.
+    let mut visited: HashSet<(Address, *const TypeTable, TypeId)> = HashSet::new();
     let mut next = Some(root);
     while let Some(place) = next.take()
         && chain.len() < MAX_CHAIN
     {
-        let Some(place) = coroutine_place(place, formatter) else {
+        let Some(found) = find_coroutine(place, formatter) else {
             break;
         };
+        let place = found.place;
+        if let Some((other, types)) = found.foreign {
+            let replaced = formatter.replace_types(types);
+            previous.get_or_insert(replaced);
+            image = Some(other);
+        }
         if let Some(address) = tree::address(&place)
-            && !visited.insert((address, place.ty))
+            && !visited.insert((address, std::ptr::from_ref(formatter.types()), place.ty))
         {
             break;
         }
-        let Some(frame) = coroutine_frame(&place, formatter) else {
+        let Some(mut frame) = coroutine_frame(&place, formatter) else {
             break;
         };
+        frame.image.clone_from(&image);
         next = frame
             .fields
             .iter()
             .find(|(_, role)| *role == FieldRole::Awaitee)
             .map(|(child, _)| child.place.clone());
         chain.push(frame);
+    }
+    if let Some(previous) = previous {
+        formatter.restore_types(previous);
     }
     chain
 }
@@ -334,27 +358,68 @@ fn last_top(text: &str, needle: &str) -> Option<usize>
 
 /// `place` when its type is a coroutine, else the coroutine it holds through at most
 /// [`MAX_INDIRECTION`] pointers and [`TRANSPARENT`] wrappers, in any order
-/// (`Pin<Box<ManuallyDrop<F>>>`, `RefCell<Pin<Box<F>>>`, `UnsafeCell<F>`).
-pub(crate) fn coroutine_place(mut place: Place, formatter: &mut ValueFormatter<'_>) -> Option<Place>
+/// (`Pin<Box<ManuallyDrop<F>>>`, `RefCell<Pin<Box<F>>>`, `UnsafeCell<F>`). Only a coroutine
+/// typed in the formatter's own table: see [`coroutine_chain`] for one another image
+/// defines.
+pub(crate) fn coroutine_place(place: Place, formatter: &mut ValueFormatter<'_>) -> Option<Place>
 {
+    find_coroutine(place, formatter)
+        .filter(|found| found.foreign.is_none())
+        .map(|found| found.place)
+}
+
+/// A coroutine [`find_coroutine`] found.
+struct FoundCoroutine
+{
+    place: Place,
+    /// The image and table `place` is typed in, when a trait object pointer led to another
+    /// image than the formatter's types.
+    foreign: Option<(Arc<BinaryImage>, Arc<TypeTable>)>,
+}
+
+/// [`coroutine_place`], also through a trait object pointer to a value of another image.
+/// The formatter reads types in its own table again when this returns.
+fn find_coroutine(mut place: Place, formatter: &mut ValueFormatter<'_>) -> Option<FoundCoroutine>
+{
+    let mut foreign: Option<(Arc<BinaryImage>, Arc<TypeTable>)> = None;
+    let mut previous = None;
+    let mut found = None;
     for _ in 0..=MAX_INDIRECTION {
         let types = formatter.types();
         let id = types.strip_aliases(place.ty);
-        let ty = types.get(id)?;
+        let Some(ty) = types.get(id) else {
+            break;
+        };
         if let (TypeKind::Enum(layout), Some(name)) = (&ty.kind, ty.name.as_deref())
             && is_coroutine(layout, name, types)
         {
             place.ty = id;
-            return Some(place);
+            found = Some(place);
+            break;
         }
         // A wrapper's children are those of the value it wraps: for a coroutine its fields,
         // not a pointee, so a wrapper is stepped into before children are listed.
-        place = match wrapped(&place, &ty, types) {
-            Some(inner) => inner,
-            None => tree::children(&place, formatter)?.into_pointee()?,
+        let next = match wrapped(&place, &ty, types) {
+            Some(inner) => Some(inner),
+            None => match foreign_pointee(&place, formatter) {
+                Some((image, types, inner)) => {
+                    let replaced = formatter.replace_types(Arc::clone(&types));
+                    previous.get_or_insert(replaced);
+                    foreign = Some((image, types));
+                    Some(inner)
+                }
+                None => tree::children(&place, formatter).and_then(Children::into_pointee),
+            },
         };
+        let Some(next) = next else {
+            break;
+        };
+        place = next;
     }
-    None
+    if let Some(previous) = previous {
+        formatter.restore_types(previous);
+    }
+    found.map(|place| FoundCoroutine { place, foreign })
 }
 
 /// The value `ty`, the type of `place`, holds when it is one of the [`TRANSPARENT`]
@@ -507,6 +572,7 @@ pub(crate) fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>)
         function: coroutine_function(&type_name),
         type_name,
         place: place.clone(),
+        image: None,
         state,
         address: tree::address(place),
         source: variant.source.clone(),

@@ -27,6 +27,12 @@ dlopen_lib call_loaded_entry
 dlopen_lib in_loaded
 dlopen_lib symbol_name
 
+# A future a dlopen'ed library defines, awaited by the program (#1099): markers in
+# fixtures/async_dylib/main.rs and lib.rs.
+async_dylib inspect
+async_dylib loaded_await
+async_dylib outer_await
+
 # `.await` lines the logical async call chain test (#1076) reads by marker.
 async_futures block_await
 async_futures consume_await

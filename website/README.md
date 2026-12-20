@@ -48,10 +48,10 @@ The docs are whatever is deployed from `trunk`.
 
 ## Blog
 
-Posts live in `website/src/content/blog/` as Markdown or MDX files and are served at `/blog/<slug>/` with a list at `/blog/` and an RSS 2.0 feed at `/blog/rss.xml`. Files starting with `_` (`_template.md`, `_topics.md`) are skipped by the content loader.
+Posts live in `website/src/content/blog/` as Markdown or MDX files and are served at `/blog/<slug>/` with a list at `/blog/` and an RSS 2.0 feed at `/blog/rss.xml`. Files starting with `_` (`_template.md`, `_topics.md`) are skipped by the content loader. With no published posts, `/blog/` shows an empty-state message and `/blog/rss.xml` is a valid feed with no items.
 
 - **Drafts:** Set `draft: true` in frontmatter until Jamal has rewritten and approved the final text. Production builds (`pnpm build`) exclude `draft: true` posts from `/blog/`, `/blog/<slug>/`, and `/blog/rss.xml`, so unapproved drafts are never deployed on pushes to `trunk`. Preview drafts locally with `pnpm dev` or `SHOW_DRAFTS=1 pnpm build && pnpm preview`.
-- **New posts:** Copy `website/src/content/blog/_template.md` and check `website/src/content/blog/_topics.md` for planned topics.
+- **New posts:** Copy `website/src/content/blog/_template.md` and check `website/src/content/blog/_topics.md` for planned topics. The first real `.md` or `.mdx` file in that directory (no leading underscore) is enough for `/blog/`, `/blog/<slug>/`, and RSS to pick it up.
 - **Release posts:** Credit contributors in the `contributors` frontmatter array (`name`, optional `url`) so the post renders the Contributors section.
 
 ## Testimonials

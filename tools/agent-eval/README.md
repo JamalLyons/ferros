@@ -1,0 +1,69 @@
+# Agent eval: the same Rust bugs with and without the ferros skill
+
+This harness measures whether the [`ferros-debug` skill](../../skills/ferros-debug/SKILL.md) helps a coding agent fix Rust bugs. Every case is a small crate with one bug, a bug report written the way a user would, hidden tests the agent never sees, and the known fix. Each case runs in two arms that differ only in whether the skill is in the agent's workspace, and the harness keeps everything each run produced.
+
+Published numbers come only from a run of this harness, with its raw output published beside them, losses included. Publishing results or posting them anywhere needs the maintainer's approval of the exact text (issue #1070).
+
+## Run it
+
+```sh
+just agent-eval                               # every case, both arms, one run each
+just agent-eval --runs 5 --model sonnet       # five runs per case and arm
+just agent-eval --cases tier-hang,session-gaps --arms with
+just agent-eval verify                        # check the cases themselves; no agent
+```
+
+`tools/agent-eval/run.sh --help` lists every option. A full run starts real agent sessions and costs money: five cases, two arms, five runs is 50 sessions.
+
+Needs `cargo`, `git`, `jq`, the agent's CLI (`claude` for the default adapter) signed in, and `ferros` on `PATH` (Homebrew or `just install`). Both arms get the same `ferros`; only the skill differs.
+
+## What a run writes
+
+`target/agent-eval/<UTC time>/` (or `--out DIR`):
+
+| File | What it holds |
+|---|---|
+| `meta.json` | Start time, agent and version, model, effort, `ferros --version` and path, ferros commit and whether the tree was dirty, the skill's sha256, host, runs, timeout. |
+| `results.jsonl` | One row per run: `case`, `arm`, `run`, `fixed`, `timed_out`, `exit_status`, `wall_s`, `diff_lines`, `turns`, `tool_calls`, `ferros_calls`, `skill_loaded`, `skills_visible`, `cost_usd`, `agent_duration_ms`, `result`, `is_error`, `valid`. |
+| `summary.md` | Tables by arm and by case, computed by `summarize.sh` from `results.jsonl` and `meta.json` only. |
+| `runs/<case>/<arm>/<n>/` | `prompt.md` as sent, `transcript.jsonl` (the agent's full stream), `agent.stderr`, `diff.patch` (the agent's edits), `check.log` (the hidden tests' output), `result.json`. `--keep` also keeps the workspace. |
+
+Rerun `sh tools/agent-eval/summarize.sh <dir>` to regenerate `summary.md`.
+
+## How a run works
+
+1. The case's `repo/` is copied to a fresh temporary git repository. In the `with` arm, `skills/ferros-debug` is copied into its `.claude/skills/` and `.agents/skills/`.
+2. The agent runs in that directory on the case's `prompt.md` plus [`prompt-footer.md`](prompt-footer.md), the same text in both arms, with permissions bypassed and a timeout (`--timeout`, default 1200 s). Nothing in the prompt mentions ferros.
+3. After it stops, the harness records the diff, copies the case's `hidden/` tests in, and runs `cargo test`. `fixed` is true when every test passes, including the crate's own.
+4. Runs alternate arm order (`with` first on odd runs, `without` first on even ones).
+
+**Isolation.** The Claude Code adapter ([`agents/claude.sh`](agents/claude.sh)) loads project settings only (`--setting-sources project`, `--strict-mcp-config`), so skills in `~/.claude/skills`, user `CLAUDE.md` and user MCP servers stay out of both arms. Built-in skills still load, in both arms alike. Each run checks the agent's own init record: a `without` run that saw `ferros-debug`, a `with` run that did not, or a run with no init record is `valid: false`, and the summary counts it but leaves it out of every rate and median.
+
+**Metrics.** `turns`, `cost_usd` and `agent_duration_ms` are the agent's own figures. `tool_calls` counts every tool call, `ferros_calls` the shell commands that run `ferros`, and `skill_loaded` whether the agent opened the skill. `wall_s` is measured by the harness around the agent.
+
+## Cases
+
+| Case | Symptom | Bug |
+|---|---|---|
+| `window-mean` | Wrong mean | A ring buffer writes one slot past the newest sample. |
+| `session-gaps` | Panic: subtract with overflow, only on the shipped log | Events sorted by user alone with an unstable sort, so timestamps come out of order. |
+| `lru-refresh` | Wrong key evicted | Updating an existing key does not mark it recently used. |
+| `tier-hang` | Hang at 100% CPU | Binary search sets `lo = mid`, so it never narrows. |
+| `duration-units` | Wrong total for combined units | The number is not reset after a unit. |
+
+These five are a starter set written for this harness. Each is a common bug pattern in Rust code, not a bug taken from a published project, and some (`duration-units`, `lru-refresh`) are readable from the source alone, so a skill that helps with runtime state may make no difference there. Report them as written cases; adding bugs from real projects' history makes a stronger set.
+
+## Adding a case
+
+`cases/<name>/` holds:
+
+- `repo/`: the crate as the agent receives it, with its own `[workspace]` table so it builds outside this checkout. Keep dependencies vendored or absent so a run needs no network.
+- `prompt.md`: the bug report: the command that shows the problem, what it prints, and what was expected. Check every line of output it quotes against the buggy build.
+- `hidden/`: files copied over the workspace before the check, normally `tests/hidden.rs`. They must fail on the bug and pass with the fix.
+- `fix.patch`: the known fix, a patch `git apply` accepts at the crate root.
+
+`just agent-eval verify` checks the last two for every case, and `just test-scripts` runs it.
+
+## Other agents
+
+`--agent NAME` runs `agents/NAME.sh`; `--agent ./path.sh` runs any adapter. An adapter answers `version`, `run WORKSPACE PROMPT_FILE` (the transcript on stdout, run from inside `WORKSPACE`) and `metrics TRANSCRIPT` (one JSON object with the fields above, including `skills_visible`, which decides validity). `scripts/tests/agent-eval.sh` shows a minimal one.

@@ -1,0 +1,12 @@
+diff -ru a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -20,7 +20,7 @@
+         } else {
+             self.head = (self.head + 1) % cap;
+         }
+-        let idx = (self.head + self.len) % cap;
++        let idx = (self.head + self.len - 1) % cap;
+         self.buf[idx] = sample;
+     }
+ 

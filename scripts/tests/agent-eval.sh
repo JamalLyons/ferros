@@ -37,7 +37,9 @@ run)
     if [ -d .claude/skills/ferros-debug ] || [ -n "${FAKE_LEAK:-}" ]; then
         skills='["ferros-debug"]'
     fi
-    printf '{"type":"system","subtype":"init","skills":%s,"model":"fake","claude_code_version":"0"}\n' "$skills"
+    if [ -z "${FAKE_NO_INIT:-}" ]; then
+        printf '{"type":"system","subtype":"init","skills":%s,"model":"fake","claude_code_version":"0"}\n' "$skills"
+    fi
     grep -q 'latency' "$3" || { echo "prompt is missing the case text" >&2; exit 1; }
     grep -q 'Find the cause' "$3" || { echo "prompt is missing the footer" >&2; exit 1; }
     if [ -d .claude/skills/ferros-debug ]; then
@@ -87,6 +89,13 @@ FAKE_LEAK=1 EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" --agent "$fake" --cases w
 jq -e -s '(map(select(.arm == "without")) | all(.valid | not)) and (map(select(.arm == "with")) | all(.valid))' "$out2/results.jsonl" >/dev/null ||
     fail "leaked skill not marked invalid"
 grep -q '^| without | 0 | 0/0 |' "$out2/summary.md" || { cat "$out2/summary.md" >&2; fail "invalid runs counted"; }
+
+# A run without an init record (the agent crashed first) is invalid in both arms.
+out3="$work/out-no-init"
+FAKE_NO_INIT=1 EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" --agent "$fake" --cases window-mean --out "$out3" >"$work/no-init.log" 2>&1 ||
+    { cat "$work/no-init.log" >&2; fail "run.sh with an agent that writes no init record"; }
+jq -e -s 'length == 2 and all((.valid | not) and .skills_visible == null)' "$out3/results.jsonl" >/dev/null ||
+    { cat "$out3/results.jsonl" >&2; fail "run without init record not marked invalid"; }
 
 # Refuses to overwrite results.
 if sh "$eval_dir/run.sh" --agent "$fake" --cases window-mean --out "$out" >/dev/null 2>&1; then

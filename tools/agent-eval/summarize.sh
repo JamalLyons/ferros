@@ -23,7 +23,7 @@ jq -r -s --slurpfile meta "$meta" '
     def row($label):
         (map(select(.valid))) as $v
         | ($v | map(select(.fixed))) as $f
-        | "| \($label) | \($v | length) | \($f | length)/\($v | length) | \($v | map(.wall_s) | median | num) | \($v | map(.turns // empty) | median | num) | \($v | map(.tool_calls // empty) | median | num) | \($v | map(.ferros_calls // 0) | median | num) | \($v | map(select(.skill_loaded)) | length) | \(map(select(.timed_out)) | length) | \(map(select(.valid | not)) | length) | \($v | map(.cost_usd // empty) | add | money) |";
+        | "| \($label) | \($v | length) | \($f | length)/\($v | length) | \($v | map(.wall_s) | median | num) | \($v | map(.turns // empty) | median | num) | \($v | map(.tool_calls // empty) | median | num) | \($v | map(.ferros_calls // 0) | median | num) | \($v | map(select(.skill_loaded)) | length) | \($v | map(select(.timed_out)) | length) | \(map(select(.valid | not)) | length) | \($v | map(.cost_usd // empty) | add | money) |";
     $meta[0] as $m
     | . as $all
     | ($m.arms) as $arms

@@ -44,7 +44,7 @@ metrics)
         | (map(select(.type == "result")) | last) as $result
         | tool_uses as $tools
         | {
-            skills_visible: (($init.skills // []) | map(select(. == "ferros-debug")) | length > 0),
+            skills_visible: (if $init == null then null else (($init.skills // []) | index("ferros-debug") != null) end),
             model: $init.model,
             agent_version: $init.claude_code_version,
             turns: $result.num_turns,

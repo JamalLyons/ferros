@@ -138,7 +138,12 @@ const pageTitle = `${post.data.title} — Ferros`;
                 Thanks to{' '}
                 {post.data.contributors.map((person, index) => (
                   <>
-                    {index > 0 && (index === post.data.contributors.length - 1 ? ', and ' : ', ')}
+                    {index > 0 &&
+                      (index === post.data.contributors.length - 1
+                        ? post.data.contributors.length === 2
+                          ? ' and '
+                          : ', and '
+                        : ', ')}
                     {person.url ? <a href={person.url}>{person.name}</a> : person.name}
                   </>
                 ))}{' '}

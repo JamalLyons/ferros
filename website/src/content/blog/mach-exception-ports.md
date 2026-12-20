@@ -117,7 +117,7 @@ exception with `codes[0] == EXC_SOFT_SIGNAL` (`0x10003`) and `codes[1]` set to t
 There is a subtle interaction with `POSIX_SPAWN_START_SUSPENDED` here: Darwin's `PT_ATTACHEXC`
 consumes a pre-existing task suspend and immediately generates a private `SIGSTOP` exception.
 Ferros arms an internal handshake before calling `PT_ATTACHEXC`, waits for that private `SIGSTOP`,
-suppresses it with `ptrace(PT_THUPDATE, thread_port, 0)` (note that Darwin overloads the `addr`
+suppresses it with `ptrace(PT_THUPDATE, pid, thread_port, 0)` (note that Darwin overloads the `addr`
 argument of `PT_THUPDATE` to carry a Mach thread port name, not a memory address), and holds the
 task stopped with its own `task_suspend`.
 
@@ -169,15 +169,20 @@ sentinel ID, and processes the command.
 
 When you run `detach` (or `quit` on an attached process), the order of teardown matters:
 
-1. Remove every software breakpoint trap from target memory.
-2. Restore the saved exception ports onto the target task first, so any new exception goes back to
-   its original handler.
-3. Send `Shutdown` to `ferros-mac-exc` and wake the loop so it replies to every held exception and
-   drains anything still queued on the port *before* calling `mach_port_destroy`. Destroying a port
-   with unread exception messages turns them into unhandled exceptions, which can crash a process
-   you were trying to release.
-4. Balance `task_suspend` with `task_resume` and detach `ptrace` (or leave the process in state `T`
-   for `detach --suspended`).
+1. Remove every software breakpoint trap from target memory and undo any thread-level holds or
+   single-step state.
+2. Send a private `SIGSTOP` handshake and call `ptrace(PT_DETACH, pid, 0, 0)` while the tracee is
+   waiting in that signal exception (XNU returns `EBUSY` if `PT_DETACH` is called outside a signal
+   exception).
+3. Restore the saved exception ports onto the target task, so any new exception goes back to its
+   original handler.
+4. Send `Shutdown` to `ferros-mac-exc` and wake the loop so it replies to every held exception
+   (including the private `SIGSTOP`, which XNU now delivers as an ordinary job-control stop in state
+   `T`) and drains anything still queued on the port *before* calling `mach_port_destroy`. Destroying
+   a port with unread exception messages turns them into unhandled exceptions, which can crash a
+   process you were trying to release.
+5. Balance any remaining `task_suspend`s with `task_resume`, and send `SIGCONT` once the job-control
+   stop lands — or leave the process in state `T` for `detach --suspended`.
 
 Everything above lives strictly inside `crates/ferros-macos` — the only crate in the workspace
 allowed to use `unsafe`. Above the `Backend` trait, `ferros-core` only ever sees `StopEvent`,

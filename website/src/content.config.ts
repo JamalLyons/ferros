@@ -20,7 +20,7 @@ export const collections = {
   blog: defineCollection({
     loader: glob({
       base: './src/content/blog',
-      pattern: '**/[^_]*.{md,mdx}',
+      pattern: '[^_]*.{md,mdx}',
     }),
     schema: z.object({
       title: z.string(),

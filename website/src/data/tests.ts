@@ -41,7 +41,7 @@ const areas: { label: string; match: RegExp }[] = [
   {
     label: 'CLI, JSON and DAP',
     match: files(
-      'native/(?:cli|cli_json|cli_rpc|cargo_targets|setup|repl_pty|non_ascii_input|stop_at_main|error_codes|error_remedies)',
+      'native/(?:cli|cli_json|cli_rpc|repl_pty|non_ascii_input|stop_at_main|error_codes|error_remedies)',
       'native/dap(?:_[a-z]+)?',
       'native/(?:cargo_targets|setup|mcp)',
       'error_code_page',
@@ -52,7 +52,7 @@ const areas: { label: string; match: RegExp }[] = [
     label: 'Breakpoints, stepping, watchpoints',
     match: files(
       'native/single_step/[a-z_]+',
-      'native/(?:stepping|breakpoints|conditional_breakpoints|live_breakpoints|source_breakpoints|hardware_breakpoints)',
+      'native/(?:stepping|breakpoints|conditional_breakpoints|live_breakpoints|source_breakpoints)',
       'native/(?:dlopen_breakpoints|shared_lib_breakpoints|non_local_exits|watchpoints|panics)',
       'native/hardware_breakpoints',
     ),

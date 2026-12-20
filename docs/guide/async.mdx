@@ -38,7 +38,7 @@ You can drill into a future with `print` paths such as `print fut.__awaitee.coun
 | `tasks` | List every live Tokio task with its id, state (`running`, `scheduled`, `idle`, `complete`), polling OS thread (when running), current function / `.await` location, and spawn location (`(spawned at <file>:<line>:<column>)`, when built with `--cfg tokio_unstable`). `*` marks the selected task. |
 | `task <id>` | Select an async task by id (as listed by `tasks`). `bt`, `frame`, `up`, `down`, `locals`, and `print` then inspect that task's await chain and suspension-point locals. |
 | `task` | Show the currently selected async task and frame (or report that none is selected). |
-| `bt --async [task_id]` | Print the logical async call chain (innermost awaited frame first) without changing the selected task. Without `task_id`, shows the selected async task or, if none is selected, the task running on the selected OS thread. |
+| `bt --async [task_id]` | Print the logical async call chain (innermost awaited frame first) without changing the selected task. The frame a thread is polling on its first poll, before it reaches an `.await`, reads `[running]`. Without `task_id`, shows the selected async task or, if none is selected, the task running on the selected OS thread. |
 
 Selecting an OS thread with `thread <index>` or resuming execution (`continue`, `next`, `step`, `finish`, `stepi`) returns `bt`, `frame`, `locals`, and `print` to OS thread inspection.
 
@@ -108,7 +108,7 @@ When debugging a Tokio program in [VS Code, Zed, or Neovim (`nvim-dap`)](/docs/e
 Both interactive JSON-lines (`--json`) and JSON-RPC 2.0 (`ferros rpc`) expose two async commands:
 
 - `tasks` (no arguments): returns an `async_tasks_list` payload containing `runtime` (`"tokio"` or `null`), `tasks` (each with `id`, `state`, `thread_id`, `name`, `future`, and `spawn_location`), and an optional `diagnostic`.
-- `async_backtrace`: accepts a task id as a string (`"1"`) or structured params (`{"task_id": 1}`) and returns an `async_backtrace` payload with the task's logical `frames` (function, state, `await_location`, and address).
+- `async_backtrace`: accepts a task id as a string (`"1"`) or structured params (`{"task_id": 1}`) and returns an `async_backtrace` payload with the task's logical `frames` (function, state, `await_location`, address, and `"polling": true` on the innermost frame of a running task).
 
 See [Command reference](/docs/cli/) for framing details and [Coding agents](/docs/agents/) for agent workflows.
 

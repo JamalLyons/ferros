@@ -52,11 +52,13 @@ fn chain() -> Vec<AwaitFrame>
             function: "app::parked_leaf".to_owned(),
             state: CoroutineState::Suspend(0),
             await_location: Some(location(69)),
+            polling: false,
         },
         AwaitFrame {
             function: "app::parked_outer".to_owned(),
             state: CoroutineState::Suspend(0),
             await_location: Some(location(78)),
+            polling: false,
         },
     ]
 }
@@ -215,6 +217,27 @@ fn inspecting_a_task_shows_its_await_chain_its_await_line_and_its_values()
     assert!(row(&shown, "scaled").contains("20"), "{shown}");
     // Source: the `.await` line of the leaf (the file is not on disk here).
     assert!(shown.contains("app/src/main.rs"), "{shown}");
+}
+
+#[test]
+fn a_task_frame_being_polled_reads_running_not_unresumed()
+{
+    let mut state = listed();
+    state.update(Msg::Engine(Update::TaskSelected {
+        stop_generation: 1,
+        task: 6,
+        frames: vec![AwaitFrame {
+            function: "app::running_task".to_owned(),
+            state: CoroutineState::Unresumed,
+            await_location: None,
+            polling: true,
+        }],
+        nodes: Vec::new(),
+    }));
+    state.focus = PaneId::Stack;
+    let shown = screen(&state);
+    assert!(row(&shown, "app::running_task [running]").contains("▶ 0"), "{shown}");
+    assert!(!shown.contains("[unresumed]"), "{shown}");
 }
 
 #[test]

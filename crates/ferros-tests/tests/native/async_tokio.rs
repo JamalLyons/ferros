@@ -4,7 +4,8 @@
 //! program without Tokio reports no runtime instead of an error. Tasks and task
 //! backtraces are cached for a stop and dropped when target memory is written, and a
 //! `Controller` serves them (issue #1078). A parked frame does not list an argument its
-//! body moved out (issue #1235).
+//! body moved out (issue #1235). The running task's frame is marked as being polled
+//! (issue #1236).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
@@ -109,6 +110,10 @@ fn assert_tasks(args: &'static [&'static str], pending_state: Option<AsyncTaskSt
                 "task {}",
                 task.id
             );
+            assert!(
+                frames.iter().all(|frame| !frame.polling),
+                "a parked task is not polled: {frames:?}"
+            );
             let root = frames.last().expect("the root frame");
             let future = task.future.as_ref().expect("a parked task's future");
             assert_eq!(root.address, Some(future.address));
@@ -118,6 +123,10 @@ fn assert_tasks(args: &'static [&'static str], pending_state: Option<AsyncTaskSt
         let frames = d.async_backtrace(running.id).expect("the running task's async frames");
         let functions: Vec<_> = frames.iter().map(|frame| frame.function.as_str()).collect();
         assert_eq!(functions, [format!("{FIXTURE}::running_task")], "{frames:?}");
+        // Issue #1236: mid first poll, the coroutine still reads `Unresumed`, but the frame
+        // says a thread is polling it.
+        assert_eq!(frames[0].state, CoroutineState::Unresumed, "{frames:?}");
+        assert!(frames[0].polling, "the running task's frame is being polled: {frames:?}");
     });
 }
 

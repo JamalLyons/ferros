@@ -31,6 +31,7 @@ pub ferros_protocol::async_task::AsyncFrame::await_location: core::option::Optio
 pub ferros_protocol::async_task::AsyncFrame::coroutine_type: alloc::string::String
 pub ferros_protocol::async_task::AsyncFrame::function: alloc::string::String
 pub ferros_protocol::async_task::AsyncFrame::index: usize
+pub ferros_protocol::async_task::AsyncFrame::polling: bool
 pub ferros_protocol::async_task::AsyncFrame::state: ferros_protocol::async_task::CoroutineState
 impl ferros_protocol::async_task::AsyncFrame
 pub fn ferros_protocol::async_task::AsyncFrame::new(usize, &ferros_core::session::async_frames::AsyncFrame) -> Self
@@ -1441,6 +1442,7 @@ pub ferros_protocol::AsyncFrame::await_location: core::option::Option<ferros_pro
 pub ferros_protocol::AsyncFrame::coroutine_type: alloc::string::String
 pub ferros_protocol::AsyncFrame::function: alloc::string::String
 pub ferros_protocol::AsyncFrame::index: usize
+pub ferros_protocol::AsyncFrame::polling: bool
 pub ferros_protocol::AsyncFrame::state: ferros_protocol::async_task::CoroutineState
 impl ferros_protocol::async_task::AsyncFrame
 pub fn ferros_protocol::async_task::AsyncFrame::new(usize, &ferros_core::session::async_frames::AsyncFrame) -> Self

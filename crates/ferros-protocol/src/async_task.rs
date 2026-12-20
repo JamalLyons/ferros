@@ -198,6 +198,11 @@ pub struct AsyncFrame
     /// Where the coroutine is in target memory; absent when held in registers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<HexAddress>,
+    /// A thread is polling this coroutine now (the innermost frame of a running task);
+    /// absent when `false`. On its first poll such a frame's `state` is still
+    /// `unresumed`, so clients label it running instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub polling: bool,
 }
 
 impl AsyncFrame
@@ -213,6 +218,7 @@ impl AsyncFrame
             state: CoroutineState::from(frame.state),
             await_location: frame.await_location.as_ref().map(FrameLocation::from),
             address: frame.address.map(HexAddress::from),
+            polling: frame.polling,
         }
     }
 }

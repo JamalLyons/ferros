@@ -1161,6 +1161,12 @@ fn async_tasks_task_selection_and_bt_async_on_tokio()
             "{running_async_bt}"
         );
         assert!(!running_async_bt.starts_with("#0 0x"), "{running_async_bt}");
+        // Issue #1236: the task is mid first poll, so it reads running, not unresumed.
+        assert!(
+            running_async_bt.contains(&format!("#0 in {FIXTURE}::running_task [running]")),
+            "{running_async_bt}"
+        );
+        assert!(!running_async_bt.contains("[unresumed]"), "{running_async_bt}");
 
         // `bt --async <id>` shows the named parked task's 2-frame await chain without selecting it.
         let parked_async_bt = ferros.send(&format!("bt --async {parked_id}"));

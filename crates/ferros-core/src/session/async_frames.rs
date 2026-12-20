@@ -100,6 +100,13 @@ pub struct AsyncFrame
     /// pinned future does), so it identifies the frame across stops. `None` when the
     /// coroutine is held in registers.
     pub address: Option<Address>,
+    /// A thread is polling this coroutine now: it is the innermost frame of a task that
+    /// is [`AsyncTaskState::Running`](crate::AsyncTaskState::Running). Such a frame
+    /// on its first poll still reads [`CoroutineState::Unresumed`] until it first
+    /// suspends, so front ends label it running instead. Always `false` for
+    /// [`Session::async_frames`], which does not know whether a variable's future is
+    /// being polled.
+    pub polling: bool,
     /// What [`Session::async_frame_variables`] reads.
     source: FrameSource,
 }
@@ -205,6 +212,7 @@ impl Session
                     state,
                     await_location: state.suspend_index().and(source),
                     address,
+                    polling: false,
                     source: FrameSource {
                         image: id,
                         place,

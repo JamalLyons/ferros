@@ -479,6 +479,8 @@ pub struct AwaitFrame
     pub state: CoroutineState,
     /// The `.await` a suspended coroutine waits at.
     pub await_location: Option<SourceLocation>,
+    /// A thread is polling the coroutine now ([`AsyncFrame::polling`]).
+    pub polling: bool,
 }
 
 impl From<&AsyncFrame> for AwaitFrame
@@ -489,6 +491,7 @@ impl From<&AsyncFrame> for AwaitFrame
             function: frame.function.clone(),
             state: frame.state,
             await_location: frame.await_location.clone(),
+            polling: frame.polling,
         }
     }
 }

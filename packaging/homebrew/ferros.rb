@@ -44,8 +44,7 @@ class Ferros < Formula
         #{opt_bin}/ferros
       MCP clients (coding agents) start the MCP server by its absolute path:
         #{opt_bin}/ferros-mcp
-      To remove logs, caches, and saved session state before uninstalling
-      (`ferros clean` ships after 0.1.0-beta.1):
+      To remove logs, caches, and saved session state before uninstalling:
         ferros clean                  # keeps ~/.config/ferros/config.toml
         ferros clean --include-config # also removes config.toml
     EOS

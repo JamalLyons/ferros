@@ -168,7 +168,7 @@ export const faq: { q: string; a: string }[] = [
   },
   {
     q: 'Can I debug async code?',
-    a: 'You can break and step in it like any code in the beta. On trunk, Ferros also prints futures by state, lists Tokio tasks, shows await-aware backtraces and steps across an `.await`, in the REPL, the terminal UI and editors. That work is not in 0.1.0-beta.1 and ships in the next release. [Async debugging](/docs/async/) has the details.',
+    a: 'Yes. Ferros prints futures by state, lists Tokio tasks, shows await-aware backtraces and steps across an `.await`, in the REPL, the terminal UI and editors. [Async debugging](/docs/async/) has the details.',
   },
   {
     q: 'How do I contribute?',

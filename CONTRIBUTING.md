@@ -91,7 +91,7 @@ docs/
 └── reviews/            past reviews, kept for history only
 fuzz/                   cargo-fuzz targets (a separate workspace, built with nightly)
 scripts/                the Cargo test runner that signs binaries, and other helper scripts
-tools/                  ferros-dev (Swift developer tools) and manual editor tests
+tools/                  ferros-dev (Swift developer tools), the agent eval, and manual editor tests
 website/                landing page and docs site (Astro and Starlight)
 JustFile                task runner recipes
 ```

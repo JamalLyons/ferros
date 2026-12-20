@@ -814,6 +814,12 @@ build-sign:
     @just build
     @just sign-debugger target/debug/ferros
 
+# Agent eval: the tools/agent-eval bug cases with and without the ferros-debug
+# skill (starts real agent sessions; costs money). `just agent-eval verify`
+# checks the cases only. Options: tools/agent-eval/run.sh --help.
+agent-eval *ARGS:
+    sh tools/agent-eval/run.sh {{ARGS}}
+
 # Render the TUI demo (tools/demo/demo.tape, VHS 2: `brew install vhs`) into target/demo/:
 # demo.gif (README), demo.webm (website), demo.txt (every screen). Builds shipyard, signs
 # ferros, fills the tape's line markers, renders, checks the final TUI screen against

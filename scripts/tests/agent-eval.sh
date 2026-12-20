@@ -1,0 +1,99 @@
+#!/usr/bin/env sh
+# Tests for tools/agent-eval: every case's hidden check fails on the bug and
+# passes with its fix, and a full run with a fake agent writes the results,
+# transcripts and summary the harness promises. No network, no real agent.
+# Needs cargo, git and jq. Usage: just test-scripts
+
+set -eu
+
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+repo_root=$(CDPATH='' cd -- "$script_dir/../.." && pwd -P)
+eval_dir="$repo_root/tools/agent-eval"
+work=$(mktemp -d "${TMPDIR:-/tmp}/agent-eval-test.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT INT TERM
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+# Each case: the bug fails its hidden tests, the fix passes them.
+EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" verify >"$work/verify.log" 2>&1 ||
+    { cat "$work/verify.log" >&2; fail "run.sh verify"; }
+[ "$(grep -c '^ok ' "$work/verify.log")" -eq "$(sh "$eval_dir/run.sh" list | wc -l)" ] ||
+    fail "verify did not report every case ok"
+
+# A fake agent: fixes the bug (with the case's fix.patch) only when the skill
+# is in its workspace, and reports the skills it saw as Claude Code does.
+fake="$work/fake-agent.sh"
+cat >"$fake" <<'FAKE'
+#!/usr/bin/env sh
+set -eu
+case $1 in
+version) echo "fake-agent 1.0" ;;
+run)
+    cd -- "$2"
+    skills='[]'
+    if [ -d .claude/skills/ferros-debug ] || [ -n "${FAKE_LEAK:-}" ]; then
+        skills='["ferros-debug"]'
+    fi
+    printf '{"type":"system","subtype":"init","skills":%s,"model":"fake","claude_code_version":"0"}\n' "$skills"
+    grep -q 'latency' "$3" || { echo "prompt is missing the case text" >&2; exit 1; }
+    grep -q 'Find the cause' "$3" || { echo "prompt is missing the footer" >&2; exit 1; }
+    if [ -d .claude/skills/ferros-debug ]; then
+        printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"ferros-debug"}},{"type":"tool_use","name":"Bash","input":{"command":"ferros launch --json -c quit ./target/debug/x"}},{"type":"tool_use","name":"Bash","input":{"command":"cargo build"}}]}}\n'
+        git apply -- "$EVAL_CASE_DIR/fix.patch"
+    else
+        printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo run -- 10 20"}}]}}\n'
+    fi
+    printf 'not json\n'
+    printf '{"type":"result","subtype":"success","is_error":false,"num_turns":3,"total_cost_usd":0.25,"duration_ms":1000}\n'
+    ;;
+metrics) exec sh "$EVAL_ADAPTERS/claude.sh" metrics "$2" ;;
+esac
+FAKE
+chmod +x "$fake"
+export EVAL_ADAPTERS="$eval_dir/agents"
+
+out="$work/out"
+EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" --agent "$fake" --cases window-mean --runs 2 --out "$out" >"$work/run.log" 2>&1 ||
+    { cat "$work/run.log" >&2; fail "run.sh with the fake agent"; }
+
+r="$out/results.jsonl"
+[ "$(wc -l <"$r" | tr -d ' ')" = 4 ] || fail "expected 4 result rows, got $(wc -l <"$r")"
+jq -e -s 'all(.valid) and
+    (map(select(.arm == "with")) | length == 2 and all(.fixed and .skill_loaded and .ferros_calls == 1 and .tool_calls == 3 and .turns == 3)) and
+    (map(select(.arm == "without")) | length == 2 and all((.fixed | not) and (.skill_loaded | not) and .ferros_calls == 0))' "$r" >/dev/null ||
+    { cat "$r" >&2; fail "result rows"; }
+for f in prompt.md transcript.jsonl diff.patch check.log result.json; do
+    [ -f "$out/runs/window-mean/with/1/$f" ] || fail "missing runs/window-mean/with/1/$f"
+done
+grep -q 'self.head + self.len - 1' "$out/runs/window-mean/with/1/diff.patch" || fail "diff.patch lacks the agent's edit"
+[ ! -s "$out/runs/window-mean/without/2/diff.patch" ] || fail "without arm changed nothing, but its diff is not empty"
+jq -e '.agent_version == "fake-agent 1.0" and .runs == 2 and .cases == ["window-mean"]' "$out/meta.json" >/dev/null ||
+    fail "meta.json"
+grep -q '^| with | 2 | 2/2 |' "$out/summary.md" || { cat "$out/summary.md" >&2; fail "summary with row"; }
+grep -q '^| without | 2 | 0/2 |' "$out/summary.md" || { cat "$out/summary.md" >&2; fail "summary without row"; }
+grep -q '^| window-mean / with | 2 | 2/2 |' "$out/summary.md" || fail "summary case row"
+
+# Second run alternates arm order.
+first=$(sed -n 's/^agent-eval: run 2\/2 window-mean (\(.*\))$/\1/p' "$work/run.log" | head -n 1)
+[ "$first" = without ] || fail "run 2 did not start with the without arm"
+
+# The skill leaking into the without arm makes those runs invalid.
+out2="$work/out-leak"
+FAKE_LEAK=1 EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" --agent "$fake" --cases window-mean --out "$out2" >"$work/leak.log" 2>&1 ||
+    { cat "$work/leak.log" >&2; fail "run.sh with a leaking agent"; }
+jq -e -s '(map(select(.arm == "without")) | all(.valid | not)) and (map(select(.arm == "with")) | all(.valid))' "$out2/results.jsonl" >/dev/null ||
+    fail "leaked skill not marked invalid"
+grep -q '^| without | 0 | 0/0 |' "$out2/summary.md" || { cat "$out2/summary.md" >&2; fail "invalid runs counted"; }
+
+# Refuses to overwrite results.
+if sh "$eval_dir/run.sh" --agent "$fake" --cases window-mean --out "$out" >/dev/null 2>&1; then
+    fail "run.sh overwrote an existing results.jsonl"
+fi
+if sh "$eval_dir/run.sh" --cases no-such-case >/dev/null 2>&1; then
+    fail "run.sh accepted an unknown case"
+fi
+
+echo "agent-eval: ok"

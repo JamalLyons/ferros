@@ -280,11 +280,13 @@ fn a_selected_async_task_names_the_task_and_await_frame()
             function: "dx_async_demo::parked_leaf".to_owned(),
             state: CoroutineState::Suspend(0),
             await_location: None,
+            polling: false,
         },
         AwaitFrame {
             function: "dx_async_demo::parked_outer".to_owned(),
             state: CoroutineState::Suspend(1),
             await_location: None,
+            polling: false,
         },
     ];
     state.update(Msg::Engine(Update::TaskSelected {

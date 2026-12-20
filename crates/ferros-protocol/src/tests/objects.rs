@@ -446,6 +446,7 @@ fn async_task_and_frame_objects()
             column: None,
         }),
         address: Some(HexAddress(0x6000_0001_0080)),
+        polling: false,
     };
     golden(
         &frame,
@@ -457,5 +458,23 @@ fn async_task_and_frame_objects()
             frames: vec![frame],
         },
         r#"{"task_id":7,"frames":[{"index":0,"function":"app::leaf","coroutine_type":"app::leaf::{async_fn_env#0}","state":{"kind":"suspended","index":0},"await_location":{"file":"/app/src/main.rs","line":42,"column":null},"address":"0x600000010080"}]}"#,
+    );
+}
+
+/// Issue #1236: a frame a thread is polling says so; `polling` is absent when `false`.
+#[test]
+fn a_polled_async_frame_carries_polling()
+{
+    golden(
+        &AsyncFrame {
+            index: 0,
+            function: "app::running".into(),
+            coroutine_type: "app::running::{async_fn_env#0}".into(),
+            state: CoroutineState::Unresumed,
+            await_location: None,
+            address: None,
+            polling: true,
+        },
+        r#"{"index":0,"function":"app::running","coroutine_type":"app::running::{async_fn_env#0}","state":{"kind":"unresumed"},"polling":true}"#,
     );
 }

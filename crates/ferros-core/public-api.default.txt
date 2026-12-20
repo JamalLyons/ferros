@@ -656,6 +656,7 @@ pub ferros_core::session::AsyncFrame::address: core::option::Option<ferros_core:
 pub ferros_core::session::AsyncFrame::await_location: core::option::Option<ferros_core::SourceLocation>
 pub ferros_core::session::AsyncFrame::coroutine_type: alloc::string::String
 pub ferros_core::session::AsyncFrame::function: alloc::string::String
+pub ferros_core::session::AsyncFrame::polling: bool
 pub ferros_core::session::AsyncFrame::state: ferros_core::CoroutineState
 impl ferros_core::AsyncFrame
 pub const fn ferros_core::AsyncFrame::suspend_index(&self) -> core::option::Option<u32>
@@ -1779,6 +1780,7 @@ pub ferros_core::AsyncFrame::address: core::option::Option<ferros_core::Address>
 pub ferros_core::AsyncFrame::await_location: core::option::Option<ferros_core::SourceLocation>
 pub ferros_core::AsyncFrame::coroutine_type: alloc::string::String
 pub ferros_core::AsyncFrame::function: alloc::string::String
+pub ferros_core::AsyncFrame::polling: bool
 pub ferros_core::AsyncFrame::state: ferros_core::CoroutineState
 impl ferros_core::AsyncFrame
 pub const fn ferros_core::AsyncFrame::suspend_index(&self) -> core::option::Option<u32>

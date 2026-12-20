@@ -18,7 +18,7 @@ use std::sync::Arc;
 use super::Session;
 use super::async_frames::AsyncFrame;
 use super::variables::variable_storage;
-use crate::async_rt::{self, AsyncTask, AsyncTasks, FrameValue, RUNTIMES, Target};
+use crate::async_rt::{self, AsyncTask, AsyncTaskState, AsyncTasks, FrameValue, RUNTIMES, Target};
 use crate::error::{DebuggerError, Result};
 use crate::symbols::BinaryImage;
 use crate::types::{Address, ThreadId};
@@ -91,7 +91,8 @@ impl Session
     /// The logical async call chain of the task numbered `task` ([`AsyncTask::id`]) in
     /// [`Self::async_tasks`] of the current stop: one frame per coroutine its root future
     /// awaits, innermost first, ending with the root's own, as [`Self::async_frames`]
-    /// reports. Empty when the task has no future or it is not a coroutine. Read a frame's
+    /// reports, with the innermost frame of a running task marked
+    /// [`AsyncFrame::polling`]. Empty when the task has no future or it is not a coroutine. Read a frame's
     /// variables with [`Self::async_frame_variables`].
     ///
     /// Cached for the current stop as [`Self::async_tasks`] is, so the frames of two calls
@@ -131,7 +132,14 @@ impl Session
         let Some(image) = self.symbols.image_by_id(image) else {
             return Ok(Vec::new());
         };
-        self.async_frames_at(&image, place)
+        let mut frames = self.async_frames_at(&image, place)?;
+        // The innermost coroutine of a running task is the one being polled.
+        if task.state == AsyncTaskState::Running
+            && let Some(innermost) = frames.first_mut()
+        {
+            innermost.polling = true;
+        }
+        Ok(frames)
     }
 }
 

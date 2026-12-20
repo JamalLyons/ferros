@@ -780,6 +780,8 @@ fn async_backtrace(text: &mut String, command: &str, args: &str, bt: &AsyncBackt
 }
 
 /// `#<index>[ *] in <function>[ at <file>:<line>][ [<state>]]`.
+///
+/// A frame a thread is polling on its first poll reads `[running]`, not `[unresumed]`.
 #[must_use]
 pub fn format_async_frame(frame: &AsyncFrame, selected: bool) -> String
 {
@@ -800,6 +802,7 @@ pub fn format_async_frame(frame: &AsyncFrame, selected: bool) -> String
         CoroutineState::Suspended { index } => {
             let _ = write!(line, " [suspended #{index}]");
         }
+        CoroutineState::Unresumed if frame.polling => line.push_str(" [running]"),
         CoroutineState::Unresumed => line.push_str(" [unresumed]"),
         CoroutineState::Returned => line.push_str(" [returned]"),
         CoroutineState::Panicked => line.push_str(" [panicked]"),
@@ -1192,6 +1195,7 @@ mod tests
                     column: None,
                 }),
                 address: Some(HexAddress(0x1080)),
+                polling: false,
             },
         );
         let ctx = AsyncRenderContext {
@@ -1276,6 +1280,7 @@ mod tests
                     column: None,
                 }),
                 address: Some(HexAddress(0x1080)),
+                polling: false,
             },
         );
         let ctx = AsyncRenderContext {
@@ -1308,6 +1313,7 @@ mod tests
                         column: None,
                     }),
                     address: Some(HexAddress(0x1000)),
+                    polling: false,
                 },
                 AsyncFrame {
                     index: 1,
@@ -1320,6 +1326,7 @@ mod tests
                         column: None,
                     }),
                     address: Some(HexAddress(0x2000)),
+                    polling: false,
                 },
             ],
         };
@@ -1356,5 +1363,22 @@ mod tests
             text.render_with_async("backtrace", "", &ResponseData::AsyncBacktrace(bt), &frame1_ctx),
             "#0 in app::leaf at /w/main.rs:10 [suspended #0]\n#1 * in app::outer at /w/main.rs:20 [suspended #1]\n"
         );
+    }
+
+    #[test]
+    fn a_frame_polled_on_its_first_poll_reads_running()
+    {
+        let mut frame = AsyncFrame {
+            index: 0,
+            function: "app::running".into(),
+            coroutine_type: "app::running::{async_fn_env#0}".into(),
+            state: CoroutineState::Unresumed,
+            await_location: None,
+            address: None,
+            polling: true,
+        };
+        assert_eq!(format_async_frame(&frame, false), "#0 in app::running [running]");
+        frame.polling = false;
+        assert_eq!(format_async_frame(&frame, false), "#0 in app::running [unresumed]");
     }
 }

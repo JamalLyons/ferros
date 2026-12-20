@@ -411,6 +411,7 @@ fn async_frame_text(
     let prefix = format!("{pointer} {}  ", pad(&index.to_string(), index_width));
     let state = match frame.state {
         CoroutineState::Suspend(index) => format!(" [suspended #{index}]"),
+        CoroutineState::Unresumed if frame.polling => " [running]".to_owned(),
         CoroutineState::Unresumed => " [unresumed]".to_owned(),
         CoroutineState::Returned => " [returned]".to_owned(),
         CoroutineState::Panicked => " [panicked]".to_owned(),

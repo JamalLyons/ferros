@@ -662,3 +662,43 @@ fn a_running_async_fn_lists_no_task_context()
         assert!(!names.contains(&"_task_context"), "{names:?}");
     });
 }
+
+/// Break at `marker`, an `.await` line in `function`, and check that the first stop is
+/// there, as lldb's is: the line has one site per lexical block, so the poll path and the
+/// resume path after a suspension each get one (issue #1243).
+fn assert_first_stop_at_await(marker: &'static str, function: &'static str)
+{
+    harness::run(move |t| {
+        let fixture = fixture!("async_futures");
+        let mut d = t.launch(&fixture);
+        let id = d
+            .set_breakpoint(fixture.marker_location(marker))
+            .unwrap_or_else(|err| panic!("break at {marker}: {err}"));
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "{marker}: got {stop:?}");
+        let hit = d.breakpoint_hit().expect("a logical breakpoint hit");
+        assert_eq!(hit.id, id, "{marker}");
+        assert_eq!(
+            hit.site.position.function.as_deref(),
+            Some(format!("{FIXTURE}::{function}::{{closure#0}}").as_str()),
+            "{marker}: {hit:?}"
+        );
+        assert_eq!(hit.site.position.line, Some(fixture.marker_line(marker)), "{marker}: {hit:?}");
+    });
+}
+
+/// Issue #1243: with only the resume path's site, `shadow_await` never stopped.
+#[test]
+fn an_await_line_breakpoint_stops_at_the_first_poll()
+{
+    assert_first_stop_at_await("shadow_await", "shadow");
+}
+
+/// Issue #1243: with only the resume path's site, `consume_await` first stopped in the
+/// coroutine's drop glue at the end of `main`.
+#[test]
+fn an_await_line_breakpoint_stops_before_the_drop_glue()
+{
+    assert_first_stop_at_await("consume_await", "consume");
+}

@@ -22,7 +22,7 @@ You can:
 - **No supported runtime linked:** If the program does not link Tokio (or no thread is currently running a Tokio runtime), listing tasks is not an error—Ferros returns an empty list with a diagnostic explaining why. Future state-machine pretty-printing and await-aware stepping still work for any Rust `async fn`, `async` block, or `async` closure regardless of executor.
 
 <Aside type="note" title="Task names on Tokio">
-Tokio 1.x does not store task names in task memory (`tokio::task::Builder::name` records the name only in a `tracing` span). Ferros therefore reports `name: null` for Tokio tasks, even with `--cfg tokio_unstable`.
+Tokio 1.x does not store task names in task memory (`tokio::task::Builder::name` records the name only in a `tracing` span). Ferros therefore omits `name` for Tokio tasks, even with `--cfg tokio_unstable`.
 </Aside>
 
 ## Inspecting futures
@@ -107,7 +107,7 @@ When debugging a Tokio program in [VS Code, Zed, or Neovim (`nvim-dap`)](/docs/e
 
 Both interactive JSON-lines (`--json`) and JSON-RPC 2.0 (`ferros rpc`) expose two async commands:
 
-- `tasks` (no arguments): returns an `async_tasks_list` payload containing `runtime` (`"tokio"` or `null`), `tasks` (each with `id`, `state`, `thread_id`, `name`, `future`, and `spawn_location`), and an optional `diagnostic`.
+- `tasks` (no arguments): returns an `async_tasks_list` payload containing `runtime` (`"tokio"` or `null`), `tasks` (each with `id`, `state`, `thread_id`, `address`, `future`, and optional `name` and `spawn_location`, which are omitted when unknown), and an optional `diagnostic`.
 - `async_backtrace`: accepts a task id as a string (`"1"`) or structured params (`{"task_id": 1}`) and returns an `async_backtrace` payload with the task's logical `frames` (function, state, `await_location`, address, and `"polling": true` on the innermost frame of a running task).
 
 See [Command reference](/docs/cli/) for framing details and [Coding agents](/docs/agents/) for agent workflows.

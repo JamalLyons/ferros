@@ -21,6 +21,67 @@ slow-timeout = { period = "30s", terminate-after = 5 }
 # next command (see "Leaked processes" in AGENTS.md).
 leak-timeout = { period = "1s", result = "fail" }
 
+# Tests that load the CPU or measure wall-clock time, for agents running integration tests
+# in several worktrees on one Mac (crates/ferros-tests/README.md, "Spinner and
+# timing-window tests"). The overrides sit in the default profile; `quiet` and `ci` inherit
+# them (nextest checks the selected profile's overrides, then `default`'s).
+#
+# - `threads-required`: a test whose fixture spins 4 or more threads without sleeping
+#   (`hot_loop`, 8 by default) takes one test slot per two spinning threads, so a run starts
+#   fewer tests beside it. Most other tests wait on the debugger far more than they compute;
+#   a slot per spinning thread made a single `just test-integration` about 10% slower, half
+#   that made no measurable difference (#1301).
+# - `timing`: every test that takes the per-user timing lock (`harness::exclusive_timing()`
+#   for a wall-clock window, `harness::spinner_load()` for 4 or more spinning threads). One
+#   at a time per run, so a test never holds its slots while it waits for a lock its own run
+#   holds; the lock itself orders them against other worktrees' runs.
+# - `spinners`: the light `hot_loop` tests (one or two threads), at most 4 threads at once.
+#
+# A new `hot_loop` test or timing-window test gets an entry here.
+[test-groups]
+timing = { max-threads = 1 }
+spinners = { max-threads = 4 }
+
+[[profile.default.overrides]]
+filter = """
+(binary(exceptions) & test(=exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry))
+| (binary(native) & test(=code_writes::planted_trap_is_executed_once_the_target_runs))
+"""
+threads-required = 4
+
+[[profile.default.overrides]]
+filter = """
+binary(exceptions) & (test(=exception_queued_just_before_detach_teardown_is_answered)
+| test(=exception_queued_before_teardown_without_held_exception_is_answered))
+"""
+threads-required = 2
+
+[[profile.default.overrides]]
+filter = """
+(binary(exceptions) & (test(=exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry)
+| test(=failing_exception_suspend_backs_off_then_gives_up_once)
+| test(=interrupt_after_a_suspend_give_up_publishes_the_held_stop)
+| test(=exception_queued_just_before_detach_teardown_is_answered)
+| test(=exception_queued_before_teardown_without_held_exception_is_answered)))
+| (binary(native) & (test(=code_writes::planted_trap_is_executed_once_the_target_runs)
+| test(=lifecycle::launch_exit::running_wait_honours_its_timeout)
+| test(=single_step::basic_step::back_to_back_steps_do_not_wait_for_the_exception_loop_poll)
+| test(=tui::launcher::a_200_character_burst_of_keys_reaches_a_text_field_within_a_second)
+| test(=tui::output::stdio_burst_keeps_ui_responsive_within_one_second)))
+"""
+test-group = "timing"
+
+[[profile.default.overrides]]
+filter = """
+binary(native) & (test(=dap::disconnect_terminating_a_running_program_reports_terminated)
+| test(=dap_inspect::scopes_on_running_or_exited_debuggee_returns_an_error)
+| test(=stepping::interrupt_ends_a_next_that_never_leaves_its_line)
+| test(=tui::run_control::ctrl_c_ends_a_step_that_never_leaves_its_line)
+| test(=tui::run_control::ctrl_c_interrupts_while_the_driver_is_blocked_in_a_long_request)
+| test(=code_writes::immediate_retrap_keeps_the_task_suspended))
+"""
+test-group = "spinners"
+
 [profile.quiet]
 # Quiet local profile for agents: hide passing test lines and Cargo chatter, while
 # still printing every failure in full at the end.

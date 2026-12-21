@@ -333,6 +333,43 @@ If a test fails with "task_for_pid was denied", the test executable is not signe
 entitlement. Run through `just test-integration` (or sign it with the `codesign` command the
 failure prints). If it is signed and still denied, run `just doctor`.
 
+### Spinner and timing-window tests
+
+Agents run integration tests in several worktrees on one Mac at once. Two kinds of test need
+care when they do:
+
+- **Spinner tests** launch a fixture that keeps threads busy without sleeping (`hot_loop`, 8
+  threads unless told otherwise). `.config/nextest.toml` gives one with 4 or more threads a
+  test slot per two of them (`threads-required`), so a run starts fewer tests beside it, and
+  puts it in the `timing` group below; the light ones (one or two threads) share the
+  `spinners` group, at most 4 at once. A new `hot_loop` test gets an override there.
+- **Timing-window tests** assert a wall-clock window: both bounds of an elapsed time, a count of
+  events inside a measured interval, or a sub-second response deadline. A saturated machine fails
+  them, so each takes `harness::exclusive_timing()` before `harness::run`. A spinner test with 4
+  or more threads takes `harness::spinner_load()` the same way. Every test that takes either
+  is in the nextest `timing` group (one at a time per run), so no test sits on its slots
+  waiting for a lock its own run holds.
+
+```rust,ignore
+#[test]
+fn retries_back_off_within_their_window()
+{
+    let _timing = harness::exclusive_timing(); // before `run`: waiting does not use the deadline
+    harness::run(|t| { /* measures a window */ });
+}
+```
+
+Both are an `flock` on `~/Library/Caches/ferros/timing.lock`, one file per macOS user shared by
+every worktree: exclusive for a timing test, shared for a spinner test. So a timing test runs
+only while no other timing test and no heavy spinner test runs on the Mac, while spinner tests
+of different runs still overlap. A test that waits prints `waiting for the ... timing lock` to its stderr.
+The kernel releases the lock when the guard drops, including when the test panics, and when the
+process exits or is killed; nothing is killed or deleted to take it, and no sudo is needed. In
+`tests/exceptions.rs` take it before the file's own `shared()` or `exclusive()` lock.
+
+An upper bound that only catches a hang (an operation expected to take milliseconds, given a
+second) is not a window and takes no lock.
+
 ## Golden files
 
 Long CLI, JSON-lines, DAP, and value transcripts live as tracked golden files under

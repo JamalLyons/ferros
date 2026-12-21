@@ -97,6 +97,8 @@ fn interrupt_twice_before_wait_produces_one_stop()
 #[test]
 fn running_wait_honours_its_timeout()
 {
+    // Asserts a wall-clock window: no other timing or spinner test on this Mac runs meanwhile.
+    let _timing = harness::exclusive_timing();
     harness::run(|t| {
         let mut d = t.launch(&fixture!("loop_counter"));
         d.resume().expect("resume");

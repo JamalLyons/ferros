@@ -48,6 +48,8 @@
 //!   readers.
 //! - `launch`: the launch watchdog and the permission and stall failure guidance.
 //! - `log`: per-test in-memory ring-buffer `tracing` subscriber dumped on panic or timeout.
+//! - `machine_lock`: [`exclusive_timing`] and [`spinner_load`], the per-user `flock` that keeps
+//!   wall-clock window tests apart from CPU-heavy tests across worktrees.
 //! - `process`: tag-based process discovery, killing and exit checks (`ps`, `kill`).
 //! - `trace`: per-launch backend traces and where a test saves them.
 //! - `tests`: self-tests of the harness.
@@ -59,6 +61,7 @@ mod context;
 mod debuggee;
 mod launch;
 mod log;
+mod machine_lock;
 mod process;
 mod run;
 pub mod trace;
@@ -71,6 +74,7 @@ use std::time::Duration;
 
 pub use self::context::{Spawned, Tag, TestContext};
 pub use self::debuggee::{Debuggee, MARKER_STOP_TIMEOUT};
+pub use self::machine_lock::{MachineLock, exclusive_timing, spinner_load};
 pub use self::process::{kill_tagged, process_is_gone, process_state, tagged_pids, wait_until_gone};
 pub(crate) use self::run::{register_scratch_if_active, register_stderr_if_active};
 pub use self::run::{run, run_with_timeout};

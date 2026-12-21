@@ -73,6 +73,8 @@ fn step_executes_one_instruction_at_a_time()
 fn back_to_back_steps_do_not_wait_for_the_exception_loop_poll()
 {
     const RUNS: u32 = 200;
+    // Asserts a wall-clock window: no other timing or spinner test on this Mac runs meanwhile.
+    let _timing = harness::exclusive_timing();
     harness::run(|t| {
         let fixture = fixture!("loop_counter");
         let mut d = t.launch_with_args(&fixture, &[LONG_LOOP]);

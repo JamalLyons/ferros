@@ -29,7 +29,9 @@ const LONG_LOOP: &str = "100000";
 /// (`repeated_stops_do_not_grow_the_debuggers_ports`, `kept_exception_rights_do_not_grow_during_steps`).
 /// Another test launching or attaching at the same time would change those counts, so they
 /// take [`exclusive`]. Every other test only debugs its own fixture and takes [`shared`], so
-/// those run in parallel with each other.
+/// those run in parallel with each other. A test that also takes the machine-wide timing
+/// lock (`harness::exclusive_timing` or `harness::spinner_load`) takes it first, so the two
+/// locks are always taken in one order.
 static IPC_SPACE: RwLock<()> = RwLock::new(());
 
 /// Held by a test whose result does not depend on this process's port counts.
@@ -943,6 +945,8 @@ fn give_up_at_a_breakpoint(t: &harness::TestContext) -> (Debuggee, ferros_macos:
 #[test]
 fn failing_exception_suspend_backs_off_then_gives_up_once()
 {
+    // Asserts a wall-clock window: no other timing or spinner test on this Mac runs meanwhile.
+    let _timing = harness::exclusive_timing();
     let _ipc = shared();
     harness::run(|t| {
         let (mut d, faults, _) = give_up_at_a_breakpoint(t);
@@ -985,6 +989,8 @@ fn failing_exception_suspend_backs_off_then_gives_up_once()
 #[test]
 fn interrupt_after_a_suspend_give_up_publishes_the_held_stop()
 {
+    // Asserts a wall-clock window: no other timing or spinner test on this Mac runs meanwhile.
+    let _timing = harness::exclusive_timing();
     let _ipc = shared();
     harness::run(|t| {
         let (mut d, faults, address) = give_up_at_a_breakpoint(t);
@@ -1401,6 +1407,8 @@ fn unanswered_handled_sigtstp_is_replayed_on_detach()
 #[test]
 fn exception_queued_just_before_detach_teardown_is_answered()
 {
+    // `hot_loop` keeps HOT_THREADS cores busy: timing-window tests on this Mac wait for it.
+    let _load = harness::spinner_load();
     let _ipc = shared();
     harness::run(|t| {
         let mut target = t.spawn(&fixture!("hot_loop"), &[&HOT_THREADS.to_string()]);
@@ -1435,6 +1443,8 @@ fn exception_queued_just_before_detach_teardown_is_answered()
 #[test]
 fn exception_queued_before_teardown_without_held_exception_is_answered()
 {
+    // `hot_loop` keeps HOT_THREADS cores busy: timing-window tests on this Mac wait for it.
+    let _load = harness::spinner_load();
     let _ipc = shared();
     harness::run(|t| {
         let mut target = t.spawn(&fixture!("hot_loop"), &[&HOT_THREADS.to_string()]);
@@ -1536,6 +1546,8 @@ const BACKOFF_WINDOW_ATTEMPTS: u32 = 3;
 #[test]
 fn exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry()
 {
+    // Asserts a wall-clock window: no other timing or spinner test on this Mac runs meanwhile.
+    let _timing = harness::exclusive_timing();
     let _ipc = shared();
     harness::run(|t| {
         let fixture = fixture!("hot_loop");

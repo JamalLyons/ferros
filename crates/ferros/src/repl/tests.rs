@@ -1088,3 +1088,151 @@ fn tasks_task_and_bt_async_handle_help_completion_and_no_runtime()
     assert!(bad.err.contains("tokio"), "{}", bad.err);
     assert!(bad.err.contains("usage: backtrace [n | --async [task_id]]"), "{}", bad.err);
 }
+
+fn batch_json(mock: &MockBackend, commands: &[&str]) -> (bool, Vec<ferros_protocol::Message>)
+{
+    let lines = commands.iter().map(|line| (*line).to_owned()).collect();
+    let (mut debugger, _) = Debugger::start(
+        session(mock),
+        Target::Launch(LaunchSpec::new("/bin/prog")),
+        TEST_TERMINAL_SIGNALS,
+        None,
+    )
+    .expect("start");
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let ok = super::run_json(
+        &mut debugger,
+        Input::<Cursor<Vec<u8>>>::Lines(lines),
+        &mut out,
+        &mut err,
+        &AtomicBool::new(false),
+        &mut NoJobControl,
+    );
+    assert!(err.is_empty(), "json batch wrote stderr: {:?}", String::from_utf8_lossy(&err));
+    let stdout = String::from_utf8(out).expect("utf-8");
+    let messages = stdout
+        .lines()
+        .map(|line| ferros_protocol::Message::from_line(line).unwrap_or_else(|e| panic!("bad JSON {e}: {line}")))
+        .collect();
+    (ok, messages)
+}
+
+#[test]
+fn json_batch_skips_commands_after_exit_with_one_error()
+{
+    use ferros_protocol::{ErrorCode, Message, ResponseData, StopReason};
+
+    const COMMANDS: &[&str] = &["run", "backtrace", "locals", "print x"];
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let (ok, messages) = batch_json(&mock, COMMANDS);
+    assert!(!ok);
+
+    let errors: Vec<_> = messages
+        .iter()
+        .filter_map(|msg| match msg {
+            Message::Error(err) => Some(err),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(errors.len(), 1, "expected 1 skipped error, got {messages:#?}");
+    assert_eq!(errors[0].command, None);
+    assert_eq!(errors[0].error.code, ErrorCode::NotAttached);
+    let detail = errors[0].error.detail.as_deref().expect("detail");
+    let expected_skipped = vec!["backtrace".to_owned(), "locals".to_owned(), "print x".to_owned()];
+    assert_eq!(detail.skipped.as_deref(), Some(expected_skipped.as_slice()));
+    assert_eq!(detail.reason, Some(StopReason::Exited));
+
+    assert!(messages.iter().any(|msg| matches!(
+        msg,
+        Message::Response(resp)
+            if resp.command == "run"
+                && matches!(&resp.data, ResponseData::Stop(stop) if stop.reason == StopReason::Exited)
+    )));
+}
+
+#[test]
+fn json_batch_runs_lifecycle_commands_and_relaunch_after_exit()
+{
+    use ferros_protocol::{ErrorCode, Message, ResponseData, StopReason};
+
+    const COMMANDS: &[&str] = &["run", "backtrace", "locals", "help quit", "run", "status", "quit"];
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let (ok, messages) = batch_json(&mock, COMMANDS);
+    assert!(!ok);
+
+    // Order: run(stop exited), error(skipped backtrace & locals), help, run(launched), status, quit.
+    let summary: Vec<String> = messages
+        .iter()
+        .filter_map(|msg| match msg {
+            Message::Response(resp) => Some(format!("resp:{}", resp.command)),
+            Message::Error(err) => Some(format!(
+                "err:{}:{:?}:{:?}",
+                err.error.code,
+                err.error.detail.as_deref().and_then(|d| d.reason),
+                err.error.detail.as_deref().and_then(|d| d.skipped.as_deref())
+            )),
+            Message::Event(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            "resp:run".to_owned(),
+            format!(
+                "err:{}:{:?}:{:?}",
+                ErrorCode::NotAttached,
+                Some(StopReason::Exited),
+                Some(&["backtrace".to_owned(), "locals".to_owned()][..])
+            ),
+            "resp:help".to_owned(),
+            "resp:run".to_owned(),
+            "resp:status".to_owned(),
+            "resp:quit".to_owned(),
+        ]
+    );
+    assert!(messages.iter().any(|msg| matches!(
+        msg,
+        Message::Response(resp) if resp.command == "run" && matches!(&resp.data, ResponseData::Launched(_))
+    )));
+}
+
+#[test]
+fn json_batch_skips_commands_after_kill_with_killed_reason()
+{
+    use ferros_protocol::{ErrorCode, Message, StopReason};
+
+    let mock = mock();
+    let (ok, messages) = batch_json(&mock, &["kill", "backtrace", "locals"]);
+    assert!(!ok);
+
+    let errors: Vec<_> = messages
+        .iter()
+        .filter_map(|msg| match msg {
+            Message::Error(err) => Some(err),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(errors.len(), 1, "{messages:#?}");
+    assert_eq!(errors[0].error.code, ErrorCode::NotAttached);
+    let detail = errors[0].error.detail.as_deref().expect("detail");
+    assert_eq!(
+        detail.skipped.as_deref(),
+        Some(&["backtrace".to_owned(), "locals".to_owned()][..])
+    );
+    assert_eq!(detail.reason, Some(StopReason::Killed));
+}
+
+#[test]
+fn json_batch_no_error_when_only_quit_follows_exit()
+{
+    use ferros_protocol::Message;
+
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let (ok, messages) = batch_json(&mock, &["run", "quit"]);
+    assert!(ok, "{messages:#?}");
+    assert!(!messages.iter().any(|msg| matches!(msg, Message::Error(_))), "{messages:#?}");
+}

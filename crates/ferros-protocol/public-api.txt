@@ -780,7 +780,9 @@ pub ferros_protocol::error::ErrorDetail::breakpoint_id: core::option::Option<u64
 pub ferros_protocol::error::ErrorDetail::os_code: core::option::Option<i64>
 pub ferros_protocol::error::ErrorDetail::path: core::option::Option<alloc::string::String>
 pub ferros_protocol::error::ErrorDetail::pid: core::option::Option<u32>
+pub ferros_protocol::error::ErrorDetail::reason: core::option::Option<ferros_protocol::stop::StopReason>
 pub ferros_protocol::error::ErrorDetail::remedy: core::option::Option<alloc::string::String>
+pub ferros_protocol::error::ErrorDetail::skipped: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ferros_protocol::error::ErrorDetail::thread_id: core::option::Option<u64>
 impl ferros_protocol::error::ErrorDetail
 pub fn ferros_protocol::error::ErrorDetail::is_empty(&self) -> bool
@@ -1495,7 +1497,9 @@ pub ferros_protocol::ErrorDetail::breakpoint_id: core::option::Option<u64>
 pub ferros_protocol::ErrorDetail::os_code: core::option::Option<i64>
 pub ferros_protocol::ErrorDetail::path: core::option::Option<alloc::string::String>
 pub ferros_protocol::ErrorDetail::pid: core::option::Option<u32>
+pub ferros_protocol::ErrorDetail::reason: core::option::Option<ferros_protocol::stop::StopReason>
 pub ferros_protocol::ErrorDetail::remedy: core::option::Option<alloc::string::String>
+pub ferros_protocol::ErrorDetail::skipped: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ferros_protocol::ErrorDetail::thread_id: core::option::Option<u64>
 impl ferros_protocol::error::ErrorDetail
 pub fn ferros_protocol::error::ErrorDetail::is_empty(&self) -> bool

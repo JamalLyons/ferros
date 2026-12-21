@@ -125,10 +125,12 @@ fn error_object()
         os_code: Some(-4),
         path: Some("/a".into()),
         remedy: Some("sign it".into()),
+        skipped: Some(vec!["backtrace".into(), "locals".into()]),
+        reason: Some(StopReason::Exited),
     };
     golden(
         &all,
-        r#"{"pid":1,"breakpoint_id":2,"thread_id":3,"os_code":-4,"path":"/a","remedy":"sign it"}"#,
+        r#"{"pid":1,"breakpoint_id":2,"thread_id":3,"os_code":-4,"path":"/a","remedy":"sign it","skipped":["backtrace","locals"],"reason":"exited"}"#,
     );
 }
 

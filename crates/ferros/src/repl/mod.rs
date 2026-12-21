@@ -474,7 +474,7 @@ impl Ctx<'_>
     pub fn emit_queued_output(&mut self)
     {
         match self.format {
-            OutputFormat::Json => emit_queued_json(&self.debugger.controller, self.out),
+            OutputFormat::Json => json::emit_queued(&self.debugger.controller, self.out),
             OutputFormat::Text => self.debugger.print_queued_output(self.err),
             OutputFormat::Rpc => {}
         }
@@ -723,22 +723,6 @@ pub fn run_line<'a>(ctx: &mut Ctx<'_>, line: &'a str) -> Option<Ran<'a>>
     })
 }
 
-/// Drain captured output already published and write it as JSON events to `out`.
-fn emit_queued_json(controller: &Controller, out: &mut dyn Write)
-{
-    for event in controller.drain_events() {
-        if matches!(
-            event,
-            ControllerEvent::Output(_)
-                | ControllerEvent::OutputDropped { .. }
-                | ControllerEvent::Log(_)
-                | ControllerEvent::BreakpointChanged(_)
-        ) {
-            let _ = json::write_controller_event(out, &event);
-        }
-    }
-}
-
 /// Release the process ([`Debugger::finish`]) and emit any drained output according to
 /// `format`.
 fn release_with_format(
@@ -751,7 +735,7 @@ fn release_with_format(
     let finished = debugger.finish();
     match format {
         OutputFormat::Text => debugger.print_queued_output(err),
-        OutputFormat::Json => emit_queued_json(&debugger.controller, out),
+        OutputFormat::Json => json::emit_queued(&debugger.controller, out),
         OutputFormat::Rpc => {}
     }
     finished.map_err(|error| {
@@ -880,6 +864,8 @@ fn run_with_format<R: BufRead>(
     format: OutputFormat,
 ) -> bool
 {
+    let json_batch = format == OutputFormat::Json && matches!(input, Input::Lines(_));
+    let mut batch_skip = json::BatchSkip::new(json_batch, &debugger.controller);
     let mut ok = true;
     let mut quit = false;
     loop {
@@ -894,6 +880,9 @@ fn run_with_format<R: BufRead>(
                 break;
             }
         };
+        if batch_skip.intercept(&line, out, &mut ok) {
+            continue;
+        }
         let mut ctx = Ctx {
             debugger,
             out,
@@ -908,6 +897,7 @@ fn run_with_format<R: BufRead>(
         let suspend = ctx.suspend.take();
         quit = ctx.quit;
         let Some(ran) = ran else { continue };
+        batch_skip.update(&ran.result, &debugger.controller);
         let mut outcome: Result<(), CommandError> = match (ran.result, ran.command) {
             (Ok(data), Some(command)) => match format {
                 OutputFormat::Text => out
@@ -938,6 +928,7 @@ fn run_with_format<R: BufRead>(
             break;
         }
     }
+    batch_skip.finish(out, &mut ok);
     input.finish();
     if !quit {
         match release_with_format(debugger, out, err, format) {

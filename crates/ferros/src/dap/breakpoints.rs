@@ -120,6 +120,7 @@ impl Conditions
             hit_condition: self.hit_condition,
             condition: self.condition.clone(),
             log_message: self.log_message.clone(),
+            log_collect: None,
             hardware: self.hardware,
         }
     }

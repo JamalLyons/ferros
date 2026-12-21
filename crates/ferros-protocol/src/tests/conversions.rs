@@ -410,6 +410,7 @@ fn breakpoint_from_logical_breakpoint()
         hit_condition: None,
         condition: None,
         log_message: None,
+        log_collect: None,
         sites: vec![ferros_core::BreakpointSite {
             address: Address::new(0x1_0000_3e10),
             position: position(),
@@ -732,6 +733,7 @@ fn payloads_from_core()
         hit_condition: None,
         condition: None,
         log_message: None,
+        log_collect: None,
         sites: Vec::new(),
         pending: Some("no process".into()),
         hardware: false,
@@ -818,6 +820,7 @@ fn events_from_controller_events()
         hit_condition: None,
         condition: None,
         log_message: None,
+        log_collect: None,
         sites: Vec::new(),
         pending: None,
         hardware: false,
@@ -832,5 +835,56 @@ fn events_from_controller_events()
     assert_eq!(
         EventData::from_controller(&ControllerEvent::WaitFailed(DebuggerError::NotAttached)),
         None
+    );
+}
+
+#[test]
+fn log_report_event_from_controller()
+{
+    let report = EventData::from_controller(&ControllerEvent::LogReport(ferros_core::LogpointReport {
+        id: LogicalBreakpointId::new(3),
+        hits: 5000,
+        series: vec![
+            ferros_core::LogSeries {
+                path: "i".into(),
+                first: "1".into(),
+                last: "5000".into(),
+                distinct: 32,
+                distinct_capped: true,
+                runs: Vec::new(),
+            },
+            ferros_core::LogSeries {
+                path: "it.qty".into(),
+                first: "10".into(),
+                last: "10".into(),
+                distinct: 2,
+                distinct_capped: false,
+                runs: vec![
+                    ferros_core::LogRun {
+                        value: "10".into(),
+                        count: 3141,
+                    },
+                    ferros_core::LogRun {
+                        value: "0".into(),
+                        count: 1,
+                    },
+                    ferros_core::LogRun {
+                        value: "10".into(),
+                        count: 1858,
+                    },
+                ],
+            },
+        ],
+        samples: vec![ferros_core::LogSample {
+            hit: 3142,
+            thread: THREAD,
+            text: "3142 0".into(),
+        }],
+        samples_dropped: 0,
+    }))
+    .expect("a log_report event");
+    golden(
+        &crate::Event::new(report),
+        r#"{"version":1,"kind":"event","event":"log_report","data":{"breakpoint_id":3,"hits":5000,"series":[{"path":"i","first":"1","last":"5000","distinct":32,"distinct_capped":true},{"path":"it.qty","first":"10","last":"10","distinct":2,"runs":[{"value":"10","count":3141},{"value":"0","count":1},{"value":"10","count":1858}]}],"samples":[{"hit":3142,"thread_id":259,"text":"3142 0"}]}}"#,
     );
 }

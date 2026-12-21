@@ -24,8 +24,8 @@ use ferros_core::error::DebuggerError;
 #[cfg(any(doc, test, feature = "test-util"))]
 use ferros_core::session::Session;
 use ferros_core::session::{
-    BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, ProcessOwnership,
-    ResolvedLocation, SessionState, SourcePosition, ThreadStopReason, Watchpoint, WatchpointId,
+    BreakpointLocation, HitCondition, LogCollect, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, LogpointReport,
+    ProcessOwnership, ResolvedLocation, SessionState, SourcePosition, ThreadStopReason, Watchpoint, WatchpointId,
 };
 use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
@@ -292,6 +292,9 @@ pub struct BreakpointSpec
     pub condition: Option<ValueCondition>,
     /// A logpoint's message; `None` for a breakpoint that stops.
     pub log_message: Option<LogMessage>,
+    /// When `Some`, aggregate logpoint hits into one [`LogpointReport`] flushed at the
+    /// next stop or exit instead of streaming one message per hit.
+    pub log_collect: Option<LogCollect>,
     /// Whether its sites are hardware execution breakpoints
     /// ([`Session::set_hardware_breakpoint`]) instead of traps.
     pub hardware: bool,
@@ -308,6 +311,7 @@ impl BreakpointSpec
             hit_condition: None,
             condition: None,
             log_message: None,
+            log_collect: None,
             hardware: false,
         }
     }
@@ -599,6 +603,15 @@ pub enum Request
         id: LogicalBreakpointId,
         /// The message to print at each hit, or `None`.
         message: Option<LogMessage>,
+    },
+    /// Enable or clear `collect` aggregation on a logpoint
+    /// ([`Session::set_breakpoint_log_collect`]). Answered with [`Response::Breakpoint`].
+    SetBreakpointLogCollect
+    {
+        /// The logical breakpoint to update.
+        id: LogicalBreakpointId,
+        /// The collect configuration, or `None` to stream each hit.
+        collect: Option<LogCollect>,
     },
     /// Remove a breakpoint ([`Session::delete_breakpoint`]). Answered with
     /// [`Response::Done`].
@@ -1163,6 +1176,9 @@ pub enum ControllerEvent
     /// A logpoint was hit and printed its message; the program did not stop. Published
     /// in hit order, before the stop or exit that follows the hits.
     Log(LogpointMessage),
+    /// An aggregated summary of a `collect` logpoint, flushed at the next stop or exit.
+    /// Published in breakpoint id order, before the stop or exit that triggered the flush.
+    LogReport(LogpointReport),
     /// A pending logical breakpoint resolved (for example when a shared library loaded).
     /// Published in id order, before any stop or exit that follows.
     BreakpointChanged(Box<LogicalBreakpoint>),

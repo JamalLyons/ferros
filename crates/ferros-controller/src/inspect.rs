@@ -230,6 +230,7 @@ pub(super) fn set_conditional_breakpoint(session: &mut Session, spec: crate::Bre
         hit_condition,
         condition,
         log_message,
+        log_collect,
         hardware,
     } = spec;
     let id = if hardware {
@@ -239,7 +240,8 @@ pub(super) fn set_conditional_breakpoint(session: &mut Session, spec: crate::Bre
     };
     let conditioned = session
         .set_breakpoint_condition(id, condition)
-        .and_then(|()| session.set_breakpoint_log_message(id, log_message));
+        .and_then(|()| session.set_breakpoint_log_message(id, log_message))
+        .and_then(|()| session.set_breakpoint_log_collect(id, log_collect));
     if let Err(error) = conditioned {
         if let Err(cleanup) = session.delete_breakpoint(id) {
             tracing::warn!("could not delete breakpoint {} after a failed edit: {cleanup}", id.raw());

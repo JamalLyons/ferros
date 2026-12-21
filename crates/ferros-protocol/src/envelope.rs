@@ -16,8 +16,8 @@ use crate::disassembly::Disassembly;
 use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
-    FrameSelected, Globals, Help, ImagesList, Locals, Log, Memory, Output, OutputDropped, Print, Quit, RegisterSet, Started,
-    Status, StepFilter, ThreadSelected, ThreadsList, ValueChildrenPage,
+    FrameSelected, Globals, Help, ImagesList, Locals, Log, LogReport, Memory, Output, OutputDropped, Print, Quit,
+    RegisterSet, Started, Status, StepFilter, ThreadSelected, ThreadsList, ValueChildrenPage,
 };
 use crate::stop::Stop;
 use crate::watchpoint::{Watchpoint, WatchpointDeleted, WatchpointsList};
@@ -283,6 +283,8 @@ pub enum EventData
     Breakpoint(BreakpointEvent),
     /// A logpoint printed its message; the program did not stop.
     Log(Log),
+    /// An aggregated summary of a `collect` logpoint, emitted at the next stop or exit.
+    LogReport(LogReport),
 }
 
 impl EventData
@@ -303,6 +305,7 @@ impl EventData
             ControllerEvent::Output(output) => Some(Self::Output(Output::from(output))),
             ControllerEvent::OutputDropped { bytes } => Some(Self::OutputDropped(OutputDropped { bytes: *bytes })),
             ControllerEvent::Log(message) => Some(Self::Log(Log::from(message))),
+            ControllerEvent::LogReport(report) => Some(Self::LogReport(LogReport::from(report))),
             ControllerEvent::BreakpointChanged(breakpoint) => Some(Self::Breakpoint(BreakpointEvent {
                 reason: crate::payloads::BreakpointEventReason::Changed,
                 breakpoint: crate::breakpoint::Breakpoint::from(breakpoint.as_ref()),

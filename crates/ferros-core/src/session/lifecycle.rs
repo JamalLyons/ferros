@@ -471,6 +471,7 @@ impl Session
     /// Apply a stop event to the session and return it as the caller sees it.
     fn handle_stop(&mut self, event: StopEvent) -> StopEvent
     {
+        self.flush_logpoint_reports();
         self.interrupt_requested = false;
         self.reset_selected_frame();
         self.invalidate_stack_cache();

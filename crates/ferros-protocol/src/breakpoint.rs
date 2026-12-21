@@ -181,6 +181,15 @@ pub struct Breakpoint
     /// after v1 shipped; readers of v1 ignore it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_message: Option<String>,
+    /// `true` when this logpoint aggregates hits into a `log_report` event on the next stop
+    /// or exit; absent for plain logpoints and stopping breakpoints (added after v1 shipped;
+    /// readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collect: bool,
+    /// The `where` filter for sampling matching hits in a `collect` report; absent when
+    /// none (added after v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collect_where: Option<String>,
     /// `null` when resolved; otherwise why it is not.
     pub pending: Option<String>,
     /// Its resolved traps.
@@ -203,6 +212,11 @@ impl From<&LogicalBreakpoint> for Breakpoint
             hit_condition: breakpoint.hit_condition.map(HitCondition::from),
             condition: breakpoint.condition.as_ref().map(ToString::to_string),
             log_message: breakpoint.log_message.as_ref().map(ToString::to_string),
+            collect: breakpoint.log_collect.is_some(),
+            collect_where: breakpoint
+                .log_collect
+                .as_ref()
+                .and_then(|collect| collect.where_condition.as_ref().map(ToString::to_string)),
             pending: breakpoint.pending.clone(),
             sites: breakpoint.sites.iter().map(BreakpointSite::from).collect(),
             hardware: breakpoint.hardware,

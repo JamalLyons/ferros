@@ -127,6 +127,7 @@ pub fn breakpoint(id: u64, file: &str, line: u32, function: &str) -> LogicalBrea
         hit_condition: None,
         condition: None,
         log_message: None,
+        log_collect: None,
         sites: vec![site(file, line, function)],
         pending: None,
         hardware: false,

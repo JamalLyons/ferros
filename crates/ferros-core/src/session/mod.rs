@@ -104,13 +104,16 @@ mod value_tree;
 mod variables;
 mod watchpoints;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use self::async_frames::{AsyncFrame, AsyncFrameVariables};
 pub use self::breakpoints::{BreakpointHit, HitCondition, LogicalBreakpoint, LogicalBreakpointId};
-pub use self::conditions::LogpointMessage;
+pub use self::conditions::{
+    LogCollect, LogRun, LogSample, LogSeries, LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS,
+    MAX_COLLECT_SAMPLES,
+};
 pub use self::disassemble::{DisassembledInstruction, MAX_DISASSEMBLY};
 pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
 pub use self::thread_stops::ThreadStopReason;
@@ -243,6 +246,10 @@ pub struct Session
     logpoint_messages: Vec<LogpointMessage>,
     /// Logpoint messages dropped since the last one queued.
     dropped_logs: u64,
+    /// In-flight `collect` logpoint aggregators, keyed by logical breakpoint id.
+    logpoint_collectors: BTreeMap<LogicalBreakpointId, conditions::LogCollector>,
+    /// Aggregated `collect` logpoint reports flushed at the last stop or exit.
+    logpoint_reports: Vec<LogpointReport>,
     /// Pending logical breakpoints that resolved since the last call to
     /// [`Session::take_breakpoint_changes`].
     breakpoint_changes: Vec<LogicalBreakpoint>,
@@ -448,6 +455,8 @@ impl Session
             judged: None,
             logpoint_messages: Vec::new(),
             dropped_logs: 0,
+            logpoint_collectors: BTreeMap::new(),
+            logpoint_reports: Vec::new(),
             breakpoint_changes: Vec::new(),
             watches: watchpoints::Watches::default(),
             hardware_armed: Vec::new(),
@@ -691,6 +700,7 @@ impl Session
         self.panic_hooks.clear_process();
         self.image_load_hook = None;
         self.breakpoint_changes.clear();
+        self.logpoint_collectors.clear();
         self.interrupt_requested = false;
         self.deferred_error = None;
         self.stale_step = None;

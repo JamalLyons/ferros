@@ -188,7 +188,9 @@
 //! - Status and stops: `SessionState`, `ProcessOwnership`, `StopEvent`, `FaultKind`,
 //!   `ThreadId`, `SourcePosition`.
 //! - Breakpoints: `BreakpointLocation`, `BreakpointSite`, `BreakpointHit`, `HitCondition`,
-//!   `LogicalBreakpoint`, `LogicalBreakpointId`, `LogpointMessage`, `ResolvedLocation`, `ValueCondition`,
+//!   `LogicalBreakpoint`, `LogicalBreakpointId`, `LogpointMessage`, `LogCollect`,
+//!   `LogpointReport`, `LogSeries`, `LogRun`, `LogSample`, `MAX_COLLECT_DISTINCT`,
+//!   `MAX_COLLECT_RUNS`, `MAX_COLLECT_SAMPLES`, `ResolvedLocation`, `ValueCondition`,
 //!   `CompareOp`, `LogMessage`.
 //! - Frames, registers and memory: `StackFrame`, `StackTrace`, `FrameId`, `FrameKind`, `FrameOrigin`,
 //!   `FrameRegisters`, `Registers`, `Architecture`, `Address`, `MemoryPermissions`,
@@ -259,7 +261,8 @@ pub use ferros_core::{
     BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, CheckStatus, ChildKind, CompareOp, CoroutineState,
     DebuggerError, DetachMode, DiagnosticReport, DisassembledInstruction, Environment, FaultKind, FerrosInfo, FormatOptions,
     FormattedValue, FrameId, FrameKind, FrameOrigin, FrameRegisters, FunctionSymbol, HitCondition, ImageRole, LaunchSpec,
-    LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY, MAX_PAGE,
+    LoadedImage, LogCollect, LogMessage, LogRun, LogSample, LogSeries, LogicalBreakpoint, LogicalBreakpointId,
+    LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS, MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY, MAX_PAGE,
     MemoryPermissions, MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, Path, PathError, ProcessGroup, ProcessId,
     ProcessOwnership, REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation, Result, Session,
     SessionState, SourceFile, SourceLocation, SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent,

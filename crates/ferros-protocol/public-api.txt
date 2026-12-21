@@ -132,6 +132,8 @@ pub fn ferros_core::session::breakpoints::HitCondition::from(ferros_protocol::br
 impl core::fmt::Display for ferros_protocol::breakpoint::HitCondition
 pub fn ferros_protocol::breakpoint::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_protocol::breakpoint::Breakpoint
+pub ferros_protocol::breakpoint::Breakpoint::collect: bool
+pub ferros_protocol::breakpoint::Breakpoint::collect_where: core::option::Option<alloc::string::String>
 pub ferros_protocol::breakpoint::Breakpoint::condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::breakpoint::Breakpoint::enabled: bool
 pub ferros_protocol::breakpoint::Breakpoint::hardware: bool
@@ -688,6 +690,7 @@ pub ferros_protocol::envelope::EventData::Continued(ferros_protocol::payloads::C
 pub ferros_protocol::envelope::EventData::Exited(ferros_protocol::payloads::Exited)
 pub ferros_protocol::envelope::EventData::Launched(ferros_protocol::payloads::Started)
 pub ferros_protocol::envelope::EventData::Log(ferros_protocol::payloads::Log)
+pub ferros_protocol::envelope::EventData::LogReport(ferros_protocol::payloads::LogReport)
 pub ferros_protocol::envelope::EventData::Output(ferros_protocol::payloads::Output)
 pub ferros_protocol::envelope::EventData::OutputDropped(ferros_protocol::payloads::OutputDropped)
 pub ferros_protocol::envelope::EventData::Stopped(ferros_protocol::stop::Stop)
@@ -944,6 +947,8 @@ pub ferros_protocol::params::BacktraceParams::limit: core::option::Option<u64>
 pub ferros_protocol::params::BacktraceParams::origin: core::option::Option<ferros_protocol::frame::FrameOrigin>
 pub struct ferros_protocol::params::BreakParams
 pub ferros_protocol::params::BreakParams::address: core::option::Option<ferros_protocol::params::AddressParam>
+pub ferros_protocol::params::BreakParams::collect: bool
+pub ferros_protocol::params::BreakParams::collect_where: core::option::Option<alloc::string::String>
 pub ferros_protocol::params::BreakParams::condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::params::BreakParams::file: core::option::Option<alloc::string::String>
 pub ferros_protocol::params::BreakParams::function: core::option::Option<alloc::string::String>
@@ -1131,6 +1136,34 @@ pub ferros_protocol::payloads::Log::text: alloc::string::String
 pub ferros_protocol::payloads::Log::thread_id: u64
 impl core::convert::From<&ferros_core::session::conditions::LogpointMessage> for ferros_protocol::payloads::Log
 pub fn ferros_protocol::payloads::Log::from(&ferros_core::session::conditions::LogpointMessage) -> Self
+pub struct ferros_protocol::payloads::LogReport
+pub ferros_protocol::payloads::LogReport::breakpoint_id: u64
+pub ferros_protocol::payloads::LogReport::hits: u64
+pub ferros_protocol::payloads::LogReport::samples: alloc::vec::Vec<ferros_protocol::payloads::LogSample>
+pub ferros_protocol::payloads::LogReport::samples_dropped: u64
+pub ferros_protocol::payloads::LogReport::series: alloc::vec::Vec<ferros_protocol::payloads::LogSeries>
+impl core::convert::From<&ferros_core::session::conditions::LogpointReport> for ferros_protocol::payloads::LogReport
+pub fn ferros_protocol::payloads::LogReport::from(&ferros_core::session::conditions::LogpointReport) -> Self
+pub struct ferros_protocol::payloads::LogRun
+pub ferros_protocol::payloads::LogRun::count: u64
+pub ferros_protocol::payloads::LogRun::value: alloc::string::String
+impl core::convert::From<&ferros_core::session::conditions::LogRun> for ferros_protocol::payloads::LogRun
+pub fn ferros_protocol::payloads::LogRun::from(&ferros_core::session::conditions::LogRun) -> Self
+pub struct ferros_protocol::payloads::LogSample
+pub ferros_protocol::payloads::LogSample::hit: u64
+pub ferros_protocol::payloads::LogSample::text: alloc::string::String
+pub ferros_protocol::payloads::LogSample::thread_id: u64
+impl core::convert::From<&ferros_core::session::conditions::LogSample> for ferros_protocol::payloads::LogSample
+pub fn ferros_protocol::payloads::LogSample::from(&ferros_core::session::conditions::LogSample) -> Self
+pub struct ferros_protocol::payloads::LogSeries
+pub ferros_protocol::payloads::LogSeries::distinct: usize
+pub ferros_protocol::payloads::LogSeries::distinct_capped: bool
+pub ferros_protocol::payloads::LogSeries::first: alloc::string::String
+pub ferros_protocol::payloads::LogSeries::last: alloc::string::String
+pub ferros_protocol::payloads::LogSeries::path: alloc::string::String
+pub ferros_protocol::payloads::LogSeries::runs: alloc::vec::Vec<ferros_protocol::payloads::LogRun>
+impl core::convert::From<&ferros_core::session::conditions::LogSeries> for ferros_protocol::payloads::LogSeries
+pub fn ferros_protocol::payloads::LogSeries::from(&ferros_core::session::conditions::LogSeries) -> Self
 pub struct ferros_protocol::payloads::Memory
 pub ferros_protocol::payloads::Memory::address: ferros_protocol::hex::HexAddress
 pub ferros_protocol::payloads::Memory::hex: alloc::string::String
@@ -1421,6 +1454,7 @@ pub ferros_protocol::EventData::Continued(ferros_protocol::payloads::Continued)
 pub ferros_protocol::EventData::Exited(ferros_protocol::payloads::Exited)
 pub ferros_protocol::EventData::Launched(ferros_protocol::payloads::Started)
 pub ferros_protocol::EventData::Log(ferros_protocol::payloads::Log)
+pub ferros_protocol::EventData::LogReport(ferros_protocol::payloads::LogReport)
 pub ferros_protocol::EventData::Output(ferros_protocol::payloads::Output)
 pub ferros_protocol::EventData::OutputDropped(ferros_protocol::payloads::OutputDropped)
 pub ferros_protocol::EventData::Stopped(ferros_protocol::stop::Stop)
@@ -1582,6 +1616,8 @@ pub fn ferros_protocol::async_task::AsyncTasksList::with_stop(self, u64) -> Self
 impl core::convert::From<&ferros_core::async_rt::AsyncTasks> for ferros_protocol::async_task::AsyncTasksList
 pub fn ferros_protocol::async_task::AsyncTasksList::from(&ferros_core::async_rt::AsyncTasks) -> Self
 pub struct ferros_protocol::Breakpoint
+pub ferros_protocol::Breakpoint::collect: bool
+pub ferros_protocol::Breakpoint::collect_where: core::option::Option<alloc::string::String>
 pub ferros_protocol::Breakpoint::condition: core::option::Option<alloc::string::String>
 pub ferros_protocol::Breakpoint::enabled: bool
 pub ferros_protocol::Breakpoint::hardware: bool

@@ -1,0 +1,12 @@
+diff -ru a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -40,7 +40,7 @@
+         let discount = gross * u64::from(order.discount_bps) / 10_000;
+         if order.qty >= 50 && order.discount_bps >= 500 {
+             let rebate = gross * 800 / 10_000;
+-            order.total_cents = gross + rebate - discount;
++            order.total_cents = gross.saturating_sub(discount + rebate);
+         } else {
+             order.total_cents = gross - discount;
+         }

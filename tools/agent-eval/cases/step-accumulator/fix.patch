@@ -1,0 +1,13 @@
+diff -ru a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -36,7 +36,9 @@
+         }
+         if streak >= 3 {
+             bonus = 15;
++        } else {
++            bonus = 0;
+         }
+         balance += bonus;
+ 
+         penalty = if balance < 0 { 10 } else { 0 };

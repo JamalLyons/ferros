@@ -1,0 +1,11 @@
+diff -ru a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -42,6 +42,6 @@
+ 
+ fn assign_bucket(score: u32, max_score: u32, amount: u64, buckets: &mut [u64; 4]) {
+     let raw_idx = (score as usize * buckets.len()) / max_score as usize;
+-    let idx = raw_idx.min(buckets.len());
++    let idx = raw_idx.min(buckets.len() - 1);
+     buckets[idx] += amount;
+ }

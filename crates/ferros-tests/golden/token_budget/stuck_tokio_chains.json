@@ -1,0 +1,33 @@
+{
+  "max_delta_percent": 10,
+  "observations": [
+    {
+      "bytes": 404,
+      "command": "break token_budget/main.rs:<line:stuck_tokio_inspect>",
+      "index": 0,
+      "tokens": 114
+    },
+    {
+      "bytes": 523,
+      "command": "continue",
+      "index": 1,
+      "tokens": 145
+    },
+    {
+      "bytes": 637,
+      "command": "tasks --chains",
+      "index": 2,
+      "tokens": 164
+    },
+    {
+      "bytes": 836,
+      "command": "backtrace --async 6",
+      "index": 3,
+      "tokens": 230
+    }
+  ],
+  "session": "stuck_tokio_chains",
+  "tokenizer": "o200k_base",
+  "total_bytes": 2400,
+  "total_tokens": 653
+}

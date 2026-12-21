@@ -19,7 +19,7 @@
 //! - `---- Registers, memory and disassembly ----`: `format_registers`, `hexdump_memory`,
 //!   `disassembly`, `hexdump`.
 //! - `---- Threads, async tasks and frames ----`: `threads`, `thread`,
-//!   `async_task_state_name`, `async_tasks`, `async_backtrace`, `format_async_frame`,
+//!   `async_task_state_name`, `async_tasks`, `async_task_chains`, `async_backtrace`, `format_async_frame`,
 //!   `format_frame`, `images`, `help`.
 //! - `---- Values ----`: `stop_bundle`, `variable_line`, `push_handle`, `locals`, `print`, `globals`.
 
@@ -31,9 +31,9 @@ use ferros_protocol::payloads::{
     QuitAction, RegisterSet, Started, State, Status, StepFilter, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
-    AsyncBacktrace, AsyncFrame, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation, BreakpointSite,
-    CoroutineState, Disassembly, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop, StopReason, Variable,
-    Watchpoint,
+    AsyncBacktrace, AsyncFrame, AsyncTaskChains, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation,
+    BreakpointSite, CoroutineState, Disassembly, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
+    StopReason, Variable, Watchpoint,
 };
 
 /// Bytes shown by `memory` when no length is given.
@@ -148,6 +148,7 @@ impl Text<'_>
                 }
             }
             ResponseData::AsyncTasksList(list) => async_tasks(&mut text, list, async_ctx),
+            ResponseData::AsyncTaskChains(chains) => async_task_chains(&mut text, chains),
             ResponseData::AsyncBacktrace(bt) => async_backtrace(&mut text, command, args, bt, async_ctx),
             // `ResponseData` is `#[non_exhaustive]`; a payload this build cannot render
             // prints nothing.
@@ -755,6 +756,36 @@ fn async_tasks(text: &mut String, list: &AsyncTasksList, async_ctx: &AsyncRender
     }
 }
 
+/// `tasks --chains`: `<state>: task[s] <id>, …[ <function>[ at <file>:<line>]][ (in <root>)]`.
+fn async_task_chains(text: &mut String, chains: &AsyncTaskChains)
+{
+    if chains.groups.is_empty() {
+        match &chains.diagnostic {
+            Some(diagnostic) => line(text, format_args!("{diagnostic}")),
+            None => text.push_str("no async tasks\n"),
+        }
+        return;
+    }
+    for group in &chains.groups {
+        let plural = if group.ids.len() == 1 { "" } else { "s" };
+        let ids = group.ids.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
+        let _ = write!(text, "{}: task{plural} {ids}", async_task_state_name(group.state));
+        if let Some(function) = &group.function {
+            let _ = write!(text, " {function}");
+        }
+        if let Some(at) = &group.at {
+            let _ = write!(text, " at {at}");
+        }
+        if let Some(root) = &group.root {
+            let _ = write!(text, " (in {root})");
+        }
+        text.push('\n');
+    }
+    if let Some(diagnostic) = &chains.diagnostic {
+        line(text, format_args!("note: {diagnostic}"));
+    }
+}
+
 /// `task`, `backtrace`, `frame`, `up`, `down`, or `async_backtrace` for an async task.
 fn async_backtrace(text: &mut String, command: &str, args: &str, bt: &AsyncBacktrace, async_ctx: &AsyncRenderContext<'_>)
 {
@@ -1262,6 +1293,28 @@ mod tests
         assert_eq!(
             rendered,
             "* task 1 idle app::leaf at /w/src/main.rs:69\n  task 2 running (thread 77) \"bg\" app::worker\n"
+        );
+    }
+
+    #[test]
+    fn async_task_chains_render_one_line_per_group()
+    {
+        let text = Text { background_io: &[] };
+        let chains = AsyncTaskChains {
+            runtime: Some("tokio".into()),
+            groups: vec![ferros_protocol::AsyncTaskGroup {
+                ids: vec![1, 2],
+                state: AsyncTaskState::Idle,
+                function: Some("app::leaf".into()),
+                at: Some("src/main.rs:4".into()),
+                root: Some("app::outer".into()),
+            }],
+            diagnostic: None,
+            stop: None,
+        };
+        assert_eq!(
+            text.render("tasks", "--chains", &ResponseData::AsyncTaskChains(chains)),
+            "idle: tasks 1, 2 app::leaf at src/main.rs:4 (in app::outer)\n"
         );
     }
 

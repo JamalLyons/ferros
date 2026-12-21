@@ -82,6 +82,7 @@ const CORE_TOOLS: &[&str] = &[
     "step_out",
     "backtrace",
     "locals",
+    "tasks",
     "print",
     "expand_value",
     "quit",

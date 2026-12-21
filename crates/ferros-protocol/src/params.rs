@@ -519,6 +519,21 @@ pub struct ResumeParams
     pub full: Option<bool>,
 }
 
+/// `tasks` arguments: `chains` groups the tasks by identical await chain
+/// (`async_task_chains`); without it, `async_tasks_list`.
+///
+/// ```json
+/// {"chains": true}
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TasksParams
+{
+    /// Group by await chain.
+    #[serde(default)]
+    pub chains: bool,
+}
+
 /// `async_backtrace` arguments: the async task id whose logical call chain to read.
 ///
 /// ```json

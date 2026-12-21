@@ -345,7 +345,7 @@ fn strip_prefix(function: &str, prefix: Option<&str>) -> String
 }
 
 /// `file:line`, the file relative to `base` when inside it; `None` without a file.
-fn position(base: Option<&str>, file: Option<&str>, line: Option<u32>) -> Option<String>
+pub(crate) fn position(base: Option<&str>, file: Option<&str>, line: Option<u32>) -> Option<String>
 {
     let file = file?;
     let relative = base

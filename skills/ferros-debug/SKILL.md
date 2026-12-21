@@ -63,6 +63,7 @@ ferros launch --json -c 'break my_crate::handler' -c continue -c tasks -c 'bt --
 
 - `tasks` lists live Tokio 1.x tasks: `id`, `state` (`running`, `scheduled`, `idle`, `complete`), the `thread_id` polling a running task, and the `future` it is in. `runtime` is null with a `diagnostic` when no Tokio runtime is found; that is not an error.
 - `task <id>` selects a task, parked or running; `bt`, `frame`, `up`, `down`, `locals` and `print` then read its `.await` chain and the locals saved at its suspension point.
+- A stuck or hung program: `tasks --chains` groups tasks by identical await chain (ids, state, your `.await` as `file:line`) in one call; then `bt --async <id>` or `task <id>` for the odd one out.
 - `bt --async [id]` prints a task's logical call chain, innermost `.await` first, without changing the selection.
 - `next`, `step` and `finish` are await-aware: `next` over an `.await` stops on the next line of the same `async fn` when that task runs again, even on another worker thread. Only a task running on an OS thread can be stepped; for a parked task, set a breakpoint inside it.
 - Task names are always null (Tokio does not keep them); `spawn_location` is filled only when the program is built with `--cfg tokio_unstable`.

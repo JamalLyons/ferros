@@ -14,8 +14,9 @@ use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMo
 use ferros_core::{
     AsyncTask, AsyncTaskState, CoroutineState, DebuggerError, FormatOptions, LaunchSpec, StopEvent, ThreadId,
 };
+use ferros_protocol::{Message, ResponseData};
 use ferros_tests::fixture::Fixture;
-use ferros_tests::{fixture, harness};
+use ferros_tests::{fixture, harness, transcript};
 
 const FIXTURE: &str = "ferros_fixture_async_tokio";
 
@@ -377,5 +378,54 @@ fn interrupt_multi_thread_tokio_reports_thread_and_location()
         assert!(!frames.is_empty(), "expected non-empty backtrace on selected thread");
         assert_eq!(frames[0].thread, thread, "backtrace should be on the selected thread");
         assert!(selected_frame < frames.len(), "selected frame should be in range");
+    });
+}
+
+/// Issue #1278: `tasks --chains` puts the three tasks parked at one `.await` in one group,
+/// and every task in exactly one group.
+#[test]
+fn tasks_chains_groups_tasks_at_the_same_await()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("async_tokio");
+        let line = fixture.marker_line("task_running");
+        let breakpoint = format!("break async_tokio/main.rs:{line}");
+        let commands = [breakpoint.as_str(), "continue", "tasks --chains"];
+        let tag = t.tag();
+        let out = transcript::launch_batch_with(&tag, &fixture, &["--json"], &["current"], &commands, None);
+        assert!(out.status.success(), "{out:?}");
+
+        let chains = out
+            .stdout
+            .lines()
+            .find_map(|line| match Message::from_line(line).expect("a message") {
+                Message::Response(response) => match response.data {
+                    ResponseData::AsyncTaskChains(chains) => Some(chains),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("an async_task_chains response");
+        assert_eq!(chains.diagnostic, None, "{chains:?}");
+
+        let parked = chains
+            .groups
+            .iter()
+            .find(|group| group.root.as_deref() == Some(&format!("{FIXTURE}::parked_outer")))
+            .unwrap_or_else(|| panic!("a parked group: {chains:?}"));
+        assert_eq!(parked.ids.len(), 3, "{chains:?}");
+        assert_eq!(parked.state, ferros_protocol::AsyncTaskState::Idle, "{chains:?}");
+        assert_eq!(parked.function, Some(format!("{FIXTURE}::parked_leaf")), "{chains:?}");
+        let at = parked.at.as_deref().expect("the await's position");
+        let suffix = format!("async_tokio/main.rs:{}", fixture.marker_line("leaf_await"));
+        assert!(at.ends_with(&suffix), "{at}");
+
+        // The running task and the one it spawned are groups of their own.
+        assert_eq!(chains.groups.len(), 3, "{chains:?}");
+        let mut ids: Vec<u64> = chains.groups.iter().flat_map(|group| group.ids.clone()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 5, "{chains:?}");
     });
 }

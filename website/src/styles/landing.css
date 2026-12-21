@@ -141,6 +141,7 @@ pre {
   color: var(--dim);
   text-decoration: none;
   font-size: 0.95rem;
+  white-space: nowrap;
 }
 
 .bar nav a:hover {
@@ -163,8 +164,8 @@ main > section + section {
 /* Heading plus a short lede, used by sections that need one. */
 .head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 1.5rem clamp(2rem, 5vw, 4.5rem);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 1.5rem clamp(2rem, 4vw, 3.5rem);
   align-items: end;
 }
 
@@ -184,7 +185,8 @@ h2 {
 
 h2 {
   font-size: clamp(1.9rem, 4.2vw, 3rem);
-  max-width: 18ch;
+  max-width: 24ch;
+  text-wrap: balance;
 }
 
 /* Hero */
@@ -552,24 +554,38 @@ h2 {
   margin: 3.5rem 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(var(--n, 5), 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 2.25rem;
   position: relative;
 }
 
-.track::before {
+.track li {
+  position: relative;
+  min-width: 0;
+}
+
+.track li::before {
   content: '';
   position: absolute;
   top: 0.55rem;
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, var(--copper) 0 var(--done, 60%), var(--rule) var(--done, 60%));
+  background: var(--rule);
+}
+
+.track li.done::before {
+  background: var(--copper);
+}
+
+.track li.next::before {
+  background: linear-gradient(90deg, var(--copper) 0 0.55rem, var(--rule) 0.55rem);
 }
 
 .track a {
   display: grid;
   gap: 0.35rem;
-  padding-right: 1rem;
+  padding-right: 1.5rem;
   text-decoration: none;
   color: var(--ink);
 }
@@ -581,6 +597,7 @@ h2 {
   background: var(--bg);
   border: 2px solid var(--rule);
   position: relative;
+  z-index: 1;
   margin-bottom: 0.75rem;
 }
 
@@ -1010,7 +1027,7 @@ h2 {
 .foot nav a {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: 44px;
   color: var(--dim);
   text-decoration: none;
 }
@@ -1066,6 +1083,8 @@ h2 {
   }
 
   .track::before {
+    content: '';
+    position: absolute;
     top: 0;
     bottom: 0;
     left: calc(0.5rem + 0.55rem - 1px);
@@ -1073,6 +1092,10 @@ h2 {
     width: 2px;
     height: auto;
     background: linear-gradient(180deg, var(--copper) 0 var(--done, 55%), var(--rule) var(--done, 55%));
+  }
+
+  .track li::before {
+    display: none;
   }
 
   .track a {
@@ -1088,13 +1111,26 @@ h2 {
   }
 }
 
-@media (max-width: 480px) {
-  .bar nav a:nth-child(2),
-  .bar nav a:nth-child(3),
-  .bar nav a:nth-child(4) {
-    display: none;
+@media (max-width: 640px) {
+  .bar {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
   }
 
+  .bar nav {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 0 0.65rem;
+    margin-left: -0.5rem;
+    margin-right: -0.5rem;
+  }
+
+  .bar nav a {
+    font-size: 0.9rem;
+  }
+}
+
+@media (max-width: 480px) {
   .foot {
     grid-template-columns: 1fr 1fr;
   }

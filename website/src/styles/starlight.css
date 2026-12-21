@@ -237,18 +237,25 @@ h1#_top {
   letter-spacing: -0.012em;
 }
 
-.sl-markdown-content .sl-heading-wrapper.level-h2 {
+/* Starlight currently emits plain h2/h3 (no .sl-heading-wrapper). Keep more
+   space above a heading than below it, and leave at least the 1rem flow gap
+   between a heading and the following block. */
+.sl-markdown-content h2:not(:where(.not-content *)) {
   margin-top: 2.75rem;
   padding-top: 1.5rem;
   border-top: 1px solid var(--ferros-rule);
 }
 
-.sl-markdown-content .sl-heading-wrapper.level-h3 {
+.sl-markdown-content h3:not(:where(.not-content *)) {
   margin-top: 2rem;
 }
 
 .sl-markdown-content :is(h2, h3) + *:not(:where(.not-content *)) {
-  margin-top: 0.75rem;
+  margin-top: 1rem;
+}
+
+.sl-markdown-content :is(ul, ol):not(.sl-steps) > li + li:not(:where(.not-content *)) {
+  margin-top: 0.5rem;
 }
 
 .sl-markdown-content strong {

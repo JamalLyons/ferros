@@ -108,6 +108,22 @@ final class FixturesTests: XCTestCase {
         XCTAssertEqual(left, ["ferros", "ferros.entitlements"])
     }
 
+    func testCargoBuildArgsUnifyDebugFeaturesAndKeepReleaseDefault() {
+        let debug = SignedFerros.cargoBuildArgs(release: false)
+        XCTAssertTrue(debug.contains("--package=ferros"))
+        XCTAssertTrue(debug.contains("--bin=ferros"))
+        XCTAssertTrue(debug.contains("--message-format=json"))
+        XCTAssertTrue(debug.contains("--features=\(SignedFerros.debugFeatures)"))
+        XCTAssertFalse(debug.contains("--release"))
+
+        let release = SignedFerros.cargoBuildArgs(release: true)
+        XCTAssertTrue(release.contains("--package=ferros"))
+        XCTAssertTrue(release.contains("--bin=ferros"))
+        XCTAssertTrue(release.contains("--message-format=json"))
+        XCTAssertTrue(release.contains("--release"))
+        XCTAssertFalse(release.contains { $0.hasPrefix("--features") })
+    }
+
     func testExecutableFromCargoJSON() {
         let json = """
             {"reason":"compiler-artifact","target":{"kind":["lib"],"name":"x"},"executable":null}

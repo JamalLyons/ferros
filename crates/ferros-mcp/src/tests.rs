@@ -155,3 +155,138 @@ fn serve_answers_a_malformed_line_with_a_parse_error()
     );
     assert_eq!(lines[1]["id"], 2);
 }
+
+#[test]
+fn error_and_no_session_text_are_compact_single_line_json()
+{
+    let mut server = server();
+    let error = call(&mut server, "locals", &json!({}));
+    let text = error["content"][0]["text"].as_str().expect("text");
+    assert!(!text.contains('\n'), "expected compact single-line JSON: {text}");
+    assert!(
+        text.starts_with(r#"{"error":{"code":"mcp","message":"#),
+        "expected code before message: {text}"
+    );
+    assert_eq!(serde_json::from_str::<Value>(text).expect("json"), error["structuredContent"]);
+
+    let quit = call(&mut server, "quit", &json!({}));
+    let text = quit["content"][0]["text"].as_str().expect("text");
+    assert_eq!(text, r#"{"state":"no_session"}"#);
+    assert_eq!(serde_json::from_str::<Value>(text).expect("json"), quit["structuredContent"]);
+}
+
+#[test]
+fn child_results_and_events_keep_compact_json_in_child_key_order()
+{
+    use std::fs;
+    use std::process::Command;
+
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup
+    {
+        fn drop(&mut self)
+        {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    let unique = format!("ferros-mcp-fake-rpc-{}", std::process::id());
+    let script_path = std::env::temp_dir().join(unique);
+    let script = r#"#!/bin/sh
+printf '%s\n' '{"jsonrpc":"2.0","method":"event/launched","params":{"version":1,"pid":42,"program":"/bin/true"}}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"locals"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"version":1,"type":"locals","data":{"frame_index":0,"variables":[{"name":"counter","type_name":"u64","value":"1","available":true,"address":"0x100"}]}}}'
+      ;;
+    *'"method":"continue"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"version":1,"type":"status","data":{"state":"running"}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint","thread_id":7,"location":{"file":"main.rs","line":10}}}'
+      ;;
+    *'"method":"print"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32010,"message":"not found","data":{"version":1,"code":"variable_not_found","detail":{"remedy":"check name","variable":"missing"}}}}'
+      ;;
+    *'"method":"quit"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","method":"event/output","params":{"version":1,"stream":"stdout","text":"done\n"}}'
+      printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"version":1,"type":"quit","data":{"action":"killed","pid":42}}}'
+      exit 0
+      ;;
+  esac
+done
+"#;
+    fs::write(&script_path, script).expect("write fake ferros script");
+    let status = Command::new("chmod")
+        .arg("+x")
+        .arg(&script_path)
+        .status()
+        .expect("chmod fake ferros script");
+    assert!(status.success(), "chmod failed: {status}");
+
+    let _cleanup = Cleanup(script_path.clone());
+
+    let mut server = Server::new(Tools::new(script_path));
+
+    // launch: compact, child key order ("pid" before "program", "version" stripped).
+    let launched = call(&mut server, "launch", &json!({"program": "/bin/true"}));
+    assert_eq!(launched["isError"], false, "{launched}");
+    let text = launched["content"][0]["text"].as_str().expect("text");
+    assert!(!text.contains('\n'), "launch text not single-line: {text}");
+    assert!(
+        text.starts_with(r#"{"launched":{"pid":42,"program":"/bin/true"},"state":"stopped","next":"#),
+        "launch text order mismatch: {text}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(text).expect("json"),
+        launched["structuredContent"]
+    );
+
+    // locals: compact, "type" before "data", "frame_index" before "variables", "name" before "address".
+    let locals = call(&mut server, "locals", &json!({}));
+    assert_eq!(locals["isError"], false, "{locals}");
+    let text = locals["content"][0]["text"].as_str().expect("text");
+    assert!(!text.contains('\n'), "locals text not single-line: {text}");
+    assert_eq!(
+        text,
+        r#"{"type":"locals","data":{"frame_index":0,"variables":[{"name":"counter","type_name":"u64","value":"1","available":true,"address":"0x100"}]}}"#
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(text).expect("json"),
+        locals["structuredContent"]
+    );
+
+    // continue -> stopped event: "reason" stays before "location", "version" stripped.
+    let stopped = call(&mut server, "continue", &json!({}));
+    assert_eq!(stopped["isError"], false, "{stopped}");
+    let text = stopped["content"][0]["text"].as_str().expect("text");
+    assert!(!text.contains('\n'), "stopped text not single-line: {text}");
+    assert_eq!(
+        text,
+        r#"{"stopped":{"reason":"breakpoint","thread_id":7,"location":{"file":"main.rs","line":10}}}"#
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(text).expect("json"),
+        stopped["structuredContent"]
+    );
+
+    // error reply: "code" before "message" before "detail", detail keeps child key order.
+    let err = call(&mut server, "print", &json!({"expression": "missing"}));
+    assert_eq!(err["isError"], true, "{err}");
+    let text = err["content"][0]["text"].as_str().expect("text");
+    assert!(!text.contains('\n'), "error text not single-line: {text}");
+    assert_eq!(
+        text,
+        r#"{"error":{"code":"variable_not_found","message":"not found","detail":{"remedy":"check name","variable":"missing"}}}"#
+    );
+    assert_eq!(serde_json::from_str::<Value>(text).expect("json"), err["structuredContent"]);
+
+    // quit with program_output appended cleanly.
+    let quit = call(&mut server, "quit", &json!({}));
+    assert_eq!(quit["isError"], false, "{quit}");
+    let text = quit["content"][0]["text"].as_str().expect("text");
+    assert!(!text.contains('\n'), "quit text not single-line: {text}");
+    assert_eq!(
+        text,
+        r#"{"type":"quit","data":{"action":"killed","pid":42},"program_output":"done\n"}"#
+    );
+    assert_eq!(serde_json::from_str::<Value>(text).expect("json"), quit["structuredContent"]);
+}

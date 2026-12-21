@@ -97,10 +97,10 @@ fn detach_cleanup_after_starting_step_releases_suspended_threads()
             }
             if explicit {
                 session.interrupt().expect("interrupt step");
-                assert_eq!(
+                assert!(matches!(
                     session.wait(Some(STOP_TIMEOUT)).expect("interrupt"),
-                    Some(StopEvent::Interrupted { thread: None })
-                );
+                    Some(StopEvent::Interrupted { thread: Some(_) })
+                ));
                 assert_step_cleaned(stepped, &threads);
             }
             if !explicit {
@@ -297,10 +297,10 @@ fn late_real_internal_step_is_dropped_after_abandonment()
         d.resume().expect("internal step times out waiting for publication");
         wait_for_publication_pause(&faults);
         d.interrupt().expect("interrupt");
-        assert_eq!(
+        assert!(matches!(
             d.wait(Some(STOP_TIMEOUT)).expect("interrupt"),
-            Some(StopEvent::Interrupted { thread: None })
-        );
+            Some(StopEvent::Interrupted { thread: Some(_) })
+        ));
         faults.release_stop_publication();
         wait_for_published_stop(&faults);
         assert_eq!(
@@ -439,10 +439,10 @@ fn retained_signal_survives_abandoned_real_step_over_or_is_explicitly_dropped()
             d.resume_with_signal().expect("start step-over with retained signal for peer");
             wait_for_publication_pause(&faults);
             d.interrupt().expect("abandon internal step");
-            assert_eq!(
+            assert!(matches!(
                 d.wait(Some(STOP_TIMEOUT)).expect("interrupt"),
-                Some(StopEvent::Interrupted { thread: None })
-            );
+                Some(StopEvent::Interrupted { thread: Some(_) })
+            ));
             faults.release_stop_publication();
             wait_for_published_stop(&faults);
             assert_eq!(d.wait(Some(Duration::from_millis(100))).expect("late internal step"), None);
@@ -560,12 +560,12 @@ fn handler_return_reissues_a_real_peer_breakpoint_step()
         faults.set_stop_publication_deadline(STOP_TIMEOUT);
         let mut d = t.launch_with_backend(&fixture, &[control.path().to_str().expect("path")], debugger);
         let peer_site = marker_address(&mut d, &fixture, "step_site");
-        let interrupted = Some(StopEvent::Interrupted { thread: None });
+        let is_interrupted = |s: Option<StopEvent>| matches!(s, Some(StopEvent::Interrupted { thread: Some(_) }));
         d.resume().expect("start gated workers");
         control.wait("ready-0");
         control.wait("ready-1");
         d.interrupt().expect("stop to enumerate workers");
-        assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("startup interrupt"), interrupted);
+        assert!(is_interrupted(d.wait(Some(STOP_TIMEOUT)).expect("startup interrupt")));
 
         // Choose the earlier worker in that sorted list as the peer, because the handler
         // will also be at a breakpoint and Session must step the peer first.
@@ -632,7 +632,7 @@ fn handler_return_reissues_a_real_peer_breakpoint_step()
             .expect("run handler to the return trap");
         wait_for_publication_pause(&faults);
         backend(&mut d).interrupt().expect("interrupt ahead of the paused return");
-        assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("racing interrupt"), interrupted);
+        assert!(is_interrupted(d.wait(Some(STOP_TIMEOUT)).expect("racing interrupt")));
         let returned = d.read_registers_for(handler).expect("handler return registers");
         assert_eq!((returned.pc, returned.sp), (saved.pc, saved.sp));
         assert_eq!(pc_of(&mut d, peer), peer_site);

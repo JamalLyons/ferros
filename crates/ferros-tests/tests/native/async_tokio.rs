@@ -305,3 +305,77 @@ fn parked_frames_omit_arguments_moved_out()
         assert_eq!(&outer.upvars[0].summary, leaf_index, "{outer:?}");
     });
 }
+
+/// Issue #1263: interrupting a running multi-threaded Tokio program selects a thread with
+/// a symbolized frame, reports its pc and location, and makes it the current thread for
+/// subsequent `bt` / `locals`.
+#[test]
+fn interrupt_multi_thread_tokio_reports_thread_and_location()
+{
+    harness::run(|_| {
+        let fixture = fixture!("async_tokio");
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("park")))
+            .expect("launch");
+        let bp = controller
+            .set_breakpoint(fixture.marker_location("task_running"))
+            .expect("break in the running task");
+        controller.resume(ResumeMode::Continue).expect("resume");
+        loop {
+            match controller
+                .next_event(Some(Duration::from_secs(10)))
+                .expect("alive")
+                .expect("event")
+            {
+                ControllerEvent::Stopped(_) => break,
+                ControllerEvent::Exited(event) => panic!("exited before the marker: {event:?}"),
+                _ => {}
+            }
+        }
+        // Delete the breakpoint and let the multi-threaded Tokio runtime run into `Never.await`.
+        controller.delete_breakpoint(bp.id).expect("delete breakpoint");
+        controller.resume(ResumeMode::Continue).expect("resume into parked runtime");
+        std::thread::sleep(Duration::from_millis(50));
+
+        controller.interrupt().expect("interrupt");
+        let event = loop {
+            match controller
+                .next_event(Some(Duration::from_secs(10)))
+                .expect("alive")
+                .expect("event")
+            {
+                ControllerEvent::Stopped(event) => break event,
+                ControllerEvent::Exited(event) => panic!("exited instead of interrupting: {event:?}"),
+                _ => {}
+            }
+        };
+
+        let StopEvent::Interrupted { thread: Some(thread) } = event else {
+            panic!("expected Interrupted with a selected thread, got {event:?}");
+        };
+        let status = controller.status().expect("status");
+        assert_eq!(
+            status.selected_thread,
+            Some(thread),
+            "selected thread should follow interrupt"
+        );
+
+        let details = controller.stop_details(event).expect("stop_details");
+        assert!(details.pc.is_some(), "expected non-null pc, got {details:?}");
+        assert!(
+            details.position.function.is_some(),
+            "expected non-null function in location, got {details:?}"
+        );
+        assert!(
+            details.position.file.is_some() && details.position.line.is_some(),
+            "expected file and line in location, got {details:?}"
+        );
+
+        let (frames, selected_frame) = controller.backtrace(64).expect("backtrace on selected thread");
+        assert!(!frames.is_empty(), "expected non-empty backtrace on selected thread");
+        assert_eq!(frames[0].thread, thread, "backtrace should be on the selected thread");
+        assert!(selected_frame < frames.len(), "selected frame should be in range");
+    });
+}

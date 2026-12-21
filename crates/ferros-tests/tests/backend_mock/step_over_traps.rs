@@ -175,13 +175,15 @@ fn wait_uses_the_remaining_timeout_after_a_stale_single_step()
         .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
         .expect("breakpoint");
 
-    let interrupted = StopEvent::Interrupted { thread: None };
     mock.script_simultaneous(vec![
-        MockStop::new(interrupted.clone()).expect_resume(ResumeRequest::step(THREAD)),
+        MockStop::new(StopEvent::Interrupted { thread: None }).expect_resume(ResumeRequest::step(THREAD)),
         MockStop::new(StopEvent::SingleStep { thread: THREAD }).set_pc(THREAD, BREAKPOINT + 4),
     ]);
     session.resume().expect("resume");
-    assert_eq!(session.wait(None).expect("wait for interrupt"), Some(interrupted));
+    assert_eq!(
+        session.wait(None).expect("wait for interrupt"),
+        Some(StopEvent::Interrupted { thread: Some(THREAD) })
+    );
     let _ = mock.take_calls();
 
     let timeout = Duration::from_secs(1);

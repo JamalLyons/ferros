@@ -646,7 +646,7 @@ fn interrupt_flag_interrupts_a_running_process()
     let flag = AtomicBool::new(true);
     let event =
         super::interrupt::wait_for_stop_with_events(&debugger.controller, &flag, &NoJobControl, &mut |_| {}).expect("wait");
-    assert_eq!(event, StopEvent::Interrupted { thread: None });
+    assert_eq!(event, StopEvent::Interrupted { thread: Some(THREAD) });
 }
 
 #[test]

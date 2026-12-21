@@ -43,10 +43,11 @@ fn interrupt_while_running_reports_interrupted_and_stops()
     assert_eq!(session.state(), SessionState::Running, "the stop is reported by wait");
     assert_eq!(
         session.wait(Some(Duration::from_secs(1))).expect("wait"),
-        Some(StopEvent::Interrupted { thread: None })
+        Some(StopEvent::Interrupted { thread: Some(T1) })
     );
     assert_eq!(session.state(), SessionState::Stopped);
-    assert_eq!(session.last_stop(), Some(&StopEvent::Interrupted { thread: None }));
+    assert_eq!(session.last_stop(), Some(&StopEvent::Interrupted { thread: Some(T1) }));
+    assert_eq!(session.selected_thread(), Some(T1));
 }
 
 #[test]

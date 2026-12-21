@@ -12,7 +12,7 @@ use ferros_core::session::{
     BreakpointHit, BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session, SourcePosition,
     Watchpoint, WatchpointHit,
 };
-use ferros_core::types::{Address, ThreadId};
+use ferros_core::types::{Address, FrameOrigin, StackFrame, ThreadId};
 use ferros_core::values::{
     FormatOptions, FormattedValue, Path, PathError, ValueChildren, ValueLocation, ValueNode, Variable, VariableKind,
 };
@@ -438,6 +438,20 @@ pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
         }
         return;
     }
+    if let StopEvent::Interrupted { thread: Some(thread) } = event {
+        let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
+        let (frame_index, position) = interrupt_position(session, *thread, pc);
+        if let Some(index) = frame_index {
+            if let Err(error) = session.select_frame(index) {
+                tracing::debug!("no frame selected for the interrupt's position: {error}");
+            }
+        } else if position.function.is_some()
+            && let Err(error) = session.select_frame_at(&position)
+        {
+            tracing::debug!("no frame selected for the stop's position: {error}");
+        }
+        return;
+    }
     let position = stop_details(session, event).position;
     if position.function.is_none() {
         return;
@@ -503,6 +517,59 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
             pc: session.read_registers_for(*thread).ok().map(|registers| registers.pc),
             ..StopDetails::default()
         },
+        StopEvent::Interrupted { thread: Some(thread) } => {
+            let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
+            let (_, position) = interrupt_position(session, *thread, pc);
+            StopDetails {
+                breakpoint: None,
+                pc,
+                position,
+                watchpoint: None,
+            }
+        }
         _ => StopDetails::default(),
+    }
+}
+
+/// Best-effort source position for an interrupted thread: its own pc when that is user
+/// code, else the innermost user frame in its stack, else its pc's position (if any),
+/// else the innermost frame with a source location or symbol name.
+fn interrupt_position(session: &mut Session, thread: ThreadId, pc: Option<Address>) -> (Option<usize>, SourcePosition)
+{
+    const MAX_INTERRUPT_FRAMES: usize = 64;
+    let pc_position = pc
+        .and_then(|pc| session.source_position(pc).ok())
+        .filter(|position| *position != SourcePosition::default());
+    if let Some(position) = &pc_position
+        && FrameOrigin::classify(position.function.as_deref(), position.file.as_deref()) == FrameOrigin::User
+    {
+        return (None, position.clone());
+    }
+
+    if let Ok(frames) = session.stack_trace_for(thread, MAX_INTERRUPT_FRAMES) {
+        if let Some(frame) = frames.iter().find(|frame| frame.origin() == FrameOrigin::User) {
+            return (Some(frame.index), frame_position(frame));
+        }
+        if let Some(position) = pc_position {
+            return (None, position);
+        }
+        if let Some(frame) = frames
+            .iter()
+            .find(|frame| frame.location.is_some())
+            .or_else(|| frames.iter().find(|frame| frame.symbol.is_some()))
+        {
+            return (Some(frame.index), frame_position(frame));
+        }
+    }
+
+    (None, pc_position.unwrap_or_default())
+}
+
+fn frame_position(frame: &StackFrame) -> SourcePosition
+{
+    SourcePosition {
+        function: frame.symbol.as_ref().map(|symbol| symbol.display_name().to_owned()),
+        file: frame.location.as_ref().map(|location| location.file.clone()),
+        line: frame.location.as_ref().and_then(|location| location.line),
     }
 }

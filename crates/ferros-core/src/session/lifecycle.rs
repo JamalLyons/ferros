@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use super::{ProcessOwnership, SIGKILL, Session, SessionState};
 use crate::backend::{BackendError, DetachMode, LaunchSpec, ResumeRequest, StopEvent, ThreadAction};
 use crate::error::{DebuggerError, Result};
-use crate::types::ProcessId;
+use crate::types::{FrameOrigin, ProcessId, ThreadId};
 
 #[derive(Clone, Copy)]
 pub(super) enum SignalPolicy
@@ -501,11 +501,64 @@ impl Session
                 self.record_logical_hit(pc);
                 StopEvent::Breakpoint { thread, pc }
             }
+            StopEvent::Interrupted { thread: None } => {
+                let thread = self.select_interrupt_thread();
+                if let Some(chosen) = thread {
+                    self.selected = Some(chosen);
+                    self.reset_selected_frame();
+                }
+                StopEvent::Interrupted { thread }
+            }
             other => other,
         };
         self.last_stop = Some(event.clone());
         self.sync_panic_hooks();
         self.sync_image_load_hook();
         event
+    }
+
+    /// Pick a thread to report for an [`StopEvent::Interrupted`] that named none.
+    ///
+    /// Prefers the first thread (in thread-list order, so the main thread first) whose
+    /// innermost frame is user code, then the first thread with any user frame in its
+    /// stack, then the first thread with any symbolized frame, and finally the existing
+    /// selection or the first thread. Skips unwinding when there is at most one thread or
+    /// no loaded images.
+    fn select_interrupt_thread(&mut self) -> Option<ThreadId>
+    {
+        if self.threads.is_empty() {
+            return None;
+        }
+        if self.threads.len() == 1 {
+            return Some(self.threads[0]);
+        }
+        if self.load_images().is_err() || self.loaded_images.is_empty() {
+            return self.selected.or_else(|| self.threads.first().copied());
+        }
+
+        const MAX_INTERRUPT_FRAMES: usize = 64;
+        let threads = self.threads.clone();
+        let mut first_user_in_stack = None;
+        let mut first_symbolized = None;
+
+        for thread in threads {
+            let Ok(frames) = self.stack_trace_for(thread, MAX_INTERRUPT_FRAMES) else {
+                continue;
+            };
+            if frames.first().is_some_and(|frame| frame.origin() == FrameOrigin::User) {
+                return Some(thread);
+            }
+            if first_user_in_stack.is_none() && frames.iter().any(|frame| frame.origin() == FrameOrigin::User) {
+                first_user_in_stack = Some(thread);
+            }
+            if first_symbolized.is_none() && frames.iter().any(|frame| frame.location.is_some() || frame.symbol.is_some()) {
+                first_symbolized = Some(thread);
+            }
+        }
+
+        first_user_in_stack
+            .or(first_symbolized)
+            .or(self.selected)
+            .or_else(|| self.threads.first().copied())
     }
 }

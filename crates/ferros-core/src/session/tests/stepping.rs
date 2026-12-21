@@ -189,19 +189,31 @@ fn step_checks_state_and_thread_and_defers_pending_events()
 #[test]
 fn unexpected_step_events_abort_plan_and_restore_trap()
 {
-    for event in [
-        StopEvent::Signal { thread: T1, signal: 11 },
-        StopEvent::Interrupted { thread: None },
-        StopEvent::Other {
-            thread: Some(T2),
-            reason: "other".into(),
-        },
-        StopEvent::SingleStep { thread: T2 },
+    for (scripted, expected) in [
+        (
+            StopEvent::Signal { thread: T1, signal: 11 },
+            StopEvent::Signal { thread: T1, signal: 11 },
+        ),
+        (
+            StopEvent::Interrupted { thread: None },
+            StopEvent::Interrupted { thread: Some(T1) },
+        ),
+        (
+            StopEvent::Other {
+                thread: Some(T2),
+                reason: "other".into(),
+            },
+            StopEvent::Other {
+                thread: Some(T2),
+                reason: "other".into(),
+            },
+        ),
+        (StopEvent::SingleStep { thread: T2 }, StopEvent::SingleStep { thread: T2 }),
     ] {
         let (mock, mut session, _) = at_breakpoint();
-        mock.script(MockStop::new(event.clone()).expect_resume(ResumeRequest::step(T1)));
+        mock.script(MockStop::new(scripted).expect_resume(ResumeRequest::step(T1)));
         session.resume().unwrap();
-        assert_eq!(session.wait(None).unwrap(), Some(event));
+        assert_eq!(session.wait(None).unwrap(), Some(expected));
         assert_eq!(peek(&mock, BP), TRAP);
         assert!(session.step_plan.is_none());
         assert!(!mock.calls().contains(&MockCall::Resume(ResumeRequest::continue_all())));
@@ -234,7 +246,7 @@ fn interrupt_aborts_step_over()
     step(&mock, T1, BP + 4, ResumeRequest::step(T1));
     session.resume().unwrap();
     session.interrupt().unwrap();
-    assert_eq!(session.wait(None).unwrap(), Some(StopEvent::Interrupted { thread: None }));
+    assert_eq!(session.wait(None).unwrap(), Some(StopEvent::Interrupted { thread: Some(T1) }));
     assert_eq!(peek(&mock, BP), TRAP);
     assert!(!session.interrupt_requested);
 }
@@ -517,11 +529,11 @@ fn late_single_step_of_an_abandoned_step_is_dropped()
     let (mock, mut session, _) = at_breakpoint();
     let interrupted = StopEvent::Interrupted { thread: None };
     mock.script_simultaneous([
-        MockStop::new(interrupted.clone()).expect_resume(ResumeRequest::step(T1)),
+        MockStop::new(interrupted).expect_resume(ResumeRequest::step(T1)),
         MockStop::new(StopEvent::SingleStep { thread: T1 }).set_pc(T1, Address::new(BP + 4)),
     ]);
     session.resume().unwrap();
-    assert_eq!(session.wait(None).unwrap(), Some(interrupted));
+    assert_eq!(session.wait(None).unwrap(), Some(StopEvent::Interrupted { thread: Some(T1) }));
     assert_eq!(peek(&mock, BP), TRAP);
     assert_eq!(session.wait(Some(Duration::ZERO)).unwrap(), None);
     hit(&mock, BP2);

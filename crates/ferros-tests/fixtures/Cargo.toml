@@ -15,10 +15,6 @@ categories = ["development-tools"]
 path = "src/lib.rs"
 test = false
 
-[dependencies]
-# `step_targets` calls `rustc_demangle::demangle` to exercise stepping into a dependency crate.
-rustc-demangle = "0.1"
-
 [target.'cfg(target_os = "macos")'.dependencies]
 # The `workqueue` fixture submits GCD work items without `unsafe`; `values_misc` takes the
 # address of one of its C functions, which has no DWARF.
@@ -27,6 +23,9 @@ dispatch2 = { version = "0.3.0", default-features = false, features = ["std"] }
 # `thread_signals` live in `src/lib.rs` so fixtures do not depend on `ferros-macos` or
 # `ferros-core`.
 libc = "0.2.177"
+# `step_targets` calls `rustc_demangle::demangle` on macOS to exercise stepping into a
+# dependency crate.
+rustc-demangle = "0.1"
 # The `async_tokio`, `async_stepping`, and `token_budget` fixtures run real Tokio runtimes
 # for async task discovery (#1077). Only fixtures use it; ferros-core reads Tokio's layout
 # from DWARF and has no Tokio dependency.

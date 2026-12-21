@@ -124,6 +124,9 @@ async fn run()
     // Let each parked task reach its oneshot after sending.
     tokio::task::yield_now().await;
     let seen = spawn(running_task(7)).await.unwrap_or(0);
+    if std::env::args().nth(1).as_deref() == Some("park") {
+        Never.await;
+    }
     for (index, wake) in (0..).zip(wakers) {
         let _ = wake.send(index);
     }

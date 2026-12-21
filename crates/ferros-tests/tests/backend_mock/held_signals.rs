@@ -57,14 +57,16 @@ fn pre_start_failure_still_delivers_both_held_signals()
         "the failed drain attempted no resume"
     );
 
-    let next = StopEvent::Interrupted { thread: None };
-    mock.script(MockStop::new(next.clone()));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: None }));
     session.resume_with_signal().expect("retry with both held signals");
     let both = ResumeRequest::continue_all()
         .with_signal(THREAD, 5)
         .with_signal(SIGNAL_THREAD, 6);
     assert_eq!(resumes(&mock), vec![both]);
-    assert_eq!(session.wait(None).expect("wait"), Some(next));
+    assert!(matches!(
+        session.wait(None).expect("wait"),
+        Some(StopEvent::Interrupted { thread: Some(_) })
+    ));
     session.resume_with_signal().expect("continue after delivery");
     assert_eq!(resumes(&mock), vec![ResumeRequest::continue_all()]);
 }
@@ -191,10 +193,12 @@ fn deferred_plain_resume_suppresses_signals_when_the_handler_continue_runs()
 
     session.resume().expect("defer for the queued handler return");
     assert_eq!(resumes(&mock), Vec::<ResumeRequest>::new());
-    let next = StopEvent::Interrupted { thread: None };
     mock.script(handler_step_off());
-    mock.script(MockStop::new(next.clone()).expect_resume(ResumeRequest::continue_all()));
-    assert_eq!(session.wait(None).expect("wait"), Some(next));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: None }).expect_resume(ResumeRequest::continue_all()));
+    assert!(matches!(
+        session.wait(None).expect("wait"),
+        Some(StopEvent::Interrupted { thread: Some(_) })
+    ));
     assert_eq!(
         resumes(&mock),
         vec![ResumeRequest::step(HANDLER), ResumeRequest::continue_all()]

@@ -475,7 +475,10 @@ pub fn describe_stop(stop: &Stop) -> String
                 None => on_thread(format!("stopped: {kind}")),
             }
         }
-        StopReason::Interrupted => on_thread("stopped: interrupted".to_owned()),
+        StopReason::Interrupted => match stop.pc {
+            Some(pc) => with_position(on_thread(format!("stopped: interrupted at {pc}")), stop),
+            None => with_position(on_thread("stopped: interrupted".to_owned()), stop),
+        },
         StopReason::Exited => format!("process exited with status {}", stop.exit_code.unwrap_or(0)),
         StopReason::Killed => format!("process killed by signal {}", stop.signal.unwrap_or(0)),
         // `Other`, and any reason a later contract adds (`StopReason` is `#[non_exhaustive]`).

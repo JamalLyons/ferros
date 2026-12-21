@@ -142,7 +142,7 @@ fn an_interrupter_on_another_thread_stops_a_running_program()
 
     assert!(matches!(
         next(&controller),
-        ControllerEvent::Stopped(StopEvent::Interrupted { thread: None })
+        ControllerEvent::Stopped(StopEvent::Interrupted { thread: Some(THREAD) })
     ));
     let status = controller.status().expect("status");
     assert_eq!(status.state, SessionState::Stopped);
@@ -1221,7 +1221,10 @@ fn output_written_before_a_stop_is_published_before_stopped()
     controller.resume(ResumeMode::Continue).expect("resume");
     let (out, err, stop) = output_until_stop(&controller, EVENT_TIMEOUT);
     assert!(
-        matches!(stop, ControllerEvent::Stopped(StopEvent::Interrupted { thread: None })),
+        matches!(
+            stop,
+            ControllerEvent::Stopped(StopEvent::Interrupted { thread: Some(THREAD) })
+        ),
         "{stop:?}"
     );
     assert!(out == burst, "stdout before Stopped: {} of {} bytes", out.len(), burst.len());
@@ -1398,9 +1401,8 @@ fn unread_output_is_bounded_and_never_drops_or_reorders_stops()
 fn bounded_output_keeps_newest_tail_and_valid_utf8_across_stops()
 {
     let mock = mock();
-    let stop_event = StopEvent::Interrupted { thread: None };
     let exit_event = StopEvent::Exited { code: 0 };
-    mock.script(MockStop::new(stop_event.clone()));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: None }));
     mock.script(MockStop::new(exit_event.clone()));
 
     let stdout = ProbedPipe::default();
@@ -1446,7 +1448,10 @@ fn bounded_output_keeps_newest_tail_and_valid_utf8_across_stops()
     );
     assert_eq!(lifecycle.len(), 4, "got {lifecycle:?}");
     assert!(matches!(&lifecycle[0], ControllerEvent::Continued { .. }));
-    assert!(matches!(&lifecycle[1], ControllerEvent::Stopped(stop) if stop == &stop_event));
+    assert!(matches!(
+        &lifecycle[1],
+        ControllerEvent::Stopped(StopEvent::Interrupted { thread: Some(THREAD) })
+    ));
     assert!(matches!(&lifecycle[2], ControllerEvent::Continued { .. }));
     assert!(matches!(&lifecycle[3], ControllerEvent::Exited(stop) if stop == &exit_event));
 }
@@ -1545,9 +1550,8 @@ fn bounded_output_coalesces_many_small_writes_on_same_stream()
 fn bounded_output_places_drop_marker_before_affected_stop()
 {
     let mock = mock();
-    let first_stop = StopEvent::Interrupted { thread: None };
     let exit_stop = StopEvent::Exited { code: 0 };
-    mock.script(MockStop::new(first_stop.clone()));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: None }));
     mock.script(MockStop::new(exit_stop.clone()));
 
     let stdout = ProbedPipe::default();
@@ -1581,7 +1585,12 @@ fn bounded_output_places_drop_marker_before_affected_stop()
         .unwrap_or_else(|| panic!("missing OutputDropped(16) in {events:?}"));
     let stop_pos = events
         .iter()
-        .position(|event| matches!(event, ControllerEvent::Stopped(stop) if stop == &first_stop))
+        .position(|event| {
+            matches!(
+                event,
+                ControllerEvent::Stopped(StopEvent::Interrupted { thread: Some(THREAD) })
+            )
+        })
         .unwrap_or_else(|| panic!("missing first Stopped in {events:?}"));
     let out_pos = events
         .iter()

@@ -288,6 +288,10 @@ fn scenario(t: &TestContext, framing: Framing)
     assert_eq!(kind, "status");
     let (kind, stop) = client.request("interrupt", "");
     assert_eq!((kind.as_str(), &stop["reason"]), ("stop", &json!("interrupted")), "{stop}");
+    assert!(stop["thread_id"].is_u64(), "interrupt should name a thread: {stop}");
+    assert!(stop["pc"].is_string(), "interrupt should report pc: {stop}");
+    assert!(stop["location"].is_object(), "interrupt should report location: {stop}");
+    assert!(stop["source_line"].is_string(), "interrupt should report source_line: {stop}");
     let (kind, data) = client.request("status", "");
     assert_eq!((kind.as_str(), &data["state"]), ("status", &json!("stopped")), "{data}");
 

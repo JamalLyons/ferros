@@ -1,5 +1,6 @@
-//! Value trees through a stopped session: nodes for variables, statics and paths, and
-//! handles that expand a node's children a page at a time.
+//! Value trees through a stopped session: nodes for variables, statics and paths,
+//! handles that expand a node's children a page at a time, and read-only queries over a
+//! value (`values/query`), whose result nodes carry handles too.
 //!
 //! The session keeps what each [`ValueHandle`] names (the image, the value's place and the
 //! format options) in a table for the current stop, which a stop the backend reports
@@ -20,6 +21,7 @@ use crate::symbols::BinaryImage;
 use crate::values::format::{FormatOptions, format_raw};
 use crate::values::location::Unavailable;
 use crate::values::path::{Path, PathError, Place, evaluate};
+use crate::values::query::{self, Output, Query, QueryError, QueryOptions, QueryOutput, QueryValue, VariantCount};
 use crate::values::scope::Variable;
 use crate::values::tree::{self, Described, ValueChildren, ValueHandle, ValueNode};
 use crate::values::types::DieOffset;
@@ -206,6 +208,67 @@ impl Session
             .into_iter()
             .map(|described| self.node(&image, options, described))
             .collect())
+    }
+
+    /// Run `query` over the value its path selects from `root`, the variable named by
+    /// [`Path::root`] of [`Query::path`]. The walk only reads target memory, never calls a
+    /// target function, and stops at [`QueryOptions::budget`] with the result so far and a
+    /// cursor (see `values/query`). Result nodes carry handles for
+    /// [`Self::expand_value`], and summaries use [`QueryOptions::format`].
+    ///
+    /// # Errors
+    ///
+    /// A [`QueryError`] unless stopped, when the path cannot be evaluated, or when the
+    /// value has no elements for a stage to walk.
+    pub fn query(
+        &mut self,
+        root: &Variable,
+        query: &Query,
+        options: QueryOptions,
+    ) -> std::result::Result<QueryOutput, QueryError>
+    {
+        self.require_stopped().map_err(|error| QueryError::new(error.to_string()))?;
+        let path = query.path();
+        let path_error = |error: PathError| QueryError::new(error.to_string());
+        let (image, place) = if path.is_variable() {
+            let unknown = || QueryError::new(format!("`{path}`: type unknown"));
+            let (image, ty) = self.variable_type(root).ok_or_else(unknown)?;
+            let storage = variable_storage(root).map_err(|reason| QueryError::new(format!("`{path}`: {reason}")))?;
+            (image, Place { ty, storage })
+        } else {
+            self.evaluate_path(root, path).map_err(path_error)?
+        };
+        let types = Arc::clone(
+            image
+                .type_table()
+                .map_err(|_| QueryError::new(format!("`{path}`: type unknown")))?,
+        );
+        let outcome = self
+            .with_formatter(&image, options.format, &OnceCell::new(), |formatter| {
+                query::run(query, place, &types, &options, formatter)
+            })
+            .unwrap_or_else(|| Err(QueryError::new(format!("`{path}`: type unknown"))))?;
+        let mut node = |described| self.node(&image, options.format, described);
+        let value = match outcome.value {
+            Output::Root(described) => QueryValue::Node(node(described)),
+            Output::Count(count) => QueryValue::Count(count),
+            Output::Keys(keys) => QueryValue::Keys(keys),
+            Output::Items(items) => QueryValue::Nodes(items.into_iter().map(&mut node).collect()),
+            Output::Extreme(best) => QueryValue::Extreme(best.map(node)),
+            Output::Variants(counts, other) => QueryValue::Variants {
+                counts: counts.into_iter().map(|(name, count)| VariantCount { name, count }).collect(),
+                other,
+            },
+        };
+        Ok(QueryOutput {
+            value,
+            visited: outcome.visited,
+            total: outcome.total,
+            budget_exceeded: outcome.exceeded,
+            skipped: outcome.skipped,
+            first_error: outcome.first_error,
+            incomplete: outcome.incomplete,
+        })
     }
 
     /// The image and type of `variable`, when its debug information describes one.

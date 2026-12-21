@@ -234,6 +234,11 @@ path = "values_collections.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-values_query"
+path = "values_query.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-values_dyn"
 path = "values_dyn.rs"
 test = false

@@ -162,6 +162,8 @@ pub struct ValueFormatter<'a>
     // one stop and never writes, so the bytes stay current.
     cache: BTreeMap<Address, Vec<u8>>,
     cached_bytes: usize,
+    // Bytes read from the target, for a caller that budgets reads.
+    bytes_read: u64,
 }
 
 impl std::fmt::Debug for ValueFormatter<'_>
@@ -216,6 +218,7 @@ impl<'a> ValueFormatter<'a>
             whole_unavailable: None,
             cache: BTreeMap::new(),
             cached_bytes: 0,
+            bytes_read: 0,
         }
     }
 
@@ -305,11 +308,18 @@ impl<'a> ValueFormatter<'a>
         if let Some(bytes) = self.cached(address, len) {
             return Ok(bytes.to_vec());
         }
+        self.bytes_read = self.bytes_read.saturating_add(len as u64);
         let bytes = (self.read)(address, len).map_err(|error| Unavailable::Memory(error.to_string()))?;
         if bytes.len() != len {
             return Err(Unavailable::Memory(format!("expected {len} bytes, read {}", bytes.len())));
         }
         Ok(bytes)
+    }
+
+    /// How many bytes this formatter has asked the target for, cached reads excluded.
+    pub(crate) const fn bytes_read(&self) -> u64
+    {
+        self.bytes_read
     }
 
     /// Read `len` bytes at `address` now, so later [`read_memory`](Self::read_memory)
@@ -773,7 +783,7 @@ pub(crate) fn format_raw(bytes: Result<&[u8], &Unavailable>) -> String
     text
 }
 
-fn unavailable_text(reason: &str) -> String
+pub(in crate::values) fn unavailable_text(reason: &str) -> String
 {
     format!("<unavailable: {reason}>")
 }

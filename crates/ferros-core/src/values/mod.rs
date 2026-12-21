@@ -1,5 +1,5 @@
 //! DWARF types, variable scopes, breakpoint value conditions and log messages, a source line's operands, statics, storage locations, value formatting, value
-//! trees whose children load on demand, and the Rust releases whose standard library
+//! trees whose children load on demand, read-only queries over collections, and the Rust releases whose standard library
 //! layouts the formatter knows.
 
 pub(crate) mod condition;
@@ -10,6 +10,7 @@ pub(crate) mod location;
 pub(crate) mod operands;
 pub(crate) mod path;
 pub(crate) mod pretty;
+pub(crate) mod query;
 pub(crate) mod release;
 pub(crate) mod scope;
 pub(crate) mod statics;
@@ -40,6 +41,10 @@ pub use self::location::{DwarfError, Unavailable, ValueLocation, VariableValue};
 pub use self::operands::{MAX_OPERANDS, SourceOperand};
 pub use self::path::{Path, PathError};
 pub use self::pretty::CoroutineState;
+pub use self::query::{
+    BudgetExceeded, BudgetLimit, MAX_VARIANT_BUCKETS, Query, QueryBudget, QueryError, QueryOptions, QueryOutput, QueryValue,
+    VariantCount,
+};
 pub use self::scope::{Variable, VariableKind};
 pub use self::statics::Static;
 pub use self::tree::{ChildKind, MAX_PAGE, ValueChildren, ValueHandle, ValueNode};

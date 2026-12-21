@@ -256,7 +256,7 @@ in its own directory, so the table does not list it).
   module of the same name (and `types.rs` for `values_types`): `values_basic` (scalars,
   structs, references; also links `fixtures/c/values_registers.c`), `values_collections`,
   `values_dyn`, `values_enums`, `values_ffi_strings`, `values_maps`, `values_misc`,
-  `values_newtypes`, `values_paths`, `values_shared`, `values_statics`, `values_std`,
+  `values_newtypes`, `values_paths`, `values_query`, `values_shared`, `values_statics`, `values_std`,
   `values_sync` and `values_types`. `just test-values` builds them with another toolchain
   (`FERROS_FIXTURE_TOOLCHAIN`; see "Debuggee toolchains"). `values_packed` is built by
   `build.rs` with `-Csplit-debuginfo=packed` and several codegen units (#415), always with

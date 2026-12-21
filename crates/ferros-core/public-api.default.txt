@@ -777,6 +777,7 @@ pub fn ferros_core::session::Session::disassemble(&mut self, ferros_core::Addres
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ValueNode>>
 pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::ValueNode, ferros_core::PathError>
+pub fn ferros_core::session::Session::query(&mut self, &ferros_core::Variable, &ferros_core::values::Query, ferros_core::values::QueryOptions) -> core::result::Result<ferros_core::values::QueryOutput, ferros_core::values::QueryError>
 pub fn ferros_core::session::Session::static_node(&mut self, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<core::option::Option<ferros_core::ValueNode>>
 pub fn ferros_core::session::Session::variable_node(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::ValueNode>
 impl ferros_core::session::Session
@@ -1353,6 +1354,12 @@ pub const fn ferros_core::VectorRegisterValue::bytes(&self) -> &[u8; 16]
 pub const fn ferros_core::VectorRegisterValue::from_bytes([u8; 16]) -> Self
 pub const fn ferros_core::VectorRegisterValue::from_u128(u128) -> Self
 pub mod ferros_core::values
+pub enum ferros_core::values::BudgetLimit
+pub ferros_core::values::BudgetLimit::Bytes
+pub ferros_core::values::BudgetLimit::Elements
+pub ferros_core::values::BudgetLimit::Time
+impl ferros_core::values::BudgetLimit
+pub const fn ferros_core::values::BudgetLimit::as_str(self) -> &'static str
 pub enum ferros_core::values::ChildKind
 pub ferros_core::values::ChildKind::Elements
 pub ferros_core::values::ChildKind::Entries
@@ -1378,6 +1385,15 @@ impl ferros_core::CoroutineState
 pub const fn ferros_core::CoroutineState::suspend_index(self) -> core::option::Option<u32>
 impl core::fmt::Display for ferros_core::CoroutineState
 pub fn ferros_core::CoroutineState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum ferros_core::values::QueryValue
+pub ferros_core::values::QueryValue::Count(u64)
+pub ferros_core::values::QueryValue::Extreme(core::option::Option<ferros_core::ValueNode>)
+pub ferros_core::values::QueryValue::Keys(alloc::vec::Vec<alloc::string::String>)
+pub ferros_core::values::QueryValue::Node(ferros_core::ValueNode)
+pub ferros_core::values::QueryValue::Nodes(alloc::vec::Vec<ferros_core::ValueNode>)
+pub ferros_core::values::QueryValue::Variants
+pub ferros_core::values::QueryValue::Variants::counts: alloc::vec::Vec<ferros_core::values::VariantCount>
+pub ferros_core::values::QueryValue::Variants::other: u64
 pub enum ferros_core::values::Unavailable
 pub ferros_core::values::Unavailable::CfaUnknown
 pub ferros_core::values::Unavailable::FrameBaseUnknown
@@ -1399,6 +1415,9 @@ pub enum ferros_core::values::VariableKind
 pub ferros_core::values::VariableKind::Argument
 pub ferros_core::values::VariableKind::Local
 pub ferros_core::values::VariableKind::Static
+pub struct ferros_core::values::BudgetExceeded
+pub ferros_core::values::BudgetExceeded::cursor: u64
+pub ferros_core::values::BudgetExceeded::limit: ferros_core::values::BudgetLimit
 pub struct ferros_core::values::DwarfError(_)
 impl ferros_core::values::DwarfError
 pub const fn ferros_core::values::DwarfError::invalid_piece() -> Self
@@ -1438,6 +1457,39 @@ pub ferros_core::values::PathError::segment: core::option::Option<alloc::string:
 impl core::error::Error for ferros_core::PathError
 impl core::fmt::Display for ferros_core::PathError
 pub fn ferros_core::PathError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::values::Query
+impl ferros_core::values::Query
+pub fn ferros_core::values::Query::parse(&str) -> core::result::Result<Self, ferros_core::values::QueryError>
+impl ferros_core::values::Query
+pub const fn ferros_core::values::Query::path(&self) -> &ferros_core::Path
+impl core::fmt::Display for ferros_core::values::Query
+pub fn ferros_core::values::Query::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::values::QueryBudget
+pub ferros_core::values::QueryBudget::max_bytes: u64
+pub ferros_core::values::QueryBudget::max_time: core::time::Duration
+pub ferros_core::values::QueryBudget::max_visited: u64
+impl ferros_core::values::QueryBudget
+pub const ferros_core::values::QueryBudget::DEFAULT: Self
+impl core::default::Default for ferros_core::values::QueryBudget
+pub fn ferros_core::values::QueryBudget::default() -> Self
+pub struct ferros_core::values::QueryError
+pub ferros_core::values::QueryError::reason: alloc::string::String
+pub ferros_core::values::QueryError::stage: core::option::Option<alloc::string::String>
+impl core::error::Error for ferros_core::values::QueryError
+impl core::fmt::Display for ferros_core::values::QueryError
+pub fn ferros_core::values::QueryError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::values::QueryOptions
+pub ferros_core::values::QueryOptions::budget: ferros_core::values::QueryBudget
+pub ferros_core::values::QueryOptions::format: ferros_core::FormatOptions
+pub ferros_core::values::QueryOptions::start: u64
+#[non_exhaustive] pub struct ferros_core::values::QueryOutput
+pub ferros_core::values::QueryOutput::budget_exceeded: core::option::Option<ferros_core::values::BudgetExceeded>
+pub ferros_core::values::QueryOutput::first_error: core::option::Option<alloc::string::String>
+pub ferros_core::values::QueryOutput::incomplete: core::option::Option<alloc::string::String>
+pub ferros_core::values::QueryOutput::skipped: u64
+pub ferros_core::values::QueryOutput::total: core::option::Option<u64>
+pub ferros_core::values::QueryOutput::value: ferros_core::values::QueryValue
+pub ferros_core::values::QueryOutput::visited: u64
 pub struct ferros_core::values::SourceOperand
 pub ferros_core::values::SourceOperand::path: ferros_core::Path
 pub ferros_core::values::SourceOperand::value: core::result::Result<ferros_core::FormattedValue, ferros_core::PathError>
@@ -1477,8 +1529,12 @@ pub fn ferros_core::Variable::type_offset(&self) -> core::option::Option<u64>
 pub struct ferros_core::values::VariableValue
 pub ferros_core::values::VariableValue::bytes: core::result::Result<alloc::vec::Vec<u8>, ferros_core::Unavailable>
 pub ferros_core::values::VariableValue::location: core::option::Option<ferros_core::ValueLocation>
+pub struct ferros_core::values::VariantCount
+pub ferros_core::values::VariantCount::count: u64
+pub ferros_core::values::VariantCount::name: alloc::string::String
 pub const ferros_core::values::MAX_OPERANDS: usize
 pub const ferros_core::values::MAX_PAGE: usize
+pub const ferros_core::values::MAX_VARIANT_BUCKETS: usize
 pub fn ferros_core::values::format_rust_type_name(&str, core::option::Option<&str>) -> alloc::string::String
 pub fn ferros_core::values::format_rust_type_names<S: core::convert::AsRef<str>>(&[S], core::option::Option<&str>) -> alloc::vec::Vec<alloc::string::String>
 pub enum ferros_core::Architecture
@@ -2172,6 +2228,7 @@ pub fn ferros_core::session::Session::disassemble(&mut self, ferros_core::Addres
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ValueNode>>
 pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::ValueNode, ferros_core::PathError>
+pub fn ferros_core::session::Session::query(&mut self, &ferros_core::Variable, &ferros_core::values::Query, ferros_core::values::QueryOptions) -> core::result::Result<ferros_core::values::QueryOutput, ferros_core::values::QueryError>
 pub fn ferros_core::session::Session::static_node(&mut self, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<core::option::Option<ferros_core::ValueNode>>
 pub fn ferros_core::session::Session::variable_node(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::ValueNode>
 impl ferros_core::session::Session

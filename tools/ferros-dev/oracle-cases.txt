@@ -293,6 +293,7 @@ values_paths collections
 values_paths inspect
 # Markers reached only in a mode the argument selects.
 values_paths inspect_large_values -- --large-values
+values_paths subtract_overflow -- --overflow
 values_paths value_tree
 
 values_shared inspect

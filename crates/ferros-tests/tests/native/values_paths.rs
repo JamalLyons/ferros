@@ -1,9 +1,14 @@
 //! `print <path>`: field access, indexing and dereference from a stopped Rust program
 //! (issue #391), fields of an enum's active variant (issue #413), and smart pointers, cells,
 //! `VecDeque`, strings, raw slices and index literals (issue #414), and `LinkedList`,
-//! `BinaryHeap`, `HashMap` and `BTreeMap` (issue #434).
+//! `BinaryHeap`, `HashMap` and `BTreeMap` (issue #434), and the operands of a panicking
+//! source line (issue #1270).
 #![cfg(target_os = "macos")]
 
+use std::time::Duration;
+
+use ferros_core::StopEvent;
+use ferros_core::values::FormatOptions;
 use ferros_tests::{fixture, harness, transcript};
 
 #[test]
@@ -317,6 +322,46 @@ fn print_selects_fields_and_elements_in_roots_over_the_read_limit()
         for &expected in EXPECTED {
             assert!(run.stdout.lines().any(|line| line == expected), "{expected}\n{}", run.stdout);
         }
+    });
+}
+
+/// At the overflow panic on `a.b - c.d`, the line's operands are `a.b`, read from the
+/// shadowing `a`, and `c.d` through the reference `c`, each with its value.
+#[test]
+fn source_line_operands_at_a_subtract_overflow_panic()
+{
+    harness::run(|t| {
+        let fixture = fixture!("values_paths");
+        let line = fixture.marker_line("subtract_overflow");
+        let mut d = t.launch_with_args(&fixture, &["--overflow"]);
+        d.set_break_on_panic(true).expect("enable break_on_panic");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(10))).expect("wait").expect("panic stop");
+        let StopEvent::Panic { thread, message, .. } = stop else {
+            panic!("expected StopEvent::Panic, got {stop:?}");
+        };
+        assert_eq!(message.as_deref(), Some("attempt to subtract with overflow"));
+        let (frame, origin) = d.panic_origin(thread).expect("panic_origin").expect("user frame");
+        assert_eq!(origin.line, Some(line), "{origin:?}");
+
+        let source = std::fs::read_to_string(fixture.source_path()).expect("read fixture source");
+        let text = source.lines().nth(line as usize - 1).expect("marker line in source");
+        let operands = d
+            .source_line_operands(thread, frame, text, FormatOptions::default())
+            .expect("source_line_operands");
+        let rendered: Vec<_> = operands
+            .iter()
+            .map(|operand| {
+                let value = operand.value.as_ref().expect("operand value");
+                format!(
+                    "{} = {}: {}",
+                    operand.path,
+                    value.text,
+                    value.type_name.as_deref().unwrap_or("?")
+                )
+            })
+            .collect();
+        assert_eq!(rendered, ["a.b = 3: u32", "c.d = 5: u32"], "{text}");
     });
 }
 

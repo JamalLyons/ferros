@@ -14,7 +14,7 @@
 #   FERROS_DEV_CACHE, else $XDG_CACHE_HOME/ferros-dev, else $HOME/Library/Caches/ferros-dev
 # Tests set FERROS_DEV_CACHE so they do not touch the real cache.
 #
-# Hot path (clean, local stamp matches): git status, git ls-files, shasum, then exec.
+# Hot path: a local stamp plus the same mtime check the cargo runner uses, then exec.
 # JustFile recipes and hooks call this; it runs from any directory, and the tool sees
 # the caller's working directory.
 set -eu
@@ -26,6 +26,12 @@ cache_keep=${FERROS_DEV_CACHE_KEEP:-5}
 needs_build() {
     [ ! -x "$bin" ] || [ -n "$(find "$pkg/Sources" "$pkg/Package.swift" -newer "$bin" -print -quit)" ]
 }
+
+# Stamp exists only after a clean cache install, and the dirty path deletes it.
+# Trust the same mtime check as the cargo runner so a warm run skips git.
+if [ -x "$bin" ] && [ -f "$stamp_file" ] && ! needs_build; then
+    exec "$bin" "$@"
+fi
 
 # Existing worktree-local build: mkdir lock, swift build, touch the binary current.
 build_local() {
@@ -87,13 +93,13 @@ repo_root() {
 # 0 when tools/ferros-dev has staged, unstaged, or untracked changes.
 tree_dirty() {
     repo=$1
-    status=$(git -C "$repo" status --porcelain --untracked-files=all -- tools/ferros-dev) || return 0
+    status=$(git --no-optional-locks -C "$repo" status --porcelain --untracked-files=all -- tools/ferros-dev) || return 0
     [ -n "$status" ]
 }
 
 content_hash() {
     repo=$1
-    digest=$(git -C "$repo" ls-files -s -- tools/ferros-dev | shasum -a 256) || return 1
+    digest=$(git --no-optional-locks -C "$repo" ls-files -s -- tools/ferros-dev | shasum -a 256) || return 1
     printf '%s\n' "${digest%% *}"
 }
 
@@ -109,19 +115,22 @@ cache_root() {
     fi
 }
 
-# Hold a flock on fd 9 for the rest of this shell. Perl acquires the lock on a
-# dup of fd 9 and exits; the shell's fd 9 keeps the lock until it is closed.
-flock_fd9() {
-    mode=$1
+# Hold a flock on $1 for the rest of this shell. Perl acquires the lock on a
+# dup of that fd and exits; the shell fd keeps the lock until it is closed.
+flock_fd() {
+    fd=$1
+    mode=$2
     /usr/bin/perl -MFcntl=:flock -e '
-        my $mode = $ARGV[0] eq "sh" ? LOCK_SH : LOCK_EX;
-        open(my $fh, ">&=9") or die "ferros-dev: lock fd: $!\n";
+        my ($fd, $kind) = @ARGV;
+        my $mode = $kind eq "sh" ? LOCK_SH : LOCK_EX;
+        open(my $fh, ">&=$fd") or die "ferros-dev: lock fd: $!\n";
         flock($fh, $mode) or die "ferros-dev: flock: $!\n";
-    ' "$mode"
+    ' "$fd" "$mode"
 }
 
-unlock_fd9() {
-    exec 9>&-
+unlock_fd() {
+    fd=$1
+    eval "exec ${fd}>&-"
 }
 
 is_hash_name() {
@@ -148,10 +157,13 @@ install_local() {
     touch -- "$bin"
 }
 
-# Keep the newest $cache_keep hash directories. Caller holds the exclusive lock
-# so a prune cannot delete a directory another process is still copying.
+# Keep the newest $cache_keep hash directories by last use, and drop crash
+# leftovers. Caller holds the global exclusive lock so a prune cannot delete a
+# directory another process is still copying.
 prune_cache() {
     root=$1
+    find "$root" -mindepth 1 -maxdepth 1 -type d -name '.insert.*' -mmin +60 \
+        -exec rm -rf -- {} + 2>/dev/null || true
     count=0
     # ls -1t: newest first. Hash names are hex, so splitting on whitespace is safe.
     for name in $(ls -1t -- "$root" 2>/dev/null); do
@@ -165,6 +177,7 @@ prune_cache() {
 }
 
 # Build in the worktree, copy the binary into a temp dir, then atomically publish HASH/ferros-dev.
+# Caller holds the per-hash exclusive lock. The global lock is taken only for publish+prune.
 build_into_cache() {
     root=$1
     hash=$2
@@ -178,7 +191,8 @@ build_into_cache() {
     tmp=$(mktemp -d -- "$root/.insert.XXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     # Build in the worktree `.build` as today, then copy the binary into the temp dir.
-    if ! log=$(swift build -c release --package-path "$pkg" 2>&1); then
+    # Close lock fds so a surviving swift child cannot keep the locks after this shell dies.
+    if ! log=$(swift build -c release --package-path "$pkg" 9>&- 8>&- 2>&1); then
         printf '%s\n' "$log" >&2
         exit 1
     fi
@@ -188,45 +202,62 @@ build_into_cache() {
     fi
     cp -- "$bin" "$tmp/ferros-dev"
     chmod +x "$tmp/ferros-dev"
-    mkdir -p -- "$dest_dir"
-    mv -f -- "$tmp/ferros-dev" "$dest"
+
+    exec 8>"$root/.lock"
+    flock_fd 8 ex
+    if [ ! -x "$dest" ]; then
+        mkdir -p -- "$dest_dir"
+        mv -f -- "$tmp/ferros-dev" "$dest"
+        touch -- "$dest_dir"
+        prune_cache "$root"
+    fi
+    unlock_fd 8
     rm -rf -- "$tmp"
     trap - EXIT
-    touch -- "$dest_dir"
-    prune_cache "$root"
+}
+
+# Copy a cache hit under the global shared lock so prune cannot delete mid-copy.
+copy_cache_hit() {
+    root=$1
+    hash=$2
+    cached="$root/$hash/ferros-dev"
+    exec 8>"$root/.lock"
+    flock_fd 8 sh
+    if [ -x "$cached" ]; then
+        touch -- "$root/$hash"
+        install_local "$cached" "$hash"
+        unlock_fd 8
+        return 0
+    fi
+    unlock_fd 8
+    return 1
 }
 
 # Clean-tree path: reuse or fill the shared cache, then install locally.
+# Per-hash lock: a hit for H2 does not wait behind a cold build of H1.
 run_cached() {
     hash=$1
     root=$2
     cached="$root/$hash/ferros-dev"
 
-    if [ -x "$bin" ] && [ -f "$stamp_file" ] && [ "$(cat "$stamp_file" 2>/dev/null || true)" = "$hash" ]; then
-        return 0
-    fi
-
     mkdir -p -- "$root"
-    exec 9>"$root/.lock"
-
-    flock_fd9 sh
-    if [ -x "$cached" ]; then
-        install_local "$cached" "$hash"
-        unlock_fd9
+    if copy_cache_hit "$root" "$hash"; then
         return 0
     fi
-    unlock_fd9
 
-    exec 9>"$root/.lock"
-    flock_fd9 ex
-    if [ -x "$cached" ]; then
-        install_local "$cached" "$hash"
-        unlock_fd9
+    exec 9>"$root/.lock-$hash"
+    flock_fd 9 ex
+    if copy_cache_hit "$root" "$hash"; then
+        unlock_fd 9
         return 0
     fi
     build_into_cache "$root" "$hash"
-    install_local "$cached" "$hash"
-    unlock_fd9
+    if ! copy_cache_hit "$root" "$hash"; then
+        echo "ferros-dev: cache publish did not produce $cached" >&2
+        unlock_fd 9
+        exit 1
+    fi
+    unlock_fd 9
 }
 
 repo=$(repo_root) || repo=""

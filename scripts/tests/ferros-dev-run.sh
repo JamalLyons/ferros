@@ -2,6 +2,7 @@
 # Tests for tools/ferros-dev/run.sh content-hash cache. macOS only: the Swift
 # tool does not build on Linux. Each case uses a throwaway git repo and
 # FERROS_DEV_CACHE so the real ~/Library/Caches/ferros-dev is left alone.
+# `swift` is a fake builder: it writes a tiny marker script instead of compiling.
 # Usage: just test-scripts
 #        sh scripts/tests/ferros-dev-run.sh
 
@@ -9,11 +10,6 @@ set -eu
 
 if [ "$(uname -s)" != Darwin ]; then
     echo "ferros-dev-run: skip (macOS only)"
-    exit 0
-fi
-
-if ! command -v swift >/dev/null 2>&1; then
-    echo "ferros-dev-run: skip (swift not found)"
     exit 0
 fi
 
@@ -47,12 +43,40 @@ new_repo() {
 }
 
 swift_log="$work/swift.log"
-real_swift=$(command -v swift)
 mkdir -p "$work/bin"
 cat >"$work/bin/swift" <<EOF
 #!/bin/sh
 printf '%s\n' "swift \$*" >>"$swift_log"
-exec "$real_swift" "\$@"
+pkg=""
+show_bin=0
+prev=""
+for arg in "\$@"; do
+    if [ "\$prev" = "--package-path" ]; then
+        pkg=\$arg
+    fi
+    if [ "\$arg" = "--show-bin-path" ]; then
+        show_bin=1
+    fi
+    prev=\$arg
+done
+if [ -z "\$pkg" ]; then
+    echo "fake swift: missing --package-path" >&2
+    exit 1
+fi
+if [ "\$show_bin" -eq 1 ]; then
+    printf '%s\n' "\$pkg/.build/release"
+    exit 0
+fi
+# Overlap concurrent cold starts so the lock, not timing, decides the winner.
+sleep 0.2
+mkdir -p "\$pkg/.build/release"
+cat >"\$pkg/.build/release/ferros-dev" <<'BIN'
+#!/bin/sh
+echo ferros-dev-fake-bin
+exit 0
+BIN
+chmod +x "\$pkg/.build/release/ferros-dev"
+exit 0
 EOF
 chmod +x "$work/bin/swift"
 PATH="$work/bin:$PATH"
@@ -65,6 +89,10 @@ export FERROS_DEV_CACHE="$cache"
 repo="$work/repo"
 new_repo "$repo"
 
+build_count() {
+    grep -c 'swift build' "$swift_log" || true
+}
+
 # 1. Cold cache builds once and publishes a hash directory.
 check
 : >"$swift_log"
@@ -74,8 +102,11 @@ fi
 if ! grep -q 'building (swift build -c release)' "$work/err1"; then
     fail "cold run did not build: $(cat "$work/err1")"
 fi
-if ! grep -q 'swift build' "$swift_log"; then
-    fail "cold run did not invoke swift build"
+if [ "$(build_count)" -ne 1 ]; then
+    fail "cold run invoked swift build $(build_count) times, want 1"
+fi
+if [ "$out" != "ferros-dev-fake-bin" ]; then
+    fail "cold run did not exec the fake binary: $out"
 fi
 hash_dirs=0
 cached=""
@@ -97,7 +128,7 @@ check
 if ! sh "$repo/tools/ferros-dev/run.sh" help >/dev/null 2>"$work/err2"; then
     fail "warm run failed: $(cat "$work/err2")"
 fi
-if grep -q 'swift build' "$swift_log"; then
+if [ "$(build_count)" -ne 0 ]; then
     fail "warm run invoked swift build"
 fi
 if grep -q 'building (swift build -c release)' "$work/err2"; then
@@ -109,22 +140,20 @@ check
 wt2="$work/wt2"
 git -C "$repo" worktree add -q "$wt2" HEAD
 : >"$swift_log"
-start=$(date +%s)
-if ! sh "$wt2/tools/ferros-dev/run.sh" help >/dev/null 2>"$work/err3"; then
+if ! out=$(sh "$wt2/tools/ferros-dev/run.sh" help 2>"$work/err3"); then
     fail "second worktree run failed: $(cat "$work/err3")"
 fi
-elapsed=$(($(date +%s) - start))
-if grep -q 'swift build' "$swift_log"; then
+if [ "$(build_count)" -ne 0 ]; then
     fail "second worktree invoked swift build"
 fi
 if grep -q 'building (swift build -c release)' "$work/err3"; then
     fail "second worktree printed a build line"
 fi
+if [ "$out" != "ferros-dev-fake-bin" ]; then
+    fail "second worktree did not exec the cached fake binary: $out"
+fi
 if [ ! -x "$wt2/tools/ferros-dev/.build/release/ferros-dev" ]; then
     fail "second worktree did not install a local binary for the cargo runner"
-fi
-if [ "$elapsed" -gt 10 ]; then
-    fail "second worktree took ${elapsed}s; expected a cache hit"
 fi
 
 # 4. Two processes with a cold cache build once and both succeed.
@@ -142,9 +171,8 @@ wait "$pid2" || rc2=$?
 if [ "$rc1" -ne 0 ] || [ "$rc2" -ne 0 ]; then
     fail "concurrent runs failed: rc1=$rc1 rc2=$rc2 err1=$(cat "$work/c1") err2=$(cat "$work/c2")"
 fi
-builds=$(grep -c 'swift build' "$swift_log" || true)
-if [ "$builds" -ne 1 ]; then
-    fail "concurrent cold cache invoked swift build $builds times, want 1"
+if [ "$(build_count)" -ne 1 ]; then
+    fail "concurrent cold cache invoked swift build $(build_count) times, want 1"
 fi
 if [ ! -x "$repo/tools/ferros-dev/.build/release/ferros-dev" ] ||
     [ ! -x "$wt2/tools/ferros-dev/.build/release/ferros-dev" ]; then
@@ -164,18 +192,21 @@ fi
 if ! grep -q 'building (swift build -c release)' "$work/err5"; then
     fail "dirty edit did not rebuild: $(cat "$work/err5")"
 fi
-if ! grep -q 'swift build' "$swift_log"; then
-    fail "dirty edit did not invoke swift build"
+if [ "$(build_count)" -ne 1 ]; then
+    fail "dirty edit invoked swift build $(build_count) times, want 1"
 fi
 new_sum=$(shasum -a 256 "$cached" | awk '{print $1}')
 if [ "$new_sum" != "$cache_sum" ]; then
     fail "dirty edit changed the shared cache binary"
 fi
+if [ -f "$repo/tools/ferros-dev/.build/release/.content-hash" ]; then
+    fail "dirty rebuild wrote a content-hash stamp"
+fi
 : >"$swift_log"
 if ! FERROS_DEV_CACHE="$cache" sh "$wt2/tools/ferros-dev/run.sh" help >/dev/null 2>"$work/err5b"; then
     fail "clean worktree after sibling edit failed: $(cat "$work/err5b")"
 fi
-if grep -q 'swift build' "$swift_log"; then
+if [ "$(build_count)" -ne 0 ]; then
     fail "clean worktree rebuilt after sibling dirty edit"
 fi
 if [ "$(shasum -a 256 "$cached" | awk '{print $1}')" != "$cache_sum" ]; then
@@ -186,6 +217,7 @@ fi
 git -C "$repo" checkout -q -- tools/ferros-dev/Sources/ferros-dev/main.swift
 
 # 6. After a successful insert, only the newest few hash directories remain.
+#    A cache hit touches the hash dir so prune keeps recently used entries.
 check
 real=""
 for d in "$cache"/*; do
@@ -201,7 +233,8 @@ else
     while [ "$i" -lt 6 ]; do
         fake=$(printf '%064d' "$i")
         mkdir -p "$cache/$fake"
-        printf 'fake\n' >"$cache/$fake/ferros-dev"
+        printf '#!/bin/sh\necho fake\n' >"$cache/$fake/ferros-dev"
+        chmod +x "$cache/$fake/ferros-dev"
         touch -t 202001010000 "$cache/$fake"
         i=$((i + 1))
     done
@@ -225,6 +258,23 @@ else
     if [ ! -x "$real/ferros-dev" ]; then
         fail "prune rebuild did not restore the current hash"
     fi
+fi
+
+# 7. Crash leftovers older than an hour are removed on the next insert.
+check
+mkdir -p "$cache/.insert.stale"
+touch -t 202001010000 "$cache/.insert.stale"
+rm -rf -- "$repo/tools/ferros-dev/.build"
+# Force an insert: drop the current hash binary, keep the directory name unknown
+# by removing the published binary so run.sh rebuilds.
+if [ -n "$real" ]; then
+    rm -f -- "$real/ferros-dev"
+fi
+if ! FERROS_DEV_CACHE="$cache" sh "$repo/tools/ferros-dev/run.sh" help >/dev/null 2>"$work/err7"; then
+    fail "stale insert sweep run failed: $(cat "$work/err7")"
+fi
+if [ -d "$cache/.insert.stale" ]; then
+    fail "prune left a stale .insert directory"
 fi
 
 if [ "$failures" -ne 0 ]; then

@@ -9,7 +9,9 @@ use ferros_protocol::payloads::{Quit as QuitData, QuitAction, Started};
 
 use ferros_protocol::ErrorCode;
 
-use super::{CommandError, CommandResult, ReplCommand, no_args, run_resuming};
+use serde_json::{Map, Value};
+
+use super::{CommandError, CommandResult, ReplCommand, no_args, run_resuming, run_resuming_structured};
 use crate::repl::{Ctx, OutputFormat, Target};
 
 /// `run`: start the program, or restart it after it exited.
@@ -197,17 +199,30 @@ impl ReplCommand for Continue
 
     fn help(&self) -> &'static str
     {
-        "continue (alias: c)\n\nResume every thread and wait for the next stop, which is printed as one of:\n  \
+        "continue [--show <items>] [--view agent] [--full] (alias: c)\n\nResume every thread and wait for the next \
+         stop, which is printed as one of:\n  \
          stopped: breakpoint <id> at <address> (thread <tid>), then '<function> at <file>:<line>' and the \
          source line when known\n  stopped: signal <number> (thread <tid>)\n  \
          stopped: interrupted\n  process exited with status <code>\n  process killed by signal <number>\nA \
          signal the program stopped for is passed on to it, except SIGINT and SIGTSTP. Ctrl-C while the program \
-         runs interrupts it and returns to the prompt; Ctrl-Z interrupts it, then suspends ferros."
+         runs interrupts it and returns to the prompt; Ctrl-Z interrupts it, then suspends ferros.\n\n--show \
+         <items> adds to the stop, as one record, any of: 'operands' (the stopped line's variables and paths with \
+         their values), 'locals' (the selected frame's arguments and locals), 'bt' or 'bt:<n>' (at most n, default 8, \
+         of the program's own frames, the rest counted by origin), comma-separated: 'continue --show \
+         operands,locals,bt:4'. --view agent answers JSON with the compact agent record: no null fields, \
+         'at' as file:line, short type names, locals named on the line first, desugared locals listed in \
+         'hidden', and stop-qualified handles ('h': '7.1') that expand_value and print take; --full keeps \
+         addresses, scopes, the pc and the thread in it."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         run_resuming(self, ctx, args)
+    }
+
+    fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+    {
+        run_resuming_structured(self, ctx, args)
     }
 
     fn resume_mode(&self, _ctx: &Ctx<'_>, args: &str) -> Option<Result<ResumeMode, CommandError>>

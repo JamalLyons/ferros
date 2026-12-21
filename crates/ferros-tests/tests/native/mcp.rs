@@ -297,3 +297,68 @@ fn an_mcp_client_expands_values_in_pages()
         assert!(status.success(), "ferros-mcp exited with {status}");
     });
 }
+
+/// Issue #1272: resume tools bring the stopped line's operands and the locals by
+/// default, the agent view on request, and `expand_value` takes its stop-qualified
+/// handles.
+#[test]
+fn mcp_resume_tools_bring_the_stop_bundle()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|_| {
+        let fixture = fixture!("token_budget");
+        let line = fixture.marker_line("vec_loop_hit");
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+        let program = fixture.path().display().to_string();
+        client.call_ok("launch", &json!({"program": program, "args": ["vec-invariant"]}));
+        client.call_ok("break", &json!({"location": format!("token_budget/main.rs:{line}")}));
+
+        // The default: the v1 stop with operands and locals.
+        let stop = client.call_ok("continue", &json!({}));
+        let stopped = &stop["stopped"];
+        assert_eq!(stopped["location"]["line"], line, "{stop}");
+        let operands: Vec<&str> = stopped["operands"]
+            .as_array()
+            .unwrap_or_else(|| panic!("operands: {stop}"))
+            .iter()
+            .filter_map(|operand| operand["name"].as_str())
+            .collect();
+        assert_eq!(operands, vec!["idx", "running_sum", "window_max", "violations"], "{stop}");
+        let locals = stopped["locals"].as_array().unwrap_or_else(|| panic!("locals: {stop}"));
+        assert!(locals.iter().any(|local| local["name"] == "items"), "{stop}");
+        assert!(stopped.get("frames").is_none(), "{stop}");
+
+        // The agent view with locals only, and its handle.
+        let stop = client.call_ok("continue", &json!({"show": ["locals"], "view": "agent"}));
+        let stopped = &stop["stopped"];
+        assert!(stopped.get("terminal").is_none(), "{stop}");
+        assert!(stopped.get("operands").is_none(), "{stop}");
+        let items = stopped["locals"]
+            .as_array()
+            .unwrap_or_else(|| panic!("locals: {stop}"))
+            .iter()
+            .find(|local| local["name"] == "items")
+            .unwrap_or_else(|| panic!("items: {stop}"));
+        let handle = items["h"].as_str().unwrap_or_else(|| panic!("h: {stop}"));
+        let page = client.call_ok("expand_value", &json!({"handle": handle, "count": 2}));
+        assert_eq!(page["type"], "value_children", "{page}");
+        assert_eq!(page["data"]["children"].as_array().map(Vec::len), Some(2), "{page}");
+
+        // `show: []` is the stop alone.
+        let stop = client.call_ok("continue", &json!({"show": []}));
+        assert!(stop["stopped"].get("locals").is_none(), "{stop}");
+        assert!(stop["stopped"].get("operands").is_none(), "{stop}");
+
+        client.call_ok("quit", &json!({}));
+        drop(client.stdin.take());
+        let status = client.child.wait().expect("wait for ferros-mcp");
+        assert!(status.success(), "ferros-mcp exited with {status}");
+    });
+}

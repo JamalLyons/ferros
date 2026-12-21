@@ -3,7 +3,7 @@
 use ferros_controller::{Evaluation, MAX_PAGE, SessionState};
 use ferros_core::DebuggerError;
 use ferros_core::values::{ChildKind, FormatOptions, Path, ValueHandle, ValueNode};
-use ferros_protocol::params::{ExpandValueParams, PrintParams};
+use ferros_protocol::params::{ExpandValueParams, HandleParam, PrintParams};
 use ferros_protocol::payloads::{Locals as LocalsData, Print as PrintData, ValueChildrenPage};
 use ferros_protocol::{ResponseData, Variable};
 use serde_json::{Map, Value};
@@ -71,6 +71,7 @@ impl ReplCommand for Locals
             .iter()
             .map(|value| {
                 let handle = ctx.debugger.register_value_children(value.children);
+                ctx.debugger.name_value_handle(handle, &value.name);
                 Variable::from(value).with_children_handle(handle)
             })
             .collect();
@@ -114,7 +115,9 @@ impl ReplCommand for Print
          static, as in 'LIMIT (static my_crate::config::LIMIT): u16 = 512', and a name several statics share is \
          an error listing each with its address. Field access and indexing look through references, boxes, Rc, \
          Arc, Pin, cells and Cow; raw pointers and Weak need an explicit *. Function calls and operators are not \
-         supported. A value with children ends in #<handle>, which expand_value takes."
+         supported. A value with children ends in #<handle>, which expand_value takes.\n\nprint <stop>.<handle> (as \
+         print 7.1) shows again the variable a locals row's handle expands, failing with stale_handle once the \
+         session has left that stop."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
@@ -133,6 +136,9 @@ fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
 {
     if args.is_empty() {
         return Err(CommandError::invalid("usage: print <path>"));
+    }
+    if let Some(handle) = HandleParam::parse(args).filter(|_| args.contains(['#', '.'])) {
+        return print_handle(ctx, handle);
     }
     let path = Path::parse(args).map_err(|error| CommandError::invalid(format!("invalid path '{args}': {error}")))?;
     let status = ctx.status()?;
@@ -171,6 +177,27 @@ fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     let mut data = PrintData::new(path.to_string(), &value).with_stop(status.stop_generation);
     data.variable = data.variable.with_children_handle(handle);
     Ok(ResponseData::Print(data))
+}
+
+/// `print <stop>.<handle>` (or `#<handle>`): the variable a `locals` row's handle
+/// expands, read again in the current stop.
+fn print_handle(ctx: &mut Ctx<'_>, handle: HandleParam) -> CommandResult
+{
+    let status = ctx.status()?;
+    if handle.stop.is_some_and(|stop| stop != status.stop_generation) {
+        return Err(DebuggerError::StaleHandle.into());
+    }
+    ctx.debugger.sync_value_handles(status.stop_generation);
+    let path = ctx
+        .debugger
+        .value_handle_path(handle.handle)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            CommandError::invalid(format!(
+                "handle {handle} names no variable of this stop; expand it with 'expand_value {handle}'"
+            ))
+        })?;
+    print(ctx, &path)
 }
 
 /// Evaluate `expression` (parsed as `path`) in an async frame: looks up a variable name
@@ -264,8 +291,9 @@ impl ReplCommand for ExpandValue
     fn help(&self) -> &'static str
     {
         "expand_value <handle> [start [count]] [--stop <n>]\n\nExpand a page of children for a stop-scoped handle returned \
-         by locals, globals, print, or expand_value: the #<handle> at the end of a text line, or children_handle \
-         in JSON. start defaults to 0 and count defaults to 16 (at most 4096). When --stop <n> is given, the command \
+         by locals, globals, print, or expand_value: the #<handle> at the end of a text line, children_handle \
+         in JSON, or an agent view's stop-qualified h (<stop>.<handle>, as 7.1), which fails with stale_handle \
+         once the session has left that stop. start defaults to 0 and count defaults to 16 (at most 4096). When --stop <n> is given, the command \
          fails with stale_handle unless the session is still at stop <n>. Handles expire when the program \
          resumes or its memory or registers change."
     }
@@ -298,7 +326,10 @@ impl ReplCommand for ExpandValue
             [handle, start, count] => (*handle, Some(*start), Some(*count)),
             _ => return Err(CommandError::invalid(USAGE)),
         };
-        let handle_id = parse_number(handle_str)?;
+        let handle = HandleParam::parse(handle_str)
+            .ok_or_else(|| CommandError::invalid(format!("invalid handle '{handle_str}' (use 4 or <stop>.<handle>)")))?;
+        let expected_stop = qualified_stop(handle, expected_stop)?;
+        let handle_id = handle.handle;
         let start_u64 = match start_str {
             Some(text) => parse_number(text)?,
             None => 0,
@@ -310,7 +341,19 @@ impl ReplCommand for ExpandValue
     fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
     {
         let params: ExpandValueParams = decode("expand_value", args)?;
-        expand_value(ctx, params.handle, params.start.unwrap_or(0), params.count, params.stop)
+        let stop = qualified_stop(params.handle, params.stop)?;
+        expand_value(ctx, params.handle.handle, params.start.unwrap_or(0), params.count, stop)
+    }
+}
+
+/// The stop a handle must belong to: its qualifier, or `stop` (`--stop`); both must agree.
+fn qualified_stop(handle: HandleParam, stop: Option<u64>) -> Result<Option<u64>, CommandError>
+{
+    match (handle.stop, stop) {
+        (Some(qualifier), Some(stop)) if qualifier != stop => Err(CommandError::invalid(format!(
+            "handle {handle} belongs to stop {qualifier}, not stop {stop}"
+        ))),
+        (qualifier, stop) => Ok(qualifier.or(stop)),
     }
 }
 

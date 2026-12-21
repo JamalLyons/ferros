@@ -51,7 +51,7 @@ ferros launch --json -c 'break my_crate::parse' -c continue -c locals -c 'bt 8' 
 
 Stop where a panic happens, with that frame's locals:
 ```sh
-ferros launch --json -c 'catch panic' -c continue -c 'bt 12' -c locals -c quit ./target/debug/my_app
+ferros launch --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 --view agent' -c quit ./target/debug/my_app
 ```
 
 An `error` line's `code` says what failed and its `detail.remedy` what to do next; for
@@ -62,7 +62,7 @@ Replace `my_crate::parse` and `./target/debug/my_app` with a function and binary
 
 ## What the agent sees
 
-Each command answers with one line. With `--json`, a resume command (`continue`, `next`, `step`, `finish`) answers with a `stop` whose `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and whose `data.location` names the function, file and line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol. In `ferros rpc`, a resume command answers `"state":"running"` at once and the stop follows as an `event/stopped` notification. The [command reference](/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap) describes `--json` and `ferros rpc`, [Error codes](/docs/error-codes/) lists every error code with the next step Ferros puts in `detail.remedy`, and the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) lists every message.
+Each command answers with one line. With `--json`, a resume command (`continue`, `next`, `step`, `finish`) answers with a `stop` whose `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and whose `data.location` names the function, file and line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol. In `ferros rpc`, a resume command answers `"state":"running"` at once and the stop follows as an `event/stopped` notification. A resume can also bring what you would read next: `continue --show operands,locals,bt:4 --view agent` answers with one compact record holding the stopped line's values (`operands`), the program's own frames (`frames`, the rest counted in `bt_hidden`) and the locals as `{"name", "value", "type", "h"}` rows, where `h` (such as `"7.1"`) is a handle `expand_value` and `print` take while the program stays at that stop. The MCP resume tools add `operands` and `locals` by default and take `show`, `view: "agent"` and `full`; the [stop bundle section](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#stop-bundle-and-agent-view-1272) describes every field. The [command reference](/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap) describes `--json` and `ferros rpc`, [Error codes](/docs/error-codes/) lists every error code with the next step Ferros puts in `detail.remedy`, and the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) lists every message.
 
 ## Docs for agents
 

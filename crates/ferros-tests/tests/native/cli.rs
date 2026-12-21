@@ -1232,3 +1232,45 @@ fn config_path_init_and_check_use_the_environment()
     assert!(stderr.contains("  session.step_filter: unknown value 'all'"), "{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Issue #1272: `continue --show` in the text REPL prints the bundle under the stop:
+/// the line's operands, the program's own frames with the rest counted, and the locals.
+#[test]
+fn continue_show_prints_the_bundle_under_the_stop()
+{
+    run(|t| {
+        let fixture = fixture!("token_budget");
+        let line = fixture.marker_line("vec_loop_hit");
+        let tag = t.tag();
+        let out = transcript::launch_batch_with(
+            &tag,
+            &fixture,
+            &[],
+            &["vec-invariant"],
+            &[
+                &format!("break token_budget/main.rs:{line}"),
+                "continue --show operands,locals,bt:1",
+                "continue",
+            ],
+            None,
+        );
+        assert!(out.status.success(), "{out:?}");
+        let text = &out.stdout;
+        let bundle = text
+            .split("(ferros) continue --show operands,locals,bt:1\n")
+            .nth(1)
+            .and_then(|rest| rest.split("(ferros) continue\n").next())
+            .unwrap_or_else(|| panic!("no bundle: {text}"));
+        assert!(
+            bundle.contains("\noperands:\n  idx: usize = 0\n  running_sum: i64 = 5\n"),
+            "{bundle}"
+        );
+        assert!(bundle.contains("\nframes:\n  #0 "), "{bundle}");
+        assert!(bundle.contains("run_vec_invariant at "), "{bundle}");
+        assert!(bundle.contains("  hidden: "), "{bundle}");
+        assert!(bundle.contains("\nlocals:\n  items: "), "{bundle}");
+        // A plain `continue` prints the stop alone.
+        let plain = text.split("(ferros) continue\n").nth(1).expect("plain continue");
+        assert!(!plain.contains("locals:"), "{plain}");
+    });
+}

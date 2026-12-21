@@ -4,7 +4,9 @@ use ferros_controller::ResumeMode;
 use ferros_protocol::payloads::StepFilter as StepFilterData;
 use ferros_protocol::{ErrorCode, ResponseData};
 
-use super::{CommandError, CommandResult, ReplCommand, no_args, run_resuming};
+use serde_json::{Map, Value};
+
+use super::{CommandError, CommandResult, ReplCommand, no_args, run_resuming, run_resuming_structured};
 use crate::repl::Ctx;
 
 /// `stepi`: execute one instruction of the selected thread.
@@ -63,6 +65,9 @@ macro_rules! source_command {
             fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
                 run_resuming(self, ctx, args)
             }
+            fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult {
+                run_resuming_structured(self, ctx, args)
+            }
             fn resume_mode(&self, _ctx: &Ctx<'_>, args: &str) -> Option<Result<ResumeMode, CommandError>> {
                 Some(no_args(self.names()[0], args).map(|()| ResumeMode::$method))
             }
@@ -71,11 +76,11 @@ macro_rules! source_command {
 }
 
 source_command!(Next, StepOver, &["next", "n"], "advance one source line, over calls",
-    "next (alias: n)\n\nAdvance one source line, stepping over calls. Other threads run while the selected thread runs over a call, and stay suspended otherwise. A user breakpoint or other stop of any thread ends the step.");
+    "next [--show <items>] [--view agent] [--full] (alias: n)\n\nAdvance one source line, stepping over calls. Other threads run while the selected thread runs over a call, and stay suspended otherwise. A user breakpoint or other stop of any thread ends the step. --show, --view and --full work as for 'continue'.");
 source_command!(Step, StepInto, &["step", "s"], "advance one source line, into calls",
-    "step (alias: s)\n\nEnter calls with line information, stopping after the prologue. Skip calls without line information and calls the step filter skips: the Rust standard library (std, core, alloc) by default; see 'help step-filter'. Other threads run only while a call is skipped.");
+    "step [--show <items>] [--view agent] [--full] (alias: s)\n\nEnter calls with line information, stopping after the prologue. Skip calls without line information and calls the step filter skips: the Rust standard library (std, core, alloc) by default; see 'help step-filter'. Other threads run only while a call is skipped. --show, --view and --full work as for 'continue'.");
 source_command!(Finish, StepOut, &["finish", "fin"], "run to the caller of the current frame",
-    "finish (alias: fin)\n\nRun to the caller of the selected thread's current frame. Other threads run meanwhile. A user breakpoint or other stop of any thread ends the step.");
+    "finish [--show <items>] [--view agent] [--full] (alias: fin)\n\nRun to the caller of the selected thread's current frame. Other threads run meanwhile. A user breakpoint or other stop of any thread ends the step. --show, --view and --full work as for 'continue'.");
 
 /// `step-filter [off | std | deps]`: which callees `step` runs over.
 pub struct StepFilter;

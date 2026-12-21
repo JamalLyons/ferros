@@ -1240,6 +1240,17 @@ impl Requester
         self.values(Request::Locals)
     }
 
+    /// The operands on `source_line`, the text of the line the selected frame is stopped
+    /// on, each evaluated in that frame and named by its path ([`Request::SourceOperands`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error reading the frame's variables.
+    pub fn source_operands(&self, source_line: impl Into<String>) -> Result<Vec<RenderedValue>>
+    {
+        self.values(Request::SourceOperands(source_line.into()))
+    }
+
     /// The main executable's statics whose name contains `filter`, rendered
     /// ([`Request::Globals`]).
     ///

@@ -977,3 +977,142 @@ fn json_lines_serve_async_tasks_and_backtrace()
 {
     run(|t| async_tasks_and_backtrace_scenario(t, Framing::Lines));
 }
+
+/// v1 `stop` fields an agent record leaves out.
+const AGENT_ABSENT: &[&str] = &["terminal", "pc", "thread_id", "location", "breakpoint_id"];
+
+/// The fields a resume's `show` adds to a v1 `stop`.
+const BUNDLE_FIELDS: &[&str] = &["operands", "frames", "bt_hidden", "locals"];
+
+/// Send a resume asking for `show` in the agent view: structured params over JSON-RPC,
+/// the CLI flags over JSON lines, so both forms are covered.
+fn resume_with_show(client: &mut Client, command: &str, show: &[&str]) -> Value
+{
+    let id = match client.framing {
+        Framing::JsonRpc => client.send_structured(command, &json!({"show": show, "view": "agent"})),
+        Framing::Lines => client.send(command, &format!("--show {} --view agent", show.join(","))),
+    };
+    let (kind, data) = client.expect_response(&id);
+    assert_eq!((kind.as_str(), &data["state"]), ("status", &json!("running")), "{data}");
+    client.expect_event("stopped")
+}
+
+/// Issue #1272: a resume with `show` brings the stop bundle along in one stopped record;
+/// the agent view is compact and its stop-qualified handles work with `expand_value` and
+/// `print`; a resume without `show` answers as before.
+fn stop_bundle_scenario(t: &TestContext, framing: Framing)
+{
+    let fixture = fixture!("token_budget");
+
+    // A panic: operands, user frames with the rest counted, and compact locals.
+    let mut client = Client::launch(t, framing, &fixture, &["nested-panic"]);
+    client.expect_event("launched");
+    let (kind, _) = client.request("catch", "panic");
+    assert_eq!(kind, "catch");
+    let stop = resume_with_show(&mut client, "continue", &["operands", "locals", "bt:4"]);
+    assert_eq!(stop["reason"], "panic", "{stop}");
+    for absent in AGENT_ABSENT {
+        assert!(stop.get(absent).is_none(), "agent stop has {absent}: {stop}");
+    }
+    assert!(stop["operands"].is_object(), "{stop}");
+    let frames = stop["frames"].as_array().expect("frames");
+    let functions: Vec<&str> = frames.iter().filter_map(|frame| frame["function"].as_str()).collect();
+    assert_eq!(
+        functions,
+        vec![
+            "scenarios::compute_ratio",
+            "scenarios::process_record",
+            "scenarios::parse_batch",
+            "scenarios::run_nested_panic"
+        ],
+        "{stop}"
+    );
+    assert!(stop["bt_hidden"]["std"].as_u64().is_some_and(|std| std > 0), "{stop}");
+    let divisor = stop["locals"]
+        .as_array()
+        .expect("locals")
+        .iter()
+        .find(|row| row["name"] == "divisor")
+        .unwrap_or_else(|| panic!("no divisor: {stop}"));
+    assert_eq!(divisor, &json!({"name": "divisor", "value": "0", "type": "u32"}), "{stop}");
+    let (kind, _) = client.request("quit", "");
+    assert_eq!(kind, "quit");
+    let (status, _) = client.session.finish();
+    assert!(status.success(), "status {status}");
+
+    // A loop hit: line operands, line locals first, `iter` hidden, and handles.
+    let line = fixture.marker_line("vec_loop_hit");
+    let mut client = Client::launch(t, framing, &fixture, &["vec-invariant"]);
+    client.expect_event("launched");
+    let (kind, _) = client.request("break", &format!("token_budget/main.rs:{line}"));
+    assert_eq!(kind, "breakpoint");
+    let stop = resume_with_show(&mut client, "continue", &["operands", "locals"]);
+    assert_eq!(stop["breakpoint_id"], 1, "{stop}");
+    let operands: Vec<&String> = stop["operands"].as_object().expect("operands").keys().collect();
+    assert_eq!(operands, vec!["idx", "running_sum", "violations", "window_max"], "{stop}");
+    let locals = stop["locals"].as_array().expect("locals");
+    let names: Vec<&str> = locals.iter().filter_map(|row| row["name"].as_str()).collect();
+    assert_eq!(
+        names[..4].to_vec(),
+        vec!["running_sum", "window_max", "violations", "idx"],
+        "{stop}"
+    );
+    assert_eq!(stop["hidden"], json!(["iter"]), "{stop}");
+    let items = locals.iter().find(|row| row["name"] == "items").expect("items");
+    assert_eq!(items["type"], "Vec<i64>", "{stop}");
+    let handle = items["h"].as_str().expect("items handle").to_owned();
+    let generation = stop["stop"].as_u64().expect("stop generation");
+    assert_eq!(
+        handle.split_once('.').map(|(stop, _)| stop),
+        Some(generation.to_string().as_str())
+    );
+
+    let id = client.send_structured("expand_value", &json!({"handle": handle, "count": 2}));
+    let (kind, page) = client.expect_response(&id);
+    assert_eq!(kind, "value_children", "{page}");
+    assert_eq!(page["children"][0]["value"], "5", "{page}");
+    let (kind, printed) = client.request("print", &handle);
+    assert_eq!((kind.as_str(), &printed["path"]), ("print", &json!("items")), "{printed}");
+
+    // A resume without `show` answers with the v1 stop and no bundle.
+    let (kind, _) = client.request("continue", "");
+    assert_eq!(kind, "status");
+    let stop = client.expect_event("stopped");
+    assert_eq!(stop["terminal"], false, "{stop}");
+    assert!(stop["location"].is_object(), "{stop}");
+    for absent in BUNDLE_FIELDS {
+        assert!(stop.get(absent).is_none(), "v1 stop has {absent}: {stop}");
+    }
+    // The handle belongs to the earlier stop.
+    let id = client.send("expand_value", &handle);
+    let (code, _) = client.expect_error(&id);
+    assert_eq!(code, "stale_handle");
+    let id = client.send("print", &handle);
+    let (code, _) = client.expect_error(&id);
+    assert_eq!(code, "stale_handle");
+
+    // A bad show item is refused before the program runs.
+    let id = client.send("next", "--show registers");
+    let (code, message) = client.expect_error(&id);
+    assert_eq!(code, "invalid_argument", "{message}");
+    let (kind, data) = client.request("status", "");
+    assert_eq!((kind.as_str(), &data["state"]), ("status", &json!("stopped")), "{data}");
+
+    let (kind, _) = client.request("quit", "");
+    assert_eq!(kind, "quit");
+    let (status, rest) = client.session.finish();
+    assert!(status.success(), "status {status}");
+    assert!(rest.is_empty(), "lines after quit: {rest:?}");
+}
+
+#[test]
+fn json_rpc_resume_brings_the_stop_bundle()
+{
+    run(|t| stop_bundle_scenario(t, Framing::JsonRpc));
+}
+
+#[test]
+fn json_lines_resume_brings_the_stop_bundle()
+{
+    run(|t| stop_bundle_scenario(t, Framing::Lines));
+}

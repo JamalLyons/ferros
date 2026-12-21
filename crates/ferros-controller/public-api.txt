@@ -237,6 +237,7 @@ pub ferros_controller::Request::SourceFiles
 pub ferros_controller::Request::SourceFiles::count: usize
 pub ferros_controller::Request::SourceFiles::filter: core::option::Option<alloc::string::String>
 pub ferros_controller::Request::SourceFiles::start: usize
+pub ferros_controller::Request::SourceOperands(alloc::string::String)
 pub ferros_controller::Request::SourcePosition(ferros_core::types::address::Address)
 pub ferros_controller::Request::StackTrace
 pub ferros_controller::Request::StackTrace::limit: usize
@@ -486,6 +487,7 @@ pub fn ferros_controller::Requester::set_scheduler_locking(&self, bool) -> ferro
 pub fn ferros_controller::Requester::set_step_filter(&self, ferros_core::types::origin::StepFilter) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::set_watchpoint(&self, ferros_core::values::path::Path, ferros_core::backend::types::WatchAccess) -> ferros_core::error::Result<ferros_core::session::watchpoints::Watchpoint>
 pub fn ferros_controller::Requester::source_files(&self, core::option::Option<alloc::string::String>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::symbols::listing::SourceFile>)>
+pub fn ferros_controller::Requester::source_operands(&self, impl core::convert::Into<alloc::string::String>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::RenderedValue>>
 pub fn ferros_controller::Requester::source_position(&self, ferros_core::types::address::Address) -> ferros_core::error::Result<ferros_core::session::location::SourcePosition>
 pub fn ferros_controller::Requester::stack_trace_for(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackTrace>
 pub fn ferros_controller::Requester::stack_trace_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::types::stack::StackTrace>>

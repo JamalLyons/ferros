@@ -505,6 +505,7 @@ impl Worker
             Request::Locals => inspect::locals(&mut self.session, format).map(Response::Values),
             Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref(), format).map(Response::Values),
             Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path, format).map(Response::Evaluation),
+            Request::SourceOperands(text) => inspect::operands(&mut self.session, &text, format).map(Response::Values),
             Request::StopDetails(event) => Ok(Response::StopDetails(self.stop_details(&event))),
             read @ (Request::StackTrace { .. }
             | Request::ThreadRegisters(_)
@@ -1008,6 +1009,7 @@ fn renders_values(request: &Request) -> bool
         Request::Locals
             | Request::Globals(_)
             | Request::Evaluate(_)
+            | Request::SourceOperands(_)
             | Request::FrameNodes { .. }
             | Request::StaticNodes { .. }
             | Request::EvaluateNode { .. }

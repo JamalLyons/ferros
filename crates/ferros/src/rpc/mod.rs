@@ -59,6 +59,7 @@ use ferros_protocol::{AsyncBacktrace, ErrorCode, ErrorObject, EventData, Respons
 use ferros_utils::warn;
 
 use self::wire::{Args, Framing, Incoming};
+use crate::repl::bundle::{self, ResumeOptions};
 use crate::repl::commands::{self, CommandError};
 use crate::repl::jobs::NoJobControl;
 use crate::repl::{Ctx, Debugger, OutputFormat};
@@ -122,6 +123,8 @@ struct Loop<'a>
     waiting: Vec<Waiting>,
     /// The output failed (the client went away); the loop ends.
     broken: bool,
+    /// What the next stop brings along, from the resume that leads to it (`show`, `view`).
+    pending: Option<ResumeOptions>,
 }
 
 impl<'a> Loop<'a>
@@ -134,6 +137,7 @@ impl<'a> Loop<'a>
             out,
             waiting: Vec::new(),
             broken: false,
+            pending: None,
         }
     }
 
@@ -165,10 +169,15 @@ impl<'a> Loop<'a>
         self.write(line);
     }
 
-    /// The `stop` object for `event`, with what the session knows about it.
-    fn stop(&self, event: &StopEvent) -> Stop
+    /// The `stop` object for `event`, with what the session knows about it and the
+    /// bundle the resume that led to it asked for.
+    fn stop(&mut self, event: &StopEvent) -> Stop
     {
-        self.debugger.stop(event).unwrap_or_else(|_| Stop::from(event))
+        let stop = self.debugger.stop(event).unwrap_or_else(|_| Stop::from(event));
+        match self.pending.take() {
+            Some(options) => self.debugger.with_bundle(stop, &options),
+            None => stop,
+        }
     }
 
     /// Write every event published so far. With `answered`, a terminal stop is the one the
@@ -209,12 +218,15 @@ impl<'a> Loop<'a>
         match event {
             ControllerEvent::Stopped(stop) | ControllerEvent::Exited(stop) => {
                 if self.waiting.is_empty() {
-                    let data = if !stop.is_terminal() {
-                        Some(EventData::Stopped(self.stop(&stop)))
-                    } else if answered {
-                        None
+                    let data = if stop.is_terminal() {
+                        self.pending = None;
+                        if answered {
+                            None
+                        } else {
+                            Exited::from_stop(&stop).map(EventData::Exited)
+                        }
                     } else {
-                        Exited::from_stop(&stop).map(EventData::Exited)
+                        Some(EventData::Stopped(self.stop(&stop)))
                     };
                     if let Some(data) = data {
                         self.write_event(data);
@@ -286,7 +298,7 @@ impl<'a> Loop<'a>
                 quit: false,
                 format: OutputFormat::Rpc,
             };
-            let result = run_request(&mut ctx, command, &args);
+            let result = run_request(&mut ctx, command, &args, &mut self.pending);
             (name, result, ctx.quit)
         } else if let Some(rpc_command) = RpcCommand::find(&request.command) {
             let result = rpc_command.run(self.debugger, &args).map(|data| Answer::Now(Box::new(data)));
@@ -405,12 +417,23 @@ enum Answer
 /// interrupt for `interrupt` while it runs, otherwise run the command as the REPL does.
 /// Structured arguments go to [`ReplCommand::run_structured`](commands::ReplCommand::run_structured);
 /// no command that resumes takes them.
-fn run_request(ctx: &mut Ctx<'_>, command: &dyn commands::ReplCommand, args: &Args) -> Result<Answer, CommandError>
+fn run_request(
+    ctx: &mut Ctx<'_>,
+    command: &dyn commands::ReplCommand,
+    args: &Args,
+    pending: &mut Option<ResumeOptions>,
+) -> Result<Answer, CommandError>
 {
-    let args = match args {
-        Args::Text(text) => text.as_str(),
+    let takes_options = bundle::TAKES_OPTIONS.contains(&command.names()[0]);
+    let (options, args) = match args {
+        Args::Structured(map) if takes_options => (
+            ResumeOptions::from_params(&commands::decode(command.names()[0], map)?)?,
+            String::new(),
+        ),
         Args::Structured(map) => return command.run_structured(ctx, map).map(|data| Answer::Now(Box::new(data))),
+        Args::Text(text) => commands::resume_options(command, text)?,
     };
+    let args = args.as_str();
     if command.names()[0] == "interrupt" && args.is_empty() && ctx.status()?.running {
         ctx.controller().interrupt()?;
         return Ok(Answer::AtStop);
@@ -422,7 +445,12 @@ fn run_request(ctx: &mut Ctx<'_>, command: &dyn commands::ReplCommand, args: &Ar
             // with the stop it resumed from. Read before the resume, so a stop that comes
             // at once does not change it; that stop follows as an event.
             let mut status = ctx.status_data()?;
-            ctx.controller().resume(mode)?;
+            // The stop this resume leads to brings the bundle along.
+            *pending = Some(options);
+            if let Err(error) = ctx.controller().resume(mode) {
+                *pending = None;
+                return Err(error.into());
+            }
             status.state = State::Running;
             status.at_entry = false;
             Ok(Answer::Now(Box::new(ResponseData::Status(status))))

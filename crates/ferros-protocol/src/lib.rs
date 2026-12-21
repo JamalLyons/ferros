@@ -73,6 +73,7 @@
     reason = "serde's `Deserialize` derive emits a `FIELDS: &[&str]` table per struct, inside the macro expansion"
 )]
 
+pub mod agent;
 pub mod async_task;
 pub mod breakpoint;
 pub mod dap;
@@ -100,7 +101,7 @@ pub use envelope::{
 pub use error::{ErrorCode, ErrorDetail, ErrorObject};
 pub use frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
 pub use hex::{HexAddress, HexFrameId};
-pub use stop::{FaultKind, SourcePosition, Stop, StopReason};
+pub use stop::{FaultKind, SourcePosition, Stop, StopBundle, StopReason};
 pub use variable::{Variable, VariableScope};
 pub use watchpoint::{Watchpoint, WatchpointDeleted, WatchpointHit, WatchpointsList};
 

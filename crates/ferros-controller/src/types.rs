@@ -779,6 +779,10 @@ pub enum Request
     /// Evaluate a path from a local of the selected frame or, when none has its root's
     /// name, a static. Answered with [`Response::Evaluation`].
     Evaluate(Path),
+    /// The operands on a source line, the text of the line the selected frame is stopped
+    /// on, each evaluated in that frame ([`Session::source_line_operands`]), named by its
+    /// path. Answered with [`Response::Values`].
+    SourceOperands(String),
     /// What the session knows about a stop: the breakpoint hit, the pc and its source
     /// position. Answered with [`Response::StopDetails`].
     StopDetails(StopEvent),

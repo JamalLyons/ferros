@@ -436,7 +436,7 @@ It measures a release build by default (`--release`: `cargo build --release -p f
 <a id="signed-ferros"></a>
 ### `signed-ferros`
 
-Runs `cargo build -p ferros` and prints the absolute path of `<exe>-signed`, a copy signed with `crates/ferros-macos/ferros.entitlements`. It re-signs only when the size or modification time of the binary or the entitlements file has changed since the last signing (the key is stored in `<exe>-signed.key`), so editing the entitlements takes effect without a rebuild. `--release` builds and signs a release binary instead. `just test-integration` and `just test-values` export it as `FERROS_BIN` unless that is already set, and `oracle` and `bench` use it when neither `--ferros` nor `FERROS_BIN` is given.
+Runs `cargo build -p ferros` (enabling the `test-util` engine features on debug builds so `FERROS_BIN` reuses already compiled engine crates) and prints the absolute path of `<exe>-signed`, a copy signed with `crates/ferros-macos/ferros.entitlements`. It re-signs only when the size or modification time of the binary or the entitlements file has changed since the last signing (the key is stored in `<exe>-signed.key`), so editing the entitlements takes effect without a rebuild. `--release` builds and signs a default-feature release binary instead. `just test-integration` and `just test-values` export it as `FERROS_BIN` unless that is already set, and `oracle` and `bench` use it when neither `--ferros` nor `FERROS_BIN` is given.
 
 <a id="runner"></a>
 ### `runner`

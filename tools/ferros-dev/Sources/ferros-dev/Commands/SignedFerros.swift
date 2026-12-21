@@ -1,5 +1,7 @@
-// `ferros-dev signed-ferros`: build `ferros` with `cargo build -p ferros` and print the path
-// of a copy signed with the debugger entitlement (crates/ferros-macos/ferros.entitlements).
+// `ferros-dev signed-ferros`: build `ferros` and print the path of a copy signed with the
+// debugger entitlement (crates/ferros-macos/ferros.entitlements). Debug builds unify the
+// `test-util` engine features so `FERROS_BIN` reuses already compiled engine crates instead
+// of compiling a third feature set (#1302, #1303); `--release` keeps default features.
 //
 // The one place that builds and signs ferros for the JustFile recipes (`test-integration`,
 // `test-values`, which export the path as FERROS_BIN) and for `oracle` and `bench`.
@@ -24,8 +26,10 @@ enum SignedFerros {
     static let usage = """
         usage: ferros-dev signed-ferros [--release]
 
-        Runs `cargo build -p ferros` (or `--release`) in this worktree and prints the absolute
-        path of a copy signed with crates/ferros-macos/ferros.entitlements (`<exe>-signed`).
+        Runs `cargo build -p ferros` in this worktree (with the `test-util` engine features on
+        debug builds so `FERROS_BIN` reuses compiled engine crates; `--release` builds with
+        default features) and prints the absolute path of a copy signed with
+        crates/ferros-macos/ferros.entitlements (`<exe>-signed`).
         The copy is re-signed only when the size or modification time of the binary or the
         entitlements file changed since it was signed (key in `<exe>-signed.key`).
         Exit status: 0 printed, 1 build or signing failed, 2 usage.
@@ -66,17 +70,35 @@ enum SignedFerros {
         "\(repo)/crates/ferros-macos/ferros.entitlements"
     }
 
+    /// Features enabled on debug builds so `signed-ferros` reuses the compiled engine and
+    /// facade crates from `just test` instead of compiling a third feature set (#1302, #1303).
+    /// `--release` keeps default features (no `test-util`).
+    static let debugFeatures =
+        "ferros-core/test-util,ferros-controller/test-util,ferros-macos/test-util,ferros-sdk/test-util"
+
+    /// The `cargo` arguments that build `ferros` for `release` or debug.
+    static func cargoBuildArgs(release: Bool) -> [String] {
+        var args = ["build", "--quiet", "--package=ferros", "--bin=ferros", "--message-format=json"]
+        if release {
+            args.append("--release")
+        } else {
+            args.append("--features=\(debugFeatures)")
+        }
+        return args
+    }
+
     /// Builds ferros in `repo` and returns the signed copy's absolute path.
     static func build(repo: String, release: Bool = false) throws -> String {
         let here = FileManager.default.currentDirectoryPath
         // cargo resolves the workspace from the current directory.
         FileManager.default.changeCurrentDirectoryPath(repo)
         defer { FileManager.default.changeCurrentDirectoryPath(here) }
-        var cargoArgs = ["build", "--quiet", "--package=ferros", "--bin=ferros", "--message-format=json"]
-        if release { cargoArgs.append("--release") }
+        let cargoArgs = cargoBuildArgs(release: release)
         let build = run("cargo", cargoArgs)
         guard build.ok else {
-            let cmd = release ? "cargo build --release -p ferros" : "cargo build -p ferros"
+            let cmd = release
+                ? "cargo build --release -p ferros"
+                : "cargo build -p ferros --features=\(debugFeatures)"
             throw Failure(message: "\(cmd) failed:\n\(build.stderr)")
         }
         guard let exe = executable(cargoJSON: build.stdout) else {

@@ -44,6 +44,15 @@ pub enum ValueOrigin
         /// The static's qualified name (for example `my_crate::config::LIMIT`).
         name: String,
     },
+    /// A value reached by evaluating a path (field access, indexing, map lookup or
+    /// dereference) from a variable or static.
+    Projected
+    {
+        /// The evaluated value's runtime address, when it lives in contiguous memory.
+        address: Option<Address>,
+        /// The root static's qualified name, when the path's root is a static.
+        static_name: Option<String>,
+    },
 }
 
 /// A variable rendered as text on the controller thread
@@ -63,7 +72,7 @@ pub struct RenderedValue
     /// Why the value as a whole could not be read ([`FormattedValue::unavailable`]);
     /// `None` when it rendered, even with unreadable parts inside it.
     pub unavailable: Option<String>,
-    /// An argument, a local or a static.
+    /// An argument, a local, a static, or a value projected from one.
     pub origin: ValueOrigin,
     /// Lazy child-expansion handle and count, or `None` for a leaf.
     pub children: Option<ValueChildren>,
@@ -336,10 +345,20 @@ pub(super) fn evaluate(session: &mut Session, path: &Path, format: FormatOptions
     if path.is_variable() {
         return Ok(Evaluation::Value(RenderedValue::variable(session, variable, origin, format)));
     }
+    let static_name = match origin {
+        ValueOrigin::Static { name, .. } => Some(name),
+        _ => None,
+    };
     // The selected frame's variables were read, so the session is stopped and
     // `path_node` fails exactly where `format_path` would.
     Ok(match session.path_node(&variable, path, format) {
-        Ok(node) => Evaluation::Value(RenderedValue::from_node(path.to_string(), node, origin)),
+        Ok(node) => {
+            let origin = ValueOrigin::Projected {
+                address: node.address,
+                static_name,
+            };
+            Evaluation::Value(RenderedValue::from_node(path.to_string(), node, origin))
+        }
         Err(error) => Evaluation::Invalid(error),
     })
 }

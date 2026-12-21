@@ -599,11 +599,41 @@ fn variables_from_rendered_values()
     );
     assert_eq!(Locals::new(2, &[local]).variables.len(), 1);
 
+    let projected = RenderedValue {
+        name: r#"m["k"]"#.into(),
+        type_name: Some("u32".into()),
+        text: "42".into(),
+        unavailable: None,
+        origin: ValueOrigin::Projected {
+            address: Some(Address::new(0x6000_0100)),
+            static_name: None,
+        },
+        children: None,
+    };
+    golden(
+        &Variable::from(&projected),
+        r#"{"name":"m[\"k\"]","type_name":"u32","value":"42","available":true,"unavailable_reason":null,"address":"0x60000100","scope":null,"children_handle":null,"has_children":false}"#,
+    );
+    let projected_static = RenderedValue {
+        name: "TABLE[2]".into(),
+        origin: ValueOrigin::Projected {
+            address: Some(Address::new(0x1_0000_8008)),
+            static_name: Some("demo::TABLE".into()),
+        },
+        ..projected
+    };
+    let print_projected_static = Print::new("TABLE[2]", &projected_static);
+    assert!(print_projected_static.is_static);
+    assert_eq!(print_projected_static.static_name.as_deref(), Some("demo::TABLE"));
+    assert_eq!(print_projected_static.variable.scope, None);
+    assert_eq!(print_projected_static.variable.address, Some(HexAddress(0x1_0000_8008)));
+
     let child_node = ferros_controller::ValueNode {
         name: "[0]".into(),
         type_name: Some("u32".into()),
         summary: "10".into(),
         unavailable: None,
+        address: None,
         data_address: None,
         children: None,
     };
@@ -614,6 +644,14 @@ fn variables_from_rendered_values()
     golden(
         &Variable::from_node(&child_node, Some(9)),
         r#"{"name":"[0]","type_name":"u32","value":"10","available":true,"unavailable_reason":null,"address":null,"scope":null,"children_handle":9,"has_children":true}"#,
+    );
+    let addressed_node = ferros_controller::ValueNode {
+        address: Some(Address::new(0x6000_0200)),
+        ..child_node.clone()
+    };
+    golden(
+        &Variable::from_node(&addressed_node, None),
+        r#"{"name":"[0]","type_name":"u32","value":"10","available":true,"unavailable_reason":null,"address":"0x60000200","scope":null,"children_handle":null,"has_children":false}"#,
     );
     // A node that could not be read carries its reason; the summary is the marker text.
     let missing_node = ferros_controller::ValueNode {

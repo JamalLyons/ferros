@@ -875,6 +875,7 @@ impl Print
     {
         let static_name = match &value.origin {
             controller::ValueOrigin::Static { name, .. } => Some(name.clone()),
+            controller::ValueOrigin::Projected { static_name, .. } => static_name.clone(),
             _ => None,
         };
         Self {

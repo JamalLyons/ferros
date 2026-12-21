@@ -14,7 +14,7 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 
 use super::Session;
-use super::variables::variable_storage;
+use super::variables::{memory_address, variable_storage};
 use crate::error::{DebuggerError, Result};
 use crate::symbols::BinaryImage;
 use crate::values::format::{FormatOptions, format_raw};
@@ -91,6 +91,7 @@ impl Session
                 type_name: formatted.type_name,
                 summary: formatted.text,
                 unavailable: formatted.unavailable,
+                address: memory_address(variable),
                 data_address: None,
                 children: None,
             })
@@ -149,6 +150,7 @@ impl Session
                 .map_err(|error| PathError::root(path, error.to_string()));
         }
         let (image, place) = self.evaluate_path(root, path)?;
+        let place_address = tree::address(&place);
         let name = path.to_string();
         let described = self
             .with_formatter(&image, options, &OnceCell::new(), |formatter| {
@@ -159,6 +161,7 @@ impl Session
                 type_name: None,
                 summary: format_raw(Err(&Unavailable::SizeUnknown)),
                 unavailable: Some(Unavailable::SizeUnknown.to_string()),
+                address: place_address,
                 data_address: None,
                 children: None,
             });
@@ -257,6 +260,7 @@ impl Session
             type_name: described.type_name,
             summary: described.summary,
             unavailable: described.unavailable,
+            address: described.address,
             data_address: described.data_address,
             children,
         }

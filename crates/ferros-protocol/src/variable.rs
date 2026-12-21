@@ -38,7 +38,7 @@ pub struct Variable
     pub unavailable_reason: Option<String>,
     /// The value's runtime address, when it lives in memory.
     pub address: Option<HexAddress>,
-    /// Where it is declared; `null` for child nodes.
+    /// Where it is declared; `null` for child nodes and projected paths.
     pub scope: Option<VariableScope>,
     /// Stop-scoped handle that expands its children; `null` for leaves.
     pub children_handle: Option<u64>,
@@ -68,7 +68,7 @@ impl Variable
             value: node.summary.clone(),
             available: node.unavailable.is_none(),
             unavailable_reason: node.unavailable.clone(),
-            address: None,
+            address: node.address.map(HexAddress::from),
             scope: None,
             children_handle,
             has_children: children_handle.is_some(),
@@ -82,9 +82,10 @@ impl From<&RenderedValue> for Variable
     {
         let reason = value.unavailable.clone();
         let (scope, address) = match &value.origin {
-            ValueOrigin::Argument { address } => (VariableScope::Argument, address.map(HexAddress::from)),
-            ValueOrigin::Local { address } => (VariableScope::Local, address.map(HexAddress::from)),
-            ValueOrigin::Static { address, .. } => (VariableScope::Static, address.map(HexAddress::from)),
+            ValueOrigin::Argument { address } => (Some(VariableScope::Argument), address.map(HexAddress::from)),
+            ValueOrigin::Local { address } => (Some(VariableScope::Local), address.map(HexAddress::from)),
+            ValueOrigin::Static { address, .. } => (Some(VariableScope::Static), address.map(HexAddress::from)),
+            ValueOrigin::Projected { address, .. } => (None, address.map(HexAddress::from)),
         };
         Self {
             name: value.name.clone(),
@@ -93,7 +94,7 @@ impl From<&RenderedValue> for Variable
             available: reason.is_none(),
             unavailable_reason: reason,
             address,
-            scope: Some(scope),
+            scope,
             children_handle: None,
             has_children: false,
         }

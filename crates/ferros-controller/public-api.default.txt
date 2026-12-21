@@ -61,6 +61,8 @@ pub use ferros_controller::PathError
 pub use ferros_controller::ProcessGroup
 pub use ferros_controller::ProcessId
 pub use ferros_controller::ProcessOwnership
+pub use ferros_controller::Query
+pub use ferros_controller::QueryValue
 pub use ferros_controller::REPORT_SCHEMA_VERSION
 pub use ferros_controller::REPORT_TYPE
 pub use ferros_controller::Registers
@@ -137,6 +139,9 @@ pub ferros_controller::ReadRequest::FrameNodes::thread: ferros_core::types::proc
 pub ferros_controller::ReadRequest::FrameRegisters
 pub ferros_controller::ReadRequest::FrameRegisters::index: usize
 pub ferros_controller::ReadRequest::FrameRegisters::thread: ferros_core::types::process::ThreadId
+pub ferros_controller::ReadRequest::Query
+pub ferros_controller::ReadRequest::Query::query: alloc::boxed::Box<ferros_core::values::query::Query>
+pub ferros_controller::ReadRequest::Query::start: u64
 pub ferros_controller::ReadRequest::StackTrace
 pub ferros_controller::ReadRequest::StackTrace::limit: usize
 pub ferros_controller::ReadRequest::StackTrace::thread: ferros_core::types::process::ThreadId
@@ -294,6 +299,7 @@ pub ferros_controller::Response::Killed(ferros_core::backend::types::StopEvent)
 pub ferros_controller::Response::Memory(alloc::vec::Vec<u8>)
 pub ferros_controller::Response::MemoryRegions(alloc::vec::Vec<ferros_core::types::process::MemoryRegion>)
 pub ferros_controller::Response::NodeEvaluation(ferros_controller::NodeEvaluation)
+pub ferros_controller::Response::Query(alloc::boxed::Box<ferros_core::values::query::QueryOutput>)
 pub ferros_controller::Response::Registers(ferros_core::types::registers::Registers)
 pub ferros_controller::Response::Released(core::option::Option<ferros_controller::Released>)
 pub ferros_controller::Response::ResolvedLocation(ferros_core::session::location::ResolvedLocation)
@@ -465,6 +471,8 @@ pub fn ferros_controller::Requester::kill(&self) -> ferros_core::error::Result<f
 pub fn ferros_controller::Requester::locals(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::RenderedValue>>
 pub fn ferros_controller::Requester::memory_regions(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::types::process::MemoryRegion>>
 pub fn ferros_controller::Requester::named_threads(&self) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_controller::NamedThread>, core::option::Option<ferros_core::types::process::ThreadId>)>
+pub fn ferros_controller::Requester::query(&self, ferros_core::values::query::Query, u64) -> ferros_core::error::Result<ferros_core::values::query::QueryOutput>
+pub fn ferros_controller::Requester::query_stamped(&self, ferros_core::values::query::Query, u64) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::values::query::QueryOutput>>
 pub fn ferros_controller::Requester::read_memory(&self, ferros_core::types::address::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<u8>>
 pub fn ferros_controller::Requester::registers(&self) -> ferros_core::error::Result<ferros_core::types::registers::Registers>
 pub fn ferros_controller::Requester::relaunch(&self) -> ferros_core::error::Result<ferros_core::types::process::ProcessId>

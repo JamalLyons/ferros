@@ -620,6 +620,9 @@ impl Worker
             ReadRequest::EvaluateNode { thread, index, path } => {
                 inspect::evaluate_node(&mut self.session, thread, index, &path, format).map(Response::NodeEvaluation)
             }
+            ReadRequest::Query { query, start } => {
+                inspect::query(&mut self.session, &query, start, format).map(|output| Response::Query(Box::new(output)))
+            }
             ReadRequest::AsyncTasks => self.session.async_tasks().map(Response::AsyncTasks),
             ReadRequest::AsyncBacktrace(task) => self.session.async_backtrace(task).map(Response::AsyncFrames),
             ReadRequest::AsyncFrameVariables(frame) => self
@@ -1034,6 +1037,7 @@ fn renders_values(request: &Request) -> bool
                 ReadRequest::FrameNodes { .. }
                     | ReadRequest::StaticNodes { .. }
                     | ReadRequest::EvaluateNode { .. }
+                    | ReadRequest::Query { .. }
                     | ReadRequest::AsyncFrameVariables(_),
             )
     )

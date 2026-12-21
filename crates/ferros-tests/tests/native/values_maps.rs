@@ -216,3 +216,73 @@ fn print_map_key_reports_entry_address_and_null_scope()
         assert!(status.success(), "ferros exited with {status:?}");
     });
 }
+
+/// Issue #1277: `query` filters a 3,000-entry map in the debugger. `m | where is Err`
+/// returns the four `Err` entries and reports the map's 3,000 entries as `total`, over
+/// the JSON-RPC request and the REPL alike.
+#[test]
+fn query_filters_a_3000_entry_map_server_side()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("values_maps");
+        let mut session = JsonSession::launch(t.tag(), &fixture, &["rpc", "launch"], &[]);
+        let mut next_id = 1u64;
+
+        let _ = rpc_request(
+            &mut session,
+            &mut next_id,
+            "break",
+            &json!({"file": "values_maps.rs", "line": fixture.marker_line("inspect")}),
+        );
+        let _ = rpc_request(&mut session, &mut next_id, "continue", &json!({}));
+        wait_stopped(&mut session);
+
+        let errors = rpc_request(&mut session, &mut next_id, "query", &json!({"query": "m | where is Err"}));
+        assert_eq!(errors["answer"]["kind"], "nodes", "{errors}");
+        assert_eq!(errors["total"], 3000, "{errors}");
+        assert_eq!(errors["visited"], 3000, "{errors}");
+        assert!(errors["budget_exceeded"].is_null(), "{errors}");
+        let names: Vec<&str> = errors["answer"]["nodes"]
+            .as_array()
+            .expect("matching entries")
+            .iter()
+            .map(|node| node["name"].as_str().expect("an entry's key"))
+            .collect();
+        // Entries come in the map's own order: compare them as a set.
+        let expected: BTreeSet<&str> = vec!["749", "1499", "2249", "2999"].into_iter().collect();
+        assert_eq!(names.into_iter().collect::<BTreeSet<_>>(), expected, "{errors}");
+        assert!(errors["stop"].as_u64().is_some(), "{errors}");
+
+        let count = rpc_request(&mut session, &mut next_id, "query", &json!({"query": "m | len"}));
+        assert_eq!(count["answer"], json!({"kind": "count", "count": 3000}), "{count}");
+
+        let _ = rpc_request(&mut session, &mut next_id, "quit", &json!({}));
+    });
+}
+
+/// Issue #1277: the REPL answers `query` as text: the matching entries with their
+/// children handles, the visited count, and a count line for `len`.
+#[test]
+fn query_prints_matches_and_counts_in_the_repl()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("values_maps");
+        let break_at = format!("break values_maps.rs:{}", fixture.marker_line("inspect"));
+        let commands = vec![
+            break_at.as_str(),
+            "continue",
+            "query m | where is Err",
+            "query m | len",
+            "query m | where is Err --start 3000",
+            "quit",
+        ];
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
+        assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
+        assert!(run.stdout.contains("1499: "), "{}", run.stdout);
+        assert!(run.stdout.contains("(4 matched, 3000 of 3000 visited)"), "{}", run.stdout);
+        assert!(run.stdout.contains("\n3000\n"), "{}", run.stdout);
+        assert!(run.stdout.contains("no matches"), "{}", run.stdout);
+    });
+}

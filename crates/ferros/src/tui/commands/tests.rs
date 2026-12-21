@@ -285,7 +285,7 @@ fn help_alone_opens_the_overlay_with_the_commands_and_lists_them_in_console()
 
     let shown = console(&mut state);
     // The Console follows the list's tail: the TUI's commands come after the REPL's.
-    assert!(shown.contains("expand_value  expand"), "the REPL's commands: {shown}");
+    assert!(shown.contains("globals       list the main"), "the REPL's commands: {shown}");
     assert!(shown.contains("layout        fix the layout"), "the TUI's commands: {shown}");
 }
 

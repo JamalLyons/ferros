@@ -14,7 +14,8 @@ use ferros_core::session::{
 };
 use ferros_core::types::{Address, FrameOrigin, StackFrame, ThreadId};
 use ferros_core::values::{
-    FormatOptions, FormattedValue, Path, PathError, ValueChildren, ValueLocation, ValueNode, Variable, VariableKind,
+    FormatOptions, FormattedValue, Path, PathError, Query, QueryBudget, QueryOptions, QueryOutput, ValueChildren,
+    ValueLocation, ValueNode, Variable, VariableKind,
 };
 
 /// Where a [`RenderedValue`] lives.
@@ -386,6 +387,27 @@ pub(super) fn evaluate(session: &mut Session, path: &Path, format: FormatOptions
         }
         Err(error) => Evaluation::Invalid(error),
     })
+}
+
+/// Run `query` over a local of the selected frame or, when none has its root's name, a
+/// static, starting at source position `start` (see [`Session::query`]). Summaries use
+/// `format`; the walk keeps the default budget.
+pub(super) fn query(session: &mut Session, query: &Query, start: u64, format: FormatOptions) -> Result<QueryOutput>
+{
+    let root = query.path().root();
+    let Some(variable) = root_variable(session, root)? else {
+        return Err(DebuggerError::InvalidArgument(format!(
+            "no variable or static named '{root}' in the selected frame"
+        )));
+    };
+    let options = QueryOptions {
+        format,
+        budget: QueryBudget::DEFAULT,
+        start,
+    };
+    session
+        .query(&variable, query, options)
+        .map_err(|error| DebuggerError::InvalidArgument(error.to_string()))
 }
 
 /// Value-tree nodes for the arguments and locals of frame `index` of `thread`.

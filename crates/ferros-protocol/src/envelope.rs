@@ -16,8 +16,8 @@ use crate::disassembly::Disassembly;
 use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
-    FrameSelected, Globals, Help, ImagesList, Locals, Log, LogReport, Memory, Output, OutputDropped, Print, Quit,
-    RegisterSet, Started, Status, StepFilter, ThreadSelected, ThreadsList, ValueChildrenPage,
+    FrameSelected, Globals, Help, ImagesList, Locals, Log, LogReport, Memory, Output, OutputDropped, Print, QueryResult,
+    Quit, RegisterSet, Started, Status, StepFilter, ThreadSelected, ThreadsList, ValueChildrenPage,
 };
 use crate::stop::Stop;
 use crate::watchpoint::{Watchpoint, WatchpointDeleted, WatchpointsList};
@@ -211,6 +211,8 @@ pub enum ResponseData
     Globals(Globals),
     /// A page of a value's children.
     ValueChildren(ValueChildrenPage),
+    /// A query's result (added after v1 shipped).
+    Query(QueryResult),
     /// The watchpoint added (added after v1 shipped).
     Watchpoint(Watchpoint),
     /// A watchpoint removed (added after v1 shipped).

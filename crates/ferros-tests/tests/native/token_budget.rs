@@ -490,6 +490,24 @@ fn large_hashmap()
     });
 }
 
+/// Session 3b (#1277): the same 3,000-entry `HashMap`, filtered in the debugger with
+/// `query`: the one negative value, then its length. The query path must stay under 150
+/// `o200k_base` tokens per response.
+#[test]
+fn large_hashmap_query()
+{
+    run(|t| {
+        let fixture = fixture!("token_budget");
+        let steps = vec![
+            Step::break_at(&fixture, "large_hashmap_inspect"),
+            Step::literal("continue"),
+            Step::literal("query map | where < 0"),
+            Step::literal("query map | len"),
+        ];
+        benchmark_session(t, "large_hashmap_query", "large-hashmap", &steps);
+    });
+}
+
 /// Session 4: stuck Tokio task with `tasks`, selecting parked and stuck tasks, and `locals`.
 #[test]
 fn stuck_tokio()

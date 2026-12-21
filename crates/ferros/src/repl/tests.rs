@@ -869,6 +869,16 @@ fn every_command_returns_its_structured_payload()
     assert_eq!(run("down").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
     assert!(matches!(ok(run("images")), Data::ImagesList(list) if list.images.len() == 1));
     assert!(matches!(ok(run("locals")), Data::Locals(locals) if locals.variables[0].value == "7"));
+    // A query with no stage is the value itself; a stage on a scalar has no elements to walk.
+    assert!(matches!(
+        ok(run("query x")),
+        Data::Query(query) if matches!(query.answer, ferros_protocol::payloads::QueryAnswer::Node { .. })
+    ));
+    assert_eq!(
+        run("query x | len").map_err(|error| error.0.code),
+        Err(ErrorCode::InvalidArgument)
+    );
+
     assert!(matches!(ok(run("print x")), Data::Print(print) if !print.is_static && print.variable.value == "7"));
     assert!(matches!(
         ok(run("print LIMIT")),

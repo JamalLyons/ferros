@@ -123,6 +123,32 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 
 `locals`, `print`, `globals`, and `expand_value` each hand out new handles. Handles expire when the program resumes or its memory or registers change; an expired one is an error. JSON clients read the same number from `children_handle`.
 
+## query
+
+`query <path> | <stage> | ...` filters, projects and counts a collection in the debugger, so a 3,000-entry map costs the answer's lines rather than the map's. The path is read as `print` reads it, from a local of the selected frame or a static. The stages:
+
+| Stage | Result |
+|---|---|
+| `len`, `count` | how many elements (the count of a sequence, map or set without printing them) |
+| `keys` | the names of the elements: map keys, field names, `[n]` for a sequence |
+| `first n`, `slice a..b` | elements by position |
+| `map <rel>` | each element's value at a path relative to it, such as `.name` or `[0]` |
+| `where <rel> <op> <literal>` | elements whose value compares true: `==`, `!=`, `<`, `<=`, `>`, `>=` against an integer, `true`, `false`, a char or a string |
+| `where <rel> is <Variant>` | elements whose enum value holds that variant, such as `where is Err` |
+| `min`, `max` | the least or greatest integer, bool, char or string element |
+| `variants` | how many elements hold each enum variant |
+
+```text
+(ferros) query m | where is Err
+749: core::result::Result<u32, alloc::string::String> = Err("e749")
+1499: core::result::Result<u32, alloc::string::String> = Err("e1499")
+2249: core::result::Result<u32, alloc::string::String> = Err("e2249")
+2999: core::result::Result<u32, alloc::string::String> = Err("e2999")
+(4 matched, 3000 of 3000 visited)
+```
+
+A query only reads memory: it calls no function and does no arithmetic. A walk stops at 100,000 elements, 16 MiB read or 250 ms; the answer then says `partial`, names the budget and the `--start <n>` to resume from. Matches take `#<handle>` as `print` does, so `expand_value` reaches their children. In JSON, `query` takes `{"query", "start"?}` and answers with the result's `answer` (its `kind` and the matches), `total`, `visited`, and `stop`. Over `ferros-mcp` the same query is the `query` tool.
+
 ## How values are formatted
 
 Ferros renders each value from its DWARF type, with Rust-specific pretty-printers for:

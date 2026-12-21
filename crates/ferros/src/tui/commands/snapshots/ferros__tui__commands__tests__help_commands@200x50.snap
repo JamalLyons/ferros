@@ -37,11 +37,10 @@ expression: screen
 ┃      ┃Shift-drag selects text while the mouse is on                                                                                                                                          ┃       │
 ┗━━━━━━┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛───────┘
 ┌ 5 Breakpoints 1 ────────────────────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────────────────┐┌ 7 Console ──────────────────────────────────────────────────────┐
-│    id  location     condition / message                     hits││(no output yet)                                                 ││expand_value  expand a value's children by handle                │
-│▶ ●  1  main.rs:206                                             1││                                                                ││globals       list the main executable's statics and their values│
-│                                                                 ││                                                                ││mouse         turn mouse capture on or off                       │
-│  catch panic: off                                               ││                                                                ││output        show or hide program output's colors in the Output │
-│                                                                 ││                                                                ││  pane                                                           │
+│    id  location     condition / message                     hits││(no output yet)                                                 ││globals       list the main executable's statics and their values│
+│▶ ●  1  main.rs:206                                             1││                                                                ││mouse         turn mouse capture on or off                       │
+│                                                                 ││                                                                ││output        show or hide program output's colors in the Output │
+│  catch panic: off                                               ││                                                                ││  pane                                                           │
 │                                                                 ││                                                                ││layout        fix the layout class, or follow the terminal size  │
 │                                                                 ││                                                                ││  (auto)                                                         │
 │                                                                 ││                                                                ││expand        open a value in Variables by path and select it    │
@@ -49,6 +48,7 @@ expression: screen
 │                                                                 ││                                                                ││  Variables                                                      │
 │                                                                 ││                                                                ││undisplay     remove a watch expression by its number            │
 │                                                                 ││                                                                ││config        show where the config file is, or read it again    │
+│                                                                 ││                                                                ││                                                                 │
 └─────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────── follow ┘└───────────────────────────────────────────────────────── follow ┘
 
  ↑↓ scroll  Esc back out  q quit

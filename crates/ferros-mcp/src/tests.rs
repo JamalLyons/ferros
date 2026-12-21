@@ -85,6 +85,7 @@ const CORE_TOOLS: &[&str] = &[
     "tasks",
     "print",
     "expand_value",
+    "query",
     "quit",
 ];
 
@@ -119,6 +120,29 @@ fn every_listed_tool_is_callable()
         let result = call(&mut server, name, &json!({}));
         assert!(result["content"][0]["text"].is_string(), "{name}: {result}");
     }
+}
+
+#[test]
+fn query_validates_arguments()
+{
+    let mut server = server();
+    let missing = call(&mut server, "query", &json!({}));
+    assert_eq!(missing["isError"], true);
+    assert!(
+        missing["structuredContent"]["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("`query` is required")),
+        "{missing}"
+    );
+
+    let bad_start = call(&mut server, "query", &json!({"query": "m", "start": -1}));
+    assert_eq!(bad_start["isError"], true);
+    assert!(
+        bad_start["structuredContent"]["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("start")),
+        "{bad_start}"
+    );
 }
 
 #[test]

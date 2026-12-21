@@ -215,6 +215,8 @@ lint-fix:
 # Run unit tests (excludes ferros-tests, so they never need debugging permission).
 # cargo-nextest runs the tests (config: .config/nextest.toml); it cannot run doctests,
 # so `cargo test --doc` runs those.
+# When FERROS_CHECK_SKIP_BOUNDARY=1 is set (by `just check`, which already ran
+# `check-boundary`), nextest skips the `ferros-lints` integration test binaries.
 test:
     #!/usr/bin/env sh
     set -eu
@@ -224,9 +226,13 @@ test:
     # A new or changed insta snapshot fails instead of being written; review with `cargo insta review`.
     INSTA_UPDATE=no
     export INSTA_UPDATE
+    set -- --workspace --exclude ferros-tests --all-features
+    if [ "${FERROS_CHECK_SKIP_BOUNDARY:-0}" = "1" ]; then
+        set -- "$@" -E 'not (package(ferros-lints) & kind(test))'
+    fi
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running tests..."
-        cargo nextest run --workspace --exclude ferros-tests --all-features
+        cargo nextest run "$@"
         cargo test --workspace --exclude ferros-tests --all-features --doc
     else
         : "${NEXTEST_PROFILE:=quiet}"
@@ -239,7 +245,8 @@ test:
         else
             echo "Running tests..."
         fi
-        cargo nextest run $quiet_flag --workspace --exclude ferros-tests --all-features
+        # shellcheck disable=SC2086 # $quiet_flag is empty or one word
+        cargo nextest run $quiet_flag "$@"
         cargo test $doc_quiet_flag --workspace --exclude ferros-tests --all-features --doc
     fi
 
@@ -637,7 +644,10 @@ test-scripts:
     done
 
 # Run the pre-commit checks from AGENTS.md (changes no tracked file; step logs
-# go to target/check-logs/; use `just fmt` to format). test-tools (Swift) runs on macOS only.
+# go to target/check-logs/; use `just fmt` to format). `test` skips the
+# `ferros-lints` integration test binaries that `check-boundary` already ran,
+# and `test-tools` (macOS only) is skipped when `tools/ferros-dev` is unchanged
+# since `trunk` (set FERROS_CHECK_ALL=1 to run it anyway).
 check:
     #!/usr/bin/env sh
     set -eu
@@ -646,9 +656,64 @@ check:
         steps="$steps test-tools"
     fi
     steps="$steps test-integration"
+
+    test_tools_skip_reason=""
+    should_run_test_tools() {
+        if [ -n "${FERROS_CHECK_ALL:-}" ] && [ "${FERROS_CHECK_ALL:-}" != "0" ]; then
+            return 0
+        fi
+        base_ref=""
+        merge_base=""
+        if git rev-parse --verify --quiet refs/heads/trunk >/dev/null 2>&1; then
+            mb=$(git merge-base trunk HEAD 2>/dev/null || true)
+            if [ -n "$mb" ]; then
+                base_ref=trunk
+                merge_base=$mb
+            fi
+        fi
+        if git rev-parse --verify --quiet refs/remotes/origin/trunk >/dev/null 2>&1; then
+            mb_origin=$(git merge-base origin/trunk HEAD 2>/dev/null || true)
+            if [ -n "$mb_origin" ]; then
+                if [ -z "$merge_base" ] || { [ "$merge_base" != "$mb_origin" ] && git merge-base --is-ancestor "$merge_base" "$mb_origin" 2>/dev/null; }; then
+                    base_ref=origin/trunk
+                    merge_base=$mb_origin
+                fi
+            fi
+        fi
+        if [ -z "$merge_base" ]; then
+            return 0
+        fi
+        if ! git diff --quiet "$merge_base" -- tools/ferros-dev; then
+            return 0
+        fi
+        if ! git diff --cached --quiet "$merge_base" -- tools/ferros-dev; then
+            return 0
+        fi
+        if [ -n "$(git ls-files --others --exclude-standard -- tools/ferros-dev)" ]; then
+            return 0
+        fi
+        test_tools_skip_reason="tools/ferros-dev unchanged since $base_ref; set FERROS_CHECK_ALL=1 to run"
+        return 1
+    }
+
+    run_step() {
+        step=$1
+        if [ "$step" = "test" ]; then
+            FERROS_CHECK_SKIP_BOUNDARY=1 just "$step"
+        else
+            just "$step"
+        fi
+    }
+
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running all checks..."
-        for step in $steps; do just "$step"; done
+        for step in $steps; do
+            if [ "$step" = "test-tools" ] && ! should_run_test_tools; then
+                echo "skip: $step ($test_tools_skip_reason)"
+                continue
+            fi
+            run_step "$step"
+        done
         exit 0
     fi
     target_dir="${CARGO_TARGET_DIR:-target}"
@@ -656,9 +721,13 @@ check:
     mkdir -p "$log_dir"
     echo "Running all checks (logs in $log_dir)..."
     for step in $steps; do
+        if [ "$step" = "test-tools" ] && ! should_run_test_tools; then
+            echo "skip: $step ($test_tools_skip_reason)"
+            continue
+        fi
         log="$log_dir/$step.log"
         status=0
-        just "$step" > "$log" 2>&1 || status=$?
+        run_step "$step" > "$log" 2>&1 || status=$?
         if [ "$status" -ne 0 ]; then
             echo "FAIL: $step (exit $status, log: $log)" >&2
             echo "--- tail of $log ---" >&2

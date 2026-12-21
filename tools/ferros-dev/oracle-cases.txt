@@ -256,6 +256,17 @@ terminal_check checked
 threads after_join
 threads worker_body
 
+# Token-budget benchmark scenarios (#1267).
+token_budget large_hashmap_inspect -- large-hashmap
+token_budget nested_generics_inspect -- nested-generics
+token_budget step_start -- twenty-line-step
+token_budget stuck_tokio_inspect -- stuck-tokio
+token_budget tokio_stuck_inner -- stuck-tokio
+token_budget tokio_stuck_outer -- stuck-tokio
+token_budget tokio_worker_inner -- stuck-tokio
+token_budget tokio_worker_outer -- stuck-tokio
+token_budget vec_loop_hit -- vec-invariant
+
 values_basic callee_locals
 values_basic caller_call
 values_basic format_locals

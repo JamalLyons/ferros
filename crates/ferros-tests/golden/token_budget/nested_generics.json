@@ -1,0 +1,33 @@
+{
+  "max_delta_percent": 10,
+  "observations": [
+    {
+      "bytes": 404,
+      "command": "break token_budget/main.rs:<line:nested_generics_inspect>",
+      "index": 0,
+      "tokens": 112
+    },
+    {
+      "bytes": 538,
+      "command": "continue",
+      "index": 1,
+      "tokens": 144
+    },
+    {
+      "bytes": 3247,
+      "command": "locals",
+      "index": 2,
+      "tokens": 953
+    },
+    {
+      "bytes": 1146,
+      "command": "print chain",
+      "index": 3,
+      "tokens": 337
+    }
+  ],
+  "session": "nested_generics",
+  "tokenizer": "o200k_base",
+  "total_bytes": 5335,
+  "total_tokens": 1546
+}

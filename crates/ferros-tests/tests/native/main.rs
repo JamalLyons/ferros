@@ -74,6 +74,7 @@ mod symbols;
 mod symbols_index;
 mod threads_names;
 mod threads_stops;
+mod token_budget;
 mod tui;
 mod types;
 mod universal_images;

@@ -1,0 +1,39 @@
+{
+  "max_delta_percent": 10,
+  "observations": [
+    {
+      "bytes": 402,
+      "command": "break token_budget/main.rs:<line:large_hashmap_inspect>",
+      "index": 0,
+      "tokens": 112
+    },
+    {
+      "bytes": 520,
+      "command": "continue",
+      "index": 1,
+      "tokens": 140
+    },
+    {
+      "bytes": 760,
+      "command": "print map",
+      "index": 2,
+      "tokens": 287
+    },
+    {
+      "bytes": 3055,
+      "command": "expand_value 1",
+      "index": 3,
+      "tokens": 920
+    },
+    {
+      "bytes": 343,
+      "command": "print map[\"key_1500\"]",
+      "index": 4,
+      "tokens": 104
+    }
+  ],
+  "session": "large_hashmap",
+  "tokenizer": "o200k_base",
+  "total_bytes": 5080,
+  "total_tokens": 1563
+}

@@ -133,7 +133,10 @@ impl Tools
             "quit" => self.quit(),
             _ => {
                 let (_, command) = RESUMES.iter().find(|(tool, _)| *tool == name)?;
-                self.resume(command, timeout(arguments))
+                match resume_params(arguments) {
+                    Ok(params) => self.resume(command, &params, timeout(arguments)),
+                    Err(message) => Outcome::error(message),
+                }
             }
         };
         Some(self.with_output(outcome))
@@ -256,11 +259,14 @@ impl Tools
 
     fn expand_value(&mut self, arguments: &Map<String, Value>) -> Outcome
     {
-        let Some(handle) = arguments.get("handle").and_then(Value::as_u64) else {
-            return Outcome::error("`handle` is required: a `children_handle` from `locals`, `print` or `expand_value`");
+        let Some(handle) = arguments.get("handle").filter(|handle| handle.is_u64() || handle.is_string()) else {
+            return Outcome::error(
+                "`handle` is required: a `children_handle` from `locals`, `print` or `expand_value`, or an agent view's \
+                 `h` such as \"7.1\"",
+            );
         };
         let mut params = Map::new();
-        params.insert("handle".to_owned(), json!(handle));
+        params.insert("handle".to_owned(), handle.clone());
         if let Some(start) = arguments.get("start").filter(|value| !value.is_null()) {
             let Some(start) = start.as_u64() else {
                 return Outcome::error("`start` must be a non-negative integer");
@@ -276,14 +282,14 @@ impl Tools
         self.forward("expand_value", &Value::Object(params))
     }
 
-    fn resume(&mut self, command: &str, timeout: Duration) -> Outcome
+    fn resume(&mut self, command: &str, params: &Value, timeout: Duration) -> Outcome
     {
         let session = match self.session() {
             Ok(session) => session,
             Err(outcome) => return outcome,
         };
         session.clear_stops();
-        let reply = match session.request(command, &json!({}), REQUEST_TIMEOUT) {
+        let reply = match session.request(command, params, REQUEST_TIMEOUT) {
             Ok(reply) => reply,
             Err(message) => return Outcome::error(message),
         };
@@ -329,6 +335,28 @@ impl Tools
     }
 }
 
+/// What a resume tool's stop brings along when the call names no `show`.
+const DEFAULT_SHOW: &[&str] = &["operands", "locals"];
+
+/// The rpc params of a resume tool call: `show` (default [`DEFAULT_SHOW`]; `[]` for none),
+/// and `view` and `full` when given.
+fn resume_params(arguments: &Map<String, Value>) -> Result<Value, String>
+{
+    let mut params = Map::new();
+    let show = match arguments.get("show").filter(|show| !show.is_null()) {
+        None => json!(DEFAULT_SHOW),
+        Some(show) if show.as_array().is_some_and(|items| items.iter().all(Value::is_string)) => show.clone(),
+        Some(_) => return Err("`show` must be an array of strings such as [\"operands\", \"locals\", \"bt:4\"]".to_owned()),
+    };
+    params.insert("show".to_owned(), show);
+    for key in ["view", "full"] {
+        if let Some(value) = arguments.get(key).filter(|value| !value.is_null()) {
+            params.insert(key.to_owned(), value.clone());
+        }
+    }
+    Ok(Value::Object(params))
+}
+
 fn string(arguments: &Map<String, Value>, key: &str) -> Option<String>
 {
     arguments.get(key).and_then(Value::as_str).map(str::to_owned)
@@ -355,6 +383,28 @@ pub fn list() -> Value
         "description": "How long to wait for the program to stop, in milliseconds (default 30000). If it is still running then, the call returns `state: running`.",
     });
     let resume = |description: &str| {
+        json!({
+            "description": description,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timeout_ms": timeout,
+                    "show": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "What the stop brings along: `operands` (the stopped line's values), `locals`, `bt` or `bt:<n>` (the program's own frames). Default [\"operands\", \"locals\"]; [] for the stop alone.",
+                    },
+                    "view": {
+                        "type": "string",
+                        "enum": ["v1", "agent"],
+                        "description": "`agent` returns a compact stop: no null fields, short types, locals named on the line first, and handles `h` such as \"7.1\" for `expand_value` and `print`. Default `v1`.",
+                    },
+                    "full": {"type": "boolean", "description": "In the agent view, keep addresses, scopes, the pc and the thread."},
+                },
+            },
+        })
+    };
+    let wait = |description: &str| {
         json!({
             "description": description,
             "inputSchema": {"type": "object", "properties": {"timeout_ms": timeout}},
@@ -418,7 +468,7 @@ pub fn list() -> Value
         ("step_out", resume("Run until the current function returns.")),
         (
             "wait",
-            resume("Wait for a running program to stop, after a resume returned `state: running`."),
+            wait("Wait for a running program to stop, after a resume returned `state: running`."),
         ),
         ("interrupt", no_args("Stop the running program where it is.")),
         (
@@ -459,7 +509,7 @@ pub fn list() -> Value
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "handle": {"type": "integer", "minimum": 1, "description": "The `children_handle` from `locals`, `print` or `expand_value`."},
+                        "handle": {"type": ["integer", "string"], "description": "The `children_handle` from `locals`, `print` or `expand_value`, or an agent view's `h` such as \"7.1\"."},
                         "start": {"type": "integer", "minimum": 0, "description": "First child index to return (default 0)."},
                         "count": {"type": "integer", "minimum": 0, "maximum": 4096, "description": "Number of children to return (default 16, at most 4096)."},
                     },

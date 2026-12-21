@@ -1,0 +1,21 @@
+{
+  "max_delta_percent": 10,
+  "observations": [
+    {
+      "bytes": 96,
+      "command": "catch panic",
+      "index": 0,
+      "tokens": 27
+    },
+    {
+      "bytes": 969,
+      "command": "continue --show operands,locals,bt:4 --view agent",
+      "index": 1,
+      "tokens": 269
+    }
+  ],
+  "session": "nested_panic_agent",
+  "tokenizer": "o200k_base",
+  "total_bytes": 1065,
+  "total_tokens": 296
+}

@@ -7,9 +7,13 @@
 
 use ferros_controller::StopDetails;
 use ferros_core::StopEvent;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::agent::AgentStop;
+use crate::frame::Frame;
 use crate::hex::HexAddress;
+use crate::payloads::HiddenFrames;
+use crate::variable::Variable;
 use crate::watchpoint::WatchpointHit;
 
 /// Why the target stopped (`reason`).
@@ -121,7 +125,7 @@ impl From<&ferros_core::SourcePosition> for SourcePosition
 }
 
 /// One stop of the target (`stop`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stop
 {
     /// Why it stopped.
@@ -153,12 +157,110 @@ pub struct Stop
     pub source_line: Option<String>,
     /// For `watchpoint`: the watchpoint and the value before and after the access; absent
     /// otherwise (added after v1 shipped; readers of v1 ignore it).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watchpoint: Option<WatchpointHit>,
     /// The session's stop generation for this stop; absent when unknown (added after v1
     /// shipped; readers of v1 ignore it).
+    pub stop: Option<u64>,
+    /// What a resume's `show` added: its fields sit at the top level of the `stop`
+    /// object, each absent when not asked for (added after v1 shipped; readers of v1
+    /// ignore them).
+    pub bundle: Option<Box<StopBundle>>,
+    /// The agent view of this stop ([`Stop::into_agent_view`]): when set, the stop
+    /// serializes as this record instead of its v1 shape.
+    pub agent: Option<Box<AgentStop>>,
+}
+
+/// What a resume's `show` adds to a [`Stop`] in the v1 view
+/// ([`ResumeParams`](crate::params::ResumeParams)).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopBundle
+{
+    /// The source line's operands, evaluated as `print` would, each named by its path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operands: Option<Vec<Variable>>,
+    /// The program's own frames, innermost first, each at its full-stack index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<Vec<Frame>>,
+    /// The frames left out of `frames`, by origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bt_hidden: Option<HiddenFrames>,
+    /// The selected frame's arguments and locals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locals: Option<Vec<Variable>>,
+}
+
+impl StopBundle
+{
+    /// Whether nothing was added.
+    #[must_use]
+    pub fn is_empty(&self) -> bool
+    {
+        *self == Self::default()
+    }
+}
+
+/// The v1 serde shape of [`Stop`].
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Stop")]
+struct StopV1
+{
+    pub reason: StopReason,
+    pub terminal: bool,
+    pub thread_id: Option<u64>,
+    pub pc: Option<HexAddress>,
+    pub breakpoint_id: Option<u64>,
+    pub signal: Option<i32>,
+    pub suppressed: Option<bool>,
+    pub fault_kind: Option<FaultKind>,
+    pub exit_code: Option<i32>,
+    pub detail: Option<String>,
+    pub location: Option<SourcePosition>,
+    pub source_line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watchpoint: Option<WatchpointHit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<u64>,
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<Box<StopBundle>>,
+    #[serde(skip)]
+    pub agent: Option<Box<AgentStop>>,
+}
+
+impl Serialize for Stop
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    {
+        match &self.agent {
+            Some(agent) => agent.serialize(serializer),
+            None => StopV1::serialize(self, serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Stop
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error>
+    {
+        /// An agent record (no `terminal`) or a v1 stop.
+        #[derive(Deserialize)]
+        #[allow(clippy::large_enum_variant, reason = "lives only while one stop is read")]
+        #[serde(untagged)]
+        enum Wire
+        {
+            Agent(Box<AgentStop>),
+            V1(#[serde(with = "StopV1")] Stop),
+        }
+        Ok(match Wire::deserialize(deserializer)? {
+            Wire::Agent(agent) => Stop::from(&*agent),
+            Wire::V1(mut stop) => {
+                // A flattened optional bundle reads as present but empty without its fields.
+                if stop.bundle.as_deref().is_some_and(StopBundle::is_empty) {
+                    stop.bundle = None;
+                }
+                stop
+            }
+        })
+    }
 }
 
 impl Stop
@@ -182,6 +284,8 @@ impl Stop
             source_line: None,
             watchpoint: None,
             stop: None,
+            bundle: None,
+            agent: None,
         }
     }
 

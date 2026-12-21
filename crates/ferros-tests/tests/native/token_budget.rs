@@ -540,6 +540,62 @@ fn twenty_line_step()
     });
 }
 
+/// The agent-view stop bundle (#1272) must make a session at least this many times
+/// smaller than its v1 golden.
+const AGENT_VIEW_MIN_SHRINK: usize = 5;
+
+/// Assert the blessed agent-view session `agent` is at least
+/// [`AGENT_VIEW_MIN_SHRINK`] times smaller than the v1 session `v1`.
+fn assert_agent_view_shrinks(agent: &str, v1: &str)
+{
+    let total = |session: &str| {
+        let path = golden::golden_path(&format!("token_budget/{session}.json"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let value: Value = serde_json::from_str(&text).expect("golden JSON");
+        SessionBudget::from_json(&value).expect("golden budget").total_tokens
+    };
+    let (agent_total, v1_total) = (total(agent), total(v1));
+    let shown = format!("'{agent}' ({agent_total} tokens)");
+    let baseline = format!("'{v1}' ({v1_total} tokens)");
+    assert!(
+        agent_total * AGENT_VIEW_MIN_SHRINK <= v1_total,
+        "agent view session {shown} is not {AGENT_VIEW_MIN_SHRINK}x smaller than {baseline}"
+    );
+}
+
+/// Session 1 in the agent view: one `continue` brings the operands, user frames and
+/// locals the v1 session reads with `backtrace` and `locals`.
+#[test]
+fn nested_panic_agent_view()
+{
+    run(|t| {
+        let steps = vec![
+            Step::literal("catch panic"),
+            Step::literal("continue --show operands,locals,bt:4 --view agent"),
+        ];
+        benchmark_session(t, "nested_panic_agent", "nested-panic", &steps);
+        assert_agent_view_shrinks("nested_panic_agent", "nested_panic");
+    });
+}
+
+/// Session 2 in the agent view: each loop hit's `continue` brings the values of the
+/// invariant the stopped line names, which the v1 session reads with `locals` and
+/// `print`.
+#[test]
+fn vec_loop_invariant_agent_view()
+{
+    run(|t| {
+        let fixture = fixture!("token_budget");
+        let steps = vec![
+            Step::break_at(&fixture, "vec_loop_hit"),
+            Step::literal("continue --show operands --view agent"),
+            Step::literal("continue --show operands --view agent"),
+        ];
+        benchmark_session(t, "vec_loop_invariant_agent", "vec-invariant", &steps);
+        assert_agent_view_shrinks("vec_loop_invariant_agent", "vec_loop_invariant");
+    });
+}
+
 /// Pure threshold check: drifting by <=10% passes, >10% (either direction) fails until blessed.
 #[test]
 fn threshold_rejects_changes_above_ten_percent_until_blessed()

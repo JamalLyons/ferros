@@ -17,6 +17,7 @@
 //! | `async_backtrace` | `{"task_id"}` (or `{"id"}`) | [`AsyncBacktraceParams`] |
 //! | `print` | `{"path"}` (or `{"expression"}`) | [`PrintParams`] |
 //! | `expand_value` | `{"handle", "start"?, "count"?, "stop"?}` | [`ExpandValueParams`] |
+//! | `continue` (`c`), `next` (`n`), `step` (`s`), `finish` (`fin`) | `{"show"?, "view"?, "full"?}` | [`ResumeParams`] |
 //!
 //! An address ([`AddressParam`]) is a JSON unsigned integer or a string in the CLI's number
 //! syntax (`"0x1000"`, `"4096"`, `_` separators allowed).
@@ -312,8 +313,9 @@ pub struct PrintParams
 #[serde(deny_unknown_fields)]
 pub struct ExpandValueParams
 {
-    /// The `children_handle` from `locals`, `globals`, `print` or `expand_value`.
-    pub handle: u64,
+    /// The `children_handle` from `locals`, `globals`, `print` or `expand_value`, or an
+    /// agent view's stop-qualified `h` (`"7.1"`).
+    pub handle: HandleParam,
     /// The first child; 0 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<u64>,
@@ -324,6 +326,197 @@ pub struct ExpandValueParams
     /// session's current stop, the request fails with `stale_handle`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<u64>,
+}
+
+/// A value handle in a structured argument: a JSON unsigned integer (`4`), or a string
+/// holding one (`"4"`) or a stop-qualified handle from the agent view (`"7.1"`: handle 1
+/// of stop 7). Serialized as an integer, or as `"<stop>.<handle>"` when qualified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HandleParam
+{
+    /// The stop the handle belongs to, when qualified.
+    pub stop: Option<u64>,
+    /// The handle.
+    pub handle: u64,
+}
+
+impl HandleParam
+{
+    /// Parse `4`, `#4`, `7.1` or `#7.1`; `None` for anything else.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self>
+    {
+        let text = text.trim();
+        let text = text.strip_prefix('#').unwrap_or(text);
+        let number = |part: &str| {
+            (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| part.parse::<u64>().ok())
+                .flatten()
+        };
+        match text.split_once('.') {
+            Some((stop, handle)) => Some(Self {
+                stop: Some(number(stop)?),
+                handle: number(handle)?,
+            }),
+            None => Some(Self {
+                stop: None,
+                handle: number(text)?,
+            }),
+        }
+    }
+}
+
+impl From<u64> for HandleParam
+{
+    fn from(handle: u64) -> Self
+    {
+        Self { stop: None, handle }
+    }
+}
+
+impl fmt::Display for HandleParam
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        match self.stop {
+            Some(stop) => write!(f, "{stop}.{}", self.handle),
+            None => write!(f, "{}", self.handle),
+        }
+    }
+}
+
+impl Serialize for HandleParam
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    {
+        match self.stop {
+            Some(_) => serializer.collect_str(self),
+            None => serializer.serialize_u64(self.handle),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for HandleParam
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error>
+    {
+        struct HandleVisitor;
+
+        impl Visitor<'_> for HandleVisitor
+        {
+            type Value = HandleParam;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+            {
+                f.write_str("a handle: an unsigned integer, or a string such as \"4\" or \"7.1\"")
+            }
+
+            fn visit_u64<E: de::Error>(self, handle: u64) -> Result<HandleParam, E>
+            {
+                Ok(HandleParam::from(handle))
+            }
+
+            fn visit_i64<E: de::Error>(self, handle: i64) -> Result<HandleParam, E>
+            {
+                u64::try_from(handle)
+                    .map(HandleParam::from)
+                    .map_err(|_| E::invalid_value(Unexpected::Signed(handle), &self))
+            }
+
+            fn visit_str<E: de::Error>(self, text: &str) -> Result<HandleParam, E>
+            {
+                HandleParam::parse(text).ok_or_else(|| E::invalid_value(Unexpected::Str(text), &self))
+            }
+        }
+
+        deserializer.deserialize_any(HandleVisitor)
+    }
+}
+
+/// What a resume's stop brings along (`show`): the source line's operands, the selected
+/// frame's locals, and at most `bt` of the program's own frames.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Show
+{
+    /// `operands`: the stopped line's operands.
+    pub operands: bool,
+    /// `locals`: the selected frame's arguments and locals.
+    pub locals: bool,
+    /// `bt` or `bt:<n>`: at most this many user frames (`bt` alone is 8).
+    pub bt: Option<usize>,
+}
+
+impl Show
+{
+    /// Frames `bt` without a count shows.
+    pub const DEFAULT_FRAMES: usize = 8;
+
+    /// Whether nothing is asked for.
+    #[must_use]
+    pub fn is_empty(&self) -> bool
+    {
+        *self == Self::default()
+    }
+
+    /// Add one item: `operands`, `locals`, `bt` or `bt:<n>` (n at least 1).
+    ///
+    /// # Errors
+    ///
+    /// A message naming the item that is none of those.
+    pub fn add(&mut self, item: &str) -> Result<(), String>
+    {
+        match item.trim() {
+            "operands" => self.operands = true,
+            "locals" => self.locals = true,
+            "bt" => self.bt = Some(Self::DEFAULT_FRAMES),
+            other => {
+                let count = other
+                    .strip_prefix("bt:")
+                    .and_then(|count| count.parse::<usize>().ok())
+                    .filter(|&count| count > 0)
+                    .ok_or_else(|| {
+                        format!("unknown show item '{other}' (use operands, locals, bt or bt:<n> with n at least 1)")
+                    })?;
+                self.bt = Some(count);
+            }
+        }
+        Ok(())
+    }
+
+    /// Parse a comma-separated list such as `operands,locals,bt:4`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`add`](Self::add).
+    pub fn parse(list: &str) -> Result<Self, String>
+    {
+        let mut show = Self::default();
+        for item in list.split(',').filter(|item| !item.trim().is_empty()) {
+            show.add(item)?;
+        }
+        Ok(show)
+    }
+}
+
+/// Resume arguments (`continue`, `next`, `step`, `finish`): what the stop brings along and
+/// in which view.
+///
+/// ```json
+/// {"show": ["operands", "locals", "bt:4"], "view": "agent"}
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeParams
+{
+    /// Items for [`Show`]: `operands`, `locals`, `bt`, `bt:<n>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show: Option<Vec<String>>,
+    /// The stop's shape; `v1` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<crate::agent::StopView>,
+    /// In the agent view, keep addresses, scopes, the pc and the thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<bool>,
 }
 
 /// `async_backtrace` arguments: the async task id whose logical call chain to read.

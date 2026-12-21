@@ -1,0 +1,27 @@
+{
+  "max_delta_percent": 10,
+  "observations": [
+    {
+      "bytes": 400,
+      "command": "break token_budget/main.rs:<line:vec_loop_hit>",
+      "index": 0,
+      "tokens": 112
+    },
+    {
+      "bytes": 385,
+      "command": "continue --show operands --view agent",
+      "index": 1,
+      "tokens": 104
+    },
+    {
+      "bytes": 387,
+      "command": "continue --show operands --view agent",
+      "index": 2,
+      "tokens": 104
+    }
+  ],
+  "session": "vec_loop_invariant_agent",
+  "tokenizer": "o200k_base",
+  "total_bytes": 1172,
+  "total_tokens": 320
+}

@@ -276,6 +276,27 @@ pub(super) fn locals(session: &mut Session, format: FormatOptions) -> Result<Vec
         .collect())
 }
 
+/// The operands on `source_line` in the selected frame, each named by its path: a value
+/// that renders, or the reason it cannot as an unavailable value.
+pub(super) fn operands(session: &mut Session, source_line: &str, format: FormatOptions) -> Result<Vec<RenderedValue>>
+{
+    let thread = session.selected_thread().ok_or(DebuggerError::NoThreadSelected)?;
+    let index = session.selected_frame();
+    let operands = session.source_line_operands(thread, index, source_line, format)?;
+    let origin = ValueOrigin::Projected {
+        address: None,
+        static_name: None,
+    };
+    Ok(operands
+        .into_iter()
+        .map(|operand| {
+            let name = operand.path.to_string();
+            let formatted = operand.value.unwrap_or_else(|error| FormattedValue::unavailable(None, error));
+            RenderedValue::new(name, formatted, origin.clone(), None)
+        })
+        .collect())
+}
+
 /// The main executable's statics whose name contains `filter`, rendered.
 pub(super) fn globals(session: &mut Session, filter: Option<&str>, format: FormatOptions) -> Result<Vec<RenderedValue>>
 {

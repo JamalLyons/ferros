@@ -23,6 +23,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use super::Ctx;
+use super::bundle::{self, ResumeOptions};
 
 /// Why a command failed: a protocol [`ErrorObject`]. The REPL prints its message as
 /// `error: <message>` on stderr.
@@ -129,13 +130,49 @@ pub trait ReplCommand: Sync
 /// The resume mode's error, or the resume or wait error.
 pub fn run_resuming(command: &dyn ReplCommand, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
 {
+    let (options, args) = resume_options(command, args)?;
+    run_resuming_with(command, ctx, &args, &options)
+}
+
+/// [`run_resuming`] for a structured request: `args` is a
+/// [`ResumeParams`](ferros_protocol::params::ResumeParams) object.
+///
+/// # Errors
+///
+/// `invalid_argument` for an object that is not one, otherwise as for [`run_resuming`].
+pub fn run_resuming_structured(command: &dyn ReplCommand, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+{
+    let options = ResumeOptions::from_params(&decode(command.names()[0], args)?)?;
+    run_resuming_with(command, ctx, "", &options)
+}
+
+/// Resume with `args` (the command's own arguments) and answer with the stop and the
+/// bundle `options` asks for.
+fn run_resuming_with(command: &dyn ReplCommand, ctx: &mut Ctx<'_>, args: &str, options: &ResumeOptions) -> CommandResult
+{
     let mode = command.resume_mode(ctx, args).unwrap_or_else(|| {
         Err(CommandError::new(
             ErrorCode::InternalError,
             format!("'{}' does not resume the program here", command.names()[0]),
         ))
     })?;
-    Ok(ResponseData::Stop(ctx.run_program(mode)?))
+    let stop = ctx.run_program(mode)?;
+    Ok(ResponseData::Stop(ctx.debugger.with_bundle(stop, options)))
+}
+
+/// Split the [`ResumeOptions`] (`--show`, `--view`, `--full`) out of `args` for a command
+/// that takes them ([`bundle::TAKES_OPTIONS`]); other commands keep `args` whole.
+///
+/// # Errors
+///
+/// `invalid_argument` for a bad option value.
+pub fn resume_options(command: &dyn ReplCommand, args: &str) -> Result<(ResumeOptions, String), CommandError>
+{
+    if bundle::TAKES_OPTIONS.contains(&command.names()[0]) {
+        ResumeOptions::split(args)
+    } else {
+        Ok((ResumeOptions::default(), args.to_owned()))
+    }
 }
 
 /// Decode `args` into `command`'s parameter type `T`, or an `invalid_argument` naming the

@@ -21,7 +21,7 @@
 //! - `---- Threads, async tasks and frames ----`: `threads`, `thread`,
 //!   `async_task_state_name`, `async_tasks`, `async_backtrace`, `format_async_frame`,
 //!   `format_frame`, `images`, `help`.
-//! - `---- Values ----`: `variable_line`, `push_handle`, `locals`, `print`, `globals`.
+//! - `---- Values ----`: `stop_bundle`, `variable_line`, `push_handle`, `locals`, `print`, `globals`.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -161,6 +161,7 @@ impl Text<'_>
     fn stop_lines(&self, text: &mut String, stop: &Stop)
     {
         line(text, format_args!("{}", describe_stop(stop)));
+        stop_bundle(text, stop);
         if stop.reason == StopReason::Signal && stop.signal.is_some_and(|signal| self.background_io.contains(&signal)) {
             text.push_str(
                 "  the program used the terminal from its background process group; relaunch with `--stdin FILE`, or with \
@@ -885,6 +886,35 @@ fn help(text: &mut String, help: &Help)
 }
 
 // ---- Values ----
+
+/// A resume's `--show` bundle under its stop: `operands:`, the user frames and what they
+/// hid, then `locals:`, each value as [`variable_line`] prints it, indented.
+fn stop_bundle(text: &mut String, stop: &Stop)
+{
+    let Some(bundle) = stop.bundle.as_deref() else { return };
+    let values = |text: &mut String, title: &str, variables: &[Variable]| {
+        line(text, format_args!("{title}:"));
+        for variable in variables {
+            text.push_str("  ");
+            variable_line(text, &variable.name, variable);
+        }
+    };
+    if let Some(operands) = &bundle.operands {
+        values(text, "operands", operands);
+    }
+    if let Some(frames) = &bundle.frames {
+        line(text, format_args!("frames:"));
+        for frame in frames {
+            line(text, format_args!("  {}", format_frame(frame)));
+        }
+        if let Some(hidden) = bundle.bt_hidden.filter(|hidden| hidden.total() > 0) {
+            line(text, format_args!("  {}", hidden_frames(&hidden)));
+        }
+    }
+    if let Some(locals) = &bundle.locals {
+        values(text, "locals", locals);
+    }
+}
 
 /// `<name>: <type> = <value>`, `?` for an unknown type, then ` #<handle>` when the value
 /// has children `expand_value <handle>` can page through.

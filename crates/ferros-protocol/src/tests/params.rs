@@ -7,7 +7,7 @@ use crate::breakpoint::{BreakpointLocation, HitCondition};
 use crate::hex::HexAddress;
 use crate::params::{
     AddressParam, AsyncBacktraceParams, BacktraceParams, BreakParams, BreakpointIdParams, DisassembleParams,
-    ExpandValueParams, MemoryParams, PrintParams, decode,
+    ExpandValueParams, HandleParam, MemoryParams, PrintParams, ResumeParams, Show, decode,
 };
 
 fn object(value: &Value) -> &serde_json::Map<String, Value>
@@ -174,7 +174,7 @@ fn other_params()
     assert_eq!(expression.path, "point.x");
     golden(
         &ExpandValueParams {
-            handle: 4,
+            handle: 4.into(),
             start: Some(2),
             count: None,
             stop: None,
@@ -183,13 +183,31 @@ fn other_params()
     );
     golden(
         &ExpandValueParams {
-            handle: 4,
+            handle: 4.into(),
             start: None,
             count: Some(8),
             stop: Some(3),
         },
         r#"{"handle":4,"count":8,"stop":3}"#,
     );
+    let qualified: ExpandValueParams = decode(object(&json!({"handle": "7.1"}))).unwrap();
+    assert_eq!(
+        qualified.handle,
+        HandleParam {
+            stop: Some(7),
+            handle: 1
+        }
+    );
+    assert_eq!(serde_json::to_string(&qualified.handle).unwrap(), r#""7.1""#);
+    let text: ExpandValueParams = decode(object(&json!({"handle": "4"}))).unwrap();
+    assert_eq!(text.handle, HandleParam::from(4));
+    assert!(decode::<ExpandValueParams>(object(&json!({"handle": "7."}))).is_err());
+    assert!(decode::<ExpandValueParams>(object(&json!({"handle": -1}))).is_err());
+    let resume: ResumeParams = decode(object(&json!({"show": ["locals", "bt:4"], "view": "agent"}))).unwrap();
+    assert_eq!(resume.view, Some(crate::agent::StopView::Agent));
+    assert!(decode::<ResumeParams>(object(&json!({"view": "compact"}))).is_err());
+    assert_eq!(Show::parse("operands,bt:4").unwrap().bt, Some(4));
+    assert!(Show::parse("bt:x").is_err());
     golden(&AsyncBacktraceParams { task_id: 7 }, r#"{"task_id":7}"#);
     let aliased: AsyncBacktraceParams = decode(object(&json!({"id": 9}))).unwrap();
     assert_eq!(aliased, AsyncBacktraceParams { task_id: 9 });

@@ -34,6 +34,7 @@
 //! program stdout/stderr becomes `output` (and `output_dropped`) JSON events on
 //! [`Ctx::out`].
 
+pub mod bundle;
 pub mod commands;
 pub mod editor;
 pub mod interrupt;
@@ -105,6 +106,8 @@ struct ValueHandles
     next: u64,
     stop_generation: Option<u64>,
     entries: HashMap<u64, ValueHandleEntry>,
+    /// The variable each handle of a `locals` row expands, for `print <stop>.<handle>`.
+    paths: HashMap<u64, String>,
 }
 
 impl Default for ValueHandles
@@ -115,6 +118,7 @@ impl Default for ValueHandles
             next: 1,
             stop_generation: None,
             entries: HashMap::new(),
+            paths: HashMap::new(),
         }
     }
 }
@@ -248,6 +252,7 @@ impl Debugger
     {
         if self.value_handles.stop_generation != Some(stop_generation) {
             self.value_handles.entries.clear();
+            self.value_handles.paths.clear();
             self.value_handles.stop_generation = Some(stop_generation);
         }
     }
@@ -267,6 +272,20 @@ impl Debugger
             },
         );
         Some(id)
+    }
+
+    /// Record that handle `id` expands the variable named `path`, for `print`.
+    pub(crate) fn name_value_handle(&mut self, id: Option<u64>, path: &str)
+    {
+        if let Some(id) = id {
+            self.value_handles.paths.insert(id, path.to_owned());
+        }
+    }
+
+    /// The variable handle `id` of the current stop expands, when it is a `locals` row's.
+    pub(crate) fn value_handle_path(&self, id: u64) -> Option<&str>
+    {
+        self.value_handles.paths.get(&id).map(String::as_str)
     }
 
     /// Look up a wire handle id in the current stop's table.

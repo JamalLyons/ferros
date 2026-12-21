@@ -27,7 +27,7 @@ fn main()
     use std::os::unix::net::UnixStream;
     use std::time::Duration;
 
-    use ferros_macos::diagnostics;
+    use ferros_fixtures::diagnostics;
 
     std::hint::black_box(past_header as fn());
     let mut args = std::env::args().skip(1);

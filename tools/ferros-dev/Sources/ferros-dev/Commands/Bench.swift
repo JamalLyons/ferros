@@ -58,7 +58,7 @@ enum Bench {
             (proc_pid_rusage RUSAGE_INFO_V4, read before the process is reaped), and wall time.
             Each scenario runs once untimed, then <n> times; prints median and [min-max] per
             metric, writes JSON, and compares medians with the baseline. Build fixtures first
-            with `cargo nextest run -p ferros-tests --no-run` (`just bench` does).
+            with `cargo build -p ferros-fixtures && cargo nextest run -p ferros-tests --no-run` (`just bench` does).
 
             scenarios:
             \(list)

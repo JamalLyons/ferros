@@ -1194,15 +1194,18 @@ enum Oracle {
         return (Context(repo: repo, targetDir: targetDir, ferros: ferros, save: save), cases)
     }
 
-    /// The command that builds every fixture (and the test binaries) without running a test.
+    /// The commands that build every fixture (and the test binaries) without running a test.
     static let buildCommand = ["cargo", "nextest", "run", "--cargo-quiet", "-p", "ferros-tests", "--no-run"]
+    static let fixturesBuildCommand = ["cargo", "build", "--quiet", "-p", "ferros-fixtures"]
 
     /// Builds the fixtures, so a case never runs a stale binary; `--no-build` skips it.
     static func buildFixtures() throws {
-        let out = run(buildCommand[0], Array(buildCommand.dropFirst()))
-        guard out.ok else {
-            throw Fixtures.Setup(message: "building the fixtures failed (\(buildCommand.joined(separator: " "))):\n"
-                + "\(out.stderr.suffix(2000))")
+        for cmd in [fixturesBuildCommand, buildCommand] {
+            let out = run(cmd[0], Array(cmd.dropFirst()))
+            guard out.ok else {
+                throw Fixtures.Setup(message: "building the fixtures failed (\(cmd.joined(separator: " "))):\n"
+                    + "\(out.stderr.suffix(2000))")
+            }
         }
     }
 

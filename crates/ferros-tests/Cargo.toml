@@ -4,7 +4,7 @@ version.workspace = true
 rust-version.workspace = true
 edition = "2024"
 publish = false
-description = "Integration test fixtures and test harness for Ferros."
+description = "Integration test harness and tests for Ferros."
 license = "Apache-2.0"
 repository = "https://github.com/jamallyons/ferros"
 readme = "README.md"
@@ -27,9 +27,6 @@ ferros-macos = { path = "../ferros-macos", features = ["test-util"] }
 # enables it, and Cargo unifies that feature onto this copy when both are built.
 object = { version = "0.41.0", default-features = false, features = ["std", "read", "macho"] }
 rustc-demangle = "0.1"
-# The `workqueue` fixture submits GCD work items without `unsafe`; `values_misc` takes the
-# address of one of its C functions, which has no DWARF.
-dispatch2 = { version = "0.3.0", default-features = false, features = ["std"] }
 # `dap_client` speaks DAP's JSON messages to `ferros dap`.
 serde_json = "1.0"
 # `harness::log` captures recent engine tracing events in a per-test ring buffer.
@@ -39,9 +36,6 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # TIOCSCTTY) behind a safe API, since this crate forbids `unsafe`; vt100 turns the output
 # into a screen grid; regex matches its rows. Test-only like everything in this crate.
 portable-pty = "0.9.0"
-# The `async_tokio` fixture runs real Tokio runtimes for async task discovery (#1077). Only
-# fixtures use it; ferros-core reads Tokio's layout from DWARF and has no Tokio dependency.
-tokio = { version = "1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "sync"] }
 vt100 = "0.18.1"
 regex = "1.12.2"
 
@@ -70,237 +64,5 @@ nix = { version = "0.30.1", default-features = false, features = ["fs"] }
 # `tests/native/token_budget.rs` counts observation tokens with `o200k_base` (#1267).
 tiktoken-rs = "0.12.1"
 
-# Fixture programs. `test = false`: they have no unit tests, so cargo should not build
-# and run an empty test harness for each one.
-[[bin]]
-name = "ferros-fixture-hello"
-path = "fixtures/hello.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-launch_env"
-path = "fixtures/launch_env.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-exit_code"
-path = "fixtures/exit_code.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-loop_counter"
-path = "fixtures/loop_counter.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-nested_calls"
-path = "fixtures/nested_calls.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-threads"
-path = "fixtures/threads.rs"
-test = false
-
 [lints]
 workspace = true
-
-[[bin]]
-name = "ferros-fixture-signal_handler"
-path = "fixtures/signal_handler.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-signal_tracing"
-path = "fixtures/signal_tracing.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-thread_signals"
-path = "fixtures/thread_signals.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-spawn_thread"
-path = "fixtures/spawn_thread.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-workqueue"
-path = "fixtures/workqueue.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-step_races"
-path = "fixtures/step_races.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-stdio_burst"
-path = "fixtures/stdio_burst.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-stdio_streams"
-path = "fixtures/stdio_streams.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-hot_loop"
-path = "fixtures/hot_loop.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-symbols"
-path = "fixtures/symbols.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-recursion"
-path = "fixtures/recursion.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-read_line"
-path = "fixtures/read_line.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-terminal_check"
-path = "fixtures/terminal_check.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-step_targets"
-path = "fixtures/step_targets.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-join_worker"
-path = "fixtures/join_worker.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-caught_panic"
-path = "fixtures/caught_panic.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-panics"
-path = "fixtures/panics.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-frameless_stack"
-path = "fixtures/frameless_stack.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-long_jump"
-path = "fixtures/long_jump.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-pthread_once"
-path = "fixtures/pthread_once.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-soft_faults"
-path = "fixtures/soft_faults.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-dyld_aliases"
-path = "fixtures/dyld_aliases.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_basic"
-path = "fixtures/values_basic.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_types"
-path = "fixtures/values_types.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-async_futures"
-path = "fixtures/async_futures/main.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-async_tokio"
-path = "fixtures/async_tokio/main.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-async_stepping"
-path = "fixtures/async_stepping/main.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_enums"
-path = "fixtures/values_enums.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_std"
-path = "fixtures/values_std.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_shared"
-path = "fixtures/values_shared.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_misc"
-path = "fixtures/values_misc.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_paths"
-path = "fixtures/values_paths.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_maps"
-path = "fixtures/values_maps.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_collections"
-path = "fixtures/values_collections.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_dyn"
-path = "fixtures/values_dyn.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_statics"
-path = "fixtures/values_statics.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_ffi_strings"
-path = "fixtures/values_ffi_strings.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_newtypes"
-path = "fixtures/values_newtypes.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-values_sync"
-path = "fixtures/values_sync.rs"
-test = false
-
-[[bin]]
-name = "ferros-fixture-token_budget"
-path = "fixtures/token_budget/main.rs"
-test = false

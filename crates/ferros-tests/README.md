@@ -110,11 +110,17 @@ integration tests to verify debugger functionality against real processes.
 
 ## Fixtures
 
-The crate defines forty-two fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
-`values_packed`, `inlined_calls` and `shared_lib`, which `build.rs` compiles with `rustc` (see their
-entries). `fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture
-table lists every `fixtures/*.rs`; update this list with it (`shared_lib` lives in its own
-directory, so the table does not list it).
+The separate `ferros-fixtures` package (`crates/ferros-tests/fixtures/Cargo.toml`) defines the
+46 Cargo-built fixture binaries as `[[bin]]` targets with `[profile.dev.package.ferros-fixtures]`
+(`debug = "full"`, `split-debuginfo = "packed"`), so `ferros-tests` test binaries skip `dsymutil`
+and editing `ferros-core` or `ferros-macos` relinks no fixture. `crates/ferros-tests/build.rs`
+also compiles `values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`, `async_dylib`, and
+`async_tokio_unstable` with `rustc` directly (see their entries) and emits
+`FERROS_FIXTURE_BIN_<name>` for `fixture!`. `fixture!` fails loudly if a fixture binary is
+missing or older than its source (`cargo build -p ferros-fixtures`, or `just test-integration`).
+`fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture table
+lists every `fixtures/*.rs` (excluding `build.rs`); update this list with it (`shared_lib` lives
+in its own directory, so the table does not list it).
 
 - `ferros-fixture-hello`: Prints a greeting line and exits normally with status 0.
 - `ferros-fixture-launch_env`: Prints its working directory (`cwd=<dir>`) and requested environment variables (`env:<key>=<value>`).
@@ -261,7 +267,7 @@ directory, so the table does not list it).
 `just dwarfdump TARGET [ARGS...]` runs `xcrun llvm-dwarfdump ARGS` on a built fixture, so you need not locate the tool:
 
 ```sh
-cargo nextest run -p ferros-tests --no-run   # builds the fixtures
+cargo build -p ferros-fixtures               # builds the Cargo fixtures
 just dwarfdump values_basic --debug-line     # line table
 just dwarfdump values_basic --name=main      # one DIE
 ```

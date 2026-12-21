@@ -1,7 +1,11 @@
-//! Builds the assembly and C code linked into individual arm64 macOS fixtures, plus
-//! the dynamic library loaded by the `dyld_aliases` fixture, the standalone packed-DWARF fixture,
-//! the optimized `inlined_calls` fixture, the `shared_lib` fixture with its Rust library,
-//! the `dlopen_lib` and `async_dylib` fixtures with the libraries they `dlopen`, and the `async_tokio_unstable` fixture with a `tokio_unstable` build of Tokio.
+//! Emits `FERROS_FIXTURE_BIN_<name>` paths for every fixture binary, builds the dynamic
+//! library loaded by the `dyld_aliases` test, plus the standalone `rustc`-built fixtures
+//! (`values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`, `async_dylib`, and
+//! `async_tokio_unstable`).
+//!
+//! The 46 Cargo-built fixture binaries live in the separate `ferros-fixtures` package at
+//! `crates/ferros-tests/fixtures/`; this script points `FERROS_FIXTURE_BIN_<name>` at
+//! `<profile_dir>/ferros-fixture-<name>` where Cargo uplifts them.
 //!
 //! It also selects the compiler that builds the value fixtures, the debuggees of the
 //! formatter tests. Cargo builds every fixture with the pinned toolchain. With
@@ -29,24 +33,21 @@
 mod toolchain_dir;
 
 use std::ffi::OsStr;
-use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 use std::{env, fs};
 
-/// `(source, compiler flags, fixture)`.
-static SOURCES: [(&str, &[&str], &str); 7] = [
-    ("fixtures/asm/frameless_stack.s", &[], "frameless_stack"),
+/// Native objects linked into value fixtures when `FERROS_FIXTURE_TOOLCHAIN` compiles them
+/// outside Cargo. (The pinned-toolchain Cargo builds link all 7 objects in
+/// `crates/ferros-tests/fixtures/build.rs`.)
+static VALUE_FIXTURE_SOURCES: [(&str, &[&str], &str); 2] = [
     ("fixtures/asm/values_misc.s", &[], "values_misc"),
-    ("fixtures/c/long_jump.c", &["-g", "-O0"], "long_jump"),
-    ("fixtures/c/pthread_once.c", &["-g", "-O0"], "pthread_once"),
-    ("fixtures/c/soft_faults.c", &["-g", "-O0"], "soft_faults"),
-    ("fixtures/c/dyld_aliases.c", &["-g", "-O0"], "dyld_aliases"),
     ("fixtures/c/values_registers.c", &["-g", "-O2"], "values_basic"),
 ];
 
+const FIXTURES_MANIFEST: &str = "fixtures/Cargo.toml";
 const ALIAS_LIBRARY_SOURCE: &str = "fixtures/c/alias_library.c";
 const PACKED_SOURCE: &str = "fixtures/values_packed.rs";
 const PACKED_FLAGS: &[&str] = &[
@@ -83,7 +84,7 @@ const SHARED_LIB_MAIN_SOURCE: &str = "fixtures/shared_lib/main.rs";
 /// Fixtures whose program `dlopen`s their Rust library: see [`build_dlopen_fixture`].
 const DLOPEN_FIXTURES: &[&str] = &["dlopen_lib", "async_dylib"];
 const TOKIO_UNSTABLE_MAIN_SOURCE: &str = "fixtures/async_tokio_unstable/main.rs";
-/// The Tokio features the `async_tokio_unstable` fixture compiles, as in `Cargo.toml`.
+/// The Tokio features the `async_tokio_unstable` fixture compiles, as in `fixtures/Cargo.toml`.
 const TOKIO_FEATURES: &[&str] = &["rt", "rt-multi-thread", "sync"];
 /// Flags for both halves of the `shared_lib` fixture: unoptimized, DWARF in a dSYM next to
 /// each file, so the session finds the library's debug info as it finds the program's.
@@ -93,10 +94,7 @@ const SHARED_LIB_FLAGS: &[&str] = &["--edition", "2024", "-g", "-Copt-level=0", 
 /// tests one rustc's compilation-unit layout (#415), not the formatters.
 const PINNED_FIXTURES: &[&str] = &["values_packed"];
 
-/// Linker arguments Cargo passes for one fixture (`cargo::rustc-link-arg-bin` below), which
-/// the alternate build must pass too.
-// None today: #428 names entries from unwind ranges, so `values_misc` keeps its
-// function-start list and a test strips it from a copy instead.
+/// Extra linker arguments the alternate value-fixture build passes (none today).
 const FIXTURE_LINK_ARGS: &[(&str, &str)] = &[];
 
 /// The `dispatch2` items the value fixtures use. Cargo's `dispatch2` is compiled by the
@@ -114,8 +112,8 @@ extern \"C\" {
 /// The fixtures use edition 2024, which Rust 1.85 introduced.
 const FIRST_EDITION_2024_MINOR: u32 = 85;
 
-/// Arguments Cargo passes for a fixture binary in the dev profile of this crate
-/// (`[profile.dev.package.ferros-tests]` in the workspace `Cargo.toml`).
+/// Arguments Cargo passes for a fixture binary in the dev profile of `ferros-fixtures`
+/// (`[profile.dev.package.ferros-fixtures]` in the workspace `Cargo.toml`).
 const FIXTURE_RUSTC_ARGS: &[&str] = &[
     "--edition=2024",
     "--crate-type=bin",
@@ -132,7 +130,8 @@ const FIXTURE_RUSTC_ARGS: &[&str] = &[
 
 fn main()
 {
-    for (source, _, _) in &SOURCES {
+    println!("cargo::rerun-if-changed={FIXTURES_MANIFEST}");
+    for (source, _, _) in &VALUE_FIXTURE_SOURCES {
         println!("cargo::rerun-if-changed={source}");
     }
     println!("cargo::rerun-if-changed={ALIAS_LIBRARY_SOURCE}");
@@ -153,17 +152,9 @@ fn main()
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
-    // `past_header`'s marker is this many statements into the function, so it cannot
-    // land on the Mach-O header's page wherever the linker starts `__text` (#486).
-    let pad = out_dir.join("past_header_pad.rs");
-    // A block, so `include!` can sit in expression position. The marker in
-    // `step_races.rs` is the next statement, after these have been emitted.
-    let mut body = String::from("{\n");
-    for n in 0..4096 {
-        writeln!(body, "std::hint::black_box({n}u16);").expect("pad");
-    }
-    body.push_str("}\n");
-    write_if_changed(&pad, body.as_bytes());
+
+    emit_cargo_fixture_paths(&out_dir);
+
     if os == "macos" {
         build_rustc_fixture(&out_dir, "values_packed", PACKED_SOURCE, PACKED_FLAGS);
         build_rustc_fixture(&out_dir, "inlined_calls", INLINED_SOURCE, INLINED_FLAGS);
@@ -180,27 +171,7 @@ fn main()
         pinned.emit_debuggee();
         return;
     }
-    let mut objects = Vec::new();
-    for &(source, flags, fixture) in &SOURCES {
-        let stem = Path::new(source).file_stem().expect("source has a file name");
-        let object = out_dir.join(stem).with_extension("o");
-        if !is_up_to_date(&[&object], &[Path::new(source), Path::new("build.rs")]) {
-            let status = Command::new("cc")
-                .args(["-arch", "arm64", "-c"])
-                .args(flags)
-                .arg(source)
-                .arg("-o")
-                .arg(&object)
-                .status()
-                .unwrap_or_else(|err| panic!("run cc to build {source}: {err}"));
-            assert!(status.success(), "cc failed to build {source}: {status}");
-        }
-        println!("cargo::rustc-link-arg-bin=ferros-fixture-{fixture}={}", object.display());
-        objects.push((fixture, object));
-    }
-    for (fixture, arg) in FIXTURE_LINK_ARGS {
-        println!("cargo::rustc-link-arg-bin=ferros-fixture-{fixture}={arg}");
-    }
+
     let library = out_dir.join("libferros_alias_fixture.dylib");
     if !is_up_to_date(&[&library], &[Path::new(ALIAS_LIBRARY_SOURCE), Path::new("build.rs")]) {
         let status = Command::new("cc")
@@ -217,6 +188,25 @@ fn main()
         pinned.emit_debuggee();
         return;
     };
+
+    let mut objects = Vec::new();
+    for &(source, flags, fixture) in &VALUE_FIXTURE_SOURCES {
+        let stem = Path::new(source).file_stem().expect("source has a file name");
+        let object = out_dir.join(stem).with_extension("o");
+        if !is_up_to_date(&[&object], &[Path::new(source), Path::new("build.rs")]) {
+            let status = Command::new("cc")
+                .args(["-arch", "arm64", "-c"])
+                .args(flags)
+                .arg(source)
+                .arg("-o")
+                .arg(&object)
+                .status()
+                .unwrap_or_else(|err| panic!("run cc to build {source}: {err}"));
+            assert!(status.success(), "cc failed to build {source}: {status}");
+        }
+        objects.push((fixture, object));
+    }
+
     let rustc = toolchain_rustc(&toolchain);
     // `rustup update` replaces the compiler of a channel such as `stable`.
     println!("cargo::rerun-if-changed={}", rustc.display());
@@ -232,6 +222,42 @@ fn main()
     );
     println!("cargo::rustc-env=FERROS_FIXTURE_TOOLCHAIN_DIR={}", toolchain_dir.display());
     debuggee.emit_debuggee();
+}
+
+/// Resolves Cargo's profile directory (`<target_dir>/[<triple>/]<profile>`) from `OUT_DIR`
+/// (`<profile_dir>/build/ferros-tests-<hash>/out`) and emits `FERROS_FIXTURE_BIN_<name>` for
+/// every `ferros-fixture-<name>` binary declared in `fixtures/Cargo.toml`.
+fn emit_cargo_fixture_paths(out_dir: &Path)
+{
+    let profile_dir = out_dir
+        .ancestors()
+        .find(|dir| dir.file_name() == Some(OsStr::new("build")))
+        .and_then(Path::parent)
+        .unwrap_or_else(|| panic!("OUT_DIR {} has no `build` ancestor", out_dir.display()));
+
+    let manifest = fs::read_to_string(FIXTURES_MANIFEST).unwrap_or_else(|err| panic!("read {FIXTURES_MANIFEST}: {err}"));
+    let mut in_bin = false;
+    let mut count = 0usize;
+    for raw_line in manifest.lines() {
+        let line = raw_line.trim();
+        if line == "[[bin]]" {
+            in_bin = true;
+            continue;
+        }
+        if line.starts_with('[') {
+            in_bin = false;
+            continue;
+        }
+        if in_bin
+            && let Some(rest) = line.strip_prefix("name = \"ferros-fixture-")
+            && let Some(short) = rest.strip_suffix('"')
+        {
+            let bin = profile_dir.join(format!("ferros-fixture-{short}"));
+            println!("cargo::rustc-env=FERROS_FIXTURE_BIN_{short}={}", bin.display());
+            count += 1;
+        }
+    }
+    assert!(count > 0, "no ferros-fixture-* [[bin]] targets found in {FIXTURES_MANIFEST}");
 }
 
 /// Writes `contents` to `path` only when the file is missing or its contents differ,
@@ -279,7 +305,7 @@ fn dsym_dwarf_path(binary: &Path) -> PathBuf
 }
 
 /// Build fixture `name` from `source` with the pinned `rustc` and `flags`, outside Cargo,
-/// and point `CARGO_BIN_EXE_ferros-fixture-<name>` at it.
+/// and point `FERROS_FIXTURE_BIN_<name>` at it.
 ///
 /// `values_packed` uses the standalone rustc layout from #415: Cargo's incremental build
 /// partitions the source differently and did not reproduce the CU overlap.
@@ -304,7 +330,7 @@ fn build_rustc_fixture(out_dir: &Path, name: &str, source: &str, flags: &[&str])
             .unwrap_or_else(|err| panic!("run rustc to build {source}: {err}"));
         assert!(status.success(), "rustc failed to build {source}: {status}");
     }
-    println!("cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-{name}={}", binary.display());
+    println!("cargo::rustc-env=FERROS_FIXTURE_BIN_{name}={}", binary.display());
 }
 
 /// Build the `shared_lib` fixture (#598): `fixtures/shared_lib/lib.rs` as the `cdylib`
@@ -363,10 +389,7 @@ fn build_shared_lib_fixture(out_dir: &Path)
             .unwrap_or_else(|err| panic!("run rustc to build {SHARED_LIB_MAIN_SOURCE}: {err}"));
         assert!(status.success(), "rustc failed to build {SHARED_LIB_MAIN_SOURCE}: {status}");
     }
-    println!(
-        "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-shared_lib={}",
-        binary.display()
-    );
+    println!("cargo::rustc-env=FERROS_FIXTURE_BIN_shared_lib={}", binary.display());
 }
 
 /// Build a fixture whose program loads a Rust `cdylib` at runtime with `dlopen`:
@@ -416,7 +439,7 @@ fn build_dlopen_fixture(out_dir: &Path, name: &str)
             .unwrap_or_else(|err| panic!("run rustc to build {main_source}: {err}"));
         assert!(status.success(), "rustc failed to build {main_source}: {status}");
     }
-    println!("cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-{name}={}", binary.display());
+    println!("cargo::rustc-env=FERROS_FIXTURE_BIN_{name}={}", binary.display());
 }
 
 /// Build the `async_tokio_unstable` fixture (#1079): Tokio and its one dependency,
@@ -498,7 +521,7 @@ fn build_tokio_unstable_fixture(out_dir: &Path)
         );
     }
     println!(
-        "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-async_tokio_unstable={}",
+        "cargo::rustc-env=FERROS_FIXTURE_BIN_async_tokio_unstable={}",
         binary.display()
     );
 }

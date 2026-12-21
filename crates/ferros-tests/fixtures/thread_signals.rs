@@ -4,7 +4,7 @@ fn main()
 {
     use std::time::Duration;
 
-    use ferros_macos::diagnostics;
+    use ferros_fixtures::diagnostics;
     let directory = std::path::PathBuf::from(std::env::args().nth(1).expect("observer directory"));
     diagnostics::install_sigusr1_observer().expect("SIGUSR1 observer");
     for slot in 0..2 {

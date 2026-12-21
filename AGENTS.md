@@ -14,7 +14,8 @@ Cargo workspace members under `crates/`, one purpose each:
 - `ferros-lints`: zero-fixture workspace boundary, layering, and doc-invariant lints (`platform_boundary`, `core_layers`, `docs_invariants`) run by `just check-boundary`.
 - `ferros-mcp`: `ferros-mcp` binary, a Model Context Protocol server (stdio) that drives a `ferros rpc` child per session (#1069). Depends only on `serde_json`; no engine crate, no OS API.
 - `ferros-macos`: macOS `Backend` and all Mach-O knowledge. The only crate allowed to use `unsafe`.
-- `ferros-tests`: fixture binaries, integration harness, tests that debug real processes.
+- `ferros-tests`: integration harness and tests that debug real processes.
+- `ferros-tests/fixtures` (`ferros-fixtures`): standalone debuggee fixture binaries (packed DWARF profile; no dependency on `ferros-core` or `ferros-macos`).
 - `ferros-utils`: shared logging (`tracing`).
 - `ferros-protocol`: JSON contract v1 (envelopes, `stop`, `error`, payloads) and hand-written DAP types (`src/dap/`). Depends only on `ferros-core`, `ferros-controller`, `serde`, `serde_json`.
 - `ferros-sdk`: thin host-native embedder facade (ADR 0002). Re-exports `ferros_controller::*` and provides one-call host `Controller`/`Session`/`StdioCapture` constructors; selects the host platform crate via `cfg(target_os)` with `unsafe_code = "forbid"`.
@@ -101,7 +102,7 @@ cargo nextest run -p ferros-tests --test backend_mock        # mock-backend engi
 
 Off macOS, a green `ferros-macos` or `#![cfg(target_os = "macos")]` run proves nothing: [Off macOS](CONTRIBUTING.md#off-macos).
 
-Dump a built fixture's DWARF with `just dwarfdump <fixture> --debug-line` (after `cargo nextest run -p ferros-tests --no-run`); see `crates/ferros-tests/README.md`.
+Dump a built fixture's DWARF with `just dwarfdump <fixture> --debug-line` (after `cargo build -p ferros-fixtures`); see `crates/ferros-tests/README.md`.
 
 "task_for_pid was denied" or `Session::launch did not return within 5s`: run `just doctor` first, then see Troubleshooting in [`CONTRIBUTING.md`](CONTRIBUTING.md). Run integration tests via `just test-integration` so the runner signs them.
 

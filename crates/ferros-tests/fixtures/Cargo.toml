@@ -1,0 +1,290 @@
+[package]
+name = "ferros-fixtures"
+version.workspace = true
+rust-version.workspace = true
+edition = "2024"
+publish = false
+description = "Standalone debuggee fixture binaries for Ferros integration tests."
+license = "Apache-2.0"
+repository = "https://github.com/jamallyons/ferros"
+readme = "../README.md"
+keywords = ["debugger", "rust", "testing", "fixtures"]
+categories = ["development-tools"]
+
+[lib]
+path = "src/lib.rs"
+test = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The `workqueue` fixture submits GCD work items without `unsafe`; `values_misc` takes the
+# address of one of its C functions, which has no DWARF.
+dispatch2 = { version = "0.3.0", default-features = false, features = ["std"] }
+# POSIX signal/pthread helpers for `signal_handler`, `signal_tracing`, `step_races`, and
+# `thread_signals` live in `src/lib.rs` so fixtures do not depend on `ferros-macos` or
+# `ferros-core`.
+libc = "0.2.177"
+# `step_targets` calls `rustc_demangle::demangle` on macOS to exercise stepping into a
+# dependency crate.
+rustc-demangle = "0.1"
+# The `async_tokio`, `async_stepping`, and `token_budget` fixtures run real Tokio runtimes
+# for async task discovery (#1077). Only fixtures use it; ferros-core reads Tokio's layout
+# from DWARF and has no Tokio dependency.
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "sync"] }
+
+# Fixture programs. `test = false`: they have no unit tests, so cargo should not build
+# and run an empty test harness for each one.
+[[bin]]
+name = "ferros-fixture-hello"
+path = "hello.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-launch_env"
+path = "launch_env.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-exit_code"
+path = "exit_code.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-loop_counter"
+path = "loop_counter.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-nested_calls"
+path = "nested_calls.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-threads"
+path = "threads.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-signal_handler"
+path = "signal_handler.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-signal_tracing"
+path = "signal_tracing.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-thread_signals"
+path = "thread_signals.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-spawn_thread"
+path = "spawn_thread.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-workqueue"
+path = "workqueue.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-step_races"
+path = "step_races.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-stdio_burst"
+path = "stdio_burst.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-stdio_streams"
+path = "stdio_streams.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-hot_loop"
+path = "hot_loop.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-symbols"
+path = "symbols.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-recursion"
+path = "recursion.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-read_line"
+path = "read_line.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-terminal_check"
+path = "terminal_check.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-step_targets"
+path = "step_targets.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-join_worker"
+path = "join_worker.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-caught_panic"
+path = "caught_panic.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-panics"
+path = "panics.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-frameless_stack"
+path = "frameless_stack.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-long_jump"
+path = "long_jump.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-pthread_once"
+path = "pthread_once.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-soft_faults"
+path = "soft_faults.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-dyld_aliases"
+path = "dyld_aliases.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_basic"
+path = "values_basic.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_types"
+path = "values_types.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-async_futures"
+path = "async_futures/main.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-async_tokio"
+path = "async_tokio/main.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-async_stepping"
+path = "async_stepping/main.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_enums"
+path = "values_enums.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_std"
+path = "values_std.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_shared"
+path = "values_shared.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_misc"
+path = "values_misc.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_paths"
+path = "values_paths.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_maps"
+path = "values_maps.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_collections"
+path = "values_collections.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_dyn"
+path = "values_dyn.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_statics"
+path = "values_statics.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_ffi_strings"
+path = "values_ffi_strings.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_newtypes"
+path = "values_newtypes.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-values_sync"
+path = "values_sync.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-token_budget"
+path = "token_budget/main.rs"
+test = false
+
+# Mirror the workspace lints minus `unsafe_code = "forbid"` so the tiny POSIX signal
+# helpers in `src/lib.rs` can live here without depending on `ferros-macos` (or
+# `ferros-core`).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+unused = { level = "warn", priority = -1 }
+rust_2024_incompatible_pat = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "allow", priority = -1 }
+cargo = { level = "warn", priority = -2 }
+multiple_crate_versions = { level = "allow", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+allow_attributes_without_reason = "warn"
+mem_forget = "warn"
+or_fun_call = "warn"
+redundant_clone = "warn"
+string_slice = "warn"
+
+[lints.cargo]
+unused_dependencies = "deny"

@@ -226,14 +226,14 @@ test:
     # A new or changed insta snapshot fails instead of being written; review with `cargo insta review`.
     INSTA_UPDATE=no
     export INSTA_UPDATE
-    set -- --workspace --exclude ferros-tests --all-features
+    set -- --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features
     if [ "${FERROS_CHECK_SKIP_BOUNDARY:-0}" = "1" ]; then
         set -- "$@" -E 'not (package(ferros-lints) & kind(test))'
     fi
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running tests..."
         cargo nextest run "$@"
-        cargo test --workspace --exclude ferros-tests --all-features --doc
+        cargo test --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --doc
     else
         : "${NEXTEST_PROFILE:=quiet}"
         export NEXTEST_PROFILE
@@ -247,7 +247,7 @@ test:
         fi
         # shellcheck disable=SC2086 # $quiet_flag is empty or one word
         cargo nextest run $quiet_flag "$@"
-        cargo test $doc_quiet_flag --workspace --exclude ferros-tests --all-features --doc
+        cargo test $doc_quiet_flag --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --doc
     fi
 
 # Fuzz one cargo-fuzz target in fuzz/ (dap_frame, rpc_line, dwarf_symbols, dwarf_types,
@@ -302,16 +302,21 @@ test-integration:
     fi
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running integration tests..."
+        cargo build -p ferros-fixtures
         watch cargo nextest run -p ferros-tests
     else
         : "${NEXTEST_PROFILE:=quiet}"
         export NEXTEST_PROFILE
         quiet_flag=""
+        cargo_quiet=""
         if [ "$NEXTEST_PROFILE" = "quiet" ]; then
             quiet_flag="--cargo-quiet"
+            cargo_quiet="--quiet"
         else
             echo "Running integration tests..."
         fi
+        # shellcheck disable=SC2086 # $cargo_quiet is empty or one word
+        cargo build $cargo_quiet -p ferros-fixtures
         watch cargo nextest run $quiet_flag -p ferros-tests
     fi
 
@@ -331,10 +336,12 @@ warm-seed:
         quiet_flag="--cargo-quiet"
         cargo_quiet="--quiet"
     fi
-    echo "warm-seed: [1/3] unit tests (cargo nextest --workspace --exclude ferros-tests --all-features --no-run)"
+    echo "warm-seed: [1/3] unit tests (cargo nextest --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --no-run)"
     # shellcheck disable=SC2086 # $quiet_flag is empty or one word
-    nice -n 10 cargo nextest run $quiet_flag --workspace --exclude ferros-tests --all-features --no-run
-    echo "warm-seed: [2/3] integration tests (cargo nextest -p ferros-tests --no-run)"
+    nice -n 10 cargo nextest run $quiet_flag --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --no-run
+    echo "warm-seed: [2/3] fixtures and integration tests (ferros-fixtures + ferros-tests --no-run)"
+    # shellcheck disable=SC2086 # $cargo_quiet is empty or one word
+    nice -n 10 cargo build $cargo_quiet -p ferros-fixtures
     # shellcheck disable=SC2086 # $quiet_flag is empty or one word
     nice -n 10 cargo nextest run $quiet_flag -p ferros-tests --no-run
     if [ "$(uname -s)" = Darwin ]; then
@@ -387,6 +394,7 @@ test-values WHICH="pinned":
     # Keep Cargo's shared target cache. Each test binary embeds its own fixture build path.
     FERROS_FIXTURE_TOOLCHAIN="$toolchain"
     export FERROS_FIXTURE_TOOLCHAIN
+    cargo build --quiet -p ferros-fixtures
     watch cargo nextest run -p ferros-tests --test native "$filter"
 
 # Move the primary checkout's vendor/agent-skills submodule to the latest origin/trunk and run
@@ -541,6 +549,7 @@ oracle *ARGS:
 bench *ARGS:
     #!/usr/bin/env sh
     set -eu
+    cargo build --quiet -p ferros-fixtures
     cargo nextest run --cargo-quiet -p ferros-tests --no-run
     exec sh tools/ferros-dev/run.sh bench "$@"
 
@@ -582,7 +591,9 @@ test-crate CRATE:
     #!/usr/bin/env sh
     set -eu
     crate={{quote(CRATE)}}
-    if [ "$crate" != "ferros-tests" ]; then
+    if [ "$crate" = "ferros-tests" ]; then
+        cargo build --quiet -p ferros-fixtures
+    else
         # Non-integration crates need no debugger entitlement: skip the runner's signature checks.
         FERROS_RUNNER_SKIP=1
         export FERROS_RUNNER_SKIP

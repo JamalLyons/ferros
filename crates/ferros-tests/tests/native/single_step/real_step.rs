@@ -585,7 +585,7 @@ fn handler_return_reissues_a_real_peer_breakpoint_step()
 
         let handler_breakpoint = d
             .set_breakpoint(BreakpointLocation::Function(
-                "ferros_macos::diagnostics::observe_sigusr1".into(),
+                "ferros_fixtures::diagnostics::observe_sigusr1".into(),
             ))
             .expect("breakpoint inside the handler");
         control.release(&format!("signal-{handler_slot}"));

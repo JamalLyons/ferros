@@ -7,7 +7,8 @@
 import Default from '@astrojs/starlight/components/MarkdownContent.astro';
 
 const html = (await Astro.slots.render('default')).replace(/<td\b[^>]*>[\s\S]*?<\/td>/g, (cell) =>
-  cell.replace(/<code dir="auto">([^<\s]+)<\/code>/g, '<code dir="auto" class="nowrap">$1</code>'),
+  // Starlight no longer emits dir="auto" on inline code, so match any attributes but a class.
+  cell.replace(/<code((?:\s(?!class=)[^>]*)?)>([^<\s]+)<\/code>/g, '<code$1 class="nowrap">$2</code>'),
 );
 ---
 

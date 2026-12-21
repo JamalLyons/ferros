@@ -47,6 +47,7 @@
 //! walker shows it as such instead of failing the whole value. Type units (`.debug_types`)
 //! are not read: a reference into them resolves to no type.
 
+mod display;
 mod dwarf;
 mod model;
 mod resolve;
@@ -57,6 +58,9 @@ use std::sync::{Arc, RwLock};
 use gimli::{DebuggingInformationEntry, EntriesTreeNode, RunTimeEndian};
 
 // Used only by `crate::test_util`; gated so a default build does not warn on them.
+#[cfg(any(test, feature = "test-util"))]
+pub use self::display::{display_type_name, rust_type_name, rust_type_names};
+pub use self::display::{format_rust_type_name, format_rust_type_names};
 #[cfg(any(test, feature = "test-util"))]
 pub use self::model::{
     ArrayType, Composite, DiscriminantRange, Enumeration, Enumerator, FunctionType, Qualifier, TemplateParam,

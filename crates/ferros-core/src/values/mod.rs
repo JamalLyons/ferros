@@ -34,7 +34,7 @@ pub(crate) struct ImageValues
 }
 
 pub use self::condition::{CompareOp, LogMessage, ValueCondition};
-pub use self::format::{FormatOptions, FormattedValue};
+pub use self::format::{FormatOptions, FormattedValue, format_rust_type_name, format_rust_type_names};
 pub use self::location::{DwarfError, Unavailable, ValueLocation, VariableValue};
 pub use self::path::{Path, PathError};
 pub use self::pretty::CoroutineState;

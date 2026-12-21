@@ -138,7 +138,7 @@ pub mod test_util
     pub use crate::values::types::{
         ArrayType, BaseEncoding, Composite, DieOffset, Discriminant, DiscriminantRange, Enumeration, Enumerator,
         FunctionType, Member, PointerKind, PointerType, Qualifier, RustEnum, TemplateParam, Type, TypeId, TypeKind,
-        TypeTable, Variant,
+        TypeTable, Variant, display_type_name, rust_type_name, rust_type_names,
     };
 }
 
@@ -187,5 +187,5 @@ pub use types::{
 pub use values::{
     ChildKind, CompareOp, CoroutineState, FormatOptions, FormattedValue, LogMessage, MAX_PAGE, Path, PathError, Static,
     Unavailable, ValueChildren, ValueCondition, ValueHandle, ValueLocation, ValueNode, Variable, VariableKind,
-    VariableValue,
+    VariableValue, format_rust_type_name, format_rust_type_names,
 };

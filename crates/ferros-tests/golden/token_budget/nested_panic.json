@@ -1,0 +1,33 @@
+{
+  "max_delta_percent": 10,
+  "observations": [
+    {
+      "bytes": 96,
+      "command": "catch panic",
+      "index": 0,
+      "tokens": 27
+    },
+    {
+      "bytes": 516,
+      "command": "continue",
+      "index": 1,
+      "tokens": 143
+    },
+    {
+      "bytes": 8238,
+      "command": "backtrace",
+      "index": 2,
+      "tokens": 2735
+    },
+    {
+      "bytes": 1028,
+      "command": "locals",
+      "index": 3,
+      "tokens": 278
+    }
+  ],
+  "session": "nested_panic",
+  "tokenizer": "o200k_base",
+  "total_bytes": 9878,
+  "total_tokens": 3183
+}

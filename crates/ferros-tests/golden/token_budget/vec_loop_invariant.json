@@ -1,0 +1,51 @@
+{
+  "max_delta_percent": 10,
+  "observations": [
+    {
+      "bytes": 400,
+      "command": "break token_budget/main.rs:<line:vec_loop_hit>",
+      "index": 0,
+      "tokens": 112
+    },
+    {
+      "bytes": 537,
+      "command": "continue",
+      "index": 1,
+      "tokens": 143
+    },
+    {
+      "bytes": 1966,
+      "command": "locals",
+      "index": 2,
+      "tokens": 599
+    },
+    {
+      "bytes": 537,
+      "command": "continue",
+      "index": 3,
+      "tokens": 143
+    },
+    {
+      "bytes": 1969,
+      "command": "locals",
+      "index": 4,
+      "tokens": 599
+    },
+    {
+      "bytes": 447,
+      "command": "print items",
+      "index": 5,
+      "tokens": 158
+    },
+    {
+      "bytes": 333,
+      "command": "print running_sum",
+      "index": 6,
+      "tokens": 90
+    }
+  ],
+  "session": "vec_loop_invariant",
+  "tokenizer": "o200k_base",
+  "total_bytes": 6189,
+  "total_tokens": 1844
+}

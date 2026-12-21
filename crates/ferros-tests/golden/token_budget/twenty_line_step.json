@@ -1,0 +1,261 @@
+{
+  "max_delta_percent": 10,
+  "observations": [
+    {
+      "bytes": 405,
+      "command": "break token_budget/main.rs:<line:step_start>",
+      "index": 0,
+      "tokens": 113
+    },
+    {
+      "bytes": 494,
+      "command": "continue",
+      "index": 1,
+      "tokens": 134
+    },
+    {
+      "bytes": 476,
+      "command": "next",
+      "index": 2,
+      "tokens": 131
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 3,
+      "tokens": 324
+    },
+    {
+      "bytes": 496,
+      "command": "next",
+      "index": 4,
+      "tokens": 135
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 5,
+      "tokens": 324
+    },
+    {
+      "bytes": 471,
+      "command": "next",
+      "index": 6,
+      "tokens": 130
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 7,
+      "tokens": 324
+    },
+    {
+      "bytes": 473,
+      "command": "next",
+      "index": 8,
+      "tokens": 129
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 9,
+      "tokens": 324
+    },
+    {
+      "bytes": 476,
+      "command": "next",
+      "index": 10,
+      "tokens": 131
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 11,
+      "tokens": 324
+    },
+    {
+      "bytes": 496,
+      "command": "next",
+      "index": 12,
+      "tokens": 135
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 13,
+      "tokens": 324
+    },
+    {
+      "bytes": 471,
+      "command": "next",
+      "index": 14,
+      "tokens": 130
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 15,
+      "tokens": 324
+    },
+    {
+      "bytes": 473,
+      "command": "next",
+      "index": 16,
+      "tokens": 129
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 17,
+      "tokens": 324
+    },
+    {
+      "bytes": 476,
+      "command": "next",
+      "index": 18,
+      "tokens": 131
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 19,
+      "tokens": 324
+    },
+    {
+      "bytes": 496,
+      "command": "next",
+      "index": 20,
+      "tokens": 135
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 21,
+      "tokens": 324
+    },
+    {
+      "bytes": 471,
+      "command": "next",
+      "index": 22,
+      "tokens": 130
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 23,
+      "tokens": 324
+    },
+    {
+      "bytes": 473,
+      "command": "next",
+      "index": 24,
+      "tokens": 129
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 25,
+      "tokens": 324
+    },
+    {
+      "bytes": 476,
+      "command": "next",
+      "index": 26,
+      "tokens": 131
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 27,
+      "tokens": 324
+    },
+    {
+      "bytes": 496,
+      "command": "next",
+      "index": 28,
+      "tokens": 135
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 29,
+      "tokens": 324
+    },
+    {
+      "bytes": 471,
+      "command": "next",
+      "index": 30,
+      "tokens": 130
+    },
+    {
+      "bytes": 1187,
+      "command": "locals",
+      "index": 31,
+      "tokens": 324
+    },
+    {
+      "bytes": 473,
+      "command": "next",
+      "index": 32,
+      "tokens": 129
+    },
+    {
+      "bytes": 1188,
+      "command": "locals",
+      "index": 33,
+      "tokens": 324
+    },
+    {
+      "bytes": 476,
+      "command": "next",
+      "index": 34,
+      "tokens": 131
+    },
+    {
+      "bytes": 1188,
+      "command": "locals",
+      "index": 35,
+      "tokens": 324
+    },
+    {
+      "bytes": 496,
+      "command": "next",
+      "index": 36,
+      "tokens": 135
+    },
+    {
+      "bytes": 1188,
+      "command": "locals",
+      "index": 37,
+      "tokens": 324
+    },
+    {
+      "bytes": 471,
+      "command": "next",
+      "index": 38,
+      "tokens": 130
+    },
+    {
+      "bytes": 1189,
+      "command": "locals",
+      "index": 39,
+      "tokens": 324
+    },
+    {
+      "bytes": 473,
+      "command": "next",
+      "index": 40,
+      "tokens": 129
+    },
+    {
+      "bytes": 1189,
+      "command": "locals",
+      "index": 41,
+      "tokens": 324
+    }
+  ],
+  "session": "twenty_line_step",
+  "tokenizer": "o200k_base",
+  "total_bytes": 34226,
+  "total_tokens": 9352
+}

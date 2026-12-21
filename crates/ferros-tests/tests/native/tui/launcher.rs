@@ -1,5 +1,8 @@
 //! Real-process pty tests for `ferros tui` launch dialog and attach process picker (#872).
 
+use std::fmt::Write as _;
+use std::time::Duration;
+
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
 use ferros_tests::{fixture, harness, scratch};
 
@@ -51,6 +54,36 @@ fn ferros_tui_launch_dialog_picks_fixture_path_and_lands_at_entry()
             "a tagged process outlived the quit\n{}",
             tui.dump()
         );
+    });
+}
+
+/// How long a 200-character burst of keys may take to reach the screen. At one key per
+/// input poll slice (50 ms) it took ten seconds (issue #1297).
+const BURST_DEADLINE: Duration = Duration::from_secs(1);
+
+#[test]
+fn a_200_character_burst_of_keys_reaches_a_text_field_within_a_second()
+{
+    run(|t| {
+        let tag = t.tag();
+        let mut tui = TuiScreen::tui_launcher(&tag, &[], &[]);
+        tui.wait_for(r"\[1 Launch\]", TIMEOUT);
+        // Args: a plain text field with no completion.
+        tui.send_keys(b"\x1b[B");
+
+        // `000|001|...|049|`: 200 characters in one write, as a paste without bracketed
+        // paste (or a fast typist) delivers them. Keys are handled in order, so the last
+        // groups on screen mean every earlier key arrived too.
+        let burst = (0..50).fold(String::new(), |mut burst, n| {
+            write!(burst, "{n:03}|").expect("write to a String");
+            burst
+        });
+        assert_eq!(burst.len(), 200);
+        tui.send_keys(burst.as_bytes());
+        tui.wait_for(r"045\|046\|047\|048\|049\|", BURST_DEADLINE);
+
+        tui.send_keys(b"\x1b");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
 

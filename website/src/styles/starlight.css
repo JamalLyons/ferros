@@ -341,9 +341,17 @@ h1#_top {
   }
 }
 
-@media (min-width: 50em) {
-  .sl-markdown-content td:first-child code:not(:where(.not-content *)) {
-    white-space: nowrap;
+/* First-column code (command signatures, flags) stays on one line at every width: on a phone
+   `ferros launch [options] <PROGRAM> [-- <ARGS>...]` would otherwise break into four short lines.
+   A table wider than the column scrolls inside its own box (Starlight's table is display: block;
+   overflow: auto), and later columns keep a readable measure instead of collapsing to one word. */
+.sl-markdown-content td:first-child code:not(:where(.not-content *)) {
+  white-space: nowrap;
+}
+
+@media (max-width: 49.99em) {
+  .sl-markdown-content td:not(:first-child):not(:where(.not-content *)) {
+    min-width: 11rem;
   }
 }
 
@@ -359,6 +367,18 @@ h1#_top {
 
 .expressive-code {
   margin-block: 1.25rem;
+  max-width: 100%;
+}
+
+/* A long line scrolls inside its frame; it never widens the frame past the content column. */
+.expressive-code .frame,
+.expressive-code pre {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.expressive-code pre {
+  overflow-x: auto;
 }
 
 /* ---------- Asides: flat, a hairline frame and a 2px edge. ---------- */

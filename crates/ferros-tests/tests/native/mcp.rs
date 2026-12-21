@@ -27,6 +27,7 @@ const TOOLS: &[&str] = &[
     "backtrace",
     "locals",
     "print",
+    "expand_value",
     "quit",
 ];
 
@@ -215,6 +216,65 @@ fn an_mcp_client_debugs_a_fixture_through_ferros_mcp()
         let quit = client.call_ok("quit", &json!({}));
         assert_eq!(quit["type"], "quit", "{quit}");
 
+        drop(client.stdin.take());
+        let status = client.child.wait().expect("wait for ferros-mcp");
+        assert!(status.success(), "ferros-mcp exited with {status}");
+    });
+}
+
+/// Issue #1260: `ferros-mcp` exposes `expand_value` which defaults to 16 children and
+/// accepts explicit `start` and `count` up to 4096.
+#[test]
+fn an_mcp_client_expands_values_in_pages()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|t| {
+        let fixture = fixture!("values_paths");
+        let tree_line = fixture.marker_line("value_tree");
+        let tag = t.tag();
+        let mut client = Client::start();
+
+        client.request(
+            "initialize",
+            &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+        let program = fixture.path().display().to_string();
+        client.call_ok("launch", &json!({"program": program, "args": [tag.as_str()]}));
+        client.call_ok("break", &json!({"location": format!("values_paths.rs:{tree_line}")}));
+        client.call_ok("continue", &json!({}));
+
+        let printed = client.call_ok("print", &json!({"expression": "big_hash"}));
+        let handle = printed["data"]["variable"]["children_handle"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("big_hash missing children_handle: {printed}"));
+
+        // Omitted start/count: defaults to 16 children and keeps total.
+        let page = client.call_ok("expand_value", &json!({"handle": handle}));
+        assert_eq!(page["type"], "value_children", "{page}");
+        assert_eq!(page["data"]["start"], 0, "{page}");
+        assert_eq!(page["data"]["total"], 70_000, "{page}");
+        assert_eq!(page["data"]["children"].as_array().expect("children").len(), 16, "{page}");
+
+        // Explicit start and count.
+        let next_page = client.call_ok("expand_value", &json!({"handle": handle, "start": 16, "count": 4}));
+        assert_eq!(next_page["type"], "value_children", "{next_page}");
+        assert_eq!(next_page["data"]["start"], 16, "{next_page}");
+        assert_eq!(next_page["data"]["total"], 70_000, "{next_page}");
+        assert_eq!(
+            next_page["data"]["children"].as_array().expect("children").len(),
+            4,
+            "{next_page}"
+        );
+
+        // Explicit count up to 4096.
+        let full = client.call_ok("expand_value", &json!({"handle": handle, "start": 0, "count": 4096}));
+        assert_eq!(full["type"], "value_children", "{full}");
+        assert_eq!(full["data"]["children"].as_array().expect("children").len(), 4096);
+
+        client.call_ok("quit", &json!({}));
         drop(client.stdin.take());
         let status = client.child.wait().expect("wait for ferros-mcp");
         assert!(status.success(), "ferros-mcp exited with {status}");

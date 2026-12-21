@@ -310,7 +310,7 @@ pub struct ExpandValueParams
     /// The first child; 0 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<u64>,
-    /// Children to return; the page limit when absent.
+    /// Children to return; 16 when absent, at most 4096.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u64>,
 }

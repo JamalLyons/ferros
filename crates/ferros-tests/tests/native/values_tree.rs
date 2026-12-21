@@ -596,3 +596,118 @@ fn expanding_a_large_hash_map_page_bulk_prefetches_buckets()
         );
     });
 }
+
+/// Issue #1260: `expand_value` defaults to 16 children (`FormatOptions::max_elements`) in
+/// REPL, JSON-lines and `ferros rpc`, preserves `start` and `total`, and still allows an
+/// explicit `count` up to 4096.
+#[test]
+fn expand_value_defaults_to_16_children_and_allows_explicit_4096()
+{
+    use ferros_tests::transcript::{self, Interactive, JsonSession};
+    use serde_json::{Value, json};
+
+    let _ = transcript::ferros_bin();
+
+    // JSON-lines: omitted count defaults to 16, explicit start + omitted count defaults to
+    // 16, structured args with omitted count default to 16, and explicit 4096 returns 4096.
+    harness::run(|t| {
+        let fixture = fixture!("values_paths");
+        let tree_line = fixture.marker_line("value_tree");
+        let mut session = JsonSession::launch(t.tag(), &fixture, &["launch", "--json"], &[]);
+
+        let next_json = |session: &mut JsonSession| -> Value {
+            let line = session.next_line();
+            serde_json::from_str(&line).unwrap_or_else(|err| panic!("not JSON: {err}: {line}"))
+        };
+
+        let launched = next_json(&mut session);
+        assert_eq!(launched["event"], "launched", "{launched}");
+
+        session.send(&json!({"id": 1, "command": "break", "args": format!("values_paths.rs:{tree_line}")}).to_string());
+        let bp = next_json(&mut session);
+        assert_eq!(bp["type"], "breakpoint", "{bp}");
+
+        session.send(&json!({"id": 2, "command": "continue"}).to_string());
+        loop {
+            let msg = next_json(&mut session);
+            if msg["event"] == "stopped" {
+                break;
+            }
+        }
+
+        session.send(&json!({"id": 3, "command": "print", "args": "big_hash"}).to_string());
+        let printed = next_json(&mut session);
+        assert_eq!(printed["type"], "print", "{printed}");
+        let handle = printed["data"]["variable"]["children_handle"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("big_hash missing children_handle: {printed}"));
+
+        // Text args without count: defaults to 16 and reports real total.
+        session.send(&json!({"id": 4, "command": "expand_value", "args": handle.to_string()}).to_string());
+        let page = next_json(&mut session);
+        assert_eq!(page["type"], "value_children", "{page}");
+        assert_eq!(page["data"]["start"], 0, "{page}");
+        assert_eq!(page["data"]["total"], 70_000, "{page}");
+        assert_eq!(page["data"]["children"].as_array().expect("children").len(), 16, "{page}");
+
+        // Text args with start and omitted count: next page of 16.
+        session.send(&json!({"id": 5, "command": "expand_value", "args": format!("{handle} 16")}).to_string());
+        let next_page = next_json(&mut session);
+        assert_eq!(next_page["type"], "value_children", "{next_page}");
+        assert_eq!(next_page["data"]["start"], 16, "{next_page}");
+        assert_eq!(next_page["data"]["total"], 70_000, "{next_page}");
+        assert_eq!(
+            next_page["data"]["children"].as_array().expect("children").len(),
+            16,
+            "{next_page}"
+        );
+
+        // Structured args with omitted count: defaults to 16.
+        session.send(&json!({"id": 6, "command": "expand_value", "args": {"handle": handle}}).to_string());
+        let structured = next_json(&mut session);
+        assert_eq!(structured["type"], "value_children", "{structured}");
+        assert_eq!(structured["data"]["start"], 0, "{structured}");
+        assert_eq!(structured["data"]["total"], 70_000, "{structured}");
+        assert_eq!(
+            structured["data"]["children"].as_array().expect("children").len(),
+            16,
+            "{structured}"
+        );
+
+        // Explicit count of 4096 still returns 4096 children.
+        session.send(&json!({"id": 7, "command": "expand_value", "args": format!("{handle} 0 4096")}).to_string());
+        let full = next_json(&mut session);
+        assert_eq!(full["type"], "value_children", "{full}");
+        assert_eq!(full["data"]["start"], 0, "{full}");
+        assert_eq!(full["data"]["total"], 70_000, "{full}");
+        assert_eq!(full["data"]["children"].as_array().expect("children").len(), 4096);
+
+        session.send(&json!({"id": 8, "command": "quit"}).to_string());
+        let _ = next_json(&mut session);
+        let (status, _) = session.finish();
+        assert!(status.success(), "ferros exited with {status}");
+    });
+
+    // REPL text mode: `expand_value <h>` without count prints 16 lines.
+    harness::run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("values_paths");
+        let tree_line = fixture.marker_line("value_tree");
+        let mut repl = Interactive::launch(&tag, &fixture, &[]);
+        repl.send(&format!("break values_paths.rs:{tree_line}"));
+        repl.send("continue");
+        let printed = repl.send("print big_hash");
+        let handle = printed
+            .trim()
+            .rsplit_once(" #")
+            .and_then(|(_, id)| id.parse::<u64>().ok())
+            .unwrap_or_else(|| panic!("no handle on print big_hash line: {printed:?}"));
+
+        let page = repl.send(&format!("expand_value {handle}"));
+        assert_eq!(page.lines().count(), 16, "REPL expand_value default page:\n{page}");
+
+        let _ = repl.send("kill");
+        let (status, _) = repl.finish();
+        assert!(status.success(), "ferros exited with {status}");
+    });
+}

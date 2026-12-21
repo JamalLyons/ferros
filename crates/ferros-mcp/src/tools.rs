@@ -95,6 +95,7 @@ impl Tools
                 Some(expression) => self.forward("print", &json!({"args": expression})),
                 None => Outcome::error("`expression` is required: a variable or path such as `point.x`"),
             },
+            "expand_value" => self.expand_value(arguments),
             "interrupt" => self.forward("interrupt", &json!({})),
             "wait" => self.wait(timeout(arguments)),
             "command" => match string(arguments, "command") {
@@ -223,6 +224,28 @@ impl Tools
             Ok(reply) => Outcome::reply(&reply),
             Err(message) => Outcome::error(message),
         }
+    }
+
+    fn expand_value(&mut self, arguments: &Map<String, Value>) -> Outcome
+    {
+        let Some(handle) = arguments.get("handle").and_then(Value::as_u64) else {
+            return Outcome::error("`handle` is required: a `children_handle` from `locals`, `print` or `expand_value`");
+        };
+        let mut params = Map::new();
+        params.insert("handle".to_owned(), json!(handle));
+        if let Some(start) = arguments.get("start").filter(|value| !value.is_null()) {
+            let Some(start) = start.as_u64() else {
+                return Outcome::error("`start` must be a non-negative integer");
+            };
+            params.insert("start".to_owned(), json!(start));
+        }
+        if let Some(count) = arguments.get("count").filter(|value| !value.is_null()) {
+            let Some(count) = count.as_u64() else {
+                return Outcome::error("`count` must be a non-negative integer");
+            };
+            params.insert("count".to_owned(), json!(count));
+        }
+        self.forward("expand_value", &Value::Object(params))
     }
 
     fn resume(&mut self, command: &str, timeout: Duration) -> Outcome
@@ -392,6 +415,21 @@ pub fn list() -> Value
                     "type": "object",
                     "properties": {"expression": {"type": "string", "description": "Variable or path."}},
                     "required": ["expression"],
+                },
+            }),
+        ),
+        (
+            "expand_value",
+            json!({
+                "description": "Expand a page of a value's children using a `children_handle` from `locals`, `print` or `expand_value`. Defaults to 16 children from index 0; pass `start` and `count` (up to 4096) to page further.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "handle": {"type": "integer", "minimum": 1, "description": "The `children_handle` from `locals`, `print` or `expand_value`."},
+                        "start": {"type": "integer", "minimum": 0, "description": "First child index to return (default 0)."},
+                        "count": {"type": "integer", "minimum": 0, "maximum": 4096, "description": "Number of children to return (default 16, at most 4096)."},
+                    },
+                    "required": ["handle"],
                 },
             }),
         ),

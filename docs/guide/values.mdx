@@ -113,7 +113,7 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 
 ## expand_value
 
-`expand_value <handle> [start [count]]` lists a page of the children of the value whose line ended in `#<handle>`, one per line, each with its own `#<handle>` when it has children. `start` defaults to 0 and `count` to 4096, so it reaches elements past the 16 that `locals` and `print` show:
+`expand_value <handle> [start [count]]` lists a page of the children of the value whose line ended in `#<handle>`, one per line, each with its own `#<handle>` when it has children. `start` defaults to 0 and `count` to 16 (at most 4096); pass `start` and `count` to reach further elements:
 
 ```text
 (ferros) expand_value 3 1 2

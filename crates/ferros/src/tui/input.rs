@@ -12,6 +12,12 @@
 //! [`Msg::InputFailed`], and crossterm is only asked for events it can return at once. A
 //! reader that still does not stop is left behind after [`STOP_GRACE`], so quitting never
 //! waits on it.
+//!
+//! crossterm reads a burst of input (a paste, fast typing) in one read and hands it out one
+//! event at a time, so the terminal is empty while crossterm still holds keys. After an
+//! event the next slice therefore only checks the terminal (no wait) before asking
+//! crossterm again; waiting a whole slice per buffered key typed 20 keys a second (issue
+//! #1297).
 
 use std::io;
 use std::sync::Arc;
@@ -106,8 +112,9 @@ impl Drop for InputThread
 /// fails or finds the terminal hung up.
 fn read_events(tx: &Sender<Msg>, stop: &AtomicBool)
 {
+    let mut had_event = false;
     while !stop.load(Ordering::SeqCst) {
-        let wait = crossterm_wait(platform::wait_for_terminal_input(POLL_SLICE));
+        let wait = crossterm_wait(platform::wait_for_terminal_input(terminal_wait(had_event)));
         let event = wait.and_then(|wait| {
             if event::poll(wait)? {
                 event::read().map(Some)
@@ -115,6 +122,7 @@ fn read_events(tx: &Sender<Msg>, stop: &AtomicBool)
                 Ok(None)
             }
         });
+        had_event = matches!(event, Ok(Some(_)));
         let msg = match event {
             Ok(Some(event)) => match forward(event) {
                 Some(event) => Msg::Input(event),
@@ -130,6 +138,14 @@ fn read_events(tx: &Sender<Msg>, stop: &AtomicBool)
             return;
         }
     }
+}
+
+/// How long to wait on the terminal: no time right after an event, when crossterm may still
+/// hold more of the same burst; otherwise one slice. The terminal is still checked, so a
+/// hang-up is seen either way.
+const fn terminal_wait(had_event: bool) -> Duration
+{
+    if had_event { Duration::ZERO } else { POLL_SLICE }
 }
 
 /// How long crossterm may wait once waiting on the terminal saw `seen`: no time when the
@@ -181,6 +197,13 @@ mod tests
             forward(Event::Paste("text".to_owned())),
             Some(Event::Paste("text".to_owned()))
         );
+    }
+
+    #[test]
+    fn the_terminal_wait_is_skipped_only_right_after_an_event()
+    {
+        assert_eq!(terminal_wait(true), Duration::ZERO);
+        assert_eq!(terminal_wait(false), POLL_SLICE);
     }
 
     #[test]

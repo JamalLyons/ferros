@@ -6,9 +6,9 @@ use crate::breakpoint::{Breakpoint, BreakpointLocation};
 use crate::hex::HexAddress;
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointEventReason, BreakpointToggled, BreakpointsList, BuildIdInfo,
-    Continued, ExitReason, Exited, FrameSelected, Globals, Help, HelpEntry, Image, ImageRole, ImagesList, Locals, Memory,
-    Ownership, Print, Quit, QuitAction, RegisterSet, RegisterValue, Started, State, StaticEntry, Status, ThreadEntry,
-    ThreadSelected, ThreadStop, ThreadsList, ValueChildrenPage,
+    Continued, ExitReason, Exited, FrameSelected, Globals, Help, HelpEntry, HiddenFrames, Image, ImageRole, ImagesList,
+    Locals, Memory, Ownership, Print, Quit, QuitAction, RegisterSet, RegisterValue, Started, State, StaticEntry, Status,
+    ThreadEntry, ThreadSelected, ThreadStop, ThreadsList, ValueChildrenPage,
 };
 use crate::stop::{Stop, StopReason};
 
@@ -240,6 +240,7 @@ fn frames()
             thread_id: 259,
             frames: vec![frame()],
             stop: None,
+            hidden: None,
         },
         &format!(r#"{{"thread_id":259,"frames":[{SAMPLE_FRAME_JSON}]}}"#),
     );
@@ -248,9 +249,24 @@ fn frames()
             thread_id: 259,
             frames: vec![frame()],
             stop: Some(3),
+            hidden: None,
         },
         &format!(r#"{{"thread_id":259,"frames":[{SAMPLE_FRAME_JSON}],"stop":3}}"#),
     );
+    golden(
+        &Backtrace {
+            thread_id: 259,
+            frames: vec![frame()],
+            stop: Some(3),
+            hidden: Some(HiddenFrames {
+                std: 6,
+                unknown: 1,
+                ..HiddenFrames::default()
+            }),
+        },
+        &format!(r#"{{"thread_id":259,"frames":[{SAMPLE_FRAME_JSON}],"stop":3,"hidden":{{"std":6,"unknown":1}}}}"#),
+    );
+    golden(&HiddenFrames::default(), "{}");
     golden(
         &FrameSelected { frame: frame() },
         &format!(r#"{{"frame":{SAMPLE_FRAME_JSON}}}"#),

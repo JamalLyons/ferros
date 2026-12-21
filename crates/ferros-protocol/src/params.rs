@@ -13,7 +13,7 @@
 //! | `delete` (`d`), `enable`, `disable` | `{"id"}` | [`BreakpointIdParams`] |
 //! | `memory` (`x`) | `{"address", "length"?}` | [`MemoryParams`] |
 //! | `disassemble` (`dis`) | `{"address"?}` or `{"function"?}`, plus optional `count` | [`DisassembleParams`] |
-//! | `backtrace` (`bt`) | `{"limit"?}` | [`BacktraceParams`] |
+//! | `backtrace` (`bt`) | `{"limit"?, "origin"?}` | [`BacktraceParams`] |
 //! | `async_backtrace` | `{"task_id"}` (or `{"id"}`) | [`AsyncBacktraceParams`] |
 //! | `print` | `{"path"}` (or `{"expression"}`) | [`PrintParams`] |
 //! | `expand_value` | `{"handle", "start"?, "count"?, "stop"?}` | [`ExpandValueParams`] |
@@ -43,6 +43,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::breakpoint::{BreakpointLocation, HitCondition};
+use crate::frame::FrameOrigin;
 use crate::hex::HexAddress;
 
 /// Decode a structured arguments object into the command's parameter type.
@@ -271,15 +272,20 @@ pub struct DisassembleParams
 /// `backtrace` arguments.
 ///
 /// ```json
-/// {"limit": 8}
+/// {"limit": 8, "origin": "user"}
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacktraceParams
 {
-    /// Most frames to return, at least 1; 256 when absent.
+    /// Most frames to read, at least 1; 256 when absent. With `origin`, frames read and
+    /// then filtered, so fewer may be returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u64>,
+    /// Return only frames of this origin (`bt --user` is `"user"`); the others are
+    /// counted per origin in the reply's `hidden`. Every frame when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<FrameOrigin>,
 }
 
 /// `print` arguments: a value path in `print`'s grammar (`v`, `point.x`, `v[2]`, `*p`).

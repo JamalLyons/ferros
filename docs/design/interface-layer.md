@@ -171,7 +171,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `disassemble` | `dis` | `[address \| function \| pc] [count]` | `disassemble` | Decodes `count` instructions (default 16, min 1, max 4096) at `address`, at `function`'s entry, or at the selected frame's pc (the default), with software traps hidden ([#867](https://github.com/JamalLyons/ferros/issues/867)). The text marks the pc `=>`. |
 | `threads` | — | *(none)* | `threads_list` | Lists target threads with index, `thread_id`, `selected` flag, optional `name`, and optional `stop_reason`. |
 | `thread` | — | `[index]` | `thread_selected` | Without `index`, reports the currently selected thread; with `index`, selects that thread (resets selected frame to 0). |
-| `backtrace` | `bt` | `[n]` | `backtrace` | Selected thread's logical frames (innermost first, including `[inlined]`), up to `n` (default 256, min 1). |
+| `backtrace` | `bt` | `[n] [--user]` | `backtrace` | Selected thread's logical frames (innermost first, including `[inlined]`), up to `n` (default 256, min 1). `--user` keeps only user frames, each at its full-stack index, and prints `hidden: <n> std, ...` for the rest. |
 | `frame` | — | `[n]` | `frame_selected` | Without `n`, returns the currently selected `Frame`; with `n`, selects frame `n` and returns it. |
 | `up` | — | `[n]` | `frame_selected` | Moves selection `n` callers out (default 1, min 1) and returns the newly selected `Frame`. |
 | `down` | — | `[n]` | `frame_selected` | Moves selection `n` calls in (default 1, min 1) and returns the newly selected `Frame`. |
@@ -221,7 +221,7 @@ The same objects are JSON-lines `args` and JSON-RPC `params`. Every command stil
 | `delete` (`d`), `enable`, `disable` | `{"id": u64}` | `delete <id>` |
 | `memory` (`x`) | `{"address": addr, "length"?: u64}` (`length` 1 to 1 MiB, default 64) | `memory <address> [len]` |
 | `disassemble` (`dis`) | `{"address"?: addr, "function"?: string, "count"?: u64}` (at most one of `address` and `function`; the selected frame's pc without either; `count` 1 to 4096, default 16) | `disassemble [address \| function] [count]` |
-| `backtrace` (`bt`) | `{"limit"?: u64}` (at least 1, default 256) | `backtrace [n]` |
+| `backtrace` (`bt`) | `{"limit"?: u64, "origin"?: "user" \| "std" \| "dependency" \| "unknown"}` (limit at least 1, default 256, bounds the frames read) | `backtrace [n] [--user]` |
 | `print` | `{"path": string}` (`"expression"` is an alias of `"path"`) | `print <path>` |
 | `expand_value` | `{"handle": u64, "start"?: u64, "count"?: u64}` | `expand_value <handle> [start [count]]` |
 
@@ -518,7 +518,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`disassembly`** (command `disassemble`): `{ "pc": string | null, "instructions": [{ "address": string, "bytes": string, "mnemonic": string, "operands": string, "branch_target"?: string, "symbol"?: string, "symbol_offset"?: u64, "location"?: { "file": string, "line": u32 | null, "column": u32 | null } }] }`. `pc` is the selected frame's; `bytes` is lowercase hex in memory order with trap bytes hidden; `symbol_offset` is absent when the name came from debug information rather than the symbol table.
 - **`threads_list`:** `{ "selected_thread": u64 | null, "threads": [{ "index": usize, "thread_id": u64, "selected": bool, "name"?: string, "stop_reason"?: { "reason": StopReason, "pc"?: string, "breakpoint_id"?: u64, "signal"?: i32, "queued": bool } }] }`. `name` is absent for an unnamed thread. `stop_reason` is present for each thread that stopped on its own in the current stop: with several threads stopped together (two workers at one breakpoint), each has its own, and `queued` marks a stop a later `continue` reports without the program running (its breakpoint conditions not judged yet). A thread that is only suspended has none.
 - **`thread_selected`:** `{ "index": usize | null, "thread_id": u64 | null }`.
-- **`backtrace`:** `{ "thread_id": u64, "frames": Frame[] }`.
+- **`backtrace`:** `{ "thread_id": u64, "frames": Frame[], "stop"?: u64, "hidden"?: { "user"?: u64, "std"?: u64, "dependency"?: u64, "unknown"?: u64 } }`. `hidden` is present only when an `origin` filter was given and counts the frames it left out (zero counts omitted); every returned frame keeps its full-stack `index`.
 - **`frame_selected`:** `{ "frame": Frame }`.
 - **`images_list`:** `{ "images": [{ "path": string, "load_address": string, "role": "main_executable" | "library", "build_id": { "kind": "known", "value": string } | { "kind": "unknown" | "absent" } }] }`.
 - **`help`:** `{ "commands": [{ "name": string, "aliases": string[], "summary": string, "help": string | null }] }`.

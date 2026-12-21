@@ -163,6 +163,18 @@ pub fn repeats(name: &str) -> bool
     find(name).is_some_and(|command| REPEATABLE.contains(&command.names()[0]))
 }
 
+/// Commands that still run in JSON batch mode after a terminal stop (`exited` or `killed`)
+/// because they do not need a live process: relaunch (`run`, `start`), session inspection
+/// (`status`), help (`help`), and exit (`quit`).
+pub const RUNS_WITHOUT_PROCESS: &[&str] = &["run", "start", "status", "quit", "help"];
+
+/// Whether the command named `name` (or with that alias) can run without a live process.
+#[must_use]
+pub fn runs_without_process(name: &str) -> bool
+{
+    find(name).is_some_and(|command| RUNS_WITHOUT_PROCESS.contains(&command.names()[0]))
+}
+
 /// Every command name and alias that starts with `prefix`, in `help` order.
 #[must_use]
 pub fn names_starting_with(prefix: &str) -> Vec<&'static str>

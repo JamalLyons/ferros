@@ -526,3 +526,83 @@ fn continue_answers_stop_in_batch_and_status_then_stopped_interactively()
         assert_json_address(&stop.pc.expect("a pc").to_string());
     });
 }
+
+/// #1261: in `--json` batch mode, commands after a terminal stop (`exited`) are skipped
+/// with one `not_attached` error listing every skipped command and the stop reason,
+/// rather than one error per command. Commands that work without a process (`quit`,
+/// `help`, `status`, `run`, `start`) still run.
+#[test]
+fn batch_after_exit_emits_one_skipped_error_record()
+{
+    run(|t| {
+        const COMMANDS: &[&str] = &["run", "backtrace", "locals", "print x", "quit"];
+        let tag = t.tag();
+        let out = transcript::launch_batch_with(&tag, &fixture!("hello"), &["--json"], &[], COMMANDS, None);
+        assert!(!out.status.success(), "expected non-zero exit: {out:?}");
+        assert_eq!(out.stderr, "", "{out:?}");
+
+        let messages = parse_messages(&out.stdout);
+        let errors: Vec<_> = messages
+            .iter()
+            .filter_map(|msg| match msg {
+                Message::Error(err) => Some(err),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(errors.len(), 1, "expected 1 skipped error record, got {messages:#?}");
+        assert_eq!(errors[0].command, None, "{errors:#?}");
+        assert_eq!(errors[0].error.code, ErrorCode::NotAttached, "{errors:#?}");
+        let detail = errors[0].error.detail.as_deref().expect("error detail");
+        let expected_skipped = vec!["backtrace".to_owned(), "locals".to_owned(), "print x".to_owned()];
+        assert_eq!(detail.skipped.as_deref(), Some(expected_skipped.as_slice()), "{detail:?}");
+        assert_eq!(detail.reason, Some(StopReason::Exited), "{detail:?}");
+
+        // `run` produced the terminal exit stop and `quit` still ran after the skipped record.
+        assert!(
+            messages.iter().any(|msg| matches!(
+                msg,
+                Message::Response(resp)
+                    if resp.command == "run"
+                        && matches!(&resp.data, ResponseData::Stop(stop) if stop.reason == StopReason::Exited)
+            )),
+            "{messages:#?}"
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|msg| matches!(msg, Message::Response(resp) if resp.command == "quit")),
+            "expected quit to still run: {messages:#?}"
+        );
+    });
+}
+
+/// #1261: a `--json` batch that relaunches with `run` after the program exits still runs
+/// the relaunch and all commands after it on the new process.
+#[test]
+fn batch_relaunches_after_exit_and_runs_later_commands()
+{
+    run(|t| {
+        let fixture = fixture!("values_basic");
+        let line = fixture.marker_line("callee_locals");
+        let break_cmd = format!("break values_basic.rs:{line}");
+        let tag = t.tag();
+        let commands = vec!["run", "run", break_cmd.as_str(), "continue", "print int_local", "quit"];
+        let out = transcript::launch_batch_with(&tag, &fixture, &["--json"], &[], &commands, None);
+        assert!(out.status.success(), "status {}: {out:?}", out.status);
+        assert_eq!(out.stderr, "", "{out:?}");
+
+        let messages = parse_messages(&out.stdout);
+        assert!(
+            !messages.iter().any(|msg| matches!(msg, Message::Error(_))),
+            "unexpected error in relaunch batch: {messages:#?}"
+        );
+        let responses: Vec<&str> = messages
+            .iter()
+            .filter_map(|msg| match msg {
+                Message::Response(resp) => Some(resp.command.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(responses, vec!["run", "run", "break", "continue", "print", "quit"]);
+    });
+}

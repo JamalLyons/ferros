@@ -10,6 +10,8 @@ use std::fmt;
 use ferros_core::{BackendError, DebuggerError};
 use serde::{Deserialize, Serialize};
 
+use crate::stop::StopReason;
+
 /// A stable, machine-readable error code (`code`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -274,6 +276,12 @@ pub struct ErrorDetail
     /// What the user can do about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remedy: Option<String>,
+    /// Batch commands skipped after a terminal stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<Vec<String>>,
+    /// Why the skipped commands did not run (for example `"exited"` or `"killed"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<StopReason>,
 }
 
 impl ErrorDetail

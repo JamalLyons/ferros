@@ -319,7 +319,7 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 |---|---|---|
 | `code` | `string` | Stable `snake_case` machine-readable error code. |
 | `message` | `string` | Human-readable error message (`Display` of `DebuggerError` or command error). |
-| `detail` | `object \| null` | Optional structured metadata (`pid`, `breakpoint_id`, `thread_id`, `os_code`, `path`, `remedy`). `remedy` is the code's next step in plain words (`ErrorCode::remedy`), set for the codes that have one; [`docs/guide/error-codes.md`](../guide/error-codes.md) lists them. |
+| `detail` | `object \| null` | Optional structured metadata (`pid`, `breakpoint_id`, `thread_id`, `os_code`, `path`, `remedy`, `skipped`, `reason`). `remedy` is the code's next step in plain words (`ErrorCode::remedy`), set for the codes that have one; [`docs/guide/error-codes.md`](../guide/error-codes.md) lists them. In batch `--json` mode, non-lifecycle commands after a terminal stop (`exited` or `killed`) are skipped together with one `not_attached` error carrying `skipped` (list of skipped command strings) and `reason` (`"exited"` or `"killed"`). |
 
 ```json
 {

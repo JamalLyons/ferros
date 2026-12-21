@@ -146,7 +146,7 @@ ferros launch --json -c 'break main' -c continue -c locals -c quit ./target/debu
 ferros attach --json --batch script.ferros <pid>
 ```
 
-The output starts with a `launched` (or `attached`) event, followed by one `response` or `error` line per command. The program's output arrives as `output` events, and logpoint messages as `log` events, in between. Commands that resume the program (`run`, `start`, `continue`, `next`, `step`, `finish`, `stepi`) and `kill` wait until it stops, and their response has `"type": "stop"`. The exit status is `0` if every command succeeded and `1` otherwise.
+The output starts with a `launched` (or `attached`) event, followed by one `response` or `error` line per command. The program's output arrives as `output` events, and logpoint messages as `log` events, in between. Commands that resume the program (`run`, `start`, `continue`, `next`, `step`, `finish`, `stepi`) and `kill` wait until it stops, and their response has `"type": "stop"`. After a terminal stop (`exited` or `killed`), any remaining commands that require a live process are skipped and reported together in one `not_attached` error line whose `error.detail.skipped` lists the skipped commands and `error.detail.reason` gives the stop reason; commands that work without a process (`run`, `start`, `status`, `help`, `quit`) still run, and relaunching with `run` or `start` resumes normal execution for later commands. The exit status is `0` if every command succeeded and `1` otherwise.
 
 ### Interactive JSON-lines (`--json` without `--batch`/`--command`)
 

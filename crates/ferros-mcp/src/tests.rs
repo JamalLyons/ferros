@@ -88,6 +88,8 @@ const CORE_TOOLS: &[&str] = &[
     "quit",
 ];
 
+const BREAK_KEYS: &[&str] = &["location", "condition", "log_message", "collect", "where"];
+
 #[test]
 fn every_listed_tool_has_a_name_description_and_object_schema()
 {
@@ -100,6 +102,11 @@ fn every_listed_tool_has_a_name_description_and_object_schema()
     for tool in tools {
         assert!(tool["description"].as_str().is_some_and(|text| !text.is_empty()), "{tool}");
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+    }
+    let break_tool = tools.iter().find(|t| t["name"] == "break").expect("break tool");
+    let props = break_tool["inputSchema"]["properties"].as_object().expect("break properties");
+    for key in BREAK_KEYS {
+        assert!(props.contains_key(*key), "break tool schema missing `{key}`: {break_tool}");
     }
 }
 

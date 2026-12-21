@@ -13,9 +13,9 @@
 //!
 //! - `---- Renderer ----`: `AsyncRenderContext`, `Text`.
 //! - `---- Process and breakpoints ----`: `line`, `released`, `relaunched`, `requested`,
-//!   `condition_updated`, `conditions_suffix`, `added`, `breakpoints`, `site_line`,
-//!   `describe_position`, `describe_stop`, `watchpoints`, `fault_name`, `with_position`,
-//!   `source_text`.
+//!   `condition_updated`, `conditions_suffix`, `added`, `breakpoints`, `format_log_report`,
+//!   `site_line`, `describe_position`, `describe_stop`, `watchpoints`, `fault_name`,
+//!   `with_position`, `source_text`.
 //! - `---- Registers, memory and disassembly ----`: `format_registers`, `hexdump_memory`,
 //!   `disassembly`, `hexdump`.
 //! - `---- Threads, async tasks and frames ----`: `threads`, `thread`,
@@ -266,7 +266,14 @@ fn condition_updated(text: &mut String, breakpoint: &Breakpoint)
         line(text, format_args!("breakpoint {id} condition: {condition}"));
     }
     if let Some(message) = &breakpoint.log_message {
-        line(text, format_args!("breakpoint {id} logs: {message}"));
+        if breakpoint.collect {
+            match &breakpoint.collect_where {
+                Some(cond) => line(text, format_args!("breakpoint {id} logs: {message} (collect where {cond})")),
+                None => line(text, format_args!("breakpoint {id} logs: {message} (collect)")),
+            }
+        } else {
+            line(text, format_args!("breakpoint {id} logs: {message}"));
+        }
     }
 }
 
@@ -285,7 +292,18 @@ fn conditions_suffix(breakpoint: &Breakpoint) -> String
         let _ = write!(suffix, " (if {condition})");
     }
     if let Some(message) = &breakpoint.log_message {
-        let _ = write!(suffix, " (log {message:?})");
+        if breakpoint.collect {
+            match &breakpoint.collect_where {
+                Some(cond) => {
+                    let _ = write!(suffix, " (log {message:?} collect where {cond})");
+                }
+                None => {
+                    let _ = write!(suffix, " (log {message:?} collect)");
+                }
+            }
+        } else {
+            let _ = write!(suffix, " (log {message:?})");
+        }
     }
     suffix
 }
@@ -344,6 +362,12 @@ fn breakpoints(text: &mut String, breakpoints: &[Breakpoint])
         }
         if let Some(message) = &breakpoint.log_message {
             let _ = write!(text, " log {message:?}");
+            if breakpoint.collect {
+                text.push_str(" collect");
+                if let Some(cond) = &breakpoint.collect_where {
+                    let _ = write!(text, " where {cond}");
+                }
+            }
         }
         text.push('\n');
         if let Some(reason) = &breakpoint.pending {
@@ -358,6 +382,35 @@ fn breakpoints(text: &mut String, breakpoints: &[Breakpoint])
             line(text, format_args!("  {}", site_line(site)));
         }
     }
+}
+
+/// Format an aggregated `collect` logpoint report as plain text for the REPL.
+#[must_use]
+pub fn format_log_report(report: &ferros_controller::LogpointReport) -> String
+{
+    let mut text = String::new();
+    let _ = write!(text, "log {} summary: hits={}", report.id.raw(), report.hits);
+    for series in &report.series {
+        let cap = if series.distinct_capped { "+" } else { "" };
+        let _ = write!(text, " {}=[{}..{}", series.path, series.first, series.last);
+        let _ = write!(text, ", distinct={}{cap}", series.distinct);
+        if !series.runs.is_empty() {
+            text.push_str(", runs:");
+            for (idx, run) in series.runs.iter().enumerate() {
+                let sep = if idx == 0 { " " } else { ", " };
+                let _ = write!(text, "{sep}{}x{}", run.value, run.count);
+            }
+        }
+        text.push(']');
+    }
+    text.push('\n');
+    for sample in &report.samples {
+        let _ = writeln!(text, "  sample #{}: {}", sample.hit, sample.text);
+    }
+    if report.samples_dropped > 0 {
+        let _ = writeln!(text, "  [{} matching samples omitted]", report.samples_dropped);
+    }
+    text
 }
 
 /// One line for a site: `<address>` followed by `: <position>` when that is known, and

@@ -202,6 +202,9 @@ pub struct LogicalBreakpoint
     /// A logpoint's message: a hit that passes both conditions prints this and does not
     /// stop (see [`Session::take_logpoint_messages`]). `None` for a breakpoint that stops.
     pub log_message: Option<LogMessage>,
+    /// When `Some`, this logpoint aggregates hits into a [`super::LogpointReport`] flushed
+    /// at the next stop or exit instead of streaming one message per hit.
+    pub log_collect: Option<super::LogCollect>,
     /// The addresses it resolved to in the current process, sorted. Empty while pending.
     pub sites: Vec<BreakpointSite>,
     /// Why it has no sites: `None` once resolved in the current process, otherwise the
@@ -678,6 +681,7 @@ impl Session
             hit_condition,
             condition: None,
             log_message: None,
+            log_collect: None,
             sites,
             pending,
             hardware,

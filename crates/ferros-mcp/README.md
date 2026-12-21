@@ -32,7 +32,7 @@ For clients configured with JSON (`mcpServers`):
 |---|---|---|
 | `launch` | `program`, `args`, `cwd`, `env`, `stdin`, `stop_at_main` | Start a program stopped at its entry (`ferros rpc launch`). |
 | `attach` | `pid` | Attach to a running process (`ferros rpc attach`). |
-| `break` | `location` | Breakpoint at a function, `file:line` or address. |
+| `break` | `location`, `condition`, `log_message`, `collect`, `where` | Breakpoint at a function, `file:line` or address. With `log_message`, acts as a non-stopping logpoint; `collect: true` (and optional `where`) aggregates hits into one `log_reports` summary at the next stop or exit. |
 | `continue`, `step_over`, `step_into`, `step_out` | `timeout_ms`, `show`, `view`, `full` | Resume (`continue`, `next`, `step`, `finish`) and return the `stopped` or `exited` event it leads to. The stop brings the stopped line's `operands` and the `locals` unless `show` says otherwise (`["operands", "locals", "bt:4"]`, or `[]` for the stop alone); `view: "agent"` returns the compact agent record, `full: true` keeps addresses in it. |
 | `wait` | `timeout_ms` | Wait again when a resume returned `state: running`. |
 | `interrupt` | | Stop the running program. |

@@ -25,6 +25,8 @@ pub(super) fn pending_breakpoint() -> Breakpoint
         hit_condition: None,
         condition: None,
         log_message: None,
+        collect: false,
+        collect_where: None,
         pending: Some("no process".into()),
         sites: Vec::new(),
         hardware: false,

@@ -90,6 +90,7 @@ pub fn emit_queued(controller: &Controller, out: &mut dyn Write)
             ControllerEvent::Output(_)
                 | ControllerEvent::OutputDropped { .. }
                 | ControllerEvent::Log(_)
+                | ControllerEvent::LogReport(_)
                 | ControllerEvent::BreakpointChanged(_)
         ) {
             let _ = write_controller_event(out, &event);

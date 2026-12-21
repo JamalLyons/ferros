@@ -1116,3 +1116,48 @@ fn json_lines_resume_brings_the_stop_bundle()
 {
     run(|t| stop_bundle_scenario(t, Framing::Lines));
 }
+
+/// Issue #1279: structured RPC `break` accepts `collect` and `where` and emits a
+/// `log_report` notification at exit.
+#[test]
+fn json_rpc_break_collect_emits_log_report()
+{
+    run(|t| {
+        let fixture = fixture!("loop_counter");
+        let line = fixture.marker_line("loop_progress");
+        let mut client = Client::launch(t, Framing::JsonRpc, &fixture, &["12", "--no-sleep"]);
+        let _ = client.expect_event("launched");
+
+        let id = client.send_structured(
+            "break",
+            &json!({
+                "file": "loop_counter.rs",
+                "line": line,
+                "log_message": "{counter}",
+                "collect": true,
+                "where": "counter == 9",
+            }),
+        );
+        let (kind, bp) = client.expect_response(&id);
+        assert_eq!(kind, "breakpoint", "{bp}");
+        assert_eq!(bp["collect"], true, "{bp}");
+        assert_eq!(bp["collect_where"], "counter == 9", "{bp}");
+
+        let (kind, _) = client.request("continue", "");
+        assert_eq!(kind, "status");
+        let report = client.expect_event("log_report");
+        assert_eq!(report["breakpoint_id"], 1, "{report}");
+        assert_eq!(report["hits"], 12, "{report}");
+        assert_eq!(report["series"][0]["first"], "1", "{report}");
+        assert_eq!(report["series"][0]["last"], "12", "{report}");
+        assert_eq!(report["samples"][0]["hit"], 9, "{report}");
+        assert_eq!(report["samples"][0]["text"], "9", "{report}");
+        let _ = client.expect_event("exited");
+
+        let (kind, _) = client.request("quit", "");
+        assert_eq!(kind, "quit");
+        let (status, rest) = client.session.finish();
+        assert!(status.success(), "status {status}");
+        assert!(rest.is_empty(), "lines after quit: {rest:?}");
+    });
+}

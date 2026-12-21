@@ -416,6 +416,10 @@ fn print_text_event(event: &ControllerEvent, err: &mut dyn Write)
             let _ = writeln!(err, "log {}: {}", message.id.raw(), message.text);
             let _ = err.flush();
         }
+        ControllerEvent::LogReport(report) => {
+            let _ = write!(err, "{}", output::format_log_report(report));
+            let _ = err.flush();
+        }
         ControllerEvent::OutputDropped { bytes } => {
             let _ = writeln!(err, "[ferros: {bytes} bytes of program output dropped]");
             let _ = err.flush();

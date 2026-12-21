@@ -10,8 +10,9 @@
 //! In source order:
 //!
 //! - `---- Process lifecycle and events ----`: `Started`, `Continued`, `ExitReason`, `Exited`,
-//!   `OutputStream`, `Output`, `Log`, `OutputDropped`, `BreakpointEventReason`, `BreakpointEvent`,
-//!   `State`, `Status`, `Ownership`, `QuitAction`, `Quit`.
+//!   `OutputStream`, `Output`, `Log`, `LogRun`, `LogSeries`, `LogSample`, `LogReport`,
+//!   `OutputDropped`, `BreakpointEventReason`, `BreakpointEvent`, `State`, `Status`,
+//!   `Ownership`, `QuitAction`, `Quit`.
 //! - `---- Breakpoints and execution settings ----`: `BreakpointDeleted`, `BreakpointToggled`,
 //!   `BreakpointsList`, `Catch`, `StepFilterLevel`, `StepFilter`.
 //! - `---- Target state ----`: `RegisterValue`, `RegisterSet`, `Memory`, `ThreadEntry`,
@@ -203,6 +204,127 @@ impl From<&ferros_core::LogpointMessage> for Log
             thread_id: message.thread.raw(),
             text: message.text.clone(),
             dropped_before: message.dropped_before,
+        }
+    }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde skip_serializing_if requires &T")]
+const fn is_zero_u64(value: &u64) -> bool
+{
+    *value == 0
+}
+
+/// One run of consecutive identical values in a collected logpoint series.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogRun
+{
+    /// The rendered value.
+    pub value: String,
+    /// Consecutive hits with this value.
+    pub count: u64,
+}
+
+impl From<&ferros_core::LogRun> for LogRun
+{
+    fn from(run: &ferros_core::LogRun) -> Self
+    {
+        Self {
+            value: run.value.clone(),
+            count: run.count,
+        }
+    }
+}
+
+/// Aggregated values for one `{path}` hole in a collected logpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogSeries
+{
+    /// The path expression as written.
+    pub path: String,
+    /// The value on the first hit.
+    pub first: String,
+    /// The value on the most recent hit.
+    pub last: String,
+    /// Distinct values observed, capped at 32 (`distinct_capped` is `true` when more were seen).
+    pub distinct: usize,
+    /// `true` when more than 32 distinct values were observed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub distinct_capped: bool,
+    /// Run-length encoded values when the run list stayed within the cap (32 runs);
+    /// omitted when the series changed too often to list compactly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<LogRun>,
+}
+
+impl From<&ferros_core::LogSeries> for LogSeries
+{
+    fn from(series: &ferros_core::LogSeries) -> Self
+    {
+        Self {
+            path: series.path.clone(),
+            first: series.first.clone(),
+            last: series.last.clone(),
+            distinct: series.distinct,
+            distinct_capped: series.distinct_capped,
+            runs: series.runs.iter().map(LogRun::from).collect(),
+        }
+    }
+}
+
+/// One hit recorded by a collected logpoint's `where` filter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogSample
+{
+    /// 1-based hit index within this report.
+    pub hit: u64,
+    /// The thread that hit it.
+    pub thread_id: u64,
+    /// The rendered log message at this hit.
+    pub text: String,
+}
+
+impl From<&ferros_core::LogSample> for LogSample
+{
+    fn from(sample: &ferros_core::LogSample) -> Self
+    {
+        Self {
+            hit: sample.hit,
+            thread_id: sample.thread.raw(),
+            text: sample.text.clone(),
+        }
+    }
+}
+
+/// Aggregated summary of a `collect` logpoint, emitted at the next stop or exit
+/// (`log_report` event).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogReport
+{
+    /// The logpoint's breakpoint id.
+    pub breakpoint_id: u64,
+    /// Total hits aggregated since the previous stop (or launch).
+    pub hits: u64,
+    /// Per-`{path}` aggregated series, in template order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series: Vec<LogSeries>,
+    /// Hits matching the optional `where` condition (capped at 32).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<LogSample>,
+    /// Matching `where` hits omitted because the sample list reached its cap.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub samples_dropped: u64,
+}
+
+impl From<&ferros_core::LogpointReport> for LogReport
+{
+    fn from(report: &ferros_core::LogpointReport) -> Self
+    {
+        Self {
+            breakpoint_id: report.id.raw(),
+            hits: report.hits,
+            series: report.series.iter().map(LogSeries::from).collect(),
+            samples: report.samples.iter().map(LogSample::from).collect(),
+            samples_dropped: report.samples_dropped,
         }
     }
 }

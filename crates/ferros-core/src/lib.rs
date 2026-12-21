@@ -174,7 +174,8 @@ pub use report::{
 };
 pub use session::{
     AsyncFrame, AsyncFrameVariables, BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT,
-    DisassembledInstruction, HitCondition, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY,
+    DisassembledInstruction, HitCondition, LogCollect, LogRun, LogSample, LogSeries, LogicalBreakpoint, LogicalBreakpointId,
+    LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS, MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY,
     ProcessOwnership, ResolvedLocation, SIGKILL, Session, SessionState, SourcePosition, ThreadStopReason, Watchpoint,
     WatchpointHit, WatchpointId,
 };

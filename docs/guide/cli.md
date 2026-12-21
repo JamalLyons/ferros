@@ -249,7 +249,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | `finish` | `fin` | run to the caller of the current frame |
 | `stepi` | `si` | execute one instruction of the selected thread |
 | `step-filter` |  | choose which calls step runs over: step-filter [off \| std \| deps] |
-| `break` | `b` | add a breakpoint: break [--hw] &lt;file:line \| function \| *address&gt; [hits &lt;op&gt; &lt;n&gt;] [if &lt;cond&gt;] [log &lt;msg&gt;] |
+| `break` | `b` | add a breakpoint: break [--hw] &lt;file:line \| function \| *address&gt; [hits &lt;op&gt; &lt;n&gt;] [if &lt;cond&gt;] [log &lt;msg&gt; [collect [where &lt;cond&gt;]]] |
 | `condition` | `cond` | set or clear a breakpoint's conditions: condition &lt;id&gt; &lt;hit &lt;op&gt; &lt;n&gt; \| if &lt;cond&gt; \| log &lt;msg&gt; \| clear&gt; |
 | `delete` | `d` | remove a breakpoint: delete &lt;id&gt; |
 | `enable` |  | re-arm a disabled breakpoint: enable &lt;id&gt; |

@@ -36,6 +36,23 @@ fn break_params()
         },
         r#"{"address":"0x1000","hit_condition":{"op":"multiple","count":3},"condition":"i == 7","log_message":"i={i}"}"#,
     );
+    golden(
+        &BreakParams {
+            file: Some("main.rs".into()),
+            line: Some(12),
+            log_message: Some("{i} {it.qty}".into()),
+            collect: true,
+            collect_where: Some("it.qty == 0".into()),
+            ..BreakParams::default()
+        },
+        r#"{"file":"main.rs","line":12,"log_message":"{i} {it.qty}","collect":true,"collect_where":"it.qty == 0"}"#,
+    );
+    let via_where: BreakParams = decode(object(
+        &json!({"file": "main.rs", "line": 12, "log_message": "{i}", "collect": true, "where": "i == 5"}),
+    ))
+    .unwrap();
+    assert!(via_where.collect);
+    assert_eq!(via_where.collect_where.as_deref(), Some("i == 5"));
     let line: BreakParams = decode(object(&json!({"file": "main.rs", "line": 3}))).unwrap();
     assert_eq!(
         line.location(),

@@ -1821,6 +1821,22 @@ pub ferros_core::session::DisassembledInstruction::mnemonic: alloc::string::Stri
 pub ferros_core::session::DisassembledInstruction::operands: alloc::string::String
 pub ferros_core::session::DisassembledInstruction::symbol: core::option::Option<ferros_core::SymbolName>
 pub ferros_core::session::DisassembledInstruction::symbol_offset: core::option::Option<u64>
+pub struct ferros_core::session::LogCollect
+pub ferros_core::session::LogCollect::where_condition: core::option::Option<ferros_core::ValueCondition>
+pub struct ferros_core::session::LogRun
+pub ferros_core::session::LogRun::count: u64
+pub ferros_core::session::LogRun::value: alloc::string::String
+pub struct ferros_core::session::LogSample
+pub ferros_core::session::LogSample::hit: u64
+pub ferros_core::session::LogSample::text: alloc::string::String
+pub ferros_core::session::LogSample::thread: ferros_core::ThreadId
+pub struct ferros_core::session::LogSeries
+pub ferros_core::session::LogSeries::distinct: usize
+pub ferros_core::session::LogSeries::distinct_capped: bool
+pub ferros_core::session::LogSeries::first: alloc::string::String
+pub ferros_core::session::LogSeries::last: alloc::string::String
+pub ferros_core::session::LogSeries::path: alloc::string::String
+pub ferros_core::session::LogSeries::runs: alloc::vec::Vec<ferros_core::LogRun>
 pub struct ferros_core::session::LogicalBreakpoint
 pub ferros_core::session::LogicalBreakpoint::condition: core::option::Option<ferros_core::ValueCondition>
 pub ferros_core::session::LogicalBreakpoint::enabled: bool
@@ -1829,6 +1845,7 @@ pub ferros_core::session::LogicalBreakpoint::hit_condition: core::option::Option
 pub ferros_core::session::LogicalBreakpoint::hit_count: u64
 pub ferros_core::session::LogicalBreakpoint::id: ferros_core::LogicalBreakpointId
 pub ferros_core::session::LogicalBreakpoint::location: ferros_core::BreakpointLocation
+pub ferros_core::session::LogicalBreakpoint::log_collect: core::option::Option<ferros_core::LogCollect>
 pub ferros_core::session::LogicalBreakpoint::log_message: core::option::Option<ferros_core::LogMessage>
 pub ferros_core::session::LogicalBreakpoint::pending: core::option::Option<alloc::string::String>
 pub ferros_core::session::LogicalBreakpoint::sites: alloc::vec::Vec<ferros_core::BreakpointSite>
@@ -1849,6 +1866,12 @@ pub ferros_core::session::LogpointMessage::dropped_before: u64
 pub ferros_core::session::LogpointMessage::id: ferros_core::LogicalBreakpointId
 pub ferros_core::session::LogpointMessage::text: alloc::string::String
 pub ferros_core::session::LogpointMessage::thread: ferros_core::ThreadId
+pub struct ferros_core::session::LogpointReport
+pub ferros_core::session::LogpointReport::hits: u64
+pub ferros_core::session::LogpointReport::id: ferros_core::LogicalBreakpointId
+pub ferros_core::session::LogpointReport::samples: alloc::vec::Vec<ferros_core::LogSample>
+pub ferros_core::session::LogpointReport::samples_dropped: u64
+pub ferros_core::session::LogpointReport::series: alloc::vec::Vec<ferros_core::LogSeries>
 pub struct ferros_core::session::Session
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::address_traps(&self) -> alloc::vec::Vec<ferros_core::breakpoints::BreakpointInfo>
@@ -1957,8 +1980,10 @@ pub fn ferros_core::session::Session::selected_frame(&self) -> usize
 pub fn ferros_core::session::Session::selected_stack_frame(&mut self) -> ferros_core::error::Result<ferros_core::StackFrame>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::ValueCondition>) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::set_breakpoint_log_collect(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogCollect>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
+pub fn ferros_core::session::Session::take_logpoint_reports(&mut self) -> alloc::vec::Vec<ferros_core::LogpointReport>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::set_hardware_breakpoint(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 impl ferros_core::session::Session
@@ -2012,6 +2037,9 @@ pub const fn ferros_core::WatchpointId::raw(self) -> u64
 impl core::fmt::Display for ferros_core::WatchpointId
 pub fn ferros_core::WatchpointId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub const ferros_core::session::DROP_STOP_TIMEOUT: core::time::Duration
+pub const ferros_core::session::MAX_COLLECT_DISTINCT: usize
+pub const ferros_core::session::MAX_COLLECT_RUNS: usize
+pub const ferros_core::session::MAX_COLLECT_SAMPLES: usize
 pub const ferros_core::session::MAX_DISASSEMBLY: usize
 pub const ferros_core::session::SIGKILL: i32
 pub const ferros_core::session::STEP_OVER_TIMEOUT: core::time::Duration
@@ -3520,11 +3548,27 @@ pub fn ferros_core::backend::record::TraceLoadedImage::from(&ferros_core::Loaded
 impl core::convert::TryFrom<ferros_core::backend::record::TraceLoadedImage> for ferros_core::LoadedImage
 pub type ferros_core::LoadedImage::Error = alloc::string::String
 pub fn ferros_core::LoadedImage::try_from(ferros_core::backend::record::TraceLoadedImage) -> core::result::Result<Self, Self::Error>
+pub struct ferros_core::LogCollect
+pub ferros_core::LogCollect::where_condition: core::option::Option<ferros_core::ValueCondition>
 pub struct ferros_core::LogMessage
 impl ferros_core::LogMessage
 pub fn ferros_core::LogMessage::parse(&str) -> core::result::Result<Self, alloc::string::String>
 impl core::fmt::Display for ferros_core::LogMessage
 pub fn ferros_core::LogMessage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::LogRun
+pub ferros_core::LogRun::count: u64
+pub ferros_core::LogRun::value: alloc::string::String
+pub struct ferros_core::LogSample
+pub ferros_core::LogSample::hit: u64
+pub ferros_core::LogSample::text: alloc::string::String
+pub ferros_core::LogSample::thread: ferros_core::ThreadId
+pub struct ferros_core::LogSeries
+pub ferros_core::LogSeries::distinct: usize
+pub ferros_core::LogSeries::distinct_capped: bool
+pub ferros_core::LogSeries::first: alloc::string::String
+pub ferros_core::LogSeries::last: alloc::string::String
+pub ferros_core::LogSeries::path: alloc::string::String
+pub ferros_core::LogSeries::runs: alloc::vec::Vec<ferros_core::LogRun>
 pub struct ferros_core::LogicalBreakpoint
 pub ferros_core::LogicalBreakpoint::condition: core::option::Option<ferros_core::ValueCondition>
 pub ferros_core::LogicalBreakpoint::enabled: bool
@@ -3533,6 +3577,7 @@ pub ferros_core::LogicalBreakpoint::hit_condition: core::option::Option<ferros_c
 pub ferros_core::LogicalBreakpoint::hit_count: u64
 pub ferros_core::LogicalBreakpoint::id: ferros_core::LogicalBreakpointId
 pub ferros_core::LogicalBreakpoint::location: ferros_core::BreakpointLocation
+pub ferros_core::LogicalBreakpoint::log_collect: core::option::Option<ferros_core::LogCollect>
 pub ferros_core::LogicalBreakpoint::log_message: core::option::Option<ferros_core::LogMessage>
 pub ferros_core::LogicalBreakpoint::pending: core::option::Option<alloc::string::String>
 pub ferros_core::LogicalBreakpoint::sites: alloc::vec::Vec<ferros_core::BreakpointSite>
@@ -3553,6 +3598,12 @@ pub ferros_core::LogpointMessage::dropped_before: u64
 pub ferros_core::LogpointMessage::id: ferros_core::LogicalBreakpointId
 pub ferros_core::LogpointMessage::text: alloc::string::String
 pub ferros_core::LogpointMessage::thread: ferros_core::ThreadId
+pub struct ferros_core::LogpointReport
+pub ferros_core::LogpointReport::hits: u64
+pub ferros_core::LogpointReport::id: ferros_core::LogicalBreakpointId
+pub ferros_core::LogpointReport::samples: alloc::vec::Vec<ferros_core::LogSample>
+pub ferros_core::LogpointReport::samples_dropped: u64
+pub ferros_core::LogpointReport::series: alloc::vec::Vec<ferros_core::LogSeries>
 pub struct ferros_core::MemoryPermissions
 impl ferros_core::MemoryPermissions
 pub const ferros_core::MemoryPermissions::NONE: Self
@@ -3777,8 +3828,10 @@ pub fn ferros_core::session::Session::selected_frame(&self) -> usize
 pub fn ferros_core::session::Session::selected_stack_frame(&mut self) -> ferros_core::error::Result<ferros_core::StackFrame>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::ValueCondition>) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::set_breakpoint_log_collect(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogCollect>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
+pub fn ferros_core::session::Session::take_logpoint_reports(&mut self) -> alloc::vec::Vec<ferros_core::LogpointReport>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::set_hardware_breakpoint(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 impl ferros_core::session::Session
@@ -3972,6 +4025,9 @@ pub const fn ferros_core::WatchpointId::raw(self) -> u64
 impl core::fmt::Display for ferros_core::WatchpointId
 pub fn ferros_core::WatchpointId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub const ferros_core::DROP_STOP_TIMEOUT: core::time::Duration
+pub const ferros_core::MAX_COLLECT_DISTINCT: usize
+pub const ferros_core::MAX_COLLECT_RUNS: usize
+pub const ferros_core::MAX_COLLECT_SAMPLES: usize
 pub const ferros_core::MAX_DISASSEMBLY: usize
 pub const ferros_core::MAX_PAGE: usize
 pub const ferros_core::NEW_ISSUE_URL: &str

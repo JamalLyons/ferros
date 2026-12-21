@@ -150,6 +150,14 @@ pub struct BreakParams
     /// A logpoint message template (`i={i}`), taken as written: no quoting or escapes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_message: Option<String>,
+    /// `true` to aggregate logpoint hits into one `log_report` event on the next stop or
+    /// exit instead of streaming a `log` event per hit. Requires `log_message`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collect: bool,
+    /// Optional value condition (`<path> <op> <literal>`) for recording matching hit
+    /// samples in a `collect` report (also accepted as `"where"`). Implies `collect`.
+    #[serde(default, alias = "where", skip_serializing_if = "Option::is_none")]
+    pub collect_where: Option<String>,
     /// `true` for a hardware execution breakpoint (the CLI's `break --hw`): no trap is
     /// written into target memory, and each site takes one of the CPU's few breakpoint
     /// slots.

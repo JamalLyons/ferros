@@ -78,6 +78,7 @@ impl Default for Statics
                 type_name: None,
                 summary: String::new(),
                 unavailable: None,
+                address: None,
                 data_address: None,
                 children: None,
             }],

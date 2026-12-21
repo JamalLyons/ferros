@@ -55,6 +55,8 @@ pub struct ValueNode
     /// gives it; `summary` is then `<unavailable: reason>`. `None` when the value rendered,
     /// even with unreadable fields or elements inside it.
     pub unavailable: Option<String>,
+    /// The value's runtime address in target memory, when it lives in contiguous memory.
+    pub address: Option<Address>,
     /// Where the data the value refers to starts in target memory: the target of a
     /// reference, a raw pointer to a sized type, a `Box`, `Rc` or `Arc`, the elements of a
     /// slice or `Vec`, or the bytes of a `String`, `&str` or `Box<str>`. `None` for any
@@ -307,6 +309,8 @@ pub(crate) struct Described
     pub(crate) summary: String,
     /// Why the value as a whole could not be read.
     pub(crate) unavailable: Option<String>,
+    /// The value's runtime address in target memory: [`ValueNode::address`].
+    pub(crate) address: Option<Address>,
     /// Where the data the value refers to starts: [`ValueNode::data_address`].
     pub(crate) data_address: Option<Address>,
     /// The value to expand, what it expands to and how many children it has.
@@ -336,12 +340,14 @@ pub(crate) fn describe(name: String, place: Place, formatter: &mut ValueFormatte
             text_data(view, formatter.types(), formatter.endian())
         }),
     };
+    let value_address = address(&place);
     let children = children.map(|children| (children.kind(), children.count()));
     Described {
         name,
         type_name,
         summary,
         unavailable,
+        address: value_address,
         data_address,
         children: children.map(|(kind, count)| (place, kind, count)),
     }

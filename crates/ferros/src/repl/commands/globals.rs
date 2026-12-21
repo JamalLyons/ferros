@@ -43,7 +43,7 @@ impl ReplCommand for Globals
             .map(|found| {
                 let file_address = match found.origin {
                     ValueOrigin::Static { file_address, .. } => file_address,
-                    ValueOrigin::Argument { .. } | ValueOrigin::Local { .. } => 0,
+                    ValueOrigin::Argument { .. } | ValueOrigin::Local { .. } | ValueOrigin::Projected { .. } => 0,
                 };
                 let handle = ctx.debugger.register_value_children(found.children);
                 let mut entry = StaticEntry::new(file_address, found);

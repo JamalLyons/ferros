@@ -151,6 +151,7 @@ impl Default for Variables
                 type_name: None,
                 summary: EMPTY.to_owned(),
                 unavailable: Some(EMPTY.to_owned()),
+                address: None,
                 data_address: None,
                 children: None,
             }],

@@ -49,6 +49,7 @@ fn unavailable(expr: &str, message: &str) -> ValueNode
         type_name: None,
         summary: message.to_owned(),
         unavailable: Some(message.to_owned()),
+        address: None,
         data_address: None,
         children: None,
     }
@@ -141,6 +142,7 @@ mod tests
                 type_name: Some("u64".to_owned()),
                 summary: summary.to_owned(),
                 unavailable: None,
+                address: None,
                 data_address: None,
                 children: None,
             }),

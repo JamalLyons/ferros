@@ -329,6 +329,9 @@ pub ferros_controller::ValueOrigin::Argument
 pub ferros_controller::ValueOrigin::Argument::address: core::option::Option<ferros_core::types::address::Address>
 pub ferros_controller::ValueOrigin::Local
 pub ferros_controller::ValueOrigin::Local::address: core::option::Option<ferros_core::types::address::Address>
+pub ferros_controller::ValueOrigin::Projected
+pub ferros_controller::ValueOrigin::Projected::address: core::option::Option<ferros_core::types::address::Address>
+pub ferros_controller::ValueOrigin::Projected::static_name: core::option::Option<alloc::string::String>
 pub ferros_controller::ValueOrigin::Static
 pub ferros_controller::ValueOrigin::Static::address: core::option::Option<ferros_core::types::address::Address>
 pub ferros_controller::ValueOrigin::Static::file_address: u64

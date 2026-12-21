@@ -91,7 +91,10 @@ pub mod watchpoint;
 #[cfg(test)]
 mod tests;
 
-pub use async_task::{AsyncBacktrace, AsyncFrame, AsyncTask, AsyncTaskState, AsyncTasksList, CoroutineState, TaskFuture};
+pub use async_task::{
+    AsyncBacktrace, AsyncFrame, AsyncTask, AsyncTaskChains, AsyncTaskGroup, AsyncTaskState, AsyncTasksList, CoroutineState,
+    TaskFuture,
+};
 pub use breakpoint::{Breakpoint, BreakpointLocation, BreakpointSite, HitCondition};
 pub use disassembly::{Disassembly, Instruction};
 pub use envelope::{

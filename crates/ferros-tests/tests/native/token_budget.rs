@@ -509,6 +509,23 @@ fn stuck_tokio()
     });
 }
 
+/// Session 4 with `tasks --chains`: the stuck task is found in two calls after the stop,
+/// the grouped tasks and the chain of the odd one out (#1278).
+#[test]
+fn stuck_tokio_chains()
+{
+    run(|t| {
+        let fixture = fixture!("token_budget");
+        let steps = vec![
+            Step::break_at(&fixture, "stuck_tokio_inspect"),
+            Step::literal("continue"),
+            Step::literal("tasks --chains"),
+            Step::literal("backtrace --async 6"),
+        ];
+        benchmark_session(t, "stuck_tokio_chains", "stuck-tokio", &steps);
+    });
+}
+
 /// Session 5: deeply nested generic Rust types with `locals` and `print`.
 #[test]
 fn nested_generics()

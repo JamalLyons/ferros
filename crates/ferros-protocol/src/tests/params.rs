@@ -7,7 +7,7 @@ use crate::breakpoint::{BreakpointLocation, HitCondition};
 use crate::hex::HexAddress;
 use crate::params::{
     AddressParam, AsyncBacktraceParams, BacktraceParams, BreakParams, BreakpointIdParams, DisassembleParams,
-    ExpandValueParams, HandleParam, MemoryParams, PrintParams, ResumeParams, Show, decode,
+    ExpandValueParams, HandleParam, MemoryParams, PrintParams, ResumeParams, Show, TasksParams, decode,
 };
 
 fn object(value: &Value) -> &serde_json::Map<String, Value>
@@ -209,6 +209,7 @@ fn other_params()
     assert_eq!(Show::parse("operands,bt:4").unwrap().bt, Some(4));
     assert!(Show::parse("bt:x").is_err());
     golden(&AsyncBacktraceParams { task_id: 7 }, r#"{"task_id":7}"#);
+    golden(&TasksParams { chains: true }, r#"{"chains":true}"#);
     let aliased: AsyncBacktraceParams = decode(object(&json!({"id": 9}))).unwrap();
     assert_eq!(aliased, AsyncBacktraceParams { task_id: 9 });
 }

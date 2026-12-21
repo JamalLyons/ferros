@@ -39,6 +39,7 @@ For clients configured with JSON (`mcpServers`):
 | `backtrace` | `limit` | The call stack. |
 | `locals` | | Arguments and locals of the selected frame. |
 | `print` | `expression` | A variable or a path into one. |
+| `tasks` | `chains` | Async (Tokio) tasks grouped by identical await chain (`chains` defaults to `true`; `false` lists every task). |
 | `expand_value` | `handle`, `start`, `count` | Expand a page of a value's children by `children_handle`, or by an agent record's `h` such as `"7.1"` (default 16 from 0, up to 4096). |
 | `command` | `command`, `args` | Any other ferros command in CLI syntax (`frame 2`, `delete 1`, `catch panic`). |
 | `quit` | | End the session. |

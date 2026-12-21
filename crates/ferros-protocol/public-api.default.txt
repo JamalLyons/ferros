@@ -90,6 +90,20 @@ pub ferros_protocol::async_task::AsyncTask::state: ferros_protocol::async_task::
 pub ferros_protocol::async_task::AsyncTask::thread_id: core::option::Option<u64>
 impl core::convert::From<&ferros_core::async_rt::AsyncTask> for ferros_protocol::async_task::AsyncTask
 pub fn ferros_protocol::async_task::AsyncTask::from(&ferros_core::async_rt::AsyncTask) -> Self
+pub struct ferros_protocol::async_task::AsyncTaskChains
+pub ferros_protocol::async_task::AsyncTaskChains::diagnostic: core::option::Option<alloc::string::String>
+pub ferros_protocol::async_task::AsyncTaskChains::groups: alloc::vec::Vec<ferros_protocol::async_task::AsyncTaskGroup>
+pub ferros_protocol::async_task::AsyncTaskChains::runtime: core::option::Option<alloc::string::String>
+pub ferros_protocol::async_task::AsyncTaskChains::stop: core::option::Option<u64>
+impl ferros_protocol::async_task::AsyncTaskChains
+pub fn ferros_protocol::async_task::AsyncTaskChains::new(&ferros_core::async_rt::AsyncTasks, &[alloc::vec::Vec<ferros_core::session::async_frames::AsyncFrame>], core::option::Option<&str>) -> Self
+pub fn ferros_protocol::async_task::AsyncTaskChains::with_stop(self, u64) -> Self
+pub struct ferros_protocol::async_task::AsyncTaskGroup
+pub ferros_protocol::async_task::AsyncTaskGroup::at: core::option::Option<alloc::string::String>
+pub ferros_protocol::async_task::AsyncTaskGroup::function: core::option::Option<alloc::string::String>
+pub ferros_protocol::async_task::AsyncTaskGroup::ids: alloc::vec::Vec<u64>
+pub ferros_protocol::async_task::AsyncTaskGroup::root: core::option::Option<alloc::string::String>
+pub ferros_protocol::async_task::AsyncTaskGroup::state: ferros_protocol::async_task::AsyncTaskState
 pub struct ferros_protocol::async_task::AsyncTasksList
 pub ferros_protocol::async_task::AsyncTasksList::diagnostic: core::option::Option<alloc::string::String>
 pub ferros_protocol::async_task::AsyncTasksList::runtime: core::option::Option<alloc::string::String>
@@ -720,6 +734,7 @@ impl core::convert::From<u64> for ferros_protocol::envelope::RequestId
 pub fn ferros_protocol::envelope::RequestId::from(u64) -> Self
 #[non_exhaustive] pub enum ferros_protocol::envelope::ResponseData
 pub ferros_protocol::envelope::ResponseData::AsyncBacktrace(ferros_protocol::async_task::AsyncBacktrace)
+pub ferros_protocol::envelope::ResponseData::AsyncTaskChains(ferros_protocol::async_task::AsyncTaskChains)
 pub ferros_protocol::envelope::ResponseData::AsyncTasksList(ferros_protocol::async_task::AsyncTasksList)
 pub ferros_protocol::envelope::ResponseData::Backtrace(ferros_protocol::payloads::Backtrace)
 pub ferros_protocol::envelope::ResponseData::Breakpoint(ferros_protocol::breakpoint::Breakpoint)
@@ -995,6 +1010,8 @@ pub const ferros_protocol::params::Show::DEFAULT_FRAMES: usize
 pub fn ferros_protocol::params::Show::add(&mut self, &str) -> core::result::Result<(), alloc::string::String>
 pub fn ferros_protocol::params::Show::is_empty(&self) -> bool
 pub fn ferros_protocol::params::Show::parse(&str) -> core::result::Result<Self, alloc::string::String>
+pub struct ferros_protocol::params::TasksParams
+pub ferros_protocol::params::TasksParams::chains: bool
 pub struct ferros_protocol::params::WatchParams
 pub ferros_protocol::params::WatchParams::access: core::option::Option<alloc::string::String>
 pub ferros_protocol::params::WatchParams::path: alloc::string::String
@@ -1489,6 +1506,7 @@ impl core::convert::From<u64> for ferros_protocol::envelope::RequestId
 pub fn ferros_protocol::envelope::RequestId::from(u64) -> Self
 #[non_exhaustive] pub enum ferros_protocol::ResponseData
 pub ferros_protocol::ResponseData::AsyncBacktrace(ferros_protocol::async_task::AsyncBacktrace)
+pub ferros_protocol::ResponseData::AsyncTaskChains(ferros_protocol::async_task::AsyncTaskChains)
 pub ferros_protocol::ResponseData::AsyncTasksList(ferros_protocol::async_task::AsyncTasksList)
 pub ferros_protocol::ResponseData::Backtrace(ferros_protocol::payloads::Backtrace)
 pub ferros_protocol::ResponseData::Breakpoint(ferros_protocol::breakpoint::Breakpoint)
@@ -1572,6 +1590,20 @@ pub ferros_protocol::AsyncTask::state: ferros_protocol::async_task::AsyncTaskSta
 pub ferros_protocol::AsyncTask::thread_id: core::option::Option<u64>
 impl core::convert::From<&ferros_core::async_rt::AsyncTask> for ferros_protocol::async_task::AsyncTask
 pub fn ferros_protocol::async_task::AsyncTask::from(&ferros_core::async_rt::AsyncTask) -> Self
+pub struct ferros_protocol::AsyncTaskChains
+pub ferros_protocol::AsyncTaskChains::diagnostic: core::option::Option<alloc::string::String>
+pub ferros_protocol::AsyncTaskChains::groups: alloc::vec::Vec<ferros_protocol::async_task::AsyncTaskGroup>
+pub ferros_protocol::AsyncTaskChains::runtime: core::option::Option<alloc::string::String>
+pub ferros_protocol::AsyncTaskChains::stop: core::option::Option<u64>
+impl ferros_protocol::async_task::AsyncTaskChains
+pub fn ferros_protocol::async_task::AsyncTaskChains::new(&ferros_core::async_rt::AsyncTasks, &[alloc::vec::Vec<ferros_core::session::async_frames::AsyncFrame>], core::option::Option<&str>) -> Self
+pub fn ferros_protocol::async_task::AsyncTaskChains::with_stop(self, u64) -> Self
+pub struct ferros_protocol::AsyncTaskGroup
+pub ferros_protocol::AsyncTaskGroup::at: core::option::Option<alloc::string::String>
+pub ferros_protocol::AsyncTaskGroup::function: core::option::Option<alloc::string::String>
+pub ferros_protocol::AsyncTaskGroup::ids: alloc::vec::Vec<u64>
+pub ferros_protocol::AsyncTaskGroup::root: core::option::Option<alloc::string::String>
+pub ferros_protocol::AsyncTaskGroup::state: ferros_protocol::async_task::AsyncTaskState
 pub struct ferros_protocol::AsyncTasksList
 pub ferros_protocol::AsyncTasksList::diagnostic: core::option::Option<alloc::string::String>
 pub ferros_protocol::AsyncTasksList::runtime: core::option::Option<alloc::string::String>

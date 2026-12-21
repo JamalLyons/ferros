@@ -632,6 +632,7 @@ fn async_tasks_and_backtrace_are_served_over_both_framings()
             "{\"id\":1,\"command\":\"tasks\"}\n",
             "{\"id\":2,\"command\":\"tasks\",\"args\":\"extra\"}\n",
             "{\"id\":3,\"command\":\"tasks\",\"args\":{\"verbose\":true}}\n",
+            "{\"id\":9,\"command\":\"tasks\",\"args\":{\"chains\":true}}\n",
             "{\"id\":4,\"command\":\"async_backtrace\"}\n",
             "{\"id\":5,\"command\":\"async_backtrace\",\"args\":\"7\"}\n",
             "{\"id\":6,\"command\":\"async_backtrace\",\"args\":{\"task_id\":7}}\n",
@@ -650,6 +651,7 @@ fn async_tasks_and_backtrace_are_served_over_both_framings()
     assert_eq!(reply(1)["type"], "async_tasks_list");
     assert_eq!(reply(1)["data"]["runtime"], Value::Null);
     assert_eq!(reply(1)["data"]["tasks"], serde_json::json!([]));
+    assert_eq!(reply(9)["type"], "async_task_chains");
     assert!(reply(1)["data"]["diagnostic"].as_str().is_some_and(|d| d.contains("tokio")));
 
     assert_eq!(reply(2)["error"]["code"], "invalid_argument");

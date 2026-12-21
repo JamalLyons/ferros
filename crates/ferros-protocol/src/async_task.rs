@@ -1,8 +1,14 @@
 //! Async runtime tasks and logical async call chains (`async_tasks_list` and
 //! `async_backtrace`), built from `ferros_core::AsyncTasks` and `ferros_core::AsyncFrame`.
+//!
+//! `tasks --chains` answers with [`AsyncTaskChains`] instead: the tasks grouped by
+//! identical logical await chain, as goroutine dumps group stacks.
+
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::position;
 use crate::frame::FrameLocation;
 use crate::hex::HexAddress;
 
@@ -141,6 +147,137 @@ impl From<&ferros_core::AsyncTasks> for AsyncTasksList
             tasks: tasks.tasks.iter().map(AsyncTask::from).collect(),
             diagnostic: tasks.diagnostic.clone(),
             stop: None,
+        }
+    }
+}
+
+/// Tasks sharing one state and logical await chain (`groups[]` of [`AsyncTaskChains`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsyncTaskGroup
+{
+    /// The ids of the tasks ([`AsyncTask::id`]), ascending; `async_backtrace` takes any.
+    pub ids: Vec<u64>,
+    /// Their scheduling state.
+    pub state: AsyncTaskState,
+    /// The function of the innermost `.await` in the program's own code, or of the
+    /// innermost frame when none is; the task's future when its chain is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function: Option<String>,
+    /// `file:line` of that `.await`, the file relative to the base directory when inside
+    /// it; absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// The function of the tasks' root future; absent when it is `function`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+}
+
+/// The live tasks grouped by identical await chain (`async_task_chains`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsyncTaskChains
+{
+    /// As [`AsyncTasksList::runtime`].
+    pub runtime: Option<String>,
+    /// The groups, ordered by their lowest task id.
+    pub groups: Vec<AsyncTaskGroup>,
+    /// As [`AsyncTasksList::diagnostic`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<String>,
+    /// The stop generation these tasks were read in; absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
+}
+
+/// What makes two tasks' chains identical: state, root future type, and each frame's
+/// coroutine type, state and `.await` position.
+type ChainKey<'a> = (
+    AsyncTaskState,
+    Option<&'a str>,
+    Vec<(&'a str, CoroutineState, Option<(&'a str, Option<u32>, Option<u32>)>)>,
+);
+
+impl AsyncTaskChains
+{
+    /// Group `tasks` by identical await chain. `chains[i]` is the logical call chain of
+    /// `tasks.tasks[i]`, innermost first; a missing entry is an empty chain. Files under
+    /// `base_dir` are written relative to it.
+    #[must_use]
+    pub fn new(tasks: &ferros_core::AsyncTasks, chains: &[Vec<ferros_core::AsyncFrame>], base_dir: Option<&str>) -> Self
+    {
+        let mut index: HashMap<ChainKey<'_>, usize> = HashMap::new();
+        let mut groups: Vec<AsyncTaskGroup> = Vec::new();
+        for (position_in_list, task) in tasks.tasks.iter().enumerate() {
+            let frames = chains.get(position_in_list).map_or(&[][..], Vec::as_slice);
+            let state = AsyncTaskState::from(task.state);
+            let future = task.future.as_ref();
+            let key: ChainKey<'_> = (
+                state,
+                future.map(|future| future.type_name.as_str()),
+                frames
+                    .iter()
+                    .map(|frame| {
+                        (
+                            frame.coroutine_type.as_str(),
+                            CoroutineState::from(frame.state),
+                            frame.await_location.as_ref().map(|at| (at.file.as_str(), at.line, at.column)),
+                        )
+                    })
+                    .collect(),
+            );
+            let group = *index.entry(key).or_insert_with(|| {
+                groups.push(AsyncTaskGroup::new(state, future, frames, base_dir));
+                groups.len() - 1
+            });
+            groups[group].ids.push(task.id);
+        }
+        Self {
+            runtime: tasks.runtime.map(str::to_owned),
+            groups,
+            diagnostic: tasks.diagnostic.clone(),
+            stop: None,
+        }
+    }
+
+    /// Record the stop generation these tasks were read in.
+    #[must_use]
+    pub fn with_stop(mut self, stop: u64) -> Self
+    {
+        self.stop = Some(stop);
+        self
+    }
+}
+
+impl AsyncTaskGroup
+{
+    /// A group with no ids yet, described by one member's future and chain.
+    fn new(
+        state: AsyncTaskState,
+        future: Option<&ferros_core::TaskFuture>,
+        frames: &[ferros_core::AsyncFrame],
+        base_dir: Option<&str>,
+    ) -> Self
+    {
+        let user = frames.iter().find(|frame| {
+            let file = frame.await_location.as_ref().map(|at| at.file.as_str());
+            file.is_some()
+                && ferros_core::FrameOrigin::classify(Some(&frame.function), file) == ferros_core::FrameOrigin::User
+        });
+        let shown = user.or_else(|| frames.first());
+        let function = shown
+            .map(|frame| frame.function.clone())
+            .or_else(|| future.map(|future| future.function.clone()));
+        let at = shown
+            .and_then(|frame| frame.await_location.as_ref())
+            .and_then(|at| position(base_dir, Some(&at.file), at.line));
+        let root = future
+            .map(|future| future.function.clone())
+            .filter(|root| Some(root) != function.as_ref());
+        Self {
+            ids: Vec::new(),
+            state,
+            function,
+            at,
+            root,
         }
     }
 }

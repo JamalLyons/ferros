@@ -116,6 +116,10 @@ impl Tools
                 self.forward("backtrace", &Value::Object(params))
             }
             "locals" => self.forward("locals", &json!({})),
+            "tasks" => {
+                let chains = arguments.get("chains").and_then(Value::as_bool).unwrap_or(true);
+                self.forward("tasks", &json!({"chains": chains}))
+            }
             "print" => match string(arguments, "expression") {
                 Some(expression) => self.forward("print", &json!({"args": expression})),
                 None => Outcome::error("`expression` is required: a variable or path such as `point.x`"),
@@ -490,6 +494,18 @@ pub fn list() -> Value
         (
             "locals",
             no_args("Arguments and local variables of the selected frame, with their values."),
+        ),
+        (
+            "tasks",
+            json!({
+                "description": "The async (Tokio) tasks of the stopped program, grouped by identical await chain: task ids, state, and the innermost `.await` in your code (`at` is file:line). Read one chain with `command` `backtrace`, args `--async <id>`.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "chains": {"type": "boolean", "description": "Group by await chain (default true); false lists every task."},
+                    },
+                },
+            }),
         ),
         (
             "print",

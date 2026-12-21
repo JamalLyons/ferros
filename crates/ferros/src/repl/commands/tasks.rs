@@ -44,7 +44,9 @@ impl ReplCommand for Tasks
             }
             ctx.debugger.set_task_await_points(read.stop_generation, await_points);
         }
-        Ok(ResponseData::AsyncTasksList(AsyncTasksList::from(&read.value)))
+        Ok(ResponseData::AsyncTasksList(
+            AsyncTasksList::from(&read.value).with_stop(read.stop_generation),
+        ))
     }
 }
 

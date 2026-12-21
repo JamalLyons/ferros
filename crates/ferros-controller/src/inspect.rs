@@ -182,6 +182,8 @@ pub struct StopDetails
     pub position: SourcePosition,
     /// For a watchpoint stop, the watchpoint and the value before and after the access.
     pub watchpoint: Option<WatchpointHit>,
+    /// The session's stop generation when these details were read.
+    pub stop_generation: Option<u64>,
 }
 
 /// Add a breakpoint and return its record.
@@ -464,7 +466,7 @@ pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
 /// What the session knows about `event`.
 pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDetails
 {
-    match event {
+    let mut details = match event {
         StopEvent::Breakpoint { pc, .. } => {
             let breakpoint = session.breakpoint_hit().filter(|hit| hit.site.address == *pc);
             let position = match &breakpoint {
@@ -476,6 +478,7 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                 pc: None,
                 position,
                 watchpoint: None,
+                stop_generation: None,
             }
         }
         StopEvent::Panic { thread, pc, .. } => {
@@ -489,6 +492,7 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                 pc: Some(*pc),
                 position,
                 watchpoint: None,
+                stop_generation: None,
             }
         }
         StopEvent::SingleStep { thread } => match session.read_registers_for(*thread) {
@@ -501,6 +505,7 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                     None => session.source_position(registers.pc).unwrap_or_default(),
                 },
                 watchpoint: None,
+                stop_generation: None,
             },
             Err(_) => StopDetails::default(),
         },
@@ -511,6 +516,7 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                 pc,
                 position: pc.and_then(|pc| session.source_position(pc).ok()).unwrap_or_default(),
                 watchpoint: session.watchpoint_hit(FormatOptions::default()),
+                stop_generation: None,
             }
         }
         StopEvent::Fault { thread, .. } => StopDetails {
@@ -525,10 +531,13 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                 pc,
                 position,
                 watchpoint: None,
+                stop_generation: None,
             }
         }
         _ => StopDetails::default(),
-    }
+    };
+    details.stop_generation = Some(session.stop_generation());
+    details
 }
 
 /// Best-effort source position for an interrupted thread: its own pc when that is user

@@ -164,8 +164,18 @@ fn other_params()
             handle: 4,
             start: Some(2),
             count: None,
+            stop: None,
         },
         r#"{"handle":4,"start":2}"#,
+    );
+    golden(
+        &ExpandValueParams {
+            handle: 4,
+            start: None,
+            count: Some(8),
+            stop: Some(3),
+        },
+        r#"{"handle":4,"count":8,"stop":3}"#,
     );
     golden(&AsyncBacktraceParams { task_id: 7 }, r#"{"task_id":7}"#);
     let aliased: AsyncBacktraceParams = decode(object(&json!({"id": 9}))).unwrap();

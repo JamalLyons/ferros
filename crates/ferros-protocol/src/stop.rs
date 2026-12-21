@@ -155,6 +155,10 @@ pub struct Stop
     /// otherwise (added after v1 shipped; readers of v1 ignore it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watchpoint: Option<WatchpointHit>,
+    /// The session's stop generation for this stop; absent when unknown (added after v1
+    /// shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
 }
 
 impl Stop
@@ -177,6 +181,7 @@ impl Stop
             location: None,
             source_line: None,
             watchpoint: None,
+            stop: None,
         }
     }
 
@@ -200,6 +205,17 @@ impl Stop
         if details.position != ferros_core::SourcePosition::default() {
             self.location = Some(SourcePosition::from(&details.position));
         }
+        if let Some(stop) = details.stop_generation {
+            self.stop = Some(stop);
+        }
+        self
+    }
+
+    /// Record the session's stop generation for this stop.
+    #[must_use]
+    pub fn with_stop(mut self, stop: u64) -> Self
+    {
+        self.stop = Some(stop);
         self
     }
 

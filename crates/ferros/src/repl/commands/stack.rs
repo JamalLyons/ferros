@@ -81,6 +81,7 @@ fn backtrace(ctx: &mut Ctx<'_>, limit: Option<u64>) -> CommandResult
     Ok(ResponseData::Backtrace(BacktraceData {
         thread_id: thread.map_or(0, ferros_core::ThreadId::raw),
         frames: frames.iter().map(|frame| Frame::new(frame, frame.index == selected)).collect(),
+        stop: Some(status.stop_generation),
     }))
 }
 

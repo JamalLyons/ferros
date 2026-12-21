@@ -16,7 +16,7 @@
 //! | `backtrace` (`bt`) | `{"limit"?}` | [`BacktraceParams`] |
 //! | `async_backtrace` | `{"task_id"}` (or `{"id"}`) | [`AsyncBacktraceParams`] |
 //! | `print` | `{"path"}` (or `{"expression"}`) | [`PrintParams`] |
-//! | `expand_value` | `{"handle", "start"?, "count"?}` | [`ExpandValueParams`] |
+//! | `expand_value` | `{"handle", "start"?, "count"?, "stop"?}` | [`ExpandValueParams`] |
 //!
 //! An address ([`AddressParam`]) is a JSON unsigned integer or a string in the CLI's number
 //! syntax (`"0x1000"`, `"4096"`, `_` separators allowed).
@@ -300,6 +300,7 @@ pub struct PrintParams
 ///
 /// ```json
 /// {"handle": 4, "start": 2, "count": 2}
+/// {"handle": 4, "stop": 3}
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -313,6 +314,10 @@ pub struct ExpandValueParams
     /// Children to return; 16 when absent, at most 4096.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u64>,
+    /// The stop generation the handle came from; when given and different from the
+    /// session's current stop, the request fails with `stale_handle`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
 }
 
 /// `async_backtrace` arguments: the async task id whose logical call chain to read.

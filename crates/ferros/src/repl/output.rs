@@ -1136,6 +1136,7 @@ mod tests
             runtime: None,
             tasks: Vec::new(),
             diagnostic: Some("no supported async runtime (tokio) found".into()),
+            stop: None,
         };
         assert_eq!(
             text.render("tasks", "", &ResponseData::AsyncTasksList(empty)),
@@ -1146,6 +1147,7 @@ mod tests
             runtime: Some("tokio".into()),
             tasks: Vec::new(),
             diagnostic: None,
+            stop: None,
         };
         assert_eq!(
             text.render("tasks", "", &ResponseData::AsyncTasksList(empty_plain)),
@@ -1183,6 +1185,7 @@ mod tests
                 },
             ],
             diagnostic: None,
+            stop: None,
         };
         let mut await_points = HashMap::new();
         await_points.insert(
@@ -1268,6 +1271,7 @@ mod tests
                 },
             ],
             diagnostic: None,
+            stop: None,
         };
         let mut await_points = HashMap::new();
         await_points.insert(

@@ -239,8 +239,17 @@ fn frames()
         &Backtrace {
             thread_id: 259,
             frames: vec![frame()],
+            stop: None,
         },
         &format!(r#"{{"thread_id":259,"frames":[{SAMPLE_FRAME_JSON}]}}"#),
+    );
+    golden(
+        &Backtrace {
+            thread_id: 259,
+            frames: vec![frame()],
+            stop: Some(3),
+        },
+        &format!(r#"{{"thread_id":259,"frames":[{SAMPLE_FRAME_JSON}],"stop":3}}"#),
     );
     golden(
         &FrameSelected { frame: frame() },
@@ -298,8 +307,17 @@ fn values()
         &Locals {
             frame_index: 0,
             variables: vec![variable()],
+            stop: None,
         },
         &format!(r#"{{"frame_index":0,"variables":[{VARIABLE_JSON}]}}"#),
+    );
+    golden(
+        &Locals {
+            frame_index: 0,
+            variables: vec![variable()],
+            stop: Some(2),
+        },
+        &format!(r#"{{"frame_index":0,"variables":[{VARIABLE_JSON}],"stop":2}}"#),
     );
     golden(
         &Print {
@@ -307,8 +325,19 @@ fn values()
             is_static: false,
             static_name: None,
             variable: variable(),
+            stop: None,
         },
         &format!(r#"{{"path":"items[0]","is_static":false,"static_name":null,"variable":{VARIABLE_JSON}}}"#),
+    );
+    golden(
+        &Print {
+            path: "items[0]".into(),
+            is_static: false,
+            static_name: None,
+            variable: variable(),
+            stop: Some(2),
+        },
+        &format!(r#"{{"path":"items[0]","is_static":false,"static_name":null,"variable":{VARIABLE_JSON},"stop":2}}"#),
     );
     golden(
         &Globals {
@@ -329,7 +358,18 @@ fn values()
             start: 0,
             total: Some(3),
             children: vec![variable()],
+            stop: None,
         },
         &format!(r#"{{"handle":4,"start":0,"total":3,"children":[{VARIABLE_JSON}]}}"#),
+    );
+    golden(
+        &ValueChildrenPage {
+            handle: 4,
+            start: 0,
+            total: Some(3),
+            children: vec![variable()],
+            stop: Some(2),
+        },
+        &format!(r#"{{"handle":4,"start":0,"total":3,"children":[{VARIABLE_JSON}],"stop":2}}"#),
     );
 }

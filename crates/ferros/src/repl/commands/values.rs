@@ -42,6 +42,7 @@ impl ReplCommand for Locals
                 return Ok(ResponseData::Locals(LocalsData {
                     frame_index,
                     variables: Vec::new(),
+                    stop: Some(status.stop_generation),
                 }));
             };
             let stamped = ctx.controller().async_frame_variables_stamped(frame)?;
@@ -57,7 +58,11 @@ impl ReplCommand for Locals
                     Variable::from_node(node, handle)
                 })
                 .collect();
-            return Ok(ResponseData::Locals(LocalsData { frame_index, variables }));
+            return Ok(ResponseData::Locals(LocalsData {
+                frame_index,
+                variables,
+                stop: Some(stamped.stop_generation),
+            }));
         }
         let values = ctx.controller().locals()?;
         let status = ctx.status()?;
@@ -72,6 +77,7 @@ impl ReplCommand for Locals
         Ok(ResponseData::Locals(LocalsData {
             frame_index: status.selected_frame,
             variables,
+            stop: Some(status.stop_generation),
         }))
     }
 }
@@ -146,6 +152,7 @@ fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
             is_static: false,
             static_name: None,
             variable,
+            stop: Some(stop_generation),
         }));
     }
     let value = match ctx.controller().evaluate(path.clone())? {
@@ -161,7 +168,7 @@ fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     let status = ctx.status()?;
     ctx.debugger.sync_value_handles(status.stop_generation);
     let handle = ctx.debugger.register_value_children(value.children);
-    let mut data = PrintData::new(path.to_string(), &value);
+    let mut data = PrintData::new(path.to_string(), &value).with_stop(status.stop_generation);
     data.variable = data.variable.with_children_handle(handle);
     Ok(ResponseData::Print(data))
 }
@@ -256,20 +263,40 @@ impl ReplCommand for ExpandValue
 
     fn help(&self) -> &'static str
     {
-        "expand_value <handle> [start [count]]\n\nExpand a page of children for a stop-scoped handle returned \
+        "expand_value <handle> [start [count]] [--stop <n>]\n\nExpand a page of children for a stop-scoped handle returned \
          by locals, globals, print, or expand_value: the #<handle> at the end of a text line, or children_handle \
-         in JSON. start defaults to 0 and count defaults to 16 (at most 4096). Handles expire when the program \
+         in JSON. start defaults to 0 and count defaults to 16 (at most 4096). When --stop <n> is given, the command \
+         fails with stale_handle unless the session is still at stop <n>. Handles expire when the program \
          resumes or its memory or registers change."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        let parts: Vec<&str> = args.split_whitespace().collect();
-        let (handle_str, start_str, count_str) = match parts.as_slice() {
+        const USAGE: &str = "usage: expand_value <handle> [start [count]] [--stop <n>]";
+        let mut positional = Vec::new();
+        let mut expected_stop = None;
+        let mut tokens = args.split_whitespace();
+        while let Some(token) = tokens.next() {
+            if token == "--stop" {
+                let raw = tokens.next().ok_or_else(|| CommandError::invalid(USAGE))?;
+                if expected_stop.is_some() {
+                    return Err(CommandError::invalid(USAGE));
+                }
+                expected_stop = Some(parse_number(raw)?);
+            } else if let Some(raw) = token.strip_prefix("--stop=") {
+                if expected_stop.is_some() {
+                    return Err(CommandError::invalid(USAGE));
+                }
+                expected_stop = Some(parse_number(raw)?);
+            } else {
+                positional.push(token);
+            }
+        }
+        let (handle_str, start_str, count_str) = match positional.as_slice() {
             [handle] => (*handle, None, None),
             [handle, start] => (*handle, Some(*start), None),
             [handle, start, count] => (*handle, Some(*start), Some(*count)),
-            _ => return Err(CommandError::invalid("usage: expand_value <handle> [start [count]]")),
+            _ => return Err(CommandError::invalid(USAGE)),
         };
         let handle_id = parse_number(handle_str)?;
         let start_u64 = match start_str {
@@ -277,19 +304,26 @@ impl ReplCommand for ExpandValue
             None => 0,
         };
         let count = count_str.map(parse_number).transpose()?;
-        expand_value(ctx, handle_id, start_u64, count)
+        expand_value(ctx, handle_id, start_u64, count, expected_stop)
     }
 
     fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
     {
         let params: ExpandValueParams = decode("expand_value", args)?;
-        expand_value(ctx, params.handle, params.start.unwrap_or(0), params.count)
+        expand_value(ctx, params.handle, params.start.unwrap_or(0), params.count, params.stop)
     }
 }
 
 /// Expand `count` (default [`FormatOptions::max_elements`], at most [`MAX_PAGE`]) children
-/// of handle `handle_id` from `start_u64`.
-fn expand_value(ctx: &mut Ctx<'_>, handle_id: u64, start_u64: u64, count: Option<u64>) -> CommandResult
+/// of handle `handle_id` from `start_u64`. When `expected_stop` is `Some`, fails with
+/// `stale_handle` unless the session is still at that stop generation.
+fn expand_value(
+    ctx: &mut Ctx<'_>,
+    handle_id: u64,
+    start_u64: u64,
+    count: Option<u64>,
+    expected_stop: Option<u64>,
+) -> CommandResult
 {
     let start = usize::try_from(start_u64)
         .map_err(|_| CommandError::invalid(format!("start index '{start_u64}' is too large")))?;
@@ -304,6 +338,12 @@ fn expand_value(ctx: &mut Ctx<'_>, handle_id: u64, start_u64: u64, count: Option
     }
     if status.running || status.state != SessionState::Stopped {
         return Err(DebuggerError::NotStopped.into());
+    }
+
+    if let Some(expected) = expected_stop
+        && expected != status.stop_generation
+    {
+        return Err(DebuggerError::StaleHandle.into());
     }
 
     ctx.debugger.sync_value_handles(status.stop_generation);
@@ -332,5 +372,6 @@ fn expand_value(ctx: &mut Ctx<'_>, handle_id: u64, start_u64: u64, count: Option
         start,
         total: usize::try_from(entry.count).ok(),
         children,
+        stop: Some(stamped.stop_generation),
     }))
 }

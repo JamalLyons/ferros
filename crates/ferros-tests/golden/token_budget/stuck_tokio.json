@@ -8,16 +8,16 @@
       "tokens": 114
     },
     {
-      "bytes": 514,
+      "bytes": 523,
       "command": "continue",
       "index": 1,
-      "tokens": 141
+      "tokens": 145
     },
     {
-      "bytes": 1905,
+      "bytes": 1914,
       "command": "tasks",
       "index": 2,
-      "tokens": 555
+      "tokens": 558
     },
     {
       "bytes": 821,
@@ -26,10 +26,10 @@
       "tokens": 223
     },
     {
-      "bytes": 464,
+      "bytes": 473,
       "command": "locals",
       "index": 4,
-      "tokens": 131
+      "tokens": 135
     },
     {
       "bytes": 831,
@@ -38,14 +38,14 @@
       "tokens": 229
     },
     {
-      "bytes": 469,
+      "bytes": 478,
       "command": "locals",
       "index": 6,
-      "tokens": 132
+      "tokens": 136
     }
   ],
   "session": "stuck_tokio",
   "tokenizer": "o200k_base",
-  "total_bytes": 5408,
-  "total_tokens": 1525
+  "total_bytes": 5444,
+  "total_tokens": 1540
 }

@@ -8,26 +8,26 @@
       "tokens": 112
     },
     {
-      "bytes": 538,
+      "bytes": 547,
       "command": "continue",
       "index": 1,
-      "tokens": 144
+      "tokens": 148
     },
     {
-      "bytes": 3247,
+      "bytes": 3256,
       "command": "locals",
       "index": 2,
-      "tokens": 953
+      "tokens": 957
     },
     {
-      "bytes": 1146,
+      "bytes": 1155,
       "command": "print chain",
       "index": 3,
-      "tokens": 337
+      "tokens": 340
     }
   ],
   "session": "nested_generics",
   "tokenizer": "o200k_base",
-  "total_bytes": 5335,
-  "total_tokens": 1546
+  "total_bytes": 5362,
+  "total_tokens": 1557
 }

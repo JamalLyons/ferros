@@ -515,10 +515,19 @@ fn expand_value_scenario(t: &TestContext, framing: Framing)
     assert_eq!(kind, "status");
     let stop = client.expect_event("stopped");
     assert_eq!(stop["location"]["line"], inspect_line, "{stop}");
+    let stop1_id = stop["stop"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("first stop missing stop id: {stop}"));
+
+    // `backtrace` carries the same `stop` id as the stop.
+    let (kind, bt) = client.request("backtrace", "2");
+    assert_eq!(kind, "backtrace");
+    assert_eq!(bt["stop"], stop1_id, "{bt}");
 
     // `locals` attaches handles to containers (`v`) and leaves scalars (`count`) without one.
     let (kind, locals) = client.request("locals", "");
     assert_eq!(kind, "locals");
+    assert_eq!(locals["stop"], stop1_id, "{locals}");
     let vars = locals["variables"].as_array().expect("variables");
     let vec_var = vars
         .iter()
@@ -540,6 +549,7 @@ fn expand_value_scenario(t: &TestContext, framing: Framing)
     // Expand the whole Vec via text args (`expand_value <handle>`).
     let (kind, page) = client.request("expand_value", &vec_handle.to_string());
     assert_eq!(kind, "value_children");
+    assert_eq!(page["stop"], stop1_id, "{page}");
     assert_eq!(page["handle"], vec_handle, "{page}");
     assert_eq!(page["start"], 0, "{page}");
     assert_eq!(page["total"], 4, "{page}");
@@ -555,6 +565,43 @@ fn expand_value_scenario(t: &TestContext, framing: Framing)
         .collect();
     assert_eq!(summary, vec![("[0]", "10"), ("[1]", "20"), ("[2]", "30"), ("[3]", "40")]);
 
+    assert_expand_value_paging_and_stop_checks(&mut client, vec_handle, stop1_id);
+
+    // Advance to the next stop: stop id increases, `locals` carries the new stop id,
+    // and handles from the earlier stop (or current handles paired with the old stop id)
+    // fail with `stale_handle`.
+    let (kind, _) = client.request("continue", "");
+    assert_eq!(kind, "status");
+    let stop = client.expect_event("stopped");
+    assert_eq!(stop["location"]["line"], tree_line, "{stop}");
+    let stop2_id = stop["stop"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("second stop missing stop id: {stop}"));
+    assert!(
+        stop2_id > stop1_id,
+        "consecutive stops must report increasing stop ids: {stop1_id} -> {stop2_id}"
+    );
+
+    let (kind, locals2) = client.request("locals", "");
+    assert_eq!(kind, "locals");
+    assert_eq!(locals2["stop"], stop2_id, "{locals2}");
+
+    let stale_id = client.send("expand_value", &vec_handle.to_string());
+    let (code, _message) = client.expect_error(&stale_id);
+    assert_eq!(code, "stale_handle");
+
+    assert_nested_inventory_expansion(&mut client, stop1_id, stop2_id);
+
+    let (kind, _) = client.request("quit", "");
+    assert_eq!(kind, "quit");
+    let (status, rest) = client.session.finish();
+    assert!(status.success(), "status {status}");
+    assert!(rest.is_empty(), "lines after quit: {rest:?}");
+}
+
+/// Paging, structured/text `--stop` validation, and `print` handle expansion at stop 1.
+fn assert_expand_value_paging_and_stop_checks(client: &mut Client, vec_handle: u64, stop1_id: u64)
+{
     // Paging via text args (`expand_value <handle> 1 2`).
     let (kind, slice) = client.request("expand_value", &format!("{vec_handle} 1 2"));
     assert_eq!(kind, "value_children");
@@ -568,10 +615,14 @@ fn expand_value_scenario(t: &TestContext, framing: Framing)
         .collect();
     assert_eq!(slice_values, vec!["20", "30"]);
 
-    // Structured args (`{"handle": ..., "start": 2, "count": 2}`).
-    let id = client.send_structured("expand_value", &json!({"handle": vec_handle, "start": 2, "count": 2}));
+    // Structured args (`{"handle": ..., "start": 2, "count": 2, "stop": stop1_id}`).
+    let id = client.send_structured(
+        "expand_value",
+        &json!({"handle": vec_handle, "start": 2, "count": 2, "stop": stop1_id}),
+    );
     let (kind, structured) = client.expect_response(&id);
     assert_eq!(kind, "value_children");
+    assert_eq!(structured["stop"], stop1_id, "{structured}");
     assert_eq!(structured["start"], 2, "{structured}");
     let structured_values: Vec<&str> = structured["children"]
         .as_array()
@@ -581,44 +632,48 @@ fn expand_value_scenario(t: &TestContext, framing: Framing)
         .collect();
     assert_eq!(structured_values, vec!["30", "40"]);
 
-    // `print` also returns a usable `children_handle`.
+    // Structured `expand_value` with a mismatched `stop` fails with `stale_handle`.
+    let bad_stop_id = client.send_structured("expand_value", &json!({"handle": vec_handle, "stop": stop1_id + 1}));
+    let (code, _) = client.expect_error(&bad_stop_id);
+    assert_eq!(code, "stale_handle");
+
+    // Text `expand_value` with `--stop` also checks the stop generation.
+    let (kind, text_stop_page) = client.request("expand_value", &format!("{vec_handle} 0 1 --stop {stop1_id}"));
+    assert_eq!(kind, "value_children");
+    assert_eq!(text_stop_page["stop"], stop1_id, "{text_stop_page}");
+    let bad_text_stop = client.send("expand_value", &format!("{vec_handle} --stop {}", stop1_id + 1));
+    let (code, _) = client.expect_error(&bad_text_stop);
+    assert_eq!(code, "stale_handle");
+
+    // `print` also returns a usable `children_handle` and the same `stop` id.
     let (kind, printed) = client.request("print", "v");
     assert_eq!(kind, "print");
+    assert_eq!(printed["stop"], stop1_id, "{printed}");
     assert_eq!(printed["variable"]["has_children"], true, "{printed}");
     let print_handle = printed["variable"]["children_handle"]
         .as_u64()
         .unwrap_or_else(|| panic!("print v missing children_handle: {printed}"));
     let (kind, print_page) = client.request("expand_value", &format!("{print_handle} 0 1"));
     assert_eq!(kind, "value_children");
+    assert_eq!(print_page["stop"], stop1_id, "{print_page}");
     assert_eq!(print_page["children"][0]["value"], "10", "{print_page}");
-
-    // Advance to the next stop: handles from the earlier stop must fail with `stale_handle`.
-    let (kind, _) = client.request("continue", "");
-    assert_eq!(kind, "status");
-    let stop = client.expect_event("stopped");
-    assert_eq!(stop["location"]["line"], tree_line, "{stop}");
-
-    let stale_id = client.send("expand_value", &vec_handle.to_string());
-    let (code, _message) = client.expect_error(&stale_id);
-    assert_eq!(code, "stale_handle");
-
-    assert_nested_inventory_expansion(&mut client);
-
-    let (kind, _) = client.request("quit", "");
-    assert_eq!(kind, "quit");
-    let (status, rest) = client.session.finish();
-    assert!(status.success(), "status {status}");
-    assert!(rest.is_empty(), "lines after quit: {rest:?}");
 }
 
 /// Nested expansion at `value_tree`: `inventory` -> `items` -> `[0..3]`.
-fn assert_nested_inventory_expansion(client: &mut Client)
+fn assert_nested_inventory_expansion(client: &mut Client, old_stop: u64, current_stop: u64)
 {
     let (kind, inv) = client.request("print", "inventory");
     assert_eq!(kind, "print");
+    assert_eq!(inv["stop"], current_stop, "{inv}");
     let inv_handle = inv["variable"]["children_handle"].as_u64().expect("inventory handle");
+    // Even a fresh handle fails with `stale_handle` when paired with an old `stop`.
+    let old_stop_req = client.send_structured("expand_value", &json!({"handle": inv_handle, "stop": old_stop}));
+    let (code, _) = client.expect_error(&old_stop_req);
+    assert_eq!(code, "stale_handle");
+
     let (kind, fields) = client.request("expand_value", &inv_handle.to_string());
     assert_eq!(kind, "value_children");
+    assert_eq!(fields["stop"], current_stop, "{fields}");
     let items_field = fields["children"]
         .as_array()
         .expect("fields")
@@ -842,9 +897,11 @@ fn async_tasks_and_backtrace_scenario(t: &TestContext, framing: Framing)
     let stop = client.expect_event("stopped");
     assert_eq!(stop["reason"], "breakpoint", "{stop}");
     let stop_thread = stop["thread_id"].as_u64().expect("stop thread_id");
+    let stop_id = stop["stop"].as_u64().expect("stop id");
 
     let (kind, list) = client.request("tasks", "");
     assert_eq!(kind, "async_tasks_list", "{list}");
+    assert_eq!(list["stop"], stop_id, "{list}");
     assert_eq!(list["runtime"], "tokio", "{list}");
     assert!(list.get("diagnostic").is_none(), "no diagnostic expected: {list}");
     let tasks = list["tasks"].as_array().expect("tasks array");

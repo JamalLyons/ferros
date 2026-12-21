@@ -8,32 +8,32 @@
       "tokens": 112
     },
     {
-      "bytes": 520,
+      "bytes": 529,
       "command": "continue",
       "index": 1,
-      "tokens": 140
+      "tokens": 144
     },
     {
-      "bytes": 760,
+      "bytes": 770,
       "command": "print map",
       "index": 2,
-      "tokens": 287
+      "tokens": 290
     },
     {
-      "bytes": 3055,
+      "bytes": 3065,
       "command": "expand_value 1",
       "index": 3,
-      "tokens": 920
+      "tokens": 924
     },
     {
-      "bytes": 343,
+      "bytes": 352,
       "command": "print map[\"key_1500\"]",
       "index": 4,
-      "tokens": 104
+      "tokens": 107
     }
   ],
   "session": "large_hashmap",
   "tokenizer": "o200k_base",
-  "total_bytes": 5080,
-  "total_tokens": 1563
+  "total_bytes": 5118,
+  "total_tokens": 1577
 }

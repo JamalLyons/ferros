@@ -102,6 +102,8 @@ jobs:
       run: sh scripts/check-boundary.sh
     # Every scripts/tests/*.sh, as `just test-scripts` runs them.
     - name: Test shell scripts
+      env:
+        FERROS_TEST_AGENT_EVAL: 1
       run: |
         for t in scripts/tests/*.sh; do
           echo "== $t"

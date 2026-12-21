@@ -71,12 +71,11 @@ const canonical = `${SITE_URL}/blog/`;
 
       {
         posts.length === 0 ? (
-          <section class="empty-state" aria-label="No blog posts yet">
-            <h2>No blog posts yet</h2>
+          <section class="empty-state" aria-labelledby="empty-state-title">
+            <h2 id="empty-state-title">No posts yet</h2>
             <p>
-              No blog posts exist yet. Subscribe to the <a href="/blog/rss.xml">RSS feed</a> to catch
-              the first post, or read the <a href="/docs/architecture/">architecture guide</a> in the
-              meantime.
+              Subscribe to the <a href="/blog/rss.xml">RSS feed</a> to catch the first one, or read the
+              <a href="/docs/architecture/">architecture guide</a> in the meantime.
             </p>
           </section>
         ) : (

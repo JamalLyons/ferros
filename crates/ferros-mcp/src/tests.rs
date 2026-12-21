@@ -83,6 +83,7 @@ const CORE_TOOLS: &[&str] = &[
     "backtrace",
     "locals",
     "print",
+    "expand_value",
     "quit",
 ];
 
@@ -120,6 +121,52 @@ fn tools_without_a_session_say_to_launch_first()
     assert_eq!(result["isError"], true);
     let message = result["structuredContent"]["error"]["message"].as_str().expect("message");
     assert!(message.contains("launch"), "{message}");
+}
+
+#[test]
+fn expand_value_validates_arguments()
+{
+    let mut server = server();
+    let missing = call(&mut server, "expand_value", &json!({}));
+    assert_eq!(missing["isError"], true);
+    assert!(
+        missing["structuredContent"]["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("handle")),
+        "{missing}"
+    );
+
+    let bad_start = call(&mut server, "expand_value", &json!({"handle": 1, "start": -1}));
+    assert_eq!(bad_start["isError"], true);
+    assert!(
+        bad_start["structuredContent"]["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("start")),
+        "{bad_start}"
+    );
+
+    let bad_count = call(&mut server, "expand_value", &json!({"handle": 1, "count": "ten"}));
+    assert_eq!(bad_count["isError"], true);
+    assert!(
+        bad_count["structuredContent"]["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("count")),
+        "{bad_count}"
+    );
+
+    // Null optional arguments are accepted and reach the session check.
+    let no_session = call(
+        &mut server,
+        "expand_value",
+        &json!({"handle": 1, "start": null, "count": null}),
+    );
+    assert_eq!(no_session["isError"], true);
+    assert!(
+        no_session["structuredContent"]["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("launch")),
+        "{no_session}"
+    );
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use ferros_controller::{Evaluation, MAX_PAGE, SessionState};
 use ferros_core::DebuggerError;
-use ferros_core::values::{ChildKind, Path, ValueHandle, ValueNode};
+use ferros_core::values::{ChildKind, FormatOptions, Path, ValueHandle, ValueNode};
 use ferros_protocol::params::{ExpandValueParams, PrintParams};
 use ferros_protocol::payloads::{Locals as LocalsData, Print as PrintData, ValueChildrenPage};
 use ferros_protocol::{ResponseData, Variable};
@@ -258,8 +258,8 @@ impl ReplCommand for ExpandValue
     {
         "expand_value <handle> [start [count]]\n\nExpand a page of children for a stop-scoped handle returned \
          by locals, globals, print, or expand_value: the #<handle> at the end of a text line, or children_handle \
-         in JSON. start defaults to 0 and count defaults to 4096. Handles expire when the program resumes or its \
-         memory or registers change."
+         in JSON. start defaults to 0 and count defaults to 16 (at most 4096). Handles expire when the program \
+         resumes or its memory or registers change."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
@@ -287,14 +287,15 @@ impl ReplCommand for ExpandValue
     }
 }
 
-/// Expand `count` (default [`MAX_PAGE`]) children of handle `handle_id` from `start_u64`.
+/// Expand `count` (default [`FormatOptions::max_elements`], at most [`MAX_PAGE`]) children
+/// of handle `handle_id` from `start_u64`.
 fn expand_value(ctx: &mut Ctx<'_>, handle_id: u64, start_u64: u64, count: Option<u64>) -> CommandResult
 {
     let start = usize::try_from(start_u64)
         .map_err(|_| CommandError::invalid(format!("start index '{start_u64}' is too large")))?;
     let count = match count {
         Some(raw) => usize::try_from(raw).map_err(|_| CommandError::invalid(format!("count '{raw}' is too large")))?,
-        None => MAX_PAGE,
+        None => FormatOptions::default().max_elements,
     };
 
     let status = ctx.status()?;

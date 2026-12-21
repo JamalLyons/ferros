@@ -1,4 +1,4 @@
-//! Records the scenario `tests/backend_mock/replay.rs` replays (issue #643), and replays
+//! Records the scenario `tests/portable/backend_mock/replay.rs` replays (issue #643), and replays
 //! the fresh recording against the same scenario.
 //!
 //! With `FERROS_BLESS=1`, the recording replaces the checked-in trace,

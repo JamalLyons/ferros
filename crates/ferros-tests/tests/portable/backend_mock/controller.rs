@@ -14,7 +14,7 @@ use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::ProcessId;
 use ferros_core::{DebuggerError, Session, SessionState};
 
-use crate::helpers::THREAD;
+use crate::backend_mock::helpers::THREAD;
 
 /// Long enough for any event in these tests; a hang fails instead of blocking.
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -422,7 +422,7 @@ fn each_typed_inspection_request_is_served()
     use ferros_core::{BreakpointLocation, ThreadId};
     use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
 
-    use crate::values::{BASE, PC, dwarf_function, local, register_location, session_with, variable};
+    use crate::backend_mock::values::{BASE, PC, dwarf_function, local, register_location, session_with, variable};
 
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
     let unit = &mut dwarf.unit;
@@ -595,7 +595,7 @@ fn frame_values_report_their_scope_and_address()
     use ferros_core::values::Path;
     use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
 
-    use crate::values::{BASE, dwarf_function, local, register_location, session_with, variable};
+    use crate::backend_mock::values::{BASE, dwarf_function, local, register_location, session_with, variable};
 
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
     let unit = &mut dwarf.unit;
@@ -655,7 +655,7 @@ fn unreadable_values_carry_their_reason()
 {
     use gimli::write::{AttributeValue as Attr, Expression};
 
-    use crate::values::{dwarf_function, local, session_with, variable};
+    use crate::backend_mock::values::{dwarf_function, local, session_with, variable};
 
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
     let unit = &mut dwarf.unit;
@@ -695,7 +695,7 @@ fn values_are_rendered_with_one_read_of_their_pointee()
     use ferros_core::values::Path;
     use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
 
-    use crate::values::{BASE, dwarf_function, local, session_with, variable};
+    use crate::backend_mock::values::{BASE, dwarf_function, local, session_with, variable};
 
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
     let unit = &mut dwarf.unit;
@@ -2233,7 +2233,7 @@ fn evaluate_and_evaluate_node_name_projected_paths_consistently()
     use ferros_core::values::Path;
     use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
 
-    use crate::values::{BASE, dwarf_function, local, session_with, variable};
+    use crate::backend_mock::values::{BASE, dwarf_function, local, session_with, variable};
 
     const CASES: &[(&str, &str)] = &[("point", "point"), ("point.x", "point.x"), ("LIMIT", "app::LIMIT")];
 

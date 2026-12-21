@@ -6,7 +6,7 @@ use ferros_core::backend::{LaunchSpec, StopEvent};
 use ferros_core::objfile::mock::{MockObjectFormat, MockObjectImage};
 use ferros_core::types::Address;
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// Load address of the image in the build-identity tests below.
 const BUILD_IMAGE: u64 = 0x3_0000_0000;

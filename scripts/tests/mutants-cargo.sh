@@ -12,7 +12,7 @@ wrapper="$script_dir/../mutants-cargo.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/mutants-cargo-test.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
 failures=0 cases=0
-fast='not package(ferros-tests) or binary(backend_mock) or binary(unwind_eh_frame)'
+fast='not package(ferros-tests) or binary(portable)'
 
 cat >"$work/cargo" <<'EOF'
 #!/bin/sh

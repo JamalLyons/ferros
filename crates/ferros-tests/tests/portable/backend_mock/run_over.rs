@@ -7,7 +7,7 @@ use ferros_core::objfile::mock::{MockObjectFormat, MockObjectImage};
 use ferros_core::types::{Address, ThreadId};
 use ferros_core::{Session, arch};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 const PEER: ThreadId = ThreadId::new(2);
 

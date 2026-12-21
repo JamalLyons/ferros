@@ -7,7 +7,7 @@ use ferros_core::objfile::SavedRegisterSlots;
 use ferros_core::objfile::mock::{MockObjectFormat, MockObjectImage};
 use ferros_core::types::Address;
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// Load address of the images in the late build id tests below (no slide).
 const LATE_ID_IMAGE: Address = Address::new(0x6_0000_0000);

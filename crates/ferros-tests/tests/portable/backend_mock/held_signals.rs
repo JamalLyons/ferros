@@ -8,7 +8,7 @@ use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::Address;
 use ferros_core::{DebuggerError, Session, SessionState};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// Leave the second signal stop deferred so the first signal must be carried.
 fn defer_simultaneous_signal_stops() -> (MockBackend, Session, StopEvent)

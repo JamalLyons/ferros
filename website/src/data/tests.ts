@@ -27,7 +27,7 @@ const under = (dir: string) => new RegExp(`^${dir}/`);
 const files = (...names: string[]) => new RegExp(`^(?:${names.join('|')})\\.rs$`);
 
 const areas: { label: string; match: RegExp }[] = [
-  { label: 'Engine on a scripted backend', match: under('backend_mock') },
+  { label: 'Engine on a scripted backend', match: under('portable/backend_mock') },
   { label: 'Terminal UI', match: under('native/tui') },
   {
     label: 'Processes, signals, memory',
@@ -44,8 +44,8 @@ const areas: { label: string; match: RegExp }[] = [
       'native/(?:cli|cli_json|cli_rpc|repl_pty|non_ascii_input|stop_at_main|error_codes|error_remedies)',
       'native/dap(?:_[a-z]+)?',
       'native/(?:cargo_targets|setup|mcp|token_budget)',
-      'error_code_page',
-      'public_enums',
+      'portable/error_code_page',
+      'portable/public_enums',
     ),
   },
   {
@@ -63,7 +63,7 @@ const areas: { label: string; match: RegExp }[] = [
     match: files(
       'native/(?:debuginfo|backtrace|symbols|symbols_index|no_debug_info|universal_images|disassemble)',
       'images',
-      'unwind_eh_frame',
+      'portable/unwind_eh_frame',
     ),
   },
   { label: 'Values and types', match: files('native/values(?:_[a-z_]+)?', 'native/(?:types|frames)') },

@@ -37,7 +37,7 @@ Every area below is covered by tests in `crates/ferros-tests`, most of which deb
 | Hardware watchpoints | `tests/native/watchpoints.rs` |
 | Hardware single-step and per-thread stepping | `tests/native/single_step/` |
 | Source step over, into, and out | `tests/native/stepping.rs` |
-| Unwinding: compact unwind, DWARF CFI, prologue and epilogue analysis, signal frames, inlined frames | `tests/native/backtrace.rs`, `tests/unwind_eh_frame.rs` |
+| Unwinding: compact unwind, DWARF CFI, prologue and epilogue analysis, signal frames, inlined frames | `tests/native/backtrace.rs`, `tests/portable/unwind_eh_frame.rs` |
 | Symbols, DWARF, dSYM loading, loader-reported images, universal slices | `tests/native/symbols.rs`, `tests/native/debuginfo.rs`, `tests/native/universal_images.rs`, `tests/images.rs` |
 | REPL and machine front ends: interactive, piped, batch, `--json`, `ferros rpc`, `ferros dap` | `tests/native/cli.rs`, `tests/native/cli_json.rs`, `tests/native/cli_rpc.rs`, `tests/native/dap*.rs`, `tests/native/repl_pty.rs`, `crates/ferros/src/repl/tests.rs` |
 | Terminal UI: panes, run keys, breakpoints from the gutter, mouse, terminal restore, workflows over a pty | `tests/native/tui/`, `crates/ferros/src/tui/` (unit and snapshot tests) |
@@ -53,19 +53,19 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 ### `ferros-core` (debugger engine)
 
 - [x] **Stop handling loop:** Event pump that listens for Mach exceptions and surfaces asynchronous stop reasons (`StopEvent` for signals, exits, breakpoints) to `Session::wait` without polling (`tests/exceptions.rs`, `tests/native/lifecycle/`).
-- [ ] **Register writes + context switching:** Per-thread general-purpose `write_registers` / `write_registers_for` is implemented and exercised (`tests/exceptions.rs`, `tests/backend_mock/`). Vector and floating-point registers are read and written by the arm64 macOS backend but have no test and are not shown by `registers`. The x86-64 register code is carried and unverified.
+- [ ] **Register writes + context switching:** Per-thread general-purpose `write_registers` / `write_registers_for` is implemented and exercised (`tests/exceptions.rs`, `tests/portable/backend_mock/`). Vector and floating-point registers are read and written by the arm64 macOS backend but have no test and are not shown by `registers`. The x86-64 register code is carried and unverified.
 - [x] **Software breakpoints:** Software breakpoints (`BRK`), hit counting, enable/disable/toggle, trap hiding in memory reads, cleanup on drop/detach, serial step-over on resume (`tests/native/breakpoints.rs`), source breakpoints by `file:line` and function name (`tests/native/source_breakpoints.rs`), plus hit-count/value conditions, logpoints, and Rust panic catchpoints.
 - [x] **Single-step execution:** Hardware single-step (`MDSCR_EL1.SS`) and per-thread stepping, automatic step-over on resume (`tests/native/single_step/`, `tests/native/breakpoints.rs`), and source-level `next`, `step`, and `finish` (`tests/native/stepping.rs`).
 - [x] **Hardware breakpoints:** CPU debug-register execution breakpoints (`DBGBVR`/`DBGBCR` on ARM64), `break --hw` ([#1088](https://github.com/JamalLyons/ferros/issues/1088)), sharing the debug-register machinery of hardware watchpoints. x86-64 (`DR0`-`DR7`) waits for an Intel backend.
 - [x] **Watchpoints:** Hardware data watchpoints (`watch <path> [read|write|access]`) on arm64 macOS, up to 4 at once ([#873](https://github.com/JamalLyons/ferros/issues/873); `tests/native/watchpoints.rs`). The TUI sets write watchpoints with `W` ([#874](https://github.com/JamalLyons/ferros/issues/874)).
-- [x] **Stack unwinding & frame info:** Compact unwind, DWARF CFI (`__eh_frame`, `.eh_frame_hdr`, `.debug_frame`), prologue/epilogue analysis, signal and alternate-stack frames, inlined frames, and `FrameId`s (`tests/native/backtrace.rs`, `tests/unwind_eh_frame.rs`).
+- [x] **Stack unwinding & frame info:** Compact unwind, DWARF CFI (`__eh_frame`, `.eh_frame_hdr`, `.debug_frame`), prologue/epilogue analysis, signal and alternate-stack frames, inlined frames, and `FrameId`s (`tests/native/backtrace.rs`, `tests/portable/unwind_eh_frame.rs`).
 - [x] **Symbol + DWARF ingestion:** Caching symbol layer (Mach-O and dSYM loading, demangling, line tables, function lookup, loaded-image identity), lazy `TypeTable`, and Rust pretty-printers for enums, trait objects, strings, collections, maps, smart pointers, cells, and async state machines (`tests/native/symbols.rs`, `debuginfo.rs`, `types.rs`, `values_*.rs`, `async_futures.rs`).
 - [ ] **Memory APIs:** Reads, writes, region lists, trap hiding, and page caching are tested. Pattern search (`find_pattern`) is unused and untested, and there is no portable pattern-search API.
 - [x] **Async-aware runtime:** Stable Tokio 1.x task discovery (multi-thread, current-thread, `LocalSet`, plus `--cfg tokio_unstable` spawn locations), coroutine state machines, logical async call chains, and await-aware `next`/`step`/`finish` (`tests/native/async_futures.rs`, `async_tokio.rs`, `async_tokio_unstable.rs`, `async_stepping.rs`; [Async debugging](/docs/async/)).
 - [ ] **More async executors:** Task discovery for executors other than Tokio, such as `smol` or custom ones.
 - [ ] **Remote/recording support:** `RecordingBackend` (`FERROS_RECORD_TRACE`) and `ReplayBackend` record and replay backend traces as JSONL on any OS. Full remote transport (TCP/Unix socket) for `ferros-protocol` and rr-style deterministic record/replay remain future work.
 - [ ] **Cross-platform parity:** `LinuxBackend` (ptrace + `/proc`, ELF) and `WindowsBackend` (DbgHelp/DbgEng, PE/COFF) implementing `Backend`, `ObjectFormat`, and `TargetRuntime`.
-- [ ] **Testing & safety:** Real-process integration tests on macOS arm64, scripted `MockBackend` tests on any OS (`tests/backend_mock/`), and `cargo-fuzz` targets in `fuzz/` with corpus replay in `just test`. Linux and Windows integration suites remain planned.
+- [ ] **Testing & safety:** Real-process integration tests on macOS arm64, scripted `MockBackend` tests on any OS (`tests/portable/backend_mock/`), and `cargo-fuzz` targets in `fuzz/` with corpus replay in `just test`. Linux and Windows integration suites remain planned.
 
 ### `ferros` (CLI experience)
 

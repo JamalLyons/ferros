@@ -8,7 +8,7 @@ use ferros_core::runtime::mock::MockRuntime;
 use ferros_core::types::Address;
 use ferros_core::{BreakpointKind, BreakpointLocation, DebuggerError, Session, SessionState, arch};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// A session on `mock` with the neutral format and `exit_runtime`.
 fn exit_session(mock: &MockBackend) -> Session

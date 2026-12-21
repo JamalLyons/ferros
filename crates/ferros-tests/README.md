@@ -79,11 +79,11 @@ cargo nextest run -p ferros-tests --test native <area>::                        
 just test-integration                                                             # all of them
 ```
 
-Off macOS, every `#![cfg(target_os = "macos")]` target compiles empty and passes. Only these
-run there:
+Off macOS, every `#![cfg(target_os = "macos")]` target compiles empty and passes. Only `portable`
+runs there:
 
 ```sh
-cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame
+cargo nextest run -p ferros-tests --test portable
 ```
 
 On macOS `just test-integration` and `just test-values` run nextest under `ferros-dev reap
@@ -446,7 +446,7 @@ layouts rustc itself defines (enums, references, slices, `str`, boxes, trait obj
 not limited. A layout no probe recognises inside the window prints raw fields and
 `<unrecognized layout>`. `just test-values older` checks the fallback, and so does the
 mock test `std_values_older_than_the_window_show_raw_fields_and_one_note` in
-`tests/backend_mock/values.rs`, which runs everywhere.
+`tests/portable/backend_mock/values.rs`, which runs everywhere.
 
 To move the window forward when a stable release ships:
 
@@ -590,13 +590,14 @@ fn resume_runs_hello()
 
 ## Tests without a real process
 
-`tests/backend_mock/` and `tests/unwind_eh_frame.rs` launch no process and do not use the
-harness. `tests/unwind_eh_frame.rs` runs the stack unwinder over a synthetic `MockObjectFormat` image and fake
-stack memory, pinning that `__eh_frame` FDEs are matched by runtime address. `tests/backend_mock/`
-drives `ferros_core::backend::mock::MockBackend`, an in-memory, scripted backend
-enabled through the `test-util` feature, to prove the portable `Backend` trait and the mock work
-from outside `ferros-core`. With nothing to launch it needs no entitlement, no fixtures and no
-`#![cfg(target_os = "macos")]` gate.
+`tests/portable/` (`backend_mock/`, `unwind_eh_frame.rs`, `public_enums.rs`, and
+`error_code_page.rs`) launches no process and does not use the harness.
+`tests/portable/unwind_eh_frame.rs` runs the stack unwinder over a synthetic `MockObjectFormat`
+image and fake stack memory, pinning that `__eh_frame` FDEs are matched by runtime address.
+`tests/portable/backend_mock/` drives `ferros_core::backend::mock::MockBackend`, an in-memory,
+scripted backend enabled through the `test-util` feature, to prove the portable `Backend` trait
+and the mock work from outside `ferros-core`. With nothing to launch it needs no entitlement,
+no fixtures and no `#![cfg(target_os = "macos")]` gate.
 
 `MockBackend::stop_before_next_resume` (and `stop_before_nth_resume`, for a resume inside a
 step-over) models a stop that arrives after the session's drain and before the backend checks
@@ -679,7 +680,7 @@ has Y")`, and `ReplayHandle::finish` reports a divergence the engine swallowed o
 calls never made. Replay pairs with `MockObjectFormat`, so only a trace whose session parses no
 image file (no symbol, line or frame lookup) replays off the machine that recorded it.
 
-`tests/backend_mock/replay.rs` replays `traces/hello_break_step_exit.jsonl`, recorded on macOS
+`tests/portable/backend_mock/replay.rs` replays `traces/hello_break_step_exit.jsonl`, recorded on macOS
 by `tests/native/replay.rs` from the scenario both share
 (`tests/replay_common/scenario.rs`). Re-record it with
 `FERROS_BLESS=1 cargo nextest run -p ferros-tests --test native replay::`.

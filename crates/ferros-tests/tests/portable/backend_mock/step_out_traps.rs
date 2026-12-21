@@ -6,7 +6,7 @@ use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::ThreadId;
 use ferros_core::{Session, arch};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 #[test]
 fn resume_retries_failed_step_out_hook_cleanup()

@@ -18,7 +18,7 @@ use gimli::write::{
 };
 use gimli::{DwTag, Encoding, Format, LineEncoding, LittleEndian};
 
-use crate::helpers::{RemoveOnDrop, THREAD};
+use crate::backend_mock::helpers::{RemoveOnDrop, THREAD};
 
 pub(crate) const BASE: u64 = 0x1_0000_0000;
 pub(crate) const PC: u64 = BASE + 0x108;

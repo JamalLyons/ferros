@@ -25,7 +25,7 @@ or a client configured with `mcpServers` JSON:
 
 ## The ferros-debug skill
 
-[`skills/ferros-debug/SKILL.md`](https://github.com/JamalLyons/ferros/blob/trunk/skills/ferros-debug/SKILL.md) is an [Agent Skill](https://agentskills.io): recipes for breakpoints, panics, failing tests, live sessions and attaching, and what each error code means. Copy the `ferros-debug` folder into your agent's skills folder (for Claude Code, `.claude/skills/` in your project or `~/.claude/skills/`):
+[`skills/ferros-debug/SKILL.md`](https://github.com/JamalLyons/ferros/blob/trunk/skills/ferros-debug/SKILL.md) is an [Agent Skill](https://agentskills.io): recipes for invariant breakpoints, map lookups and paged expansion, panics, failing tests, scripted `ferros rpc` loops, live sessions and attaching, and what each error code means. Copy the `ferros-debug` folder into your agent's skills folder (for Claude Code, `.claude/skills/` in your project or `~/.claude/skills/`):
 
 ```sh
 git clone --depth 1 https://github.com/JamalLyons/ferros /tmp/ferros-src
@@ -44,10 +44,12 @@ a hang) that reading code and tests have not explained, debug it with ferros ins
 adding prints. Install: `brew install jamallyons/tap/ferros`. Build with `cargo build`
 first (debug info is required).
 
-Stop at a function or `file:line` and read state (one JSON object per line):
+Check an invariant in one call (stops only when the condition holds):
 ```sh
-ferros launch --json -c 'break my_crate::parse' -c continue -c locals -c 'bt 8' -c quit ./target/debug/my_app -- args
+ferros launch --json -c 'break src/parse.rs:42 if count > 100' -c continue -c locals -c quit ./target/debug/my_app -- args
 ```
+
+Read one map key with `print map["key"]`; never call a bare `expand_value`, always page with `expand_value <handle> <start> <count>`.
 
 Stop where a panic happens, with that frame's locals:
 ```sh
@@ -58,7 +60,94 @@ An `error` line's `code` says what failed and its `detail.remedy` what to do nex
 `permission_denied`, run `ferros report` and follow its `fix:` lines. Never use sudo. Docs: https://ferros.jamallyons.com/docs/agents/
 ````
 
-Replace `my_crate::parse` and `./target/debug/my_app` with a function and binary from your project.
+Replace `src/parse.rs:42` and `./target/debug/my_app` with a source line and binary from your project.
+
+## Cheap investigation recipes
+
+Four habits with today's commands keep an agent's context small and save round-trips:
+
+### 1. Invariant breakpoints (`break file:line if path op literal`)
+
+Instead of stopping on every loop iteration and reading `locals`, turn your hypothesis into a negated invariant on `break`. Ferros evaluates the condition in the session and stops only on the offending state:
+
+```sh
+ferros launch --json -c 'break src/main.rs:95 if running_sum < 0' -c continue -c locals -c quit ./target/debug/my_app
+```
+
+The left side is any `print` path (`idx`, `entry.len`, `map["key"]`, `*ptr`), the operator is `==`, `!=`, `<`, `<=`, `>` or `>=`, and the literal is an integer, `true`, `false`, `'c'` or `"text"` (compared against `String` or `&str`). Arithmetic and function calls are not supported; add `hits >= <n>` when the invariant only holds after warm-up.
+
+### 2. Direct map key lookup (`print map["key"]`)
+
+When you know the key in a `HashMap` or `BTreeMap`, read that entry straight from target memory instead of listing or expanding the map:
+
+```sh
+ferros launch --json -c 'break src/cache.rs:112' -c continue -c 'print map["key_1500"]' -c quit ./target/debug/my_app
+```
+
+Keys can be quoted strings (`"key_1500"`, matching `String` and `&str`), integers (including negative signed keys), booleans or chars, and you can project fields or elements past the entry (`print users["ada"].roles[0]`).
+
+### 3. Paged `expand_value` (`start` and `count`)
+
+Never send a bare `expand_value <handle>`: always pass explicit `start` and `count` (`expand_value <handle> <start> <count>`, or `{"handle": 1, "start": 0, "count": 8}` in JSON-RPC and MCP) so you choose the page size and track your offset against `data.total`:
+
+```sh
+ferros launch --json -c 'break src/cache.rs:112' -c continue -c 'print map' -c 'expand_value 1 0 8' -c 'expand_value 1 8 8' -c quit ./target/debug/my_app
+```
+
+`count` is capped at 4096 (and defaults to 16 when omitted). Keep pages small when reading raw JSON, or scan larger pages in a shell script that filters with `jq`.
+
+### 4. Scripted `ferros rpc` loop (`sh` + `jq`) that prints only the answer
+
+When an investigation needs several dynamic steps—paging through a collection for an unknown key, or walking every Tokio task—drive `ferros rpc launch` over named pipes in `sh` and filter with `jq` so only the answer enters the model's context:
+
+```sh
+sh -c '
+set -eu
+dir=$(mktemp -d "${TMPDIR:-/tmp}/ferros-rpc.XXXXXX")
+mkfifo "$dir/in" "$dir/out"
+trap '\''rm -rf "$dir"'\'' EXIT
+prog=$1; shift
+ferros rpc launch "$prog" -- "$@" <"$dir/in" >"$dir/out" &
+rpc=$!
+exec 3>"$dir/in" 4<"$dir/out"
+id=0
+req() {
+  id=$((id + 1))
+  printf '\''{"jsonrpc":"2.0","id":%d,"method":"%s","params":%s}\n'\'' "$id" "$1" "${2:-"{}"}" >&3
+  while IFS= read -r line <&4; do
+    case "$line" in *"\"id\":$id,"*|*"\"id\":$id}"*) printf "%s\n" "$line"; return ;; esac
+  done
+}
+wait_stop() {
+  while IFS= read -r line <&4; do
+    case "$line" in
+      *"\"method\":\"event/stopped\""*) return 0 ;;
+      *"\"method\":\"event/exited\""*) return 1 ;;
+    esac
+  done
+}
+req break '\''{"file":"src/cache.rs","line":112}'\'' >/dev/null
+req continue >/dev/null
+wait_stop
+h=$(req print '\''{"path":"map"}'\'' | jq -r ".result.data.variable.children_handle")
+start=0
+while :; do
+  page=$(req expand_value "{\"handle\":$h,\"start\":$start,\"count\":256}")
+  hit=$(printf "%s\n" "$page" | jq -r '\''.result.data.children[] | select(.value == "-1") | "\(.name) = \(.value)"'\'')
+  if [ -n "$hit" ]; then
+    printf "%s\n" "$hit"
+    break
+  fi
+  n=$(printf "%s\n" "$page" | jq ".result.data.children | length")
+  total=$(printf "%s\n" "$page" | jq ".result.data.total")
+  start=$((start + n))
+  [ "$n" -eq 0 ] || [ "$start" -ge "$total" ] && break
+done
+req quit >/dev/null
+exec 3>&- 4<&-
+wait "$rpc"
+' _ ./target/debug/my_app
+```
 
 ## What the agent sees
 

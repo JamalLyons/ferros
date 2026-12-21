@@ -17,6 +17,19 @@ Ferros is a Rust debugger for macOS on Apple Silicon. Every command below runs n
 2. `ferros --version` must print a version. If it is missing, install it with `brew install jamallyons/tap/ferros` (ask the user before installing).
 3. Build the program with debug info: `cargo build` (the dev profile has it). A release build needs `[profile.release] debug = true`.
 
+## Recipe: check an invariant in a loop or hot path
+
+The cheapest investigation ferros offers is a conditional breakpoint used as an invariant check. Instead of stopping on every iteration and dumping `locals`, negate the invariant you expect to hold (`break <file:line> if <path> <op> <literal>`) so ferros stops only on the bad item, in one call:
+
+```sh
+ferros launch --json -c 'break src/main.rs:95 if running_sum < 0' -c continue -c locals -c quit ./target/debug/my_app
+```
+
+- `<path>` is any `print` path (`idx`, `item.len`, `map["key"]`, `*ptr`); `<op>` is `==`, `!=`, `<`, `<=`, `>` or `>=`; `<literal>` is an integer (decimal, `-42`, `0xff`), `true`, `false`, `'c'` or `"text"` (compares against `String` and `&str`).
+- No arithmetic or function calls (`a + b == 10` does not parse): test a variable or field against a constant, or move the break one line down where the result is in a local.
+- Combine with `hits >= <n>`, `hits == <n>` or `hits % <n>` when the invariant only applies after warm-up (`break src/main.rs:95 hits >= 100 if running_sum < 0`).
+- If `<path>` cannot be evaluated at a hit (for example, optimized out), ferros stops anyway and explains why in `data.detail`.
+
 ## Recipe: stop at a function or line and read state
 
 ```sh
@@ -24,13 +37,31 @@ ferros launch --json -c 'break my_crate::parse' -c continue -c locals -c 'bt 8' 
 ```
 
 - `-c` runs one command; repeat it. The session ends after the last one, and `quit` kills the program.
-- `break` takes a function path (`my_crate::module::func`), `file:line` (`src/parse.rs:42`), or either with a condition: `break src/parse.rs:42 if len > 100`.
+- `break` takes a function path (`my_crate::module::func`), `file:line` (`src/parse.rs:42`), or either with `if <path> <op> <literal>` and `hits <op> <n>`.
 - After `continue` stops, use `locals`, `print <path>` (`print config.items[0]`, `print *node`), `bt [n]`, `frame <n>` then `locals`, `next`, `step`, `finish`.
 - Arguments for the program go after `--`.
 
-Output: a `launched` event, then one `response` or `error` line per command, with the program's stdout and stderr as `output` events in between. A resume command's response has `"type":"stop"`: read `data.reason` (`breakpoint`, `watchpoint`, `panic`, `single_step`, `signal`, `fault`, `interrupted`, `exited`, `killed`, `other`), `data.location` and `data.source_line`. The exit status is 0 when every command succeeded and 1 otherwise.
+Output: a `launched` event, then one `response` or `error` line per command, with the program's stdout and stderr as `output` events in between. A resume command's response has `"type":"stop"`: read `data.reason` (`breakpoint`, `watchpoint`, `panic`, `single_step`, `signal`, `fault`, `interrupted`, `exited`, `killed`, `other`), `data.location` and `data.source_line`. After an `exited` or `killed` stop, remaining commands that need a live process are skipped together with one `not_attached` error (`error.detail.skipped`). The exit status is 0 when every command succeeded and 1 otherwise.
 
 A breakpoint response whose `data.sites` is empty and whose `data.pending` is a string did not resolve: fix the function path or file name before continuing, or the program runs to the end.
+
+## Recipe: inspect maps and large collections without flooding context
+
+Look up a known `HashMap` or `BTreeMap` key directly with `print`, instead of expanding the map:
+
+```sh
+ferros launch --json -c 'break src/cache.rs:112' -c continue -c 'print map["key_1500"]' -c quit ./target/debug/my_app
+```
+
+- Keys can be `"text"` (matches `String` and `&str` keys), integers (including negative signed keys), `true`, `false` or `'c'`. Chain further paths after the lookup (`print users["ada"].roles[0]`).
+
+When you must inspect children of a struct, `Vec`, slice or map by handle (`children_handle` from `locals` or `print`, or `h` such as `"3.1"` in `--view agent`), **never run a bare `expand_value <handle>`**—always pass explicit `start` and `count` to page through only the slice you need:
+
+```sh
+ferros launch --json -c 'break src/cache.rs:112' -c continue -c 'print map' -c 'expand_value 1 0 8' -c 'expand_value 1 8 8' -c quit ./target/debug/my_app
+```
+
+- The `value_children` response carries `data.start`, `data.total` and `data.children` (`count` is at most 4096; omitted `count` defaults to 16). Keep `count` small when reading JSON into your context, or scan pages in a shell loop with `jq` (below) so only the matching entry prints.
 
 ## Recipe: find where a panic happens
 
@@ -68,7 +99,62 @@ ferros launch --json -c 'break my_crate::handler' -c continue -c tasks -c 'bt --
 - `next`, `step` and `finish` are await-aware: `next` over an `.await` stops on the next line of the same `async fn` when that task runs again, even on another worker thread. Only a task running on an OS thread can be stepped; for a parked task, set a breakpoint inside it.
 - Task names are always null (Tokio does not keep them); `spawn_location` is filled only when the program is built with `--cfg tokio_unstable`.
 
-## Recipe: a live session (hangs, multi-step investigation)
+## Recipe: scripted `ferros rpc` loop (`sh` + `jq`) that prints only the answer
+
+When a question needs dynamic follow-ups across one session—such as scanning `expand_value` pages until an entry matches, or walking every Tokio task—drive `ferros rpc launch` over two named pipes in `sh` and filter with `jq` so only the answer is printed to stdout:
+
+```sh
+sh -c '
+set -eu
+dir=$(mktemp -d "${TMPDIR:-/tmp}/ferros-rpc.XXXXXX")
+mkfifo "$dir/in" "$dir/out"
+trap '\''rm -rf "$dir"'\'' EXIT
+prog=$1; shift
+ferros rpc launch "$prog" -- "$@" <"$dir/in" >"$dir/out" &
+rpc=$!
+exec 3>"$dir/in" 4<"$dir/out"
+id=0
+req() {
+  id=$((id + 1))
+  printf '\''{"jsonrpc":"2.0","id":%d,"method":"%s","params":%s}\n'\'' "$id" "$1" "${2:-"{}"}" >&3
+  while IFS= read -r line <&4; do
+    case "$line" in *"\"id\":$id,"*|*"\"id\":$id}"*) printf "%s\n" "$line"; return ;; esac
+  done
+}
+wait_stop() {
+  while IFS= read -r line <&4; do
+    case "$line" in
+      *"\"method\":\"event/stopped\""*) return 0 ;;
+      *"\"method\":\"event/exited\""*) return 1 ;;
+    esac
+  done
+}
+req break '\''{"file":"src/cache.rs","line":112}'\'' >/dev/null
+req continue >/dev/null
+wait_stop
+h=$(req print '\''{"path":"map"}'\'' | jq -r ".result.data.variable.children_handle")
+start=0
+while :; do
+  page=$(req expand_value "{\"handle\":$h,\"start\":$start,\"count\":256}")
+  hit=$(printf "%s\n" "$page" | jq -r '\''.result.data.children[] | select(.value == "-1") | "\(.name) = \(.value)"'\'')
+  if [ -n "$hit" ]; then
+    printf "%s\n" "$hit"
+    break
+  fi
+  n=$(printf "%s\n" "$page" | jq ".result.data.children | length")
+  total=$(printf "%s\n" "$page" | jq ".result.data.total")
+  start=$((start + n))
+  [ "$n" -eq 0 ] || [ "$start" -ge "$total" ] && break
+done
+req quit >/dev/null
+exec 3>&- 4<&-
+wait "$rpc"
+' _ ./target/debug/my_app
+```
+
+- Every raw JSON-RPC response and intermediate page stays inside shell variables; your context receives only the matched line (`"key_1500" = -1`).
+
+## Recipe: a live session across separate shell calls (hangs, step-by-step)
 
 `ferros rpc launch` keeps one session open and takes one JSON-RPC 2.0 request per line. To drive it from separate shell calls, feed it from a file:
 

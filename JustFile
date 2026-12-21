@@ -308,6 +308,41 @@ test-integration:
         watch cargo nextest run $quiet_flag -p ferros-tests
     fi
 
+# Warm target/ in the primary checkout so new worktrees clone compiled dependencies.
+# Runs at nice -n 10 without executing tests or launching fixtures: mirrors the exact
+# build flags of `just test` and `just test-integration`, plus `ferros-dev signed-ferros`
+# on macOS (or `cargo build -p ferros` off macOS). Does not copy mtimes or touch other
+# worktrees. Run in the primary checkout after updating trunk; see CONTRIBUTING.md.
+# Pre-build test targets and signed ferros at nice -n 10 to warm target/ for new worktrees
+warm-seed:
+    #!/usr/bin/env sh
+    set -eu
+    start=$(date +%s)
+    quiet_flag=""
+    cargo_quiet=""
+    if [ -z "${VERBOSE:-}" ] || [ "${VERBOSE:-}" = "0" ]; then
+        quiet_flag="--cargo-quiet"
+        cargo_quiet="--quiet"
+    fi
+    echo "warm-seed: [1/3] unit tests (cargo nextest --workspace --exclude ferros-tests --all-features --no-run)"
+    # shellcheck disable=SC2086 # $quiet_flag is empty or one word
+    nice -n 10 cargo nextest run $quiet_flag --workspace --exclude ferros-tests --all-features --no-run
+    echo "warm-seed: [2/3] integration tests (cargo nextest -p ferros-tests --no-run)"
+    # shellcheck disable=SC2086 # $quiet_flag is empty or one word
+    nice -n 10 cargo nextest run $quiet_flag -p ferros-tests --no-run
+    if [ "$(uname -s)" = Darwin ]; then
+        echo "warm-seed: [3/3] signed ferros (tools/ferros-dev/run.sh signed-ferros)"
+        nice -n 10 sh tools/ferros-dev/run.sh signed-ferros >/dev/null
+    else
+        echo "warm-seed: [3/3] ferros binary (cargo build -p ferros)"
+        # shellcheck disable=SC2086 # $cargo_quiet is empty or one word
+        nice -n 10 cargo build $cargo_quiet -p ferros
+    fi
+    elapsed=$(( $(date +%s) - start ))
+    target_dir="${CARGO_TARGET_DIR:-target}"
+    target_dir="${target_dir%/}"
+    echo "warm-seed: done in ${elapsed}s ($target_dir)"
+
 # Debuggee releases the value formatters are tested against. The window runs from
 # `fixture_oldest` (`OLDEST_SUPPORTED` in crates/ferros-core/src/values/release.rs) to the
 # newest stable; `fixture_middle` holds layout arms neither end covers; `fixture_older` is

@@ -17,11 +17,43 @@ fail() {
     exit 1
 }
 
+base_ref=""
+should_verify() {
+    if [ "${FERROS_TEST_AGENT_EVAL:-0}" = "1" ]; then
+        return 0
+    fi
+    base_ref=${FERROS_TEST_AGENT_EVAL_BASE:-}
+    if [ -z "$base_ref" ]; then
+        if git -C "$repo_root" rev-parse --verify --quiet refs/heads/trunk >/dev/null 2>&1; then
+            base_ref=trunk
+        elif git -C "$repo_root" rev-parse --verify --quiet refs/remotes/origin/trunk >/dev/null 2>&1; then
+            base_ref=origin/trunk
+        else
+            return 0
+        fi
+    fi
+    merge_base=$(git -C "$repo_root" merge-base "$base_ref" HEAD 2>/dev/null || true)
+    if [ -z "$merge_base" ]; then
+        return 0
+    fi
+    if ! git -C "$repo_root" diff --quiet "$merge_base" -- tools/agent-eval scripts/tests/agent-eval.sh; then
+        return 0
+    fi
+    if [ -n "$(git -C "$repo_root" ls-files --others --exclude-standard -- tools/agent-eval scripts/tests/agent-eval.sh)" ]; then
+        return 0
+    fi
+    return 1
+}
+
 # Each case: the bug fails its hidden tests, the fix passes them.
-EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" verify >"$work/verify.log" 2>&1 ||
-    { cat "$work/verify.log" >&2; fail "run.sh verify"; }
-[ "$(grep -c '^ok ' "$work/verify.log")" -eq "$(sh "$eval_dir/run.sh" list | wc -l)" ] ||
-    fail "verify did not report every case ok"
+if should_verify; then
+    EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" verify >"$work/verify.log" 2>&1 ||
+        { cat "$work/verify.log" >&2; fail "run.sh verify"; }
+    [ "$(grep -c '^ok ' "$work/verify.log")" -eq "$(sh "$eval_dir/run.sh" list | wc -l)" ] ||
+        fail "verify did not report every case ok"
+else
+    echo "agent-eval: skipping verify (tools/agent-eval/ and scripts/tests/agent-eval.sh unchanged since $base_ref; set FERROS_TEST_AGENT_EVAL=1 to force)"
+fi
 
 # A fake agent: fixes the bug (with the case's fix.patch) only when the skill
 # is in its workspace, and reports the skills it saw as Claude Code does.

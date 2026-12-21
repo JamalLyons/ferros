@@ -71,6 +71,32 @@ check_cases() {
     done
 }
 
+verify_case() {
+    c=$1
+    ws="$work/$c/bug"
+    mkdir -p -- "$ws"
+    cp -R -- "$cases_dir/$c/repo/." "$ws/"
+    if check "$c" "$ws" "$work/$c-bug.log"; then
+        echo "FAIL $c: hidden check passes without the fix" >&2
+        return 1
+    fi
+    ws="$work/$c/fixed"
+    mkdir -p -- "$ws"
+    cp -R -- "$cases_dir/$c/repo/." "$ws/"
+    if ! git -C "$ws" apply -- "$cases_dir/$c/fix.patch"; then
+        echo "FAIL $c: fix.patch does not apply" >&2
+        return 1
+    fi
+    if check "$c" "$ws" "$work/$c-fixed.log"; then
+        echo "ok $c"
+        return 0
+    else
+        echo "FAIL $c: hidden check fails with fix.patch" >&2
+        tail -n 30 "$work/$c-fixed.log" >&2
+        return 1
+    fi
+}
+
 verify() {
     cases=$(all_cases)
     while [ $# -gt 0 ]; do
@@ -80,28 +106,70 @@ verify() {
         esac
     done
     check_cases "$cases"
+    # Verify distinct package names so cases cannot collide in the shared CARGO_TARGET_DIR.
+    seen_pkgs=""
+    for c in $cases; do
+        pkg=$(sed -n 's/^name = "\(.*\)"/\1/p' "$cases_dir/$c/repo/Cargo.toml" | head -n 1)
+        [ -n "$pkg" ] || die "verify: missing package name in $c/repo/Cargo.toml"
+        case " $seen_pkgs " in
+        *" $pkg "*) die "verify: duplicate package name '$pkg' (case $c)" ;;
+        esac
+        seen_pkgs="$seen_pkgs $pkg"
+    done
     work=$(mktemp -d "${TMPDIR:-/tmp}/agent-eval-verify.XXXXXX")
-    trap 'rm -rf -- "$work"' EXIT INT TERM
+    pids=""
+    cleanup_verify() {
+        for pid in $pids; do
+            kill "$pid" 2>/dev/null || true
+        done
+        rm -rf -- "$work"
+    }
+    trap cleanup_verify EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    export CARGO_TARGET_DIR="$work/target"
+
+    jobs=${EVAL_VERIFY_JOBS:-4}
+    case $jobs in '' | *[!0-9]* | 0) die "EVAL_VERIFY_JOBS takes a positive integer" ;; esac
+
+    # Distribute cases across up to $jobs workers in reverse order so long-running
+    # cases (tier-hang, tokio-lost-sender) start immediately and overlap with the
+    # rest while Cargo serializes compilation via its lock.
+    rev_cases=$(printf '%s\n' $cases | sed -n '1!G;h;$p')
+    i=0
+    for c in $rev_cases; do
+        slot=$((i % jobs))
+        printf '%s\n' "$c" >>"$work/worker-$slot.list"
+        i=$((i + 1))
+    done
+
+    slot=0
+    while [ "$slot" -lt "$jobs" ]; do
+        list="$work/worker-$slot.list"
+        if [ -f "$list" ]; then
+            (
+                while IFS= read -r c; do
+                    if verify_case "$c" >"$work/$c.out" 2>"$work/$c.err"; then
+                        echo 0 >"$work/$c.status"
+                    else
+                        echo 1 >"$work/$c.status"
+                    fi
+                done <"$list"
+            ) &
+            pids="$pids $!"
+        fi
+        slot=$((slot + 1))
+    done
+
+    for pid in $pids; do
+        wait "$pid" || true
+    done
+
     bad=0
     for c in $cases; do
-        ws="$work/$c/bug"
-        copy_case "$c" "$ws"
-        if check "$c" "$ws" "$work/$c-bug.log"; then
-            echo "FAIL $c: hidden check passes without the fix" >&2
-            bad=1
-        fi
-        ws="$work/$c/fixed"
-        copy_case "$c" "$ws"
-        if ! git -C "$ws" apply -- "$cases_dir/$c/fix.patch"; then
-            echo "FAIL $c: fix.patch does not apply" >&2
-            bad=1
-            continue
-        fi
-        if check "$c" "$ws" "$work/$c-fixed.log"; then
-            echo "ok $c"
-        else
-            echo "FAIL $c: hidden check fails with fix.patch" >&2
-            tail -n 30 "$work/$c-fixed.log" >&2
+        [ -s "$work/$c.out" ] && cat -- "$work/$c.out"
+        [ -s "$work/$c.err" ] && cat -- "$work/$c.err" >&2
+        if [ "$(cat -- "$work/$c.status" 2>/dev/null || echo 1)" -ne 0 ]; then
             bad=1
         fi
     done

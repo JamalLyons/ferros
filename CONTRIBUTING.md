@@ -290,7 +290,7 @@ Extra arguments go to divan, either a name filter (`just bench-micro line_lookup
 
 Contributors and agents often work in several git worktrees at once. [Worktrunk](https://worktrunk.dev) (`brew install worktrunk`, command `wt`) runs the project hooks in `.config/wt.toml`. The first time, it asks you to approve them.
 
-- `wt switch -c <branch>` creates a worktree. Its `pre-start` hook clones the primary worktree's `target/` directory (the only path in `.worktreeinclude`) as an APFS reflink. That takes about 3 seconds, uses no extra disk, and lets the first build reuse compiled dependencies.
+- `wt switch -c <branch>` creates a worktree. Its `pre-start` hook clones the primary worktree's `target/` directory (the only path in `.worktreeinclude`) as an APFS reflink. That takes about 3 seconds, uses no extra disk, and lets the first build reuse compiled dependencies. `tools/ferros-dev/run.sh` reuses a content-hashed `ferros-dev` binary from the shared cache when that tree is unchanged, so a new worktree does not rebuild the Swift tool.
 - A worktree made by another tool starts with an empty `target/`. Warm it once with `wt step copy-ignored` before the first build.
 - `wt merge` rebases, then runs the pre-PR checks as its `pre-merge` hook. `wt hook pre-merge` runs them on their own.
 - `wt remove` kills the worktree's leaked fixtures (`pre-remove`) before deleting it.
@@ -345,7 +345,7 @@ Some worktrees are never touched: the primary checkout and the worktree you run 
 
 `tools/ferros-dev` is a Swift package of developer tools, run as `ferros-dev <subcommand> [args]`. `ferros-dev help` lists the subcommands, and [`tools/ferros-dev/README.md`](tools/ferros-dev/README.md) maps the package. It uses only system frameworks (Foundation, OSLog for `log-capture`, and Security for `doctor`) and has no package dependencies, so building it needs no network.
 
-`just` recipes run it through `tools/ferros-dev/run.sh`. The script rebuilds the release binary only when it is missing or older than a file or directory under `tools/ferros-dev/Sources` or `Package.swift` (so deleting or renaming a source also triggers a rebuild). With nothing changed it starts in a few milliseconds.
+`just` recipes run it through `tools/ferros-dev/run.sh`. When `tools/ferros-dev` is clean, the script keys the release binary by a content hash of that tree (`git ls-files -s tools/ferros-dev`) and reuses it from `~/Library/Caches/ferros-dev/<hash>/` (or `$XDG_CACHE_HOME/ferros-dev/<hash>/`, or `$FERROS_DEV_CACHE/<hash>/` when that override is set). A new worktree at the same commit therefore skips `swift build`. Uncommitted or untracked edits under `tools/ferros-dev` build in that worktree only, keyed by mtime as before, and do not write the shared cache. After a successful insert the cache keeps the newest five hashes. With nothing changed the script starts in a few milliseconds.
 
 Adding a subcommand: shared helpers (process running, terminal output and tables, worktree discovery) and the router are in `Sources/FerrosDevKit/`. The subcommand table is `Sources/ferros-dev/main.swift`. A new subcommand is one file under `Sources/ferros-dev/Commands/` plus one line in that table, and its tests go in `Tests/ferros-devTests/<Name>Tests.swift`. `just test-tools` runs `swift test --package-path tools/ferros-dev` (XCTest), and CI runs it in the `tools-macos` job.
 

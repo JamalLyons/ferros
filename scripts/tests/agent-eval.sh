@@ -43,13 +43,15 @@ run)
     grep -q 'latency' "$3" || { echo "prompt is missing the case text" >&2; exit 1; }
     grep -q 'Find the cause' "$3" || { echo "prompt is missing the footer" >&2; exit 1; }
     if [ -d .claude/skills/ferros-debug ]; then
-        printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"ferros-debug"}},{"type":"tool_use","name":"Bash","input":{"command":"ferros launch --json -c quit ./target/debug/x"}},{"type":"tool_use","name":"Bash","input":{"command":"cargo build"}}]}}\n'
+        printf '%s\n' '{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":100,"cache_creation_input_tokens":500,"cache_read_input_tokens":200,"output_tokens":40},"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"ferros-debug"}},{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"ferros launch --json -c quit ./target/debug/x"}},{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"cargo build"}}]}}'
+        printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"skill text"},{"type":"tool_result","tool_use_id":"t2","content":"{\"event\":\"exited\"}"},{"type":"tool_result","tool_use_id":"t3","content":"compiled"}]}}'
         git apply -- "$EVAL_CASE_DIR/fix.patch"
     else
-        printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo run -- 10 20"}}]}}\n'
+        printf '%s\n' '{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":80,"cache_creation_input_tokens":400,"cache_read_input_tokens":100,"output_tokens":30},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo run -- 10 20"}}]}}'
+        printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"15"}]}}'
     fi
     printf 'not json\n'
-    printf '{"type":"result","subtype":"success","is_error":false,"num_turns":3,"total_cost_usd":0.25,"duration_ms":1000}\n'
+    printf '{"type":"result","subtype":"success","is_error":false,"num_turns":3,"total_cost_usd":0.25,"duration_ms":1000,"usage":{"input_tokens":100,"cache_creation_input_tokens":500,"cache_read_input_tokens":200,"output_tokens":40}}\n'
     ;;
 metrics) exec sh "$EVAL_ADAPTERS/claude.sh" metrics "$2" ;;
 esac
@@ -64,8 +66,8 @@ EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" --agent "$fake" --cases window-mean -
 r="$out/results.jsonl"
 [ "$(wc -l <"$r" | tr -d ' ')" = 4 ] || fail "expected 4 result rows, got $(wc -l <"$r")"
 jq -e -s 'all(.valid) and
-    (map(select(.arm == "with")) | length == 2 and all(.fixed and .skill_loaded and .ferros_calls == 1 and .tool_calls == 3 and .turns == 3)) and
-    (map(select(.arm == "without")) | length == 2 and all((.fixed | not) and (.skill_loaded | not) and .ferros_calls == 0))' "$r" >/dev/null ||
+    (map(select(.arm == "with")) | length == 2 and all(.fixed and .skill_loaded and .ferros_calls == 1 and .tool_calls == 3 and .turns == 3 and .input_tokens == 100 and .cache_creation_input_tokens == 500 and .cache_read_input_tokens == 200 and .output_tokens == 40 and .max_context == 800 and .ferros_obs_bytes == 18 and .ferros_obs_tokens == 5 and .mcp_result_format == "none")) and
+    (map(select(.arm == "without")) | length == 2 and all((.fixed | not) and (.skill_loaded | not) and .ferros_calls == 0 and .ferros_obs_bytes == 0 and .ferros_obs_tokens == 0 and .max_context == 580 and .mcp_result_format == "none"))' "$r" >/dev/null ||
     { cat "$r" >&2; fail "result rows"; }
 for f in prompt.md transcript.jsonl diff.patch check.log result.json; do
     [ -f "$out/runs/window-mean/with/1/$f" ] || fail "missing runs/window-mean/with/1/$f"
@@ -77,6 +79,61 @@ jq -e '.agent_version == "fake-agent 1.0" and .runs == 2 and .cases == ["window-
 grep -q '^| with | 2 | 2/2 |' "$out/summary.md" || { cat "$out/summary.md" >&2; fail "summary with row"; }
 grep -q '^| without | 2 | 0/2 |' "$out/summary.md" || { cat "$out/summary.md" >&2; fail "summary without row"; }
 grep -q '^| window-mean / with | 2 | 2/2 |' "$out/summary.md" || fail "summary case row"
+grep -q '^## Tokens by arm$' "$out/summary.md" || { cat "$out/summary.md" >&2; fail "summary tokens by arm heading"; }
+grep -q '^| with | 2 | 100 | 500 | 200 | 40 | 800 | 18 | 5 | none |$' "$out/summary.md" || { cat "$out/summary.md" >&2; fail "summary tokens with row"; }
+grep -q '^| without | 2 | 100 | 500 | 200 | 40 | 580 | 0 | 0 | none |$' "$out/summary.md" || { cat "$out/summary.md" >&2; fail "summary tokens without row"; }
+grep -q '^| window-mean / with | 2 | 100 | 500 | 200 | 40 | 800 | 18 | 5 | none |$' "$out/summary.md" || { cat "$out/summary.md" >&2; fail "summary tokens case row"; }
+
+# Metrics on the checked-in recorded transcript cover tokens, max_context,
+# ferros observation sizes (Bash + MCP), and MCP result format.
+fixture_metrics=$(sh "$eval_dir/agents/claude.sh" metrics "$script_dir/fixtures/agent-eval-transcript.jsonl")
+printf '%s\n' "$fixture_metrics" | jq -e '
+    .skills_visible == true
+    and .turns == 3
+    and .tool_calls == 4
+    and .ferros_calls == 2
+    and .skill_loaded == true
+    and .input_tokens == 195
+    and .cache_creation_input_tokens == 1900
+    and .cache_read_input_tokens == 3585
+    and .output_tokens == 280
+    and .max_context == 2095
+    and .ferros_obs_bytes == 65
+    and .ferros_obs_tokens == 17
+    and .mcp_result_format == "text"
+    and .cost_usd == 0.12
+    and .agent_duration_ms == 2500
+    and .result == "success"
+    and .is_error == false' >/dev/null ||
+    { printf '%s\n' "$fixture_metrics" >&2; fail "checked-in transcript metrics"; }
+
+# MCP result format detection: structuredContent only, and both text + structuredContent.
+cat >"$work/mcp-structured.jsonl" <<'EOF'
+{"type":"system","subtype":"init","skills":["ferros-debug"],"model":"claude-haiku-4-5","claude_code_version":"1.0.0"}
+{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5},"content":[{"type":"tool_use","id":"u1","name":"mcp__ferros__status","input":{}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u1","content":{"structuredContent":{"state":"stopped"}}}]}}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.01,"duration_ms":100,"usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}}
+EOF
+sh "$eval_dir/agents/claude.sh" metrics "$work/mcp-structured.jsonl" | jq -e '.mcp_result_format == "structuredContent" and .ferros_calls == 1 and .ferros_obs_bytes > 0 and .ferros_obs_tokens > 0' >/dev/null ||
+    fail "mcp structuredContent detection"
+
+cat >"$work/mcp-both.jsonl" <<'EOF'
+{"type":"system","subtype":"init","skills":["ferros-debug"],"model":"claude-haiku-4-5","claude_code_version":"1.0.0"}
+{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5},"content":[{"type":"tool_use","id":"u1","name":"mcp__ferros__status","input":{}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u1","content":[{"type":"text","text":"{\"state\":\"stopped\"}"}],"structuredContent":{"state":"stopped"}}]}}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.01,"duration_ms":100,"usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}}
+EOF
+sh "$eval_dir/agents/claude.sh" metrics "$work/mcp-both.jsonl" | jq -e '.mcp_result_format == "both" and .ferros_obs_bytes == 38 and .ferros_obs_tokens == 10' >/dev/null ||
+    fail "mcp both detection"
+
+cat >"$work/mcp-both-outer.jsonl" <<'EOF'
+{"type":"system","subtype":"init","skills":["ferros-debug"],"model":"claude-haiku-4-5","claude_code_version":"1.0.0"}
+{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5},"content":[{"type":"tool_use","id":"u1","name":"mcp__ferros__status","input":{}}]}}
+{"type":"user","tool_use_result":{"structuredContent":{"state":"stopped"}},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u1","content":[{"type":"text","text":"{\"state\":\"stopped\"}"},{"type":"text","text":"{\"state\":\"stopped\"}"}]}]}}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.01,"duration_ms":100,"usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}}
+EOF
+sh "$eval_dir/agents/claude.sh" metrics "$work/mcp-both-outer.jsonl" | jq -e '.mcp_result_format == "both" and .ferros_obs_bytes == 38 and .ferros_obs_tokens == 10' >/dev/null ||
+    fail "mcp both (outer tool_use_result) detection"
 
 # Second run alternates arm order.
 first=$(sed -n 's/^agent-eval: run 2\/2 window-mean (\(.*\))$/\1/p' "$work/run.log" | head -n 1)

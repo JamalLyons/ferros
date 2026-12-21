@@ -20,10 +20,23 @@ jq -r -s --slurpfile meta "$meta" '
         else (.[length / 2 - 1] + .[length / 2]) / 2 end;
     def num: if . == null then "-" elif (. | type) == "number" and (. != (. | floor)) then (. * 10 | round / 10 | tostring) else tostring end;
     def money: if . == null then "-" else "$" + ((. * 1000 | round) / 1000 | tostring) end;
+    def mcp_formats:
+        if length == 0 then "-"
+        else
+            (map(.mcp_result_format // empty) | unique) as $u
+            | ($u | map(select(. != "none"))) as $non_none
+            | if ($u | length) == 0 then "-"
+              elif ($non_none | length) == 0 then "none"
+              else ($non_none | join(", "))
+              end
+        end;
     def row($label):
         (map(select(.valid))) as $v
         | ($v | map(select(.fixed))) as $f
         | "| \($label) | \($v | length) | \($f | length)/\($v | length) | \($v | map(.wall_s) | median | num) | \($v | map(.turns // empty) | median | num) | \($v | map(.tool_calls // empty) | median | num) | \($v | map(.ferros_calls // 0) | median | num) | \($v | map(select(.skill_loaded)) | length) | \($v | map(select(.timed_out)) | length) | \(map(select(.valid | not)) | length) | \($v | map(.cost_usd // empty) | add | money) |";
+    def token_row($label):
+        (map(select(.valid))) as $v
+        | "| \($label) | \($v | length) | \($v | map(.input_tokens // empty) | median | num) | \($v | map(.cache_creation_input_tokens // empty) | median | num) | \($v | map(.cache_read_input_tokens // empty) | median | num) | \($v | map(.output_tokens // empty) | median | num) | \($v | map(.max_context // empty) | median | num) | \($v | map(.ferros_obs_bytes // empty) | median | num) | \($v | map(.ferros_obs_tokens // empty) | median | num) | \($v | mcp_formats) |";
     $meta[0] as $m
     | . as $all
     | ($m.arms) as $arms
@@ -38,7 +51,7 @@ jq -r -s --slurpfile meta "$meta" '
         "- Skill: `skills/ferros-debug/SKILL.md` sha256 `\($m.skill_sha256)`",
         "- Host: \($m.host); \($m.runs) run(s) per case and arm; agent timeout \($m.timeout_s) s",
         "",
-        "Fixed: the hidden tests pass after the run. Time: wall-clock seconds for the agent. Turns and tool calls: medians from the agent transcript. Ferros calls: median shell commands that ran `ferros`. Skill loaded: runs that opened the skill. Invalid runs are excluded from every column but their own.",
+        "Fixed: the hidden tests pass after the run. Time: wall-clock seconds for the agent. Turns, tool calls, tokens, context and observation sizes: medians from the agent transcript. Ferros calls: median Bash `ferros` commands and `mcp__ferros__*` tool calls. Ferros obs (tok): estimated at 4 bytes per token. MCP result: how MCP tool results reached context (`text`, `structuredContent`, `both`, or `none`). Skill loaded: runs that opened the skill. Invalid runs are excluded from every column but their own.",
         "",
         "## By arm",
         "",
@@ -46,10 +59,22 @@ jq -r -s --slurpfile meta "$meta" '
         "|---|---|---|---|---|---|---|---|---|---|---|",
         ($arms[] as $a | $all | map(select(.arm == $a)) | row($a)),
         "",
+        "## Tokens by arm",
+        "",
+        "| Arm | Valid runs | Input | Cache write | Cache read | Output | Max context | Ferros obs (B) | Ferros obs (tok) | MCP result |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+        ($arms[] as $a | $all | map(select(.arm == $a)) | token_row($a)),
+        "",
         "## By case",
         "",
         "| Case / arm | Valid runs | Fixed | Time (s) | Turns | Tool calls | Ferros calls | Skill loaded | Timed out | Invalid | Cost |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
-        ($m.cases[] as $c | $arms[] as $a | $all | map(select(.case == $c and .arm == $a)) | row("\($c) / \($a)"))
+        ($m.cases[] as $c | $arms[] as $a | $all | map(select(.case == $c and .arm == $a)) | row("\($c) / \($a)")),
+        "",
+        "## Tokens by case",
+        "",
+        "| Case / arm | Valid runs | Input | Cache write | Cache read | Output | Max context | Ferros obs (B) | Ferros obs (tok) | MCP result |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+        ($m.cases[] as $c | $arms[] as $a | $all | map(select(.case == $c and .arm == $a)) | token_row("\($c) / \($a)"))
       ]
     | .[]' "$results"

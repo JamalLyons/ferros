@@ -150,9 +150,10 @@ install_local() {
     hash=$2
     mkdir -p "$pkg/.build/release"
     tmp=$(mktemp "$pkg/.build/release/ferros-dev.XXXXXX")
-    cp -- "$src" "$tmp"
-    chmod +x "$tmp"
-    mv -f -- "$tmp" "$bin"
+    if ! cp -- "$src" "$tmp" || ! chmod +x "$tmp" || ! mv -f -- "$tmp" "$bin"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
     printf '%s\n' "$hash" > "$stamp_file"
     touch -- "$bin"
 }
@@ -191,6 +192,8 @@ build_into_cache() {
     tmp=$(mktemp -d -- "$root/.insert.XXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     # Build in the worktree `.build` as today, then copy the binary into the temp dir.
+    # Remove the old binary first so a skipped link can never publish another hash's binary.
+    rm -f -- "$bin"
     # Close lock fds so a surviving swift child cannot keep the locks after this shell dies.
     if ! log=$(swift build -c release --package-path "$pkg" 9>&- 8>&- 2>&1); then
         printf '%s\n' "$log" >&2
@@ -225,7 +228,10 @@ copy_cache_hit() {
     flock_fd 8 sh
     if [ -x "$cached" ]; then
         touch -- "$root/$hash"
-        install_local "$cached" "$hash"
+        if ! install_local "$cached" "$hash"; then
+            unlock_fd 8
+            return 1
+        fi
         unlock_fd 8
         return 0
     fi

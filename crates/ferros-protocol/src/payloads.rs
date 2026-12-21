@@ -29,7 +29,7 @@ use ferros_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::breakpoint::Breakpoint;
-use crate::frame::Frame;
+use crate::frame::{Frame, FrameOrigin};
 use crate::hex::HexAddress;
 use crate::stop::Stop;
 use crate::variable::Variable;
@@ -733,6 +733,60 @@ pub struct Backtrace
     /// shipped; readers of v1 ignore it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<u64>,
+    /// Frames left out by an `origin` filter, counted per origin; absent when the trace
+    /// was not filtered (added after v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<HiddenFrames>,
+}
+
+/// Frames an `origin` filter left out of a backtrace, per origin (`hidden`). A zero count
+/// is omitted, so `{}` means nothing was hidden.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HiddenFrames
+{
+    /// The program's own frames.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub user: u64,
+    /// Standard-library frames.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub std: u64,
+    /// Dependency frames.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dependency: u64,
+    /// Frames of unknown origin.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unknown: u64,
+}
+
+impl HiddenFrames
+{
+    /// Count one more hidden frame of `origin`.
+    pub fn add(&mut self, origin: FrameOrigin)
+    {
+        let count = match origin {
+            FrameOrigin::User => &mut self.user,
+            FrameOrigin::Std => &mut self.std,
+            FrameOrigin::Dependency => &mut self.dependency,
+            FrameOrigin::Unknown => &mut self.unknown,
+        };
+        *count += 1;
+    }
+
+    /// Every hidden frame.
+    #[must_use]
+    pub fn total(&self) -> u64
+    {
+        self.user + self.std + self.dependency + self.unknown
+    }
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+fn is_zero(count: &u64) -> bool
+{
+    *count == 0
 }
 
 impl Backtrace

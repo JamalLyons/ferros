@@ -1086,7 +1086,11 @@ fn tasks_task_and_bt_async_handle_help_completion_and_no_runtime()
     assert!(bad.err.contains("no async task 7"), "{}", bad.err);
     assert!(bad.err.contains("invalid number 'nope'"), "{}", bad.err);
     assert!(bad.err.contains("tokio"), "{}", bad.err);
-    assert!(bad.err.contains("usage: backtrace [n | --async [task_id]]"), "{}", bad.err);
+    assert!(
+        bad.err.contains("usage: backtrace [n] [--user] | --async [task_id]"),
+        "{}",
+        bad.err
+    );
 }
 
 fn batch_json(mock: &MockBackend, commands: &[&str]) -> (bool, Vec<ferros_protocol::Message>)

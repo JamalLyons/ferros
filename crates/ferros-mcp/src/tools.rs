@@ -105,10 +105,16 @@ impl Tools
                 Some(location) => self.forward("break", &json!({"args": location})),
                 None => Outcome::error("`location` is required: a function, file:line or address"),
             },
-            "backtrace" => match arguments.get("limit").and_then(Value::as_u64) {
-                Some(limit) => self.forward("backtrace", &json!({"limit": limit})),
-                None => self.forward("backtrace", &json!({})),
-            },
+            "backtrace" => {
+                let mut params = serde_json::Map::new();
+                if let Some(limit) = arguments.get("limit").and_then(Value::as_u64) {
+                    params.insert("limit".to_owned(), json!(limit));
+                }
+                if arguments.get("user").and_then(Value::as_bool) == Some(true) {
+                    params.insert("origin".to_owned(), json!("user"));
+                }
+                self.forward("backtrace", &Value::Object(params))
+            }
             "locals" => self.forward("locals", &json!({})),
             "print" => match string(arguments, "expression") {
                 Some(expression) => self.forward("print", &json!({"args": expression})),
@@ -421,7 +427,13 @@ pub fn list() -> Value
                 "description": "The call stack of the stopped thread, innermost frame first.",
                 "inputSchema": {
                     "type": "object",
-                    "properties": {"limit": {"type": "integer", "minimum": 1, "description": "Most frames to return."}},
+                    "properties": {
+                        "limit": {"type": "integer", "minimum": 1, "description": "Most frames to read."},
+                        "user": {
+                            "type": "boolean",
+                            "description": "Only the program's own frames, with their full-stack indices; `hidden` counts the rest by origin.",
+                        },
+                    },
                 },
             }),
         ),

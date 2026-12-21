@@ -144,7 +144,20 @@ fn other_params()
     let decimal: MemoryParams = decode(object(&json!({"address": "4_096"}))).unwrap();
     assert_eq!((decimal.address, decimal.length), (AddressParam(4096), None));
     golden(&BreakpointIdParams { id: 2 }, r#"{"id":2}"#);
-    golden(&BacktraceParams { limit: Some(8) }, r#"{"limit":8}"#);
+    golden(
+        &BacktraceParams {
+            limit: Some(8),
+            origin: None,
+        },
+        r#"{"limit":8}"#,
+    );
+    golden(
+        &BacktraceParams {
+            limit: None,
+            origin: Some(crate::FrameOrigin::User),
+        },
+        r#"{"origin":"user"}"#,
+    );
     golden(&BacktraceParams::default(), "{}");
     golden(
         &DisassembleParams {

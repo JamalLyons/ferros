@@ -27,8 +27,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use ferros_protocol::payloads::{
-    Backtrace, BreakpointToggled, Catch, Globals, Help, ImagesList, Locals, Memory, Ownership, Print, Quit, QuitAction,
-    RegisterSet, Started, State, Status, StepFilter, ThreadSelected, ThreadsList,
+    Backtrace, BreakpointToggled, Catch, Globals, Help, HiddenFrames, ImagesList, Locals, Memory, Ownership, Print, Quit,
+    QuitAction, RegisterSet, Started, State, Status, StepFilter, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
     AsyncBacktrace, AsyncFrame, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation, BreakpointSite,
@@ -128,9 +128,12 @@ impl Text<'_>
             ResponseData::Disassembly(disassembly) => self::disassembly(&mut text, disassembly),
             ResponseData::ThreadsList(list) => threads(&mut text, list),
             ResponseData::ThreadSelected(selected) => thread(&mut text, args.is_empty(), selected),
-            ResponseData::Backtrace(Backtrace { frames, .. }) => {
+            ResponseData::Backtrace(Backtrace { frames, hidden, .. }) => {
                 for frame in frames {
                     line(&mut text, format_args!("{}", format_frame(frame)));
+                }
+                if let Some(hidden) = hidden.filter(|hidden| hidden.total() > 0) {
+                    line(&mut text, format_args!("{}", hidden_frames(&hidden)));
                 }
             }
             ResponseData::FrameSelected(selected) => line(&mut text, format_args!("{}", format_frame(&selected.frame))),
@@ -812,6 +815,23 @@ pub fn format_async_frame(frame: &AsyncFrame, selected: bool) -> String
         _ => {}
     }
     line
+}
+
+/// `hidden: 6 std, 1 unknown`: the frames an origin filter left out, by origin.
+fn hidden_frames(hidden: &HiddenFrames) -> String
+{
+    let mut text = String::from("hidden:");
+    let mut push = |count: u64, origin: &str| {
+        if count > 0 {
+            let separator = if text.len() > "hidden:".len() { ", " } else { " " };
+            let _ = write!(text, "{separator}{count} {origin}");
+        }
+    };
+    push(hidden.user, "user");
+    push(hidden.std, "std");
+    push(hidden.dependency, "dependency");
+    push(hidden.unknown, "unknown");
+    text
 }
 
 /// `#<index> <pc>[ *] in <function> at <file>:<line>[ [inlined]]`.

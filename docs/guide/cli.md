@@ -189,7 +189,7 @@ or structured fields:
 {"jsonrpc":"2.0","id":1,"method":"break","params":{"file":"src/main.rs","line":10}}
 ```
 
-Other commands with structured fields include `memory` (`address`, `length`), `disassemble` (`address` or `function`, `count`), `backtrace` (`limit`), `delete`, `enable` and `disable` (`id`), `print` (`path`) and `expand_value` (`handle`, `start`, `count`). The interface layer document lists every field.
+Other commands with structured fields include `memory` (`address`, `length`), `disassemble` (`address` or `function`, `count`), `backtrace` (`limit`, `origin`), `delete`, `enable` and `disable` (`id`), `print` (`path`) and `expand_value` (`handle`, `start`, `count`). The interface layer document lists every field.
 
 A successful response wraps the same payload `--json` prints:
 
@@ -266,7 +266,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | `thread` |  | select a thread: thread &lt;index \| --id &lt;tid&gt;&gt; (as listed by 'threads') |
 | `tasks` |  | list live async tasks; '*' marks the selected one |
 | `task` |  | select an async task: task &lt;id&gt; (as listed by 'tasks') |
-| `backtrace` | `bt` | show the stack (or async call chain): backtrace [n \| --async [task_id]] |
+| `backtrace` | `bt` | show the stack (or async call chain): backtrace [n] [--user] \| --async [task_id] |
 | `frame` | `f` | show or select a stack frame: frame [n] |
 | `up` |  | select an older frame: up [n] |
 | `down` |  | select a newer frame: down [n] |

@@ -346,6 +346,7 @@ fn every_response_type()
                 thread_id: 259,
                 frames: vec![frame()],
                 stop: None,
+                hidden: None,
             }),
             "backtrace",
             format!(r#"{{"thread_id":259,"frames":[{SAMPLE_FRAME_JSON}]}}"#),

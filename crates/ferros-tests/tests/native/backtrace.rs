@@ -14,11 +14,12 @@ use ferros_core::{
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::symbols::{function_address, marker_address, raw_symbol_address};
-use ferros_tests::transcript::{self, Interactive};
+use ferros_tests::transcript::{self, Interactive, JsonSession};
 use ferros_tests::{Fixture, fixture};
 use object::Endianness;
 use object::macho::MachHeader64;
 use object::read::macho::MachHeader;
+use serde_json::{Value, json};
 
 /// How long a test waits for one stop after resuming.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -210,6 +211,131 @@ fn frame_origin_marks_fixture_frames_user_and_lang_start_internal_std()
             .unwrap_or_else(|| panic!("no lang_start_internal frame: {frames:#?}"));
         assert_eq!(lang_start.origin(), FrameOrigin::Std, "{lang_start:#?}");
     });
+}
+
+/// Issue #1271: stopped at a panic, `bt --user` prints only the fixture's own frames, each
+/// line exactly as `bt` prints it (same original index), then `hidden: <n> std...` counting
+/// every frame it left out, and `frame <original index>` selects the frame it listed.
+#[test]
+fn bt_user_lists_user_frames_with_original_indices_and_hidden_counts()
+{
+    // Build and sign `ferros` before the harness deadline starts (see `tests/native/cli.rs`).
+    let _ = transcript::ferros_bin();
+    harness::run(|t: &TestContext| {
+        let fixture = fixture!("panics");
+        let tag = t.tag();
+        let mut ferros = Interactive::launch(&tag, &fixture, &["--formatted"]);
+        let _ = ferros.send("catch panic");
+        let reply = ferros.send("continue");
+        assert!(reply.starts_with("stopped: panic: boom 7 at "), "{reply:?}");
+
+        let full = ferros.send("bt");
+        let full: Vec<&str> = full.lines().collect();
+        let user = ferros.send("bt --user");
+        let (hidden, shown) = user
+            .lines()
+            .collect::<Vec<_>>()
+            .split_last()
+            .map_or_else(|| panic!("empty bt --user"), |(last, rest)| (last.to_string(), rest.to_vec()));
+        assert!(
+            shown.iter().all(|line| full.contains(line)),
+            "bt --user:\n{user}\nbt:\n{}",
+            full.join("\n")
+        );
+        let crate_name = "ferros_fixture_panics";
+        let index_of = |function: &str| {
+            shown
+                .iter()
+                .find(|line| line.contains(&format!(" in {crate_name}::{function} at ")))
+                .and_then(|line| line.strip_prefix('#')?.split(' ').next()?.parse::<usize>().ok())
+                .unwrap_or_else(|| panic!("no {function} in bt --user:\n{user}"))
+        };
+        let trigger = index_of("trigger_formatted");
+        let main = index_of("main");
+        assert!(trigger > 0, "std panic frames come first:\n{user}");
+        assert!(trigger < main, "{user}");
+
+        let counts = hidden
+            .strip_prefix("hidden: ")
+            .unwrap_or_else(|| panic!("no hidden line in bt --user:\n{user}"));
+        let mut total = 0;
+        let mut std = 0;
+        for part in counts.split(", ") {
+            let (count, origin) = part.split_once(' ').unwrap_or_else(|| panic!("{hidden:?}"));
+            let count: usize = count.parse().unwrap_or_else(|_| panic!("{hidden:?}"));
+            assert!(["std", "dependency", "unknown"].contains(&origin), "{hidden:?}");
+            if origin == "std" {
+                std = count;
+            }
+            total += count;
+        }
+        assert!(std > 0, "{hidden:?}");
+        assert_eq!(shown.len() + total, full.len(), "every frame is shown or counted:\n{user}");
+
+        let selected = ferros.send(&format!("frame {main}"));
+        assert!(selected.starts_with(&format!("#{main} 0x")), "{selected:?}");
+        assert!(selected.contains(&format!(" in {crate_name}::main at ")), "{selected:?}");
+        let (status, _) = ferros.finish();
+        assert!(status.success(), "{status}");
+    });
+}
+
+/// Issue #1271: over `ferros rpc`, `backtrace` with `{"origin": "user"}` returns only user
+/// frames with their full-stack indices, and `hidden` counts the std frames it left out.
+#[test]
+fn rpc_backtrace_origin_user_counts_hidden_frames()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t: &TestContext| {
+        let fixture = fixture!("panics");
+        let mut session = JsonSession::launch(t.tag(), &fixture, &["rpc", "launch"], &["--formatted"]);
+        let mut next_id = 1;
+        let _ = rpc_request(&mut session, &mut next_id, "catch", &json!({"args": "panic"}));
+        let _ = rpc_request(&mut session, &mut next_id, "continue", &json!({}));
+        wait_stopped(&mut session);
+
+        let full = rpc_request(&mut session, &mut next_id, "backtrace", &json!({}));
+        let user = rpc_request(&mut session, &mut next_id, "backtrace", &json!({"origin": "user"}));
+        assert!(full.get("hidden").is_none(), "{full}");
+        let full = full["frames"].as_array().expect("frames");
+        let frames = user["frames"].as_array().expect("frames");
+        assert!(!frames.is_empty(), "{user}");
+        for frame in frames {
+            assert_eq!(frame["origin"], "user", "{user}");
+            let index = usize::try_from(frame["index"].as_u64().expect("index")).expect("index");
+            assert_eq!(&full[index], frame, "same frame at its original index");
+        }
+        let hidden = user["hidden"].as_object().expect("hidden");
+        assert!(hidden["std"].as_u64().is_some_and(|std| std > 0), "{user}");
+        let total: u64 = hidden.values().filter_map(Value::as_u64).sum();
+        assert_eq!(frames.len() as u64 + total, full.len() as u64, "{user}");
+    });
+}
+
+fn rpc_request(session: &mut JsonSession, next_id: &mut u64, method: &str, params: &Value) -> Value
+{
+    let id = *next_id;
+    *next_id += 1;
+    session.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string());
+    loop {
+        let line = session.next_line();
+        let msg: Value = serde_json::from_str(&line).unwrap_or_else(|err| panic!("{err}: {line}"));
+        if msg.get("id").and_then(Value::as_u64) == Some(id) {
+            assert!(msg.get("error").is_none(), "{method} failed: {msg}");
+            return msg["result"]["data"].clone();
+        }
+    }
+}
+
+fn wait_stopped(session: &mut JsonSession)
+{
+    loop {
+        let line = session.next_line();
+        let msg: Value = serde_json::from_str(&line).unwrap_or_else(|err| panic!("{err}: {line}"));
+        if msg.get("method").and_then(Value::as_str) == Some("event/stopped") {
+            return;
+        }
+    }
 }
 
 /// Issue #806: in a GCD work item of `workqueue`, the closure is called from

@@ -129,7 +129,6 @@ pre {
 
 .bar nav {
   display: flex;
-  flex-wrap: wrap;
   gap: clamp(0.25rem, 2vw, 1.25rem);
   margin-right: -0.5rem;
 }
@@ -142,6 +141,7 @@ pre {
   color: var(--dim);
   text-decoration: none;
   font-size: 0.95rem;
+  white-space: nowrap;
 }
 
 .bar nav a:hover,
@@ -168,7 +168,7 @@ main {
 
 .blog-head-top {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
@@ -184,10 +184,13 @@ main {
 }
 
 .rss-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   font-family: var(--mono);
   font-size: 0.8125rem;
   font-stretch: 87.5%;
-  padding: 0.25rem 0.65rem;
+  padding: 0 0.9rem;
   border: 1px solid var(--rule);
   border-radius: 999px;
   background: var(--surface);
@@ -521,17 +524,20 @@ main {
 .foot nav {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  align-items: flex-start;
 }
 
 .foot h3 {
-  margin: 0 0 0.35rem;
+  margin: 0 0 0.5rem;
   font-size: 0.85rem;
   font-weight: 620;
   color: var(--ink);
 }
 
 .foot nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: var(--dim);
   text-decoration: none;
 }
@@ -543,6 +549,26 @@ main {
 @media (max-width: 48em) {
   .foot {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* Phone header: same pattern as landing.css, nav on its own full-width row. */
+@media (max-width: 640px) {
+  .bar {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+  }
+
+  .bar nav {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 0 0.65rem;
+    margin-left: -0.5rem;
+    margin-right: -0.5rem;
+  }
+
+  .bar nav a {
+    font-size: 0.9rem;
   }
 }
 

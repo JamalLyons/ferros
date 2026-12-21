@@ -5,7 +5,7 @@
 //! stalled launch), or when [`RECORD_DIR_ENV`] names a directory, [`run`](super::run)
 //! saves each launch's trace as `<test>-<n>.jsonl` and prints its path. A saved trace
 //! replays in `ferros_core::backend::record::ReplayBackend` on any OS, so a race seen
-//! once on macOS becomes a mock test (`tests/backend_mock/replay.rs`).
+//! once on macOS becomes a mock test (`tests/portable/backend_mock/replay.rs`).
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

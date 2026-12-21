@@ -7,7 +7,7 @@ use ferros_core::runtime::mock::MockRuntime;
 use ferros_core::types::Address;
 use ferros_core::{BreakpointLocation, Session};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// A synthetic image in the neutral `MockObjectFormat` mapped at `base` (no slide), whose
 /// DWARF holds one four-byte subprogram per `(name, address)`. Returns the file to remove

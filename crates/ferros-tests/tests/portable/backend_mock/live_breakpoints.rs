@@ -16,7 +16,7 @@ use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::{Address, ProcessId};
 use ferros_core::{BreakpointLocation, DebuggerError, Session, SessionState};
 
-use crate::helpers::THREAD;
+use crate::backend_mock::helpers::THREAD;
 
 const BASE: u64 = 0x1_0000_0000;
 const SITE: Address = Address::new(BASE + 0x20);
@@ -767,7 +767,7 @@ fn an_edit_during_a_named_thread_step_into_is_applied_when_the_step_stops()
 #[test]
 fn an_edit_during_a_named_thread_step_out_is_applied_when_the_step_stops()
 {
-    use crate::helpers::{BREAKPOINT, returning_to_breakpoint};
+    use crate::backend_mock::helpers::{BREAKPOINT, returning_to_breakpoint};
 
     let mock = returning_to_breakpoint().with_pid(ProcessId::new(4242));
     let controller = spawn(&mock, Duration::from_secs(30));

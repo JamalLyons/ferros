@@ -9,7 +9,7 @@ use ferros_core::spi::Backend;
 use ferros_core::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
 use ferros_core::{BackendResult, Session, SessionState, arch};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// The third thread of `step_over_process`, which takes the peer stop at `PEER_SITE`.
 const PEER: ThreadId = ThreadId::new(3);

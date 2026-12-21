@@ -6,7 +6,7 @@ use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::{Address, ThreadId};
 use ferros_core::{BreakpointLocation, Session, SessionState, arch};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 #[test]
 fn enabling_a_breakpoint_at_a_line_step_site_keeps_it_enabled_and_armed()

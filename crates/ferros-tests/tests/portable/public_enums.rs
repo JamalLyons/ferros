@@ -11,10 +11,6 @@
 //! Launches nothing and uses only the public API, so it needs no `harness::run`, no
 //! fixture, no entitlement, and no macOS gate.
 
-#![cfg_attr(
-    test,
-    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
-)]
 #![deny(unreachable_patterns)]
 #![allow(
     clippy::match_like_matches_macro,

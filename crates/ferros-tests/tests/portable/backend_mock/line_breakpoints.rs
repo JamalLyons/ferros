@@ -6,7 +6,7 @@ use ferros_core::objfile::mock::{MockObjectFormat, MockObjectImage};
 use ferros_core::types::Address;
 use ferros_core::{BreakpointLocation, Session};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 // Issue #244: line breakpoints over synthetic line tables.
 

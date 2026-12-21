@@ -8,7 +8,7 @@ use ferros_core::runtime::mock::MockRuntime;
 use ferros_core::types::Address;
 use ferros_core::{Session, arch};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// #193: the session names a frame without DWARF through the object format it was given,
 /// not through a parser of its own. The image is in the neutral `MockObjectFormat`, whose

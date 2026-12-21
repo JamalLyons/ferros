@@ -115,7 +115,7 @@ While you work, it is faster to run only the tests you care about. A bare filter
 ```bash
 cargo nextest run -p ferros-core session::tests::            # one engine module's unit tests
 cargo nextest run -p ferros-tests --test native stepping::   # one integration test area
-cargo nextest run -p ferros-tests --test backend_mock        # engine tests on a mock backend (any OS)
+cargo nextest run -p ferros-tests --test portable            # portable engine tests (backend_mock, unwind_eh_frame, public_enums, error_code_page), any OS
 ```
 
 Fixture programs are in `crates/ferros-tests/fixtures/` and the tests are in `crates/ferros-tests/tests/`. The [minimal example](crates/ferros-tests/README.md#minimal-example) shows the smallest test that debugs a real process.
@@ -215,7 +215,7 @@ What is worth running on Linux:
 ```bash
 just test-crate ferros-core
 just check-boundary
-cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame
+cargo nextest run -p ferros-tests --test portable
 ```
 
 macOS failures cannot be reproduced there, and missing-documentation warnings (`#![warn(missing_docs)]`) only show up in `just lint` on macOS.

@@ -5,7 +5,7 @@ use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockState}
 use ferros_core::backend::{Backend, BackendError, BackendResult, LaunchSpec, ResumeRequest, StopEvent};
 use ferros_core::objfile::mock::MockObjectFormat;
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// Continue past one breakpoint the way an engine would, through any `Backend`.
 fn continue_past_breakpoint(backend: &mut dyn Backend) -> BackendResult<Vec<StopEvent>>

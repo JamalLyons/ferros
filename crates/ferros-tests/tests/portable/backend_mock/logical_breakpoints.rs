@@ -5,7 +5,7 @@ use ferros_core::backend::{BackendError, LaunchSpec, ResumeRequest, StopEvent};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::{BreakpointLocation, LogicalBreakpointId, Session, SessionState, arch};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 fn multi_site_session() -> (MultiSiteImage, MockBackend, Session, LogicalBreakpointId)
 {

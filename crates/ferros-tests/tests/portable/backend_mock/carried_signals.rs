@@ -6,7 +6,7 @@ use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::{Address, ThreadId};
 use ferros_core::{Session, SessionState, arch};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// #150 review: a `resume_with_signal` refused for a stop that arrived after its drain
 /// sent nothing, so the signal it meant to pass is still held: the next

@@ -4,9 +4,9 @@
 # ($FERROS_MUTANTS_CARGO) except a test run, `cargo nextest run ...` without `--no-run`,
 # which this script runs in two stages from the scratch copy cargo-mutants made:
 #
-#   1. fast: every test outside ferros-tests, plus ferros-tests' `backend_mock` and
-#      `unwind_eh_frame` binaries (no real process). A mutant these tests catch fails here,
-#      and the real-process tests never start.
+#   1. fast: every test outside ferros-tests, plus ferros-tests' `portable` binary
+#      (no real process). A mutant these tests catch fails here, and the real-process
+#      tests never start.
 #   2. native: the rest of ferros-tests (`native`, `exceptions`, `images`), which launch
 #      signed fixture processes.
 #
@@ -39,7 +39,7 @@ export CARGO
 [ "$test_run" = 1 ] || exec "$cargo" "$@"
 
 # Tests that launch no real process; stage 2 runs the complement.
-fast='not package(ferros-tests) or binary(backend_mock) or binary(unwind_eh_frame)'
+fast='not package(ferros-tests) or binary(portable)'
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 repo=${FERROS_MUTANTS_REPO:-$(dirname -- "$script_dir")}

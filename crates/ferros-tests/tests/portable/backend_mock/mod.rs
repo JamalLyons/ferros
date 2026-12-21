@@ -1,14 +1,9 @@
 //! The portable `Backend` trait and its in-memory `MockBackend`, used from outside
 //! `ferros-core` through the public API only (the `test-util` feature).
 //!
-//! Unlike every other file here, these tests launch no real process: the mock is a
+//! Unlike the native suites, these tests launch no real process: the mock is a
 //! scripted, in-memory backend. They therefore need no `harness::run`, no fixtures and no
 //! debugger entitlement, and they are not limited to macOS.
-
-#![cfg_attr(
-    test,
-    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
-)]
 
 mod build_ids;
 mod carried_signals;

@@ -14,7 +14,7 @@ use ferros_core::backend::record::{ReplayBackend, ReplayError, ReplayHandle, Tra
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::{Address, DebuggerError, LaunchSpec, Session, SessionState};
 
-#[path = "../replay_common/scenario.rs"]
+#[path = "../../replay_common/scenario.rs"]
 mod scenario;
 
 fn trace_path() -> PathBuf

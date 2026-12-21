@@ -16,7 +16,7 @@ use ferros_core::backend::{BackendResult, ImageRole, LaunchSpec, LoadedImage, St
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat, MockObjectImage};
 use ferros_core::types::{Address, Architecture, BuildIdentity, Registers};
 
-use crate::helpers::*;
+use crate::backend_mock::helpers::*;
 
 /// A return address with bit 48 set: a 47-bit mask clears it, a 52-bit one keeps it.
 const HIGH_RETURN: Address = Address::new(0x0001_0000_0000_1000);

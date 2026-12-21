@@ -9,7 +9,7 @@ use ferros_core::objfile::mock::{MockObjectFormat, MockObjectImage};
 use ferros_core::runtime::mock::MockRuntime;
 use ferros_core::{Address, BreakpointLocation, BuildIdentity, DebuggerError, Session, StopEvent, arch};
 
-use crate::helpers::{BREAKPOINT, IMAGE_BASE, MultiSiteImage, SECOND_SITE, THREAD};
+use crate::backend_mock::helpers::{BREAKPOINT, IMAGE_BASE, MultiSiteImage, SECOND_SITE, THREAD};
 
 const BASE: u64 = 0x5_0000_0000;
 const PANIC_ENTRY: u64 = BASE + 0x1040;

@@ -263,7 +263,7 @@ All operating-system and object-file format knowledge sits behind `Backend`, `Ob
 2. `unsafe` is forbidden workspace-wide (`unsafe_code = "forbid"` in root `Cargo.toml`) and allowed only in `crates/ferros-macos` for raw Mach FFI.
 3. The CLI names a platform crate in exactly one file, `crates/ferros/src/platform.rs`. The only other `cfg(target_os)` switch outside the platform and test crates is `ferros-sdk`, which selects the host platform for embedders.
 4. `ferros-core` names no Mach-O terms, system library names, or kernel signal-frame layouts, even in comments: those come from `ObjectFormat` and `TargetRuntime`.
-5. Engine behavior is tested twice: against `MockBackend` in `ferros-core` / `tests/backend_mock/` (any OS), and against real fixture processes in `crates/ferros-tests` (macOS arm64).
+5. Engine behavior is tested twice: against `MockBackend` in `ferros-core` / `tests/portable/backend_mock/` (any OS), and against real fixture processes in `crates/ferros-tests` (macOS arm64).
 
 [`scripts/check-boundary.sh`](https://github.com/JamalLyons/ferros/blob/trunk/scripts/check-boundary.sh) (`just check-boundary`) and `crates/ferros-lints/tests/` (`platform_boundary.rs`, `core_layers.rs`) enforce these rules on both Linux and macOS CI.
 

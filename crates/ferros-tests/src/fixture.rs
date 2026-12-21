@@ -131,7 +131,11 @@ impl Fixture
     pub fn stable(name: &'static str, path: &'static str, root: &'static str) -> Self
     {
         #[cfg(target_os = "macos")]
-        let path = toolchain_build(name).unwrap_or_else(|| crate::staging::staged(Path::new(path), Path::new(root)));
+        let path = toolchain_build(name).unwrap_or_else(|| {
+            let built = Path::new(path);
+            verify_fixture_fresh(name, built).unwrap_or_else(|err| panic!("{err}"));
+            crate::staging::staged(built, Path::new(root))
+        });
         #[cfg(not(target_os = "macos"))]
         let (path, _) = (PathBuf::from(path), root);
         Self { name, path }
@@ -336,8 +340,81 @@ fn toolchain_build(name: &str) -> Option<PathBuf>
     Some(path)
 }
 
-/// Locates a built fixture binary by short name using compile-time cargo environment
-/// variables, and returns its stable path (see [`Fixture::stable`]).
+/// Checks that `built` exists and is at least as new as every source file of fixture
+/// `name` under `crates/ferros-tests/fixtures`.
+///
+/// Fixtures live in the separate `ferros-fixtures` package, so running `cargo nextest run
+/// -p ferros-tests` alone will not build or rebuild them. Failing loudly here catches a
+/// missing or stale binary immediately instead of testing stale DWARF or spinning in
+/// staging.
+#[cfg(any(target_os = "macos", test))]
+fn verify_fixture_fresh(name: &str, built: &Path) -> Result<(), String>
+{
+    use std::io::ErrorKind;
+    use std::time::{Duration, Instant};
+
+    // Cargo briefly unlinks an uplifted binary during a concurrent build (#84); give it a
+    // short window before reporting the fixture missing.
+    let deadline = Instant::now() + Duration::from_millis(250);
+    let built_mtime = loop {
+        match fs::metadata(built).and_then(|meta| meta.modified()) {
+            Ok(mtime) => break mtime,
+            Err(err) if err.kind() == ErrorKind::NotFound && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                return Err(format!(
+                    "fixture '{name}' is missing at {}; build fixtures first with: cargo build -p ferros-fixtures (or run \
+                     via `just test-integration`)",
+                    built.display()
+                ));
+            }
+            Err(err) => {
+                return Err(format!("inspect fixture '{name}' at {}: {err}", built.display()));
+            }
+        }
+    };
+
+    for source in fixture_sources_for_freshness(name) {
+        let Ok(source_mtime) = fs::metadata(&source).and_then(|meta| meta.modified()) else {
+            continue;
+        };
+        if built_mtime < source_mtime {
+            return Err(format!(
+                "fixture '{name}' at {} is older than its source {}; rebuild fixtures with: cargo build -p ferros-fixtures \
+                 (or run via `just test-integration`)",
+                built.display(),
+                source.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Source files whose edits require rebuilding fixture `name`.
+#[cfg(any(target_os = "macos", test))]
+fn fixture_sources_for_freshness(name: &str) -> Vec<PathBuf>
+{
+    let dir = fixtures_dir();
+    let mut sources = vec![
+        dir.join(format!("{name}.rs")),
+        dir.join("c").join(format!("{name}.c")),
+        dir.join("asm").join(format!("{name}.s")),
+        dir.join(name).join("main.rs"),
+        dir.join(name).join("lib.rs"),
+    ];
+    if name == "values_basic" {
+        sources.push(dir.join("c/values_registers.c"));
+    }
+    if name == "symbols" {
+        sources.push(dir.join("symbols/left/twin.rs"));
+        sources.push(dir.join("symbols/right/twin.rs"));
+    }
+    sources.into_iter().filter(|path| path.is_file()).collect()
+}
+
+/// Locates a built fixture binary by short name using the compile-time path emitted by
+/// `build.rs`, and returns its stable path (see [`Fixture::stable`]).
 ///
 /// Only usable in integration tests, where Cargo sets `CARGO_TARGET_TMPDIR`.
 #[macro_export]
@@ -345,7 +422,7 @@ macro_rules! fixture {
     ($name:literal) => {
         $crate::Fixture::stable(
             $name,
-            env!(concat!("CARGO_BIN_EXE_ferros-fixture-", $name)),
+            env!(concat!("FERROS_FIXTURE_BIN_", $name)),
             env!("CARGO_TARGET_TMPDIR"),
         )
     };
@@ -439,5 +516,33 @@ mod tests
         let src = "// BREAK: top_line\nfn main() {}\n// BREAK: third_line";
         assert_eq!(find_marker(src, "top_line"), Ok(1));
         assert_eq!(find_marker(src, "third_line"), Ok(3));
+    }
+
+    #[test]
+    fn verify_fixture_fresh_fails_loudly_when_missing()
+    {
+        let missing = std::env::temp_dir().join("ferros-nonexistent-fixture-binary-1306");
+        let _ = fs::remove_file(&missing);
+        let err = verify_fixture_fresh("hello", &missing).expect_err("missing fixture must fail");
+        assert!(err.contains("is missing"), "{err}");
+        assert!(err.contains("cargo build -p ferros-fixtures"), "{err}");
+    }
+
+    #[test]
+    fn verify_fixture_fresh_fails_loudly_when_older_than_source()
+    {
+        let dir = std::env::temp_dir().join(format!("ferros-stale-fixture-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let binary = dir.join("ferros-fixture-hello");
+        fs::write(&binary, b"").expect("write dummy binary");
+        // Set the dummy binary's mtime to UNIX_EPOCH (1970), well before fixtures/hello.rs.
+        let file = fs::File::options().write(true).open(&binary).expect("open dummy binary");
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH).expect("set old mtime");
+        drop(file);
+
+        let err = verify_fixture_fresh("hello", &binary).expect_err("stale fixture must fail");
+        assert!(err.contains("is older than its source"), "{err}");
+        assert!(err.contains("cargo build -p ferros-fixtures"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

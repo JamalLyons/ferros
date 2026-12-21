@@ -25,7 +25,8 @@ Ferros is a Cargo workspace with one purpose per crate (generated from [`Cargo.t
 | [`ferros-mir`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir) | member | Reserved, empty crate for a future compiler-IR layer. Not published. |
 | [`ferros-protocol`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-protocol) | member | JSON contract v1 serde types and hand-written DAP types for Ferros (no I/O). |
 | [`ferros-sdk`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-sdk) | member | Host-native facade for embedding Ferros: one call to spawn a Controller for the current OS. |
-| [`ferros-tests`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests) | member | Integration test fixtures and test harness for Ferros. |
+| [`ferros-tests`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests) | member | Integration test harness and tests for Ferros. |
+| [`ferros-tests/fixtures`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests/fixtures) | member | Standalone debuggee fixture binaries for Ferros integration tests. |
 | [`ferros-utils`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-utils) | member | Shared structured logging (tracing) utilities for Ferros. |
 <!-- END GENERATED: workspace-crates -->
 

@@ -76,7 +76,7 @@ enum Fixtures {
         }
         guard let best else {
             throw Setup(message: "fixture '\(name)' is not built (\(exe) not found under \(targetDir)/debug); "
-                + "build it with: cargo nextest run -p ferros-tests --no-run")
+                + "build it with: cargo build -p ferros-fixtures && cargo nextest run -p ferros-tests --no-run")
         }
         return best.path
     }

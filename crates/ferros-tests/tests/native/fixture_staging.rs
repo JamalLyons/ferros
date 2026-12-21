@@ -57,7 +57,7 @@ fn leak(path: &Path) -> &'static str
 fn fixture_macro_uses_a_stable_copy()
 {
     let fixture = fixture!("hello");
-    let uplifted = Path::new(env!("CARGO_BIN_EXE_ferros-fixture-hello"));
+    let uplifted = Path::new(env!("FERROS_FIXTURE_BIN_hello"));
     let root = fs::canonicalize(env!("CARGO_TARGET_TMPDIR")).expect("canonical target tmpdir");
     assert_ne!(fixture.path(), uplifted);
     assert!(fixture.path().starts_with(&root), "{}", fixture.path().display());

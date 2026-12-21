@@ -208,7 +208,9 @@ fn fixture_table_covers_every_source()
     let sources: BTreeSet<String> = fs::read_dir(&dir)
         .expect("read fixtures directory")
         .map(|entry| entry.expect("fixture entry").path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .filter(|path| {
+            path.extension().is_some_and(|ext| ext == "rs") && path.file_name().is_none_or(|name| name != "build.rs")
+        })
         .map(|path| path.file_stem().expect("stem").to_string_lossy().into_owned())
         .collect();
     let table: BTreeSet<String> = all_fixtures().iter().map(|fixture| fixture.name().to_owned()).collect();

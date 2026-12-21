@@ -768,6 +768,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferros-fixtures"
+version = "0.1.0-beta.2"
+dependencies = [
+ "dispatch2",
+ "libc",
+ "rustc-demangle",
+ "tokio",
+]
+
+[[package]]
 name = "ferros-lints"
 version = "0.1.0-beta.2"
 dependencies = [
@@ -822,7 +832,6 @@ dependencies = [
 name = "ferros-tests"
 version = "0.1.0-beta.2"
 dependencies = [
- "dispatch2",
  "ferros-controller",
  "ferros-core",
  "ferros-macos",
@@ -836,7 +845,6 @@ dependencies = [
  "rustc-demangle",
  "serde_json",
  "tiktoken-rs",
- "tokio",
  "tracing",
  "tracing-subscriber",
  "vt100",

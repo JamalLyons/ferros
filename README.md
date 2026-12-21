@@ -94,7 +94,7 @@ You need the Xcode command-line tools. The repository pins Rust 1.100.0 in [`rus
 ```bash
 git clone https://github.com/JamalLyons/ferros.git
 cd ferros
-cargo build -p ferros-tests --bin ferros-fixture-nested_calls
+cargo build -p ferros-fixtures --bin ferros-fixture-nested_calls
 cargo run -p ferros -- launch target/debug/ferros-fixture-nested_calls
 ```
 

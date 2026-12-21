@@ -19,26 +19,27 @@
 fn main()
 {
     if std::env::args().any(|arg| arg == "--step-resume") {
-        ferros_macos::diagnostics::install_sigusr1_observer().expect("install SIGUSR1 handler");
+        ferros_fixtures::diagnostics::install_sigusr1_observer().expect("install SIGUSR1 handler");
         signal_roundtrip();
         return;
     }
     if std::env::args().any(|arg| arg == "--handler-stop") {
-        ferros_macos::diagnostics::install_sigusr1_handler(on_sigusr1).expect("install SIGUSR1 handler");
+        ferros_fixtures::diagnostics::install_sigusr1_handler(on_sigusr1).expect("install SIGUSR1 handler");
         signal_roundtrip();
         return;
     }
     if std::env::args().any(|arg| arg == "--alt-stack") {
-        let error = ferros_macos::diagnostics::run_with_sigusr1_on_alternate_stack(on_sigusr1, spin_below_alternate_stack); // BREAK: call_alt
+        let error =
+            ferros_fixtures::diagnostics::run_with_sigusr1_on_alternate_stack(on_sigusr1, spin_below_alternate_stack); // BREAK: call_alt
         panic!("install SIGUSR1 handler on an alternate stack: {error}");
     }
     if std::env::args().any(|arg| arg == "--interrupt") {
-        ferros_macos::diagnostics::install_sigusr1_handler(on_sigusr1).expect("install SIGUSR1 handler");
+        ferros_fixtures::diagnostics::install_sigusr1_handler(on_sigusr1).expect("install SIGUSR1 handler");
         spin(); // BREAK: call_spin
     }
-    ferros_macos::diagnostics::install_sigcont_observer().expect("install SIGCONT handler");
+    ferros_fixtures::diagnostics::install_sigcont_observer().expect("install SIGCONT handler");
     println!("ready");
-    while !ferros_macos::diagnostics::sigcont_observed() {
+    while !ferros_fixtures::diagnostics::sigcont_observed() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     println!("continued");
@@ -54,7 +55,7 @@ fn main() {}
 #[inline(never)]
 fn signal_roundtrip()
 {
-    use ferros_macos::diagnostics;
+    use ferros_fixtures::diagnostics;
     diagnostics::raise_sigusr1().expect("raise SIGUSR1");
     let handled = std::hint::black_box(diagnostics::sigusr1_observed() || HANDLED.load(Ordering::SeqCst)); // BREAK: after_signal
     println!("signal handled: {handled}");

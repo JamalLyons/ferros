@@ -47,7 +47,7 @@ shift
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cd -- "$script_dir/.."
 
-build_hint="build it with: ${toolchain:+FERROS_FIXTURE_TOOLCHAIN=$toolchain }cargo nextest run -p ferros-tests --no-run"
+build_hint="build it with: ${toolchain:+FERROS_FIXTURE_TOOLCHAIN=$toolchain }cargo build -p ferros-fixtures && ${toolchain:+FERROS_FIXTURE_TOOLCHAIN=$toolchain }cargo nextest run -p ferros-tests --no-run"
 
 # newest_of PATH...: the most recently modified existing file among PATHs, or nothing.
 newest_of() {

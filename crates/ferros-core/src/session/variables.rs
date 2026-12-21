@@ -9,6 +9,7 @@ use crate::symbols::BinaryImage;
 use crate::types::{Address, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue, ValueFormatter, format_raw};
 use crate::values::location::{Unavailable, ValueLocation};
+use crate::values::operands::{self, MAX_OPERANDS, SourceOperand};
 use crate::values::path::{Path, PathError, Place, Storage};
 use crate::values::pretty::{LockPrinter, PRINTERS, PrettyPrinter};
 use crate::values::scope::{Variable, frame_variables};
@@ -101,6 +102,53 @@ impl Session
             variables = self.live_resume_variables(&image, &function, variables);
         }
         Ok(variables)
+    }
+
+    /// The operands on `source_line`, the text of the line frame `index` of `thread` is
+    /// stopped on, each evaluated in that frame's scope as `print` would: `c.limits.max`
+    /// and `c.limits.min` for a subtraction that overflowed. An inline frame uses the
+    /// inlined function's scope.
+    ///
+    /// An operand is a run of the line matching a [`Path`]: a name, then `.field`, `.0` or
+    /// `[literal]`, after any prefix `*`. A call keeps its receiver (`v` for `v.len()`) and a
+    /// function or macro name is no operand, so a line of only a macro and literals has
+    /// none. Runs whose root is neither a variable in scope (the innermost when shadowed)
+    /// nor a static are skipped; the rest are returned in source order, without repeats,
+    /// at most [`MAX_OPERANDS`]. Evaluation reads target memory only and never runs
+    /// target code; an operand that cannot be evaluated carries its [`PathError`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::frame_variables_for`].
+    pub fn source_line_operands(
+        &mut self,
+        thread: ThreadId,
+        index: usize,
+        source_line: &str,
+        options: FormatOptions,
+    ) -> Result<Vec<SourceOperand>>
+    {
+        let paths = operands::candidates(source_line);
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let variables = self.frame_variables_for(thread, index)?;
+        let mut found = Vec::new();
+        for path in paths {
+            if found.len() == MAX_OPERANDS {
+                break;
+            }
+            let root = match variables.iter().rfind(|variable| variable.name == path.root()) {
+                Some(variable) => variable.clone(),
+                None => match self.static_variable(path.root()) {
+                    Ok(Some(found)) => found.variable,
+                    Ok(None) | Err(_) => continue,
+                },
+            };
+            let value = self.format_path(&root, &path, options);
+            found.push(SourceOperand { path, value });
+        }
+        Ok(found)
     }
 
     /// Render a variable from the current stop: its type name, if known, its text and,

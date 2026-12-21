@@ -1,6 +1,6 @@
 //! Values reached by `print <path>`: fields, tuple fields, indexes and dereferences,
 //! through smart pointers, cells and containers. `value_tree` holds values the value-tree
-//! test expands.
+//! test expands. `--overflow` panics on a subtraction whose operands the stop evaluates.
 #![expect(dead_code, reason = "the debugger reads these fields; the program does not")]
 
 use std::borrow::Cow;
@@ -90,8 +90,31 @@ fn inspect_large_values()
     black_box(&BIG);
 }
 
+struct Pair
+{
+    b: u32,
+    d: u32,
+}
+
+/// `a.b - c.d` overflows: the stop's source-line operands are `a.b` (the shadowing `a`)
+/// and `c.d`.
+#[inline(never)]
+fn subtract(c: &Pair) -> u32
+{
+    let a = Pair { b: 40, d: 41 };
+    black_box(&a);
+    let a = Pair { b: black_box(3), d: 0 };
+    black_box(&a);
+    a.b - c.d // BREAK: subtract_overflow
+}
+
 fn main()
 {
+    if std::env::args().any(|arg| arg == "--overflow") {
+        std::panic::set_hook(Box::new(|_| {}));
+        black_box(subtract(&Pair { b: 0, d: black_box(5) }));
+        return;
+    }
     if std::env::args().any(|arg| arg == "--large-values") {
         inspect_large_values();
         return;

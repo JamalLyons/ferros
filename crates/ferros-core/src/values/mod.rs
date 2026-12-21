@@ -1,4 +1,4 @@
-//! DWARF types, variable scopes, breakpoint value conditions and log messages, statics, storage locations, value formatting, value
+//! DWARF types, variable scopes, breakpoint value conditions and log messages, a source line's operands, statics, storage locations, value formatting, value
 //! trees whose children load on demand, and the Rust releases whose standard library
 //! layouts the formatter knows.
 
@@ -7,6 +7,7 @@ pub(crate) mod format;
 #[cfg(any(test, fuzzing))]
 pub mod fuzz;
 pub(crate) mod location;
+pub(crate) mod operands;
 pub(crate) mod path;
 pub(crate) mod pretty;
 pub(crate) mod release;
@@ -36,6 +37,7 @@ pub(crate) struct ImageValues
 pub use self::condition::{CompareOp, LogMessage, ValueCondition};
 pub use self::format::{FormatOptions, FormattedValue, format_rust_type_name, format_rust_type_names};
 pub use self::location::{DwarfError, Unavailable, ValueLocation, VariableValue};
+pub use self::operands::{MAX_OPERANDS, SourceOperand};
 pub use self::path::{Path, PathError};
 pub use self::pretty::CoroutineState;
 pub use self::scope::{Variable, VariableKind};

@@ -62,6 +62,7 @@ fn all_fixtures() -> Vec<Fixture>
         fixture!("values_newtypes"),
         fixture!("values_packed"),
         fixture!("values_paths"),
+        fixture!("values_query"),
         fixture!("values_shared"),
         fixture!("values_statics"),
         fixture!("values_std"),

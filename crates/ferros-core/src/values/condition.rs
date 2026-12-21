@@ -30,7 +30,7 @@
 //!
 //! - `---- Value conditions ----`: `CompareOp`, `ValueCondition`, `Literal`, `split_operator`,
 //!   `parse_literal`, `parse_integer`, `parse_quoted`.
-//! - `---- Comparison ----`: `compare_place`, `compare_integer`, `integer_order`.
+//! - `---- Comparison ----`: `compare_place`, `read_scalar`, `compare_integer`, `integer_order`.
 //! - `---- Log messages ----`: `LogMessage`, `LogSegment`.
 //! - `---- Tests ----`: unit tests in `mod tests`.
 
@@ -86,7 +86,7 @@ impl CompareOp
     }
 
     /// Whether `ordering` (the value against the literal) satisfies the operator.
-    const fn holds(self, ordering: Ordering) -> bool
+    pub(crate) const fn holds(self, ordering: Ordering) -> bool
     {
         match self {
             Self::Equal => ordering.is_eq(),
@@ -120,8 +120,9 @@ pub struct ValueCondition
     literal_text: String,
 }
 
+/// A condition's literal: also a query's `where` literal and a scalar `min` or `max` read.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Literal
+pub(crate) enum Literal
 {
     Integer
     {
@@ -142,6 +143,24 @@ impl Literal
             Self::Bool(_) => "a bool",
             Self::Char(_) => "a char",
             Self::String(_) => "a string",
+        }
+    }
+
+    /// Order two literals of the same kind; `None` across kinds.
+    pub(crate) fn order(&self, other: &Self) -> Option<Ordering>
+    {
+        match (self, other) {
+            (
+                &Self::Integer { magnitude, negative },
+                &Self::Integer {
+                    magnitude: other_magnitude,
+                    negative: other_negative,
+                },
+            ) => Some(integer_order((negative, magnitude), (other_negative, other_magnitude))),
+            (Self::Bool(left), Self::Bool(right)) => Some(left.cmp(right)),
+            (Self::Char(left), Self::Char(right)) => Some(left.cmp(right)),
+            (Self::String(left), Self::String(right)) => Some(left.cmp(right)),
+            _ => None,
         }
     }
 }
@@ -214,7 +233,7 @@ impl fmt::Display for ValueCondition
 }
 
 /// Split `text` at its last comparison operator outside quotes and brackets.
-fn split_operator(text: &str) -> Option<(&str, CompareOp, &str)>
+pub(crate) fn split_operator(text: &str) -> Option<(&str, CompareOp, &str)>
 {
     let bytes = text.as_bytes();
     let mut found = None;
@@ -273,7 +292,7 @@ fn split_operator(text: &str) -> Option<(&str, CompareOp, &str)>
     Some((text.get(..at)?, op, text.get(at + len..)?))
 }
 
-fn parse_literal(text: &str) -> Result<Literal, String>
+pub(crate) fn parse_literal(text: &str) -> Result<Literal, String>
 {
     match text {
         "true" => return Ok(Literal::Bool(true)),
@@ -349,7 +368,7 @@ fn parse_quoted(text: &str) -> Result<Literal, String>
 
 // ---- Comparison ----
 /// Order the value at `place` against `literal`.
-fn compare_place(
+pub(crate) fn compare_place(
     place: &Place,
     literal: &Literal,
     types: &TypeTable,
@@ -422,6 +441,75 @@ fn compare_place(
         BaseEncoding::Other(_) => Err(format!(
             "unsupported type {name}: a condition compares an integer, bool, char or string"
         )),
+    }
+}
+
+/// The value at `place` as a literal: an integer of any width, a `bool`, a `char`, or the
+/// text of a `String`, `&str` or `&mut str` (at most [`MAX_STRING_LITERAL`] bytes kept,
+/// as a condition compares).
+pub(crate) fn read_scalar(
+    place: &Place,
+    types: &TypeTable,
+    endian: RunTimeEndian,
+    read: &mut dyn FnMut(Address, usize) -> DebuggerResult<Vec<u8>>,
+) -> Result<Literal, String>
+{
+    let id = types.strip_aliases(place.ty);
+    let ty = types.get(id).ok_or("the value's type is unknown")?;
+    let name = ty.name.clone().unwrap_or_else(|| "<unnamed>".to_owned());
+    let bytes = match &place.storage {
+        Storage::Bytes(bytes, _) => bytes.clone(),
+        Storage::Memory(address) => {
+            let size = ty
+                .size
+                .and_then(|size| usize::try_from(size).ok())
+                .ok_or_else(|| format!("the size of {name} is unknown"))?;
+            read(*address, size).map_err(|error| error.to_string())?
+        }
+    };
+    if matches!(name.as_str(), "alloc::string::String" | "&str" | "&mut str") {
+        let mut text = decode_string(&bytes, id, types, endian, &mut |address, len| read(address, len).ok())
+            .ok_or_else(|| format!("cannot read the text of {name}"))?;
+        if text.len() > MAX_STRING_LITERAL {
+            let mut end = MAX_STRING_LITERAL;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+        }
+        return Ok(Literal::String(text));
+    }
+    let TypeKind::Base(encoding) = ty.kind else {
+        return Err(format!("unsupported type {name}: expected an integer, bool, char or string"));
+    };
+    let bits = unsigned(&bytes, endian).ok_or_else(|| format!("cannot read {name}"))?;
+    match encoding {
+        BaseEncoding::Boolean => match bits {
+            0 => Ok(Literal::Bool(false)),
+            1 => Ok(Literal::Bool(true)),
+            _ => Err(format!("invalid bool value {bits:#x}")),
+        },
+        BaseEncoding::Char => u32::try_from(bits)
+            .ok()
+            .and_then(char::from_u32)
+            .map(Literal::Char)
+            .ok_or_else(|| format!("invalid char value {bits:#x}")),
+        BaseEncoding::Signed | BaseEncoding::SignedChar => {
+            let width = u32::try_from(bytes.len() * 8).unwrap_or(128).clamp(1, 128);
+            let shift = 128 - width;
+            #[expect(clippy::cast_possible_wrap, reason = "reinterpreting the sign-extended bits")]
+            let value = ((bits << shift) as i128) >> shift;
+            Ok(Literal::Integer {
+                magnitude: value.unsigned_abs(),
+                negative: value < 0,
+            })
+        }
+        BaseEncoding::Unsigned | BaseEncoding::UnsignedChar => Ok(Literal::Integer {
+            magnitude: bits,
+            negative: false,
+        }),
+        BaseEncoding::Float => Err(format!("floating-point values ({name}) cannot be compared")),
+        BaseEncoding::Other(_) => Err(format!("unsupported type {name}: expected an integer, bool, char or string")),
     }
 }
 

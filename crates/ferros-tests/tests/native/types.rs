@@ -14,6 +14,7 @@ use std::time::Duration;
 use ferros_core::symbols::{BinaryImage, ImageDescriptor};
 use ferros_core::test_util::{
     BaseEncoding, Composite, Discriminant, DiscriminantRange, PointerKind, RustEnum, Type, TypeId, TypeKind, TypeTable,
+    rust_type_name, rust_type_names,
 };
 use ferros_core::{Address, BreakpointLocation, Session, StopEvent, SymbolCache};
 use ferros_macos::MachOFormat;
@@ -311,5 +312,60 @@ fn types_resolve_with_the_layout_the_program_has()
             let found = next.variant_for(raw).and_then(|variant| variant.name.as_deref());
             assert_eq!(found, Some("Some"), "samples[{index}].list.next (raw {raw:#x})");
         }
+    });
+}
+
+#[test]
+fn rust_source_style_type_names_shorten_real_dwarf_types()
+{
+    harness::run(|t| {
+        let fixture = fixture!("values_types");
+        let (mut d, _printed) = stop_at_inspect(t, &fixture);
+        let image = main_image(&mut d, &fixture);
+        let types = image.types().expect("type table");
+
+        let sample = types
+            .type_named(&format!("{CRATE}::Sample"))
+            .expect("Sample by qualified name");
+        let sample_fields = composite(types, sample);
+        let field_ty = |field: &str| sample_fields.member(field).and_then(|member| member.ty).expect(field);
+
+        let point = field_ty("point");
+        let pair = field_ty("pair");
+        let words = field_ty("words");
+        let word_ref = field_ty("word_ref");
+        let word_ptr = field_ty("word_ptr");
+        let maybe = field_ty("maybe");
+        let shape = field_ty("shape");
+        let node = field_ty("list");
+        let node_fields = composite(types, node);
+        let next = node_fields.member("next").and_then(|member| member.ty).expect("next");
+
+        // Full DWARF names remain intact on the model.
+        assert_eq!(get(types, point).name.as_deref(), Some(format!("{CRATE}::Point").as_str()));
+        assert_eq!(get(types, maybe).name.as_deref(), Some("core::option::Option<u32>"));
+
+        // Single-type Rust-source-style names drop prelude paths, default allocators and the
+        // debuggee crate prefix.
+        assert_eq!(rust_type_name(types, point, Some(CRATE)).as_deref(), Some("Point"));
+        assert_eq!(rust_type_name(types, pair, Some(CRATE)).as_deref(), Some("(u8, Point)"));
+        assert_eq!(rust_type_name(types, words, Some(CRATE)).as_deref(), Some("[u16; 4]"));
+        assert_eq!(rust_type_name(types, word_ref, Some(CRATE)).as_deref(), Some("&u16"));
+        assert_eq!(rust_type_name(types, word_ptr, Some(CRATE)).as_deref(), Some("*const u16"));
+        assert_eq!(rust_type_name(types, maybe, Some(CRATE)).as_deref(), Some("Option<u32>"));
+        assert_eq!(rust_type_name(types, shape, Some(CRATE)).as_deref(), Some("Shape"));
+        assert_eq!(rust_type_name(types, next, Some(CRATE)).as_deref(), Some("Option<Box<Node>>"));
+
+        // Batch rendering produces the same shortened names when none collide.
+        let batch = rust_type_names(types, &[point, pair, maybe, next], Some(CRATE));
+        assert_eq!(
+            batch,
+            vec![
+                Some("Point".to_owned()),
+                Some("(u8, Point)".to_owned()),
+                Some("Option<u32>".to_owned()),
+                Some("Option<Box<Node>>".to_owned()),
+            ]
+        );
     });
 }

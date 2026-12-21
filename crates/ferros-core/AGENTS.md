@@ -52,6 +52,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `location.rs`: storage locations from frame registers and target memory.
 - `types/mod.rs`: `TypeTable` storage and per-image types (`BinaryImage::types`, defined here, not in `symbols`).
 - `types/model.rs`: DWARF type model (`Type`, `TypeKind`, `Composite`, `RustEnum`).
+- `types/display.rs`: Rust-source-style display names (`format_rust_type_name`, `format_rust_type_names`, `rust_type_name`, `rust_type_names`, `display_type_name`) with default-parameter elision and collision fallback.
 - `types/resolve.rs`: lazy DWARF type resolution into `TypeTable`.
 - `types/dwarf.rs`: DWARF unit indexing, derived type metadata, and attribute helpers.
 - `format.rs`: text for `locals`, `print`, and `globals` (`ferros/src/repl/commands/`).

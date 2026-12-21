@@ -10,6 +10,7 @@ use super::location::{Unavailable, value_size};
 use super::pretty::{PRINTERS, PrettyPrinter};
 use super::release::{RustRelease, older_release_note};
 use super::types::{BaseEncoding, Member, PointerKind, PointerType, Type, TypeId, TypeKind, TypeTable};
+pub use super::types::{format_rust_type_name, format_rust_type_names};
 use crate::error::Result as DebuggerResult;
 #[cfg(any(test, feature = "test-util"))]
 use crate::objfile::ByteOrder;

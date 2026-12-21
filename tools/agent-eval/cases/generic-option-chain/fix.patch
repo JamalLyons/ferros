@@ -1,0 +1,19 @@
+diff -ru a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -29,11 +29,10 @@
+     /// A key present in `primary` with `None` is an explicit tombstone that
+     /// disables the setting and must NOT fall back to `fallback`.
+     pub fn resolve(&self, key: &K) -> Option<Envelope<V>> {
+-        let primary_hit: Option<Envelope<V>> =
+-            self.primary.find_entry(key).and_then(|entry| entry.clone());
+-        let fallback_hit: Option<Envelope<V>> =
+-            self.fallback.find_entry(key).and_then(|entry| entry.clone());
+-        primary_hit.or(fallback_hit)
++        if let Some(override_entry) = self.primary.find_entry(key) {
++            return override_entry.clone();
++        }
++        self.fallback.find_entry(key).and_then(|entry| entry.clone())
+     }
+ 
+     pub fn resolve_mapped<U, F>(&self, key: &K, map_fn: F) -> Option<Envelope<U>>

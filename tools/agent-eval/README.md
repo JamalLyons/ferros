@@ -13,7 +13,7 @@ just agent-eval --cases tier-hang,session-gaps --arms with
 just agent-eval verify                        # check the cases themselves; no agent
 ```
 
-`tools/agent-eval/run.sh --help` lists every option. A full run starts real agent sessions and costs money: five cases, two arms, five runs is 50 sessions.
+`tools/agent-eval/run.sh --help` lists every option. A full run starts real agent sessions and costs money: twelve cases, two arms, five runs is 120 sessions.
 
 Needs `cargo`, `git`, `jq`, the agent's CLI (`claude` for the default adapter) signed in, and `ferros` on `PATH` (Homebrew or `just install`). Both arms get the same `ferros`; only the skill differs.
 
@@ -50,8 +50,15 @@ Rerun `sh tools/agent-eval/summarize.sh <dir>` to regenerate `summary.md`.
 | `lru-refresh` | Wrong key evicted | Updating an existing key does not mark it recently used. |
 | `tier-hang` | Hang at 100% CPU | Binary search sets `lo = mid`, so it never narrows. |
 | `duration-units` | Wrong total for combined units | The number is not reset after a unit. |
+| `nested-panic` | Panic: index out of bounds deep in a rollup pipeline | Upper-bound clamp uses `buckets.len()` instead of `buckets.len() - 1`. |
+| `vec-invariant` | 3 of 2,500 orders exceed gross amount | Bulk loyalty rebate is added to gross instead of subtracted. |
+| `map-err-entry` | 1 error entry in a 3,000-account map | Adjustments are sorted by `delta` ascending, applying debits before credits. |
+| `tokio-lost-sender` | Hang in a Tokio pipeline with idle workers | The original `mpsc::Sender` is never dropped, so the collector awaits forever. |
+| `generic-option-chain` | Disabled setting still resolves from fallback | `.and_then` flattens a `Some(None)` tombstone before `.or(fallback_hit)`. |
+| `step-accumulator` | Wrong balance, EMA, peak, and drawdown | Streak bonus is declared outside the loop and never reset when a streak breaks. |
+| `init-offset` | Every calibrated reading is shifted up by twice the zero point | Adversarial delta-stop case: `offset` is initialized with the wrong sign before the loop and never changes while stepping. |
 
-These five are a starter set written for this harness. Each is a common bug pattern in Rust code, not a bug taken from a published project, and some (`duration-units`, `lru-refresh`) are readable from the source alone, so a skill that helps with runtime state may make no difference there. Report them as written cases; adding bugs from real projects' history makes a stronger set.
+These twelve cases were written for this harness. Each is a common bug pattern in Rust code (the later seven mirror the costly debugging paths measured in the review sessions, plus an adversarial case where the buggy value never changes while stepping), not a bug taken from a published project, and some (`duration-units`, `lru-refresh`) are readable from the source alone, so a skill that helps with runtime state may make no difference there. Report them as written cases; adding bugs from real projects' history makes a stronger set.
 
 ## Adding a case
 

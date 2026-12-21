@@ -275,6 +275,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | `locals` |  | show the selected frame's arguments and locals |
 | `print` | `p` | show a local or static, or a field, element or pointee inside one |
 | `expand_value` |  | expand a value's children by handle |
+| `query` |  | filter, project and count a collection, read-only and within budgets |
 | `globals` |  | list the main executable's statics and their values |
 <!-- END GENERATED: repl-commands -->
 

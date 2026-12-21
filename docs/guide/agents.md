@@ -7,7 +7,7 @@ A coding agent can run Ferros the same way a script does: `--json` prints one JS
 
 ## The MCP server
 
-`ferros-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. An MCP client calls its tools: `launch`, `attach`, `break`, `continue`, `step_over`, `step_into`, `step_out`, `wait`, `interrupt`, `backtrace`, `locals`, `print`, `expand_value`, `command` (any other ferros command) and `quit`. A resume tool returns the stop it leads to, so one call answers "where did it stop". Each session runs `ferros rpc` underneath, so the signed `ferros` binary does the debugging and `ferros-mcp` needs no entitlement of its own.
+`ferros-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. An MCP client calls its tools: `launch`, `attach`, `break`, `continue`, `step_over`, `step_into`, `step_out`, `wait`, `interrupt`, `backtrace`, `locals`, `print`, `expand_value`, `query` (filter a collection in the debugger), `command` (any other ferros command) and `quit`. A resume tool returns the stop it leads to, so one call answers "where did it stop". Each session runs `ferros rpc` underneath, so the signed `ferros` binary does the debugging and `ferros-mcp` needs no entitlement of its own.
 
 The Homebrew formula installs it beside `ferros` from the first release that includes it; until then, build it from a checkout with `cargo install --locked --path crates/ferros-mcp`. Register it with your client, for example Claude Code:
 

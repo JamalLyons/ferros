@@ -204,7 +204,7 @@
 //!   `WatchAccess`, `FormattedValue`.
 //! - Values: `Path`, `PathError`, `ValueHandle`, `ValueNode`, `ValueChildren`, `ChildKind`,
 //!   `FormatOptions`, and `MAX_PAGE` (the most children one [`Request::ExpandValue`]
-//!   returns).
+//!   returns); `Query` and `QueryValue` ([`ReadRequest::Query`]).
 //! - Async tasks ([`Request::AsyncTasks`], [`Request::AsyncBacktrace`],
 //!   [`Request::AsyncFrameVariables`]): `AsyncTasks`, `AsyncTask`, `AsyncTaskState`,
 //!   `TaskFuture`, `AsyncFrame`, `AsyncFrameVariables`, `CoroutineState`, `SourceLocation`.
@@ -254,6 +254,7 @@ pub use ferros_core::backend::{CaptureEndpoints, CapturedInput, CapturedStream, 
 // The `ferros-core` types this crate's requests, responses and events carry, so an
 // embedder needs no direct `ferros_core` import (#651). Kept in step with the "Core types
 // in this API" list above.
+pub use ferros_core::values::{Query, QueryValue};
 pub use ferros_core::{
     Address, Architecture, AsyncFrame, AsyncFrameVariables, AsyncTask, AsyncTaskState, AsyncTasks, BackendError,
     BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, CheckStatus, ChildKind, CompareOp, CoroutineState,

@@ -283,6 +283,6 @@ registry! {
     frame: [Frame, Up, Down],
     images: [Images],
     help: [Help],
-    values: [Locals, Print, ExpandValue],
+    values: [Locals, Print, ExpandValue, Query],
     globals: [Globals],
 }

@@ -121,6 +121,7 @@ impl Tools
                 None => Outcome::error("`expression` is required: a variable or path such as `point.x`"),
             },
             "expand_value" => self.expand_value(arguments),
+            "query" => self.query(arguments),
             "interrupt" => self.forward("interrupt", &json!({})),
             "wait" => self.wait(timeout(arguments)),
             "command" => match string(arguments, "command") {
@@ -280,6 +281,22 @@ impl Tools
             params.insert("count".to_owned(), json!(count));
         }
         self.forward("expand_value", &Value::Object(params))
+    }
+
+    fn query(&mut self, arguments: &Map<String, Value>) -> Outcome
+    {
+        let Some(query) = string(arguments, "query") else {
+            return Outcome::error("`query` is required: a path and stages, such as `results | where is Err`");
+        };
+        let mut params = Map::new();
+        params.insert("query".to_owned(), json!(query));
+        if let Some(start) = arguments.get("start").filter(|value| !value.is_null()) {
+            let Some(start) = start.as_u64() else {
+                return Outcome::error("`start` must be a non-negative integer");
+            };
+            params.insert("start".to_owned(), json!(start));
+        }
+        self.forward("query", &Value::Object(params))
     }
 
     fn resume(&mut self, command: &str, params: &Value, timeout: Duration) -> Outcome
@@ -514,6 +531,20 @@ pub fn list() -> Value
                         "count": {"type": "integer", "minimum": 0, "maximum": 4096, "description": "Number of children to return (default 16, at most 4096)."},
                     },
                     "required": ["handle"],
+                },
+            }),
+        ),
+        (
+            "query",
+            json!({
+                "description": "Filter, project and count a collection in the selected frame, read-only and within budgets: a path, then `|` stages such as `len`, `keys`, `where is Err`, `where .id == 3`, `map .name`, `first 5`, `slice 10..20`, `count`, `min`, `max` or `variants`. Matches come back with children handles for `expand_value`; a partial result names a `cursor` to pass as `start` to go on.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "The path and stages, such as `m | where is Err`."},
+                        "start": {"type": "integer", "minimum": 0, "description": "Source position to resume a partial result at (its `cursor`); default 0."},
+                    },
+                    "required": ["query"],
                 },
             }),
         ),

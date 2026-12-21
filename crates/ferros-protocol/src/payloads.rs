@@ -17,7 +17,8 @@
 //! - `---- Target state ----`: `RegisterValue`, `RegisterSet`, `Memory`, `ThreadEntry`,
 //!   `ThreadStop`, `ThreadsList`, `ThreadSelected`, `Backtrace`, `FrameSelected`, `ImageRole`,
 //!   `BuildIdInfo`, `Image`, `ImagesList`, `HelpEntry`, `Help`.
-//! - `---- Values ----`: `Locals`, `Print`, `StaticEntry`, `Globals`, `ValueChildrenPage`.
+//! - `---- Values ----`: `Locals`, `Print`, `StaticEntry`, `Globals`, `ValueChildrenPage`,
+//!   `QueryResult`, `QueryAnswer`, `QueryBudgetExceeded`, `QueryVariantCount`.
 
 use ferros_controller as controller;
 use ferros_controller::{Released, RenderedValue};
@@ -1080,4 +1081,96 @@ impl ValueChildrenPage
         self.stop = Some(stop);
         self
     }
+}
+
+/// A query's result (`query`): what its last stage found, and how the walk went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryResult
+{
+    /// The query as parsed, in its canonical spelling.
+    pub query: String,
+    /// What the query found.
+    pub answer: QueryAnswer,
+    /// Elements visited from the source collection.
+    pub visited: u64,
+    /// Elements the source collection holds, when the query walked one.
+    pub total: Option<u64>,
+    /// Set when a budget stopped the walk; `start` the query again from its cursor to go on.
+    pub budget_exceeded: Option<QueryBudgetExceeded>,
+    /// Elements a `where`, `min`, `max` or `variants` stage skipped.
+    pub skipped: u64,
+    /// Why the first skipped element was skipped.
+    pub first_error: Option<String>,
+    /// Why the source could not be walked to its end, such as links that repeat.
+    pub incomplete: Option<String>,
+    /// The stop generation this result was read in; absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
+}
+
+/// The answer of a [`QueryResult`], by the query's last stage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QueryAnswer
+{
+    /// A query with no stages: the value itself.
+    Node
+    {
+        /// The value.
+        variable: Variable,
+    },
+    /// `len` or `count`.
+    Count
+    {
+        /// The count.
+        count: u64,
+    },
+    /// `keys`: the names of the elements.
+    Keys
+    {
+        /// The names.
+        keys: Vec<String>,
+    },
+    /// The elements after `first`, `slice`, `map` and `where`, named by source position or
+    /// key; each has a `children_handle` when it expands.
+    Nodes
+    {
+        /// The elements.
+        nodes: Vec<Variable>,
+    },
+    /// `min` or `max`: the element, or `null` when none could be ordered.
+    Extreme
+    {
+        /// The element.
+        variable: Option<Variable>,
+    },
+    /// `variants`: a count per variant name, in first-seen order, and the elements past
+    /// the named variants.
+    Variants
+    {
+        /// Counts by variant name.
+        counts: Vec<QueryVariantCount>,
+        /// Elements of any other variant.
+        other: u64,
+    },
+}
+
+/// A query stopped by a budget (`budget_exceeded` of a [`QueryResult`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryBudgetExceeded
+{
+    /// The limit reached: `elements`, `bytes` or `time`.
+    pub limit: String,
+    /// The source position of the first element not visited; the `start` to resume at.
+    pub cursor: u64,
+}
+
+/// How many elements of a `variants` answer hold one variant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryVariantCount
+{
+    /// The variant's name.
+    pub name: String,
+    /// Elements that hold it.
+    pub count: u64,
 }

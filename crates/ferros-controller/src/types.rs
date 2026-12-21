@@ -30,7 +30,7 @@ use ferros_core::session::{
 use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
 };
-use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
+use ferros_core::values::{FormatOptions, LogMessage, Path, Query, QueryOutput, ValueCondition, ValueHandle, ValueNode};
 use ferros_core::{
     AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication,
 };
@@ -956,6 +956,16 @@ pub enum ReadRequest
         /// The path.
         path: Path,
     },
+    /// Run `query` over the value its path selects from a local of the selected frame or,
+    /// when none has its root's name, a static ([`Session::query`]), starting at source
+    /// position `start`. Answered with [`Response::Query`].
+    Query
+    {
+        /// The query, parsed.
+        query: Box<Query>,
+        /// The source position to start the walk at ([`QueryOptions::start`](ferros_core::values::QueryOptions::start)).
+        start: u64,
+    },
     /// The live tasks of the program's async runtime ([`Session::async_tasks`], cached
     /// for the stop). No supported runtime linked is an empty list with a diagnostic, not
     /// an error. Answered with [`Response::AsyncTasks`].
@@ -1128,6 +1138,8 @@ pub enum Response
     },
     /// The node a path evaluated to.
     NodeEvaluation(NodeEvaluation),
+    /// The result of a [`ReadRequest::Query`].
+    Query(Box<QueryOutput>),
     /// The tasks of the program's async runtime.
     AsyncTasks(AsyncTasks),
     /// A task's logical async call chain, innermost first.

@@ -1,10 +1,14 @@
-//! Inspect the values visible in the selected frame and expand value-tree handles.
+//! Inspect the values visible in the selected frame, expand value-tree handles and run
+//! read-only queries over a collection.
 
-use ferros_controller::{Evaluation, MAX_PAGE, SessionState};
+use ferros_controller::{Evaluation, MAX_PAGE, Query as ValueQuery, QueryValue, SessionState};
 use ferros_core::DebuggerError;
 use ferros_core::values::{ChildKind, FormatOptions, Path, ValueHandle, ValueNode};
-use ferros_protocol::params::{ExpandValueParams, HandleParam, PrintParams};
-use ferros_protocol::payloads::{Locals as LocalsData, Print as PrintData, ValueChildrenPage};
+use ferros_protocol::params::{ExpandValueParams, HandleParam, PrintParams, QueryParams};
+use ferros_protocol::payloads::{
+    Locals as LocalsData, Print as PrintData, QueryAnswer, QueryBudgetExceeded, QueryResult, QueryVariantCount,
+    ValueChildrenPage,
+};
 use ferros_protocol::{ResponseData, Variable};
 use serde_json::{Map, Value};
 
@@ -418,3 +422,122 @@ fn expand_value(
         stop: Some(stamped.stop_generation),
     }))
 }
+
+/// `query <path> | <stage> ...`: filter, project and count a collection in the selected
+/// frame, server-side, within budgets (see `values/query`).
+pub struct Query;
+
+impl ReplCommand for Query
+{
+    fn names(&self) -> &'static [&'static str]
+    {
+        &["query"]
+    }
+
+    fn summary(&self) -> &'static str
+    {
+        "filter, project and count a collection, read-only and within budgets"
+    }
+
+    fn help(&self) -> &'static str
+    {
+        "query <path> | <stage> | ... [--start <n>]\n\nRun read-only stages over a value of the selected frame, with \
+         the path in print's grammar (a local or static, or a field of one):\n  len | count   how many elements\n  keys          \
+         the names of the elements (map keys, field names, [n] for a sequence)\n  first n | slice a..b   elements by \
+         position\n  map <rel>     each element's value at a path relative to it (.field, [i], *)\n  where <rel> <op> <literal>\
+         \n                op: == != < <= > >=; literal: an integer, true, false, 'c' or \"text\"\n  where <rel> is \
+         <Variant>   elements whose enum value at <rel> holds that variant (Err, or Result::Err)\n  min | max      the \
+         least or greatest integer, bool, char or string element\n  variants      how many elements hold each enum \
+         variant\n\nA query with no stage prints the value itself. Elements are read in memory order, up to \
+         100,000 elements, 16 MiB and 250 ms; a partial result names its budget and the cursor to resume from with \
+         --start <n> (or \"start\" in JSON). A query only reads memory: it calls no function and does no arithmetic. \
+         Results with children end in #<handle>, which expand_value takes."
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
+    {
+        let (text, start) = split_start(args)?;
+        query(ctx, text, start.unwrap_or(0))
+    }
+
+    fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+    {
+        let params: QueryParams = decode("query", args)?;
+        query(ctx, params.query.trim(), params.start.unwrap_or(0))
+    }
+}
+
+/// Split a trailing `--start <n>` off a query's text.
+fn split_start(args: &str) -> Result<(&str, Option<u64>), CommandError>
+{
+    match args.rsplit_once(" --start ") {
+        Some((text, raw)) => Ok((text.trim(), Some(parse_number(raw.trim())?))),
+        None => Ok((args.trim(), None)),
+    }
+}
+
+/// Run the query `text` over the selected frame from source position `start`, and answer
+/// with its result. Result nodes take children handles, as `print` does.
+fn query(ctx: &mut Ctx<'_>, text: &str, start: u64) -> CommandResult
+{
+    if text.is_empty() {
+        return Err(CommandError::invalid("usage: query <path> | <stage> ... [--start <n>]"));
+    }
+    let query = ValueQuery::parse(text).map_err(|error| CommandError::invalid(format!("cannot run '{text}': {error}")))?;
+    let status = ctx.status()?;
+    if ctx.debugger.selected_task(status.stop_generation).is_some() {
+        return Err(CommandError::invalid(
+            "query reads the selected frame's locals and statics, not an async task's; select a frame instead",
+        ));
+    }
+    let query_text = query.to_string();
+    let stamped = ctx.controller().query_stamped(query, start)?;
+    let stop = stamped.stop_generation;
+    ctx.debugger.sync_value_handles(stop);
+    let output = stamped.value;
+    let answer = match output.value {
+        QueryValue::Node(node) => QueryAnswer::Node {
+            variable: query_variable(ctx, &node),
+        },
+        QueryValue::Count(count) => QueryAnswer::Count { count },
+        QueryValue::Keys(keys) => QueryAnswer::Keys { keys },
+        QueryValue::Nodes(nodes) => QueryAnswer::Nodes {
+            nodes: nodes.iter().map(|node| query_variable(ctx, node)).collect(),
+        },
+        QueryValue::Extreme(node) => QueryAnswer::Extreme {
+            variable: node.as_ref().map(|node| query_variable(ctx, node)),
+        },
+        QueryValue::Variants { counts, other } => QueryAnswer::Variants {
+            counts: counts
+                .into_iter()
+                .map(|count| QueryVariantCount {
+                    name: count.name,
+                    count: count.count,
+                })
+                .collect(),
+            other,
+        },
+    };
+    Ok(ResponseData::Query(QueryResult {
+        query: query_text,
+        answer,
+        visited: output.visited,
+        total: output.total,
+        budget_exceeded: output.budget_exceeded.map(|exceeded| QueryBudgetExceeded {
+            limit: exceeded.limit.as_str().to_owned(),
+            cursor: exceeded.cursor,
+        }),
+        skipped: output.skipped,
+        first_error: output.first_error,
+        incomplete: output.incomplete,
+        stop: Some(stop),
+    }))
+}
+
+/// A query's result node as a wire variable, with a children handle when it expands.
+fn query_variable(ctx: &mut Ctx<'_>, node: &ValueNode) -> ferros_protocol::Variable
+{
+    let handle = ctx.debugger.register_value_children(node.children);
+    ferros_protocol::Variable::from_node(node, handle)
+}
+

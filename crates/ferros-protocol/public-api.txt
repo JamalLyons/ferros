@@ -736,6 +736,7 @@ pub ferros_protocol::envelope::ResponseData::Launched(ferros_protocol::payloads:
 pub ferros_protocol::envelope::ResponseData::Locals(ferros_protocol::payloads::Locals)
 pub ferros_protocol::envelope::ResponseData::Memory(ferros_protocol::payloads::Memory)
 pub ferros_protocol::envelope::ResponseData::Print(ferros_protocol::payloads::Print)
+pub ferros_protocol::envelope::ResponseData::Query(ferros_protocol::payloads::QueryResult)
 pub ferros_protocol::envelope::ResponseData::Quit(ferros_protocol::payloads::Quit)
 pub ferros_protocol::envelope::ResponseData::Registers(ferros_protocol::payloads::RegisterSet)
 pub ferros_protocol::envelope::ResponseData::Status(ferros_protocol::payloads::Status)
@@ -982,6 +983,9 @@ pub ferros_protocol::params::MemoryParams::address: ferros_protocol::params::Add
 pub ferros_protocol::params::MemoryParams::length: core::option::Option<u64>
 pub struct ferros_protocol::params::PrintParams
 pub ferros_protocol::params::PrintParams::path: alloc::string::String
+pub struct ferros_protocol::params::QueryParams
+pub ferros_protocol::params::QueryParams::query: alloc::string::String
+pub ferros_protocol::params::QueryParams::start: core::option::Option<u64>
 pub struct ferros_protocol::params::ResumeParams
 pub ferros_protocol::params::ResumeParams::full: core::option::Option<bool>
 pub ferros_protocol::params::ResumeParams::show: core::option::Option<alloc::vec::Vec<alloc::string::String>>
@@ -1031,6 +1035,20 @@ pub ferros_protocol::payloads::Ownership::Attached
 pub ferros_protocol::payloads::Ownership::Launched
 impl core::convert::From<ferros_core::session::ProcessOwnership> for ferros_protocol::payloads::Ownership
 pub fn ferros_protocol::payloads::Ownership::from(ferros_core::session::ProcessOwnership) -> Self
+pub enum ferros_protocol::payloads::QueryAnswer
+pub ferros_protocol::payloads::QueryAnswer::Count
+pub ferros_protocol::payloads::QueryAnswer::Count::count: u64
+pub ferros_protocol::payloads::QueryAnswer::Extreme
+pub ferros_protocol::payloads::QueryAnswer::Extreme::variable: core::option::Option<ferros_protocol::variable::Variable>
+pub ferros_protocol::payloads::QueryAnswer::Keys
+pub ferros_protocol::payloads::QueryAnswer::Keys::keys: alloc::vec::Vec<alloc::string::String>
+pub ferros_protocol::payloads::QueryAnswer::Node
+pub ferros_protocol::payloads::QueryAnswer::Node::variable: ferros_protocol::variable::Variable
+pub ferros_protocol::payloads::QueryAnswer::Nodes
+pub ferros_protocol::payloads::QueryAnswer::Nodes::nodes: alloc::vec::Vec<ferros_protocol::variable::Variable>
+pub ferros_protocol::payloads::QueryAnswer::Variants
+pub ferros_protocol::payloads::QueryAnswer::Variants::counts: alloc::vec::Vec<ferros_protocol::payloads::QueryVariantCount>
+pub ferros_protocol::payloads::QueryAnswer::Variants::other: u64
 pub enum ferros_protocol::payloads::QuitAction
 pub ferros_protocol::payloads::QuitAction::Detached
 pub ferros_protocol::payloads::QuitAction::DetachedSuspended
@@ -1153,6 +1171,22 @@ pub ferros_protocol::payloads::Print::variable: ferros_protocol::variable::Varia
 impl ferros_protocol::payloads::Print
 pub fn ferros_protocol::payloads::Print::new(impl core::convert::Into<alloc::string::String>, &ferros_controller::inspect::RenderedValue) -> Self
 pub fn ferros_protocol::payloads::Print::with_stop(self, u64) -> Self
+pub struct ferros_protocol::payloads::QueryBudgetExceeded
+pub ferros_protocol::payloads::QueryBudgetExceeded::cursor: u64
+pub ferros_protocol::payloads::QueryBudgetExceeded::limit: alloc::string::String
+pub struct ferros_protocol::payloads::QueryResult
+pub ferros_protocol::payloads::QueryResult::answer: ferros_protocol::payloads::QueryAnswer
+pub ferros_protocol::payloads::QueryResult::budget_exceeded: core::option::Option<ferros_protocol::payloads::QueryBudgetExceeded>
+pub ferros_protocol::payloads::QueryResult::first_error: core::option::Option<alloc::string::String>
+pub ferros_protocol::payloads::QueryResult::incomplete: core::option::Option<alloc::string::String>
+pub ferros_protocol::payloads::QueryResult::query: alloc::string::String
+pub ferros_protocol::payloads::QueryResult::skipped: u64
+pub ferros_protocol::payloads::QueryResult::stop: core::option::Option<u64>
+pub ferros_protocol::payloads::QueryResult::total: core::option::Option<u64>
+pub ferros_protocol::payloads::QueryResult::visited: u64
+pub struct ferros_protocol::payloads::QueryVariantCount
+pub ferros_protocol::payloads::QueryVariantCount::count: u64
+pub ferros_protocol::payloads::QueryVariantCount::name: alloc::string::String
 pub struct ferros_protocol::payloads::Quit
 pub ferros_protocol::payloads::Quit::action: ferros_protocol::payloads::QuitAction
 pub ferros_protocol::payloads::Quit::pid: core::option::Option<u32>
@@ -1505,6 +1539,7 @@ pub ferros_protocol::ResponseData::Launched(ferros_protocol::payloads::Started)
 pub ferros_protocol::ResponseData::Locals(ferros_protocol::payloads::Locals)
 pub ferros_protocol::ResponseData::Memory(ferros_protocol::payloads::Memory)
 pub ferros_protocol::ResponseData::Print(ferros_protocol::payloads::Print)
+pub ferros_protocol::ResponseData::Query(ferros_protocol::payloads::QueryResult)
 pub ferros_protocol::ResponseData::Quit(ferros_protocol::payloads::Quit)
 pub ferros_protocol::ResponseData::Registers(ferros_protocol::payloads::RegisterSet)
 pub ferros_protocol::ResponseData::Status(ferros_protocol::payloads::Status)

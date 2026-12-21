@@ -28,6 +28,7 @@ const TOOLS: &[&str] = &[
     "locals",
     "print",
     "expand_value",
+    "query",
     "quit",
 ];
 
@@ -355,6 +356,48 @@ fn mcp_resume_tools_bring_the_stop_bundle()
         let stop = client.call_ok("continue", &json!({"show": []}));
         assert!(stop["stopped"].get("locals").is_none(), "{stop}");
         assert!(stop["stopped"].get("operands").is_none(), "{stop}");
+
+        client.call_ok("quit", &json!({}));
+        drop(client.stdin.take());
+        let status = client.child.wait().expect("wait for ferros-mcp");
+        assert!(status.success(), "ferros-mcp exited with {status}");
+    });
+}
+
+/// Issue #1277: `ferros-mcp` exposes `query`, which filters a 3,000-entry map in the
+/// debugger and answers with the matching entries and the map's total.
+#[test]
+fn an_mcp_client_queries_a_map_without_printing_it()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|t| {
+        let fixture = fixture!("values_maps");
+        let tag = t.tag();
+        let mut client = Client::start();
+
+        client.request(
+            "initialize",
+            &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+        let program = fixture.path().display().to_string();
+        client.call_ok("launch", &json!({"program": program, "args": [tag.as_str()]}));
+        client.call_ok(
+            "break",
+            &json!({"location": format!("values_maps.rs:{}", fixture.marker_line("inspect"))}),
+        );
+        client.call_ok("continue", &json!({}));
+
+        let found = client.call_ok("query", &json!({"query": "m | where is Err"}));
+        assert_eq!(found["type"], "query", "{found}");
+        assert_eq!(found["data"]["total"], 3000, "{found}");
+        assert_eq!(
+            found["data"]["answer"]["nodes"].as_array().expect("nodes").len(),
+            4,
+            "{found}"
+        );
 
         client.call_ok("quit", &json!({}));
         drop(client.stdin.take());

@@ -17,6 +17,7 @@
 //! | `async_backtrace` | `{"task_id"}` (or `{"id"}`) | [`AsyncBacktraceParams`] |
 //! | `print` | `{"path"}` (or `{"expression"}`) | [`PrintParams`] |
 //! | `expand_value` | `{"handle", "start"?, "count"?, "stop"?}` | [`ExpandValueParams`] |
+//! | `query` | `{"query", "start"?}` | [`QueryParams`] |
 //! | `continue` (`c`), `next` (`n`), `step` (`s`), `finish` (`fin`) | `{"show"?, "view"?, "full"?}` | [`ResumeParams`] |
 //!
 //! An address ([`AddressParam`]) is a JSON unsigned integer or a string in the CLI's number
@@ -301,6 +302,25 @@ pub struct PrintParams
     /// The path; `expression` is accepted as another name for it.
     #[serde(alias = "expression")]
     pub path: String,
+}
+
+/// `query` arguments: a query in `query`'s grammar (`results | where is Err`) and the
+/// source position to resume a budget-stopped walk at.
+///
+/// ```json
+/// {"query": "m | where is Err"}
+/// {"query": "m | where is Err", "start": 2990}
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueryParams
+{
+    /// The query: a `print` path, then `|` stages (see `query`'s help).
+    pub query: String,
+    /// The source position to start the walk at: a `cursor` from an earlier partial
+    /// result; 0 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<u64>,
 }
 
 /// `expand_value` arguments: a `children_handle` and the page of children to return.

@@ -26,7 +26,7 @@ use ferros_core::session::{
 use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
 };
-use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
+use ferros_core::values::{FormatOptions, LogMessage, Path, Query, QueryOutput, ValueCondition, ValueHandle, ValueNode};
 use ferros_core::{
     AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication,
 };
@@ -1459,6 +1459,36 @@ impl Requester
             Response::NodeEvaluation(evaluation) => Ok(evaluation),
             other => Err(unexpected(&other)),
         })
+    }
+
+    /// Run `query` over a local of the selected frame or a static ([`ReadRequest::Query`]),
+    /// starting at source position `start`.
+    ///
+    /// # Errors
+    ///
+    /// The query's parse or evaluation error, or the session's error reading the frame.
+    pub fn query(&self, query: Query, start: u64) -> Result<QueryOutput>
+    {
+        self.query_stamped(query, start).map(Stamped::into_value)
+    }
+
+    /// [`query`](Self::query), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The query's parse or evaluation error, or the session's error reading the frame.
+    pub fn query_stamped(&self, query: Query, start: u64) -> Result<Stamped<QueryOutput>>
+    {
+        self.stamped(
+            ReadRequest::Query {
+                query: Box::new(query),
+                start,
+            },
+            |response| match response {
+                Response::Query(output) => Ok(*output),
+                other => Err(unexpected(&other)),
+            },
+        )
     }
 
     /// The live tasks of the program's async runtime ([`Request::AsyncTasks`]).

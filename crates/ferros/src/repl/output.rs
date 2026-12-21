@@ -21,14 +21,16 @@
 //! - `---- Threads, async tasks and frames ----`: `threads`, `thread`,
 //!   `async_task_state_name`, `async_tasks`, `async_backtrace`, `format_async_frame`,
 //!   `format_frame`, `images`, `help`.
-//! - `---- Values ----`: `stop_bundle`, `variable_line`, `push_handle`, `locals`, `print`, `globals`.
+//! - `---- Values ----`: `stop_bundle`, `variable_line`, `push_handle`, `locals`, `print`, `globals`,
+//!   `query`, `query_footer`.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use ferros_protocol::payloads::{
-    Backtrace, BreakpointToggled, Catch, Globals, Help, HiddenFrames, ImagesList, Locals, Memory, Ownership, Print, Quit,
-    QuitAction, RegisterSet, Started, State, Status, StepFilter, ThreadSelected, ThreadsList,
+    Backtrace, BreakpointToggled, Catch, Globals, Help, HiddenFrames, ImagesList, Locals, Memory, Ownership, Print,
+    QueryAnswer, QueryResult, Quit, QuitAction, RegisterSet, Started, State, Status, StepFilter, ThreadSelected,
+    ThreadsList,
 };
 use ferros_protocol::{
     AsyncBacktrace, AsyncFrame, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation, BreakpointSite,
@@ -142,6 +144,7 @@ impl Text<'_>
             ResponseData::Locals(locals) => self::locals(&mut text, locals),
             ResponseData::Print(print) => self::print(&mut text, print),
             ResponseData::Globals(globals) => self::globals(&mut text, globals),
+            ResponseData::Query(result) => self::query(&mut text, result),
             ResponseData::ValueChildren(page) => {
                 for child in &page.children {
                     variable_line(&mut text, &child.name, child);
@@ -978,6 +981,68 @@ fn globals(text: &mut String, globals: &Globals)
         }
         push_handle(text, variable);
         text.push('\n');
+    }
+}
+
+/// `query`: the answer's lines, then a footer for a partial, skipped or incomplete walk.
+fn query(text: &mut String, result: &QueryResult)
+{
+    match &result.answer {
+        QueryAnswer::Node { variable } => variable_line(text, &result.query, variable),
+        QueryAnswer::Count { count } => line(text, format_args!("{count}")),
+        QueryAnswer::Keys { keys } => {
+            for key in keys {
+                line(text, format_args!("{key}"));
+            }
+        }
+        QueryAnswer::Nodes { nodes } => {
+            if nodes.is_empty() {
+                text.push_str("no matches\n");
+            }
+            for node in nodes {
+                variable_line(text, &node.name, node);
+            }
+            if let Some(total) = result.total {
+                line(
+                    text,
+                    format_args!("({} matched, {} of {total} visited)", nodes.len(), result.visited),
+                );
+            }
+        }
+        QueryAnswer::Extreme {
+            variable: Some(variable),
+        } => variable_line(text, &variable.name, variable),
+        QueryAnswer::Extreme { variable: None } => text.push_str("none\n"),
+        QueryAnswer::Variants { counts, other } => {
+            for count in counts {
+                line(text, format_args!("{}: {}", count.name, count.count));
+            }
+            if *other > 0 {
+                line(text, format_args!("other: {other}"));
+            }
+        }
+    }
+    query_footer(text, result);
+}
+
+/// The lines after a query's answer that say what it skipped or could not reach.
+fn query_footer(text: &mut String, result: &QueryResult)
+{
+    if let Some(exceeded) = &result.budget_exceeded {
+        line(
+            text,
+            format_args!(
+                "partial: stopped at the {} budget; resume with --start {}",
+                exceeded.limit, exceeded.cursor
+            ),
+        );
+    }
+    if result.skipped > 0 {
+        let reason = result.first_error.as_deref().unwrap_or("unreadable");
+        line(text, format_args!("skipped {}: {reason}", result.skipped));
+    }
+    if let Some(reason) = &result.incomplete {
+        line(text, format_args!("incomplete: {reason}"));
     }
 }
 

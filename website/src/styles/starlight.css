@@ -377,6 +377,10 @@ h1#_top {
   font-weight: 620;
 }
 
+.starlight-aside__title + .starlight-aside__content {
+  margin-top: 0.75rem;
+}
+
 .starlight-aside--note {
   --sl-color-asides-border: #7d8996;
   --sl-color-asides-text-accent: var(--ferros-ink);
@@ -478,6 +482,8 @@ starlight-tabs [role='tab'] {
   color: var(--ferros-dim);
   font-size: 0.875rem;
   font-weight: 550;
+  min-height: 2.75rem;
+  padding-block: 0.5rem;
 }
 
 starlight-tabs [role='tab'][aria-selected='true'] {
@@ -549,18 +555,18 @@ site-search button[data-open-modal] {
   color: var(--ferros-dim);
 }
 
-/* Phones: the search icon and the menu toggle are one pair of 2.25rem steel squares. */
+/* Phones: the search icon and the menu toggle are one pair of 2.75rem steel squares. */
 @media (max-width: 49.99em) {
   site-search button[data-open-modal] {
     justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
+    width: 2.75rem;
+    height: 2.75rem;
     padding: 0;
     font-size: 1.125rem;
   }
 
   :root {
-    --sl-menu-button-size: 2.25rem;
+    --sl-menu-button-size: 2.75rem;
   }
 
   .sl-menu-button,

@@ -94,14 +94,22 @@ impl Client
         reply["result"].clone()
     }
 
-    /// Call tool `name`; returns its structured result and `isError`.
-    fn call(&mut self, name: &str, arguments: &Value) -> (Value, bool)
+    /// Call tool `name`; returns its raw text, structured result, and `isError`.
+    fn call_raw(&mut self, name: &str, arguments: &Value) -> (String, Value, bool)
     {
         let result = self.request("tools/call", &json!({"name": name, "arguments": arguments}));
         let text = result["content"][0]["text"].as_str().expect("text content");
+        assert!(!text.contains('\n'), "{name} text content is not single-line JSON: {text}");
         let parsed: Value = serde_json::from_str(text).expect("text content is JSON");
         assert_eq!(parsed, result["structuredContent"], "text and structured content differ");
-        (parsed, result["isError"].as_bool().expect("isError"))
+        (text.to_owned(), parsed, result["isError"].as_bool().expect("isError"))
+    }
+
+    /// Call tool `name`; returns its structured result and `isError`.
+    fn call(&mut self, name: &str, arguments: &Value) -> (Value, bool)
+    {
+        let (_, parsed, is_error) = self.call_raw(name, arguments);
+        (parsed, is_error)
     }
 
     /// Call tool `name` and fail if it reports an error.
@@ -166,8 +174,12 @@ fn an_mcp_client_debugs_a_fixture_through_ferros_mcp()
             "{breakpoint}"
         );
 
-        // `continue` returns the stop it leads to.
-        let stop = client.call_ok("continue", &json!({}));
+        // `continue` returns the stop it leads to, with `reason` before `location`.
+        let (stop_text, stop, stop_err) = client.call_raw("continue", &json!({}));
+        assert!(!stop_err, "continue failed: {stop}");
+        let reason_pos = stop_text.find(r#""reason":"#).expect("reason in stop text");
+        let location_pos = stop_text.find(r#""location":"#).expect("location in stop text");
+        assert!(reason_pos < location_pos, "expected reason before location: {stop_text}");
         let stopped = &stop["stopped"];
         assert_eq!(
             (&stopped["reason"], &stopped["location"]["line"]),
@@ -183,7 +195,12 @@ fn an_mcp_client_debugs_a_fixture_through_ferros_mcp()
         let innermost = frames[0]["function"].as_str().unwrap_or_default();
         assert!(innermost.ends_with("::tick"), "{backtrace}");
 
-        let locals = client.call_ok("locals", &json!({}));
+        let (locals_text, locals, locals_err) = client.call_raw("locals", &json!({}));
+        assert!(!locals_err, "locals failed: {locals}");
+        assert!(
+            locals_text.starts_with(r#"{"type":"locals","data":{"frame_index":0,"variables":[{"name":"#),
+            "expected compact locals text in ferros rpc key order: {locals_text}"
+        );
         let variables = locals["data"]["variables"]
             .as_array()
             .unwrap_or_else(|| panic!("variables: {locals}"));

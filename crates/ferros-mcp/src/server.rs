@@ -97,9 +97,13 @@ impl Server
             .tools
             .call(name, arguments)
             .ok_or_else(|| (-32602, format!("unknown tool: {name}")))?;
-        let text = serde_json::to_string_pretty(&outcome.value).unwrap_or_default();
+        debug_assert_eq!(
+            serde_json::from_str::<Value>(&outcome.text).ok().as_ref(),
+            Some(&outcome.value),
+            "compact text and structuredContent must match"
+        );
         Ok(json!({
-            "content": [{"type": "text", "text": text}],
+            "content": [{"type": "text", "text": outcome.text}],
             "structuredContent": outcome.value,
             "isError": outcome.is_error,
         }))

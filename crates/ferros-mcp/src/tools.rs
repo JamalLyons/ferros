@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::session::{Reply, RpcSession};
+use crate::session::{Reply, RpcSession, append_json_field, json_string};
 
 /// How long a request (not a resume) may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -22,24 +22,32 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a resume waits for its stop when the call names no `timeout_ms`.
 const DEFAULT_STOP_TIMEOUT_MS: u64 = 30_000;
 
-/// A tool's result: JSON for the client and whether it is an error.
+/// A tool's result: compact ordered JSON text, structured JSON for the client, and whether it is an error.
 pub struct Outcome
 {
+    pub text: String,
     pub value: Value,
     pub is_error: bool,
 }
 
 impl Outcome
 {
-    fn ok(value: Value) -> Self
+    fn ok(text: String, value: Value) -> Self
     {
-        Self { value, is_error: false }
+        Self {
+            text,
+            value,
+            is_error: false,
+        }
     }
 
     fn error(message: impl Into<String>) -> Self
     {
+        let message = message.into();
+        let text = format!(r#"{{"error":{{"code":"mcp","message":{}}}}}"#, json_string(&message));
         Self {
-            value: json!({"error": {"code": "mcp", "message": message.into()}}),
+            text,
+            value: json!({"error": {"code": "mcp", "message": message}}),
             is_error: true,
         }
     }
@@ -47,8 +55,19 @@ impl Outcome
     fn reply(reply: &Reply) -> Self
     {
         Self {
+            text: reply.to_text(),
             value: reply.to_json(),
             is_error: matches!(reply, Reply::Err { .. }),
+        }
+    }
+
+    fn push_program_output(&mut self, output: String)
+    {
+        if !output.is_empty()
+            && let Some(object) = self.value.as_object_mut()
+        {
+            append_json_field(&mut self.text, "program_output", &json_string(&output));
+            object.insert("program_output".to_owned(), Value::String(output));
         }
     }
 }
@@ -120,12 +139,7 @@ impl Tools
         let Some(session) = self.session.as_mut() else {
             return outcome;
         };
-        let output = session.take_output();
-        if !output.is_empty()
-            && let Some(object) = outcome.value.as_object_mut()
-        {
-            object.insert("program_output".to_owned(), Value::String(output));
-        }
+        outcome.push_program_output(session.take_output());
         if session.ended() {
             self.session = None;
         }
@@ -187,24 +201,32 @@ impl Tools
             Err(message) => return Outcome::error(message),
         };
         let started = match session.wait_event(&[event], START_TIMEOUT) {
-            Ok((_, data)) => data,
+            Ok(started) => started,
             Err(message) => return Outcome::error(message),
         };
-        let mut value = json!({event: started});
+        let mut text = format!("{{{}:{}}}", json_string(event), started.raw_data);
+        let mut value = json!({event: started.data});
         if then_stop {
             match session.wait_stop(START_TIMEOUT) {
-                Ok(Some((name, data))) => {
-                    value[name] = data;
+                Ok(Some(stop)) => {
+                    append_json_field(&mut text, &stop.name, &stop.raw_data);
+                    value[stop.name] = stop.data;
                 }
-                Ok(None) => value["state"] = json!("running"),
+                Ok(None) => {
+                    append_json_field(&mut text, "state", r#""running""#);
+                    value["state"] = json!("running");
+                }
                 Err(message) => return Outcome::error(message),
             }
         } else {
+            let next = "set breakpoints with `break`, then call `continue`";
+            append_json_field(&mut text, "state", r#""stopped""#);
+            append_json_field(&mut text, "next", &json_string(next));
             value["state"] = json!("stopped");
-            value["next"] = json!("set breakpoints with `break`, then call `continue`");
+            value["next"] = json!(next);
         }
         self.session = Some(session);
-        Outcome::ok(value)
+        Outcome::ok(text, value)
     }
 
     fn session(&mut self) -> Result<&mut RpcSession, Outcome>
@@ -260,7 +282,7 @@ impl Tools
             Err(message) => return Outcome::error(message),
         };
         match &reply {
-            Reply::Ok { kind, data } if kind == "status" && data["state"] == "running" => self.wait(timeout),
+            Reply::Ok { kind, data, .. } if kind == "status" && data["state"] == "running" => self.wait(timeout),
             _ => Outcome::reply(&reply),
         }
     }
@@ -272,11 +294,17 @@ impl Tools
             Err(outcome) => return outcome,
         };
         match session.wait_stop(timeout) {
-            Ok(Some((name, data))) => Outcome::ok(json!({name: data})),
-            Ok(None) => Outcome::ok(json!({
-                "state": "running",
-                "next": "the program has not stopped yet: call `wait` again, or `interrupt` to stop it",
-            })),
+            Ok(Some(stop)) => Outcome::ok(
+                format!("{{{}:{}}}", json_string(&stop.name), stop.raw_data),
+                json!({stop.name: stop.data}),
+            ),
+            Ok(None) => {
+                let next = "the program has not stopped yet: call `wait` again, or `interrupt` to stop it";
+                Outcome::ok(
+                    format!(r#"{{"state":"running","next":{}}}"#, json_string(next)),
+                    json!({"state": "running", "next": next}),
+                )
+            }
             Err(message) => Outcome::error(message),
         }
     }
@@ -284,19 +312,13 @@ impl Tools
     fn quit(&mut self) -> Outcome
     {
         let Some(mut session) = self.session.take() else {
-            return Outcome::ok(json!({"state": "no_session"}));
+            return Outcome::ok(r#"{"state":"no_session"}"#.to_owned(), json!({"state": "no_session"}));
         };
-        let outcome = match session.request("quit", &json!({}), REQUEST_TIMEOUT) {
+        let mut outcome = match session.request("quit", &json!({}), REQUEST_TIMEOUT) {
             Ok(reply) => Outcome::reply(&reply),
             Err(message) => Outcome::error(message),
         };
-        let output = session.take_output();
-        let mut outcome = outcome;
-        if !output.is_empty()
-            && let Some(object) = outcome.value.as_object_mut()
-        {
-            object.insert("program_output".to_owned(), Value::String(output));
-        }
+        outcome.push_program_output(session.take_output());
         outcome
     }
 }

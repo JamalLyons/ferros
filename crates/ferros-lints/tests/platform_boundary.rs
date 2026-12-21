@@ -2470,10 +2470,15 @@ fn ferros_macos_test_hooks_are_unreachable_without_test_util()
 
     let root = workspace_root();
     let target_dir = PathBuf::from(workspace_metadata()["target_directory"].as_str().expect("target_directory"));
+    // Dedicated target dir: RUSTC_BOOTSTRAP would otherwise dirty the shared build graph.
+    let rustdoc_json_dir = target_dir.join("rustdoc-json");
 
     let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into()))
         .env("RUSTC_BOOTSTRAP", "1")
-        .args(RUSTDOC_ARGS)
+        .arg("rustdoc")
+        .arg("--target-dir")
+        .arg(&rustdoc_json_dir)
+        .args(&RUSTDOC_ARGS[1..])
         .current_dir(root)
         .output()
         .expect("run cargo rustdoc for ferros-macos");
@@ -2483,7 +2488,7 @@ fn ferros_macos_test_hooks_are_unreachable_without_test_util()
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let json_path = target_dir.join("doc/ferros_macos.json");
+    let json_path = rustdoc_json_dir.join("doc/ferros_macos.json");
     let raw = fs::read_to_string(&json_path).unwrap_or_else(|err| panic!("read {}: {err}", json_path.display()));
     let doc: Value = serde_json::from_str(&raw).expect("parse ferros_macos rustdoc json");
     let index = doc["index"].as_object().expect("rustdoc index");

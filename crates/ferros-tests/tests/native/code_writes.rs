@@ -130,6 +130,8 @@ fn run_original(d: &mut Debuggee, calls: Address, previous: Option<Address>, rou
 #[test]
 fn planted_trap_is_executed_once_the_target_runs()
 {
+    // `hot_loop` keeps THREADS cores busy: timing-window tests on this Mac wait for it.
+    let _load = harness::spinner_load();
     harness::run(|t| {
         let fixture = fixture!("hot_loop");
         let mut d = t.launch_with_args(&fixture, &[&THREADS.to_string(), "--code-writes"]);

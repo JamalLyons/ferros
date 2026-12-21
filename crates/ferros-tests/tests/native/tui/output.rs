@@ -3,8 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use ferros_tests::fixture;
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
+use ferros_tests::{fixture, harness};
 
 use super::run;
 
@@ -57,6 +57,8 @@ fn stdio_streams_shows_stdout_and_stderr_with_marks()
 #[test]
 fn stdio_burst_keeps_ui_responsive_within_one_second()
 {
+    // Asserts a wall-clock window: no other timing or spinner test on this Mac runs meanwhile.
+    let _timing = harness::exclusive_timing();
     run(|t| {
         let tag = t.tag();
         let mut tui = TuiScreen::launch(&tag, &fixture!("stdio_burst"));

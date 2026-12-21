@@ -1,7 +1,7 @@
 //! Real-process pty tests for `ferros tui` launch dialog and attach process picker (#872).
 
 use std::fmt::Write as _;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
 use ferros_tests::{fixture, harness, scratch};
@@ -64,6 +64,8 @@ const BURST_DEADLINE: Duration = Duration::from_secs(1);
 #[test]
 fn a_200_character_burst_of_keys_reaches_a_text_field_within_a_second()
 {
+    // Asserts a wall-clock window: no other timing or spinner test on this Mac runs meanwhile.
+    let _timing = harness::exclusive_timing();
     run(|t| {
         let tag = t.tag();
         let mut tui = TuiScreen::tui_launcher(&tag, &[], &[]);
@@ -87,6 +89,44 @@ fn a_200_character_burst_of_keys_reaches_a_text_field_within_a_second()
     });
 }
 
+/// The pid on the attach picker's selected row (`▶  <pid>  <user>  <name> ...`).
+fn selected_pid(tui: &TuiScreen) -> (u16, u32)
+{
+    let (row, line) = tui.wait_for(r"▶\s+\d+\s", TIMEOUT);
+    let pid = line
+        .split_whitespace()
+        .skip_while(|word| *word != "▶")
+        .nth(1)
+        .and_then(|word| word.parse().ok())
+        .unwrap_or_else(|| panic!("no pid on the selected row {line:?}\n{}", tui.dump()));
+    (row, pid)
+}
+
+/// Move the attach picker's selection to `pid`, which is listed. Other worktrees' fixtures of
+/// the same name match the same query and may be listed first; attaching to one would debug
+/// another test run's process.
+fn select_process(tui: &mut TuiScreen, pid: u32)
+{
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let (target, _) = tui.wait_for(&format!(r"\s{pid}\s.*ferros-fixture-"), TIMEOUT);
+        let (row, selected) = selected_pid(tui);
+        if selected == pid {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the selection did not reach {pid}\n{}", tui.dump());
+        tui.send_keys(if row < target { b"\x1b[B" } else { b"\x1b[A" });
+        while selected_pid(tui).1 == selected {
+            assert!(
+                Instant::now() < deadline,
+                "the selection stayed on {selected}\n{}",
+                tui.dump()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 #[test]
 fn ferros_tui_attach_picker_finds_running_loop_counter_by_name()
 {
@@ -106,6 +146,7 @@ fn ferros_tui_attach_picker_finds_running_loop_counter_by_name()
         // Fuzzy-search by process name.
         tui.send_keys(b"loop_counter");
         tui.wait_for(&format!(r"{pid}.*ferros-fixture-loop_counter"), TIMEOUT);
+        select_process(&mut tui, pid);
 
         // Attach to the selected process.
         tui.send_keys(b"\r");

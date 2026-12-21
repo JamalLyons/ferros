@@ -43,7 +43,7 @@ const areas: { label: string; match: RegExp }[] = [
     match: files(
       'native/(?:cli|cli_json|cli_rpc|repl_pty|non_ascii_input|stop_at_main|error_codes|error_remedies)',
       'native/dap(?:_[a-z]+)?',
-      'native/(?:cargo_targets|setup|mcp)',
+      'native/(?:cargo_targets|setup|mcp|token_budget)',
       'error_code_page',
       'public_enums',
     ),

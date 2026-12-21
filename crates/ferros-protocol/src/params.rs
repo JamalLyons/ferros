@@ -151,6 +151,14 @@ pub struct BreakParams
     /// A logpoint message template (`i={i}`), taken as written: no quoting or escapes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_message: Option<String>,
+    /// `true` to aggregate logpoint hits into one `log_report` event on the next stop or
+    /// exit instead of streaming a `log` event per hit. Requires `log_message`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collect: bool,
+    /// Optional value condition (`<path> <op> <literal>`) for recording matching hit
+    /// samples in a `collect` report (also accepted as `"where"`). Implies `collect`.
+    #[serde(default, alias = "where", skip_serializing_if = "Option::is_none")]
+    pub collect_where: Option<String>,
     /// `true` for a hardware execution breakpoint (the CLI's `break --hw`): no trap is
     /// written into target memory, and each site takes one of the CPU's few breakpoint
     /// slots.
@@ -537,6 +545,21 @@ pub struct ResumeParams
     /// In the agent view, keep addresses, scopes, the pc and the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<bool>,
+}
+
+/// `tasks` arguments: `chains` groups the tasks by identical await chain
+/// (`async_task_chains`); without it, `async_tasks_list`.
+///
+/// ```json
+/// {"chains": true}
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TasksParams
+{
+    /// Group by await chain.
+    #[serde(default)]
+    pub chains: bool,
 }
 
 /// `async_backtrace` arguments: the async task id whose logical call chain to read.

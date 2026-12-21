@@ -70,6 +70,27 @@ impl Outcome
             object.insert("program_output".to_owned(), Value::String(output));
         }
     }
+
+    fn push_log_reports(&mut self, reports: Vec<crate::session::StopEvent>)
+    {
+        if reports.is_empty() {
+            return;
+        }
+        if let Some(object) = self.value.as_object_mut() {
+            let mut raw = String::from("[");
+            let mut values = Vec::with_capacity(reports.len());
+            for (index, report) in reports.into_iter().enumerate() {
+                if index > 0 {
+                    raw.push(',');
+                }
+                raw.push_str(&report.raw_data);
+                values.push(report.data);
+            }
+            raw.push(']');
+            append_json_field(&mut self.text, "log_reports", &raw);
+            object.insert("log_reports".to_owned(), Value::Array(values));
+        }
+    }
 }
 
 /// The tools' state: the `ferros` binary and the open session, if any.
@@ -101,10 +122,7 @@ impl Tools
         let outcome = match name {
             "launch" => self.launch(arguments),
             "attach" => self.attach(arguments),
-            "break" => match string(arguments, "location") {
-                Some(location) => self.forward("break", &json!({"args": location})),
-                None => Outcome::error("`location` is required: a function, file:line or address"),
-            },
+            "break" => self.set_break(arguments),
             "backtrace" => {
                 let mut params = serde_json::Map::new();
                 if let Some(limit) = arguments.get("limit").and_then(Value::as_u64) {
@@ -116,6 +134,10 @@ impl Tools
                 self.forward("backtrace", &Value::Object(params))
             }
             "locals" => self.forward("locals", &json!({})),
+            "tasks" => {
+                let chains = arguments.get("chains").and_then(Value::as_bool).unwrap_or(true);
+                self.forward("tasks", &json!({"chains": chains}))
+            }
             "print" => match string(arguments, "expression") {
                 Some(expression) => self.forward("print", &json!({"args": expression})),
                 None => Outcome::error("`expression` is required: a variable or path such as `point.x`"),
@@ -143,17 +165,44 @@ impl Tools
         Some(self.with_output(outcome))
     }
 
-    /// Add program output received since the last call to `outcome`.
+    /// Add program output and collected logpoint reports received since the last call to `outcome`.
     fn with_output(&mut self, mut outcome: Outcome) -> Outcome
     {
         let Some(session) = self.session.as_mut() else {
             return outcome;
         };
+        outcome.push_log_reports(session.take_log_reports());
         outcome.push_program_output(session.take_output());
         if session.ended() {
             self.session = None;
         }
         outcome
+    }
+
+    fn set_break(&mut self, arguments: &Map<String, Value>) -> Outcome
+    {
+        let Some(location) = string(arguments, "location") else {
+            return Outcome::error("`location` is required: a function, file:line or address");
+        };
+        let mut args = location;
+        if let Some(condition) = string(arguments, "condition") {
+            args.push_str(" if ");
+            args.push_str(&condition);
+        }
+        if let Some(log_message) = string(arguments, "log_message") {
+            args.push_str(" log ");
+            args.push_str(&json_string(&log_message));
+        }
+        let collect = arguments.get("collect").and_then(Value::as_bool).unwrap_or(false);
+        let collect_where = string(arguments, "where").or_else(|| string(arguments, "collect_where"));
+        if collect || collect_where.is_some() {
+            args.push_str(" collect");
+            if let Some(cond) = collect_where {
+                args.push_str(" where ");
+                args.push_str(&cond);
+            }
+        }
+        self.forward("break", &json!({"args": args}))
     }
 
     fn launch(&mut self, arguments: &Map<String, Value>) -> Outcome
@@ -462,10 +511,16 @@ pub fn list() -> Value
         (
             "break",
             json!({
-                "description": "Set a breakpoint at a function (`my_crate::parse`), a source line (`main.rs:42`) or an address (`0x100003f40`).",
+                "description": "Set a breakpoint at a function (`my_crate::parse`), a source line (`main.rs:42`) or an address (`0x100003f40`). With `log_message`, acts as a non-stopping logpoint; set `collect: true` (and optional `where`) to aggregate hits into one `log_reports` summary at the next stop or exit.",
                 "inputSchema": {
                     "type": "object",
-                    "properties": {"location": {"type": "string", "description": "Function, file:line or address."}},
+                    "properties": {
+                        "location": {"type": "string", "description": "Function, file:line or address."},
+                        "condition": {"type": "string", "description": "Optional value condition (`<path> <op> <literal>`)."},
+                        "log_message": {"type": "string", "description": "Optional logpoint template (`{i} {it.qty}`) printed without stopping."},
+                        "collect": {"type": "boolean", "description": "Aggregate logpoint hits into one summary report at the next stop or exit (requires `log_message`)."},
+                        "where": {"type": "string", "description": "Optional value condition for recording matching hit samples in a `collect` report."},
+                    },
                     "required": ["location"],
                 },
             }),
@@ -507,6 +562,18 @@ pub fn list() -> Value
         (
             "locals",
             no_args("Arguments and local variables of the selected frame, with their values."),
+        ),
+        (
+            "tasks",
+            json!({
+                "description": "The async (Tokio) tasks of the stopped program, grouped by identical await chain: task ids, state, and the innermost `.await` in your code (`at` is file:line). Read one chain with `command` `backtrace`, args `--async <id>`.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "chains": {"type": "boolean", "description": "Group by await chain (default true); false lists every task."},
+                    },
+                },
+            }),
         ),
         (
             "print",

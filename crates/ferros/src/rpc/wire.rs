@@ -261,6 +261,7 @@ fn rpc_event(event: &EventData) -> String
         EventData::OutputDropped(dropped) => line("output_dropped", dropped),
         EventData::Breakpoint(breakpoint) => line("breakpoint", breakpoint),
         EventData::Log(log) => line("log", log),
+        EventData::LogReport(report) => line("log_report", report),
         // `EventData` is `#[non_exhaustive]`; an event this build has no arm for is split
         // from its serde form (`{"event": name, "data": payload}`).
         _ => {

@@ -249,7 +249,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | `finish` | `fin` | run to the caller of the current frame |
 | `stepi` | `si` | execute one instruction of the selected thread |
 | `step-filter` |  | choose which calls step runs over: step-filter [off \| std \| deps] |
-| `break` | `b` | add a breakpoint: break [--hw] &lt;file:line \| function \| *address&gt; [hits &lt;op&gt; &lt;n&gt;] [if &lt;cond&gt;] [log &lt;msg&gt;] |
+| `break` | `b` | add a breakpoint: break [--hw] &lt;file:line \| function \| *address&gt; [hits &lt;op&gt; &lt;n&gt;] [if &lt;cond&gt;] [log &lt;msg&gt; [collect [where &lt;cond&gt;]]] |
 | `condition` | `cond` | set or clear a breakpoint's conditions: condition &lt;id&gt; &lt;hit &lt;op&gt; &lt;n&gt; \| if &lt;cond&gt; \| log &lt;msg&gt; \| clear&gt; |
 | `delete` | `d` | remove a breakpoint: delete &lt;id&gt; |
 | `enable` |  | re-arm a disabled breakpoint: enable &lt;id&gt; |
@@ -264,7 +264,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | `disassemble` | `dis` | list instructions: disassemble [address \| function] [count] |
 | `threads` |  | list the threads; '*' marks the selected one |
 | `thread` |  | select a thread: thread &lt;index \| --id &lt;tid&gt;&gt; (as listed by 'threads') |
-| `tasks` |  | list live async tasks; '*' marks the selected one |
+| `tasks` |  | list live async tasks: tasks [--chains]; '*' marks the selected one |
 | `task` |  | select an async task: task &lt;id&gt; (as listed by 'tasks') |
 | `backtrace` | `bt` | show the stack (or async call chain): backtrace [n] [--user] \| --async [task_id] |
 | `frame` | `f` | show or select a stack frame: frame [n] |

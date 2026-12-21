@@ -237,6 +237,7 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
                 hit_condition,
                 condition,
                 log_message,
+                log_collect: None,
                 hardware: false,
             },
         )
@@ -248,6 +249,10 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
         }
         Request::SetBreakpointLogMessage { id, message } => {
             inspect::update_breakpoint(session, id, |session| session.set_breakpoint_log_message(id, message))
+                .map(Response::Breakpoint)
+        }
+        Request::SetBreakpointLogCollect { id, collect } => {
+            inspect::update_breakpoint(session, id, |session| session.set_breakpoint_log_collect(id, collect))
                 .map(Response::Breakpoint)
         }
         Request::DeleteBreakpoint(id) => session.delete_breakpoint(id).map(|()| Response::Done),
@@ -287,6 +292,7 @@ pub(super) fn is_edit(request: &Request) -> bool
             | Request::SetBreakpointFromSpec(_)
             | Request::SetBreakpointCondition { .. }
             | Request::SetBreakpointLogMessage { .. }
+            | Request::SetBreakpointLogCollect { .. }
             | Request::DeleteBreakpoint(_)
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)

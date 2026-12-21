@@ -752,6 +752,24 @@ impl Requester
         }
     }
 
+    /// Enable or clear `collect` aggregation on a logpoint
+    /// ([`Request::SetBreakpointLogCollect`]), and return the updated breakpoint.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn set_breakpoint_log_collect(
+        &self,
+        id: LogicalBreakpointId,
+        collect: Option<ferros_core::LogCollect>,
+    ) -> Result<LogicalBreakpoint>
+    {
+        match self.request(Request::SetBreakpointLogCollect { id, collect })? {
+            Response::Breakpoint(breakpoint) => Ok(breakpoint),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Remove a breakpoint ([`Request::DeleteBreakpoint`]).
     ///
     /// # Errors

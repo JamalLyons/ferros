@@ -58,6 +58,8 @@ fn response_breakpoint()
             hit_condition: None,
             condition: None,
             log_message: None,
+            collect: false,
+            collect_where: None,
             pending: None,
             sites: vec![BreakpointSite {
                 address: HexAddress(0x1_0000_3e20),
@@ -431,6 +433,23 @@ fn every_response_type()
             r#"{"runtime":"tokio","tasks":[]}"#.into(),
         ),
         (
+            "tasks",
+            ResponseData::AsyncTaskChains(crate::async_task::AsyncTaskChains {
+                runtime: Some("tokio".into()),
+                groups: vec![crate::async_task::AsyncTaskGroup {
+                    ids: vec![1, 2],
+                    state: crate::async_task::AsyncTaskState::Idle,
+                    function: Some("app::leaf".into()),
+                    at: Some("src/main.rs:4".into()),
+                    root: None,
+                }],
+                diagnostic: None,
+                stop: None,
+            }),
+            "async_task_chains",
+            r#"{"runtime":"tokio","groups":[{"ids":[1,2],"state":"idle","function":"app::leaf","at":"src/main.rs:4"}]}"#.into(),
+        ),
+        (
             "async_backtrace",
             ResponseData::AsyncBacktrace(crate::async_task::AsyncBacktrace {
                 task_id: 7,
@@ -441,7 +460,7 @@ fn every_response_type()
         ),
     ];
     let tags: std::collections::HashSet<_> = cases.iter().map(|case| case.2).collect();
-    assert_eq!(tags.len(), 24, "one case per ResponseData variant");
+    assert_eq!(tags.len(), 25, "one case per ResponseData variant");
     for (command, data, type_name, json) in cases {
         golden(
             &Response::new(Some(RequestId::Number(1)), command, data),

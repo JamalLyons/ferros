@@ -188,6 +188,8 @@ fn breakpoint_object()
         hit_condition: None,
         condition: None,
         log_message: None,
+        collect: false,
+        collect_where: None,
         pending: None,
         sites: vec![BreakpointSite {
             address: HexAddress(0x1_0000_3e10),
@@ -226,6 +228,8 @@ fn breakpoint_object()
         hit_condition: None,
         condition: None,
         log_message: None,
+        collect: false,
+        collect_where: None,
         pending: Some("no process".into()),
         sites: Vec::new(),
         hardware: false,

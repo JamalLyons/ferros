@@ -364,6 +364,58 @@ fn mcp_resume_tools_bring_the_stop_bundle()
     });
 }
 
+/// Issue #1279: MCP `break` accepts `log_message`, `collect`, and `where`, returning
+/// the aggregated `log_reports` on the next stop or exit.
+#[test]
+fn mcp_break_collect_returns_log_report_on_exit()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|t| {
+        let fixture = fixture!("loop_counter");
+        let line = fixture.marker_line("loop_progress");
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+        let program = fixture.path().display().to_string();
+        client.call_ok(
+            "launch",
+            &json!({"program": program, "args": ["10", "--no-sleep", t.tag().as_str()]}),
+        );
+        let bp = client.call_ok(
+            "break",
+            &json!({
+                "location": format!("loop_counter.rs:{line}"),
+                "log_message": "{counter}",
+                "collect": true,
+                "where": "counter == 7",
+            }),
+        );
+        assert_eq!(bp["data"]["collect"], true, "{bp}");
+        assert_eq!(bp["data"]["collect_where"], "counter == 7", "{bp}");
+
+        let done = client.call_ok("continue", &json!({}));
+        assert_eq!(done["exited"]["reason"], "exited", "{done}");
+        let reports = done["log_reports"]
+            .as_array()
+            .unwrap_or_else(|| panic!("expected log_reports: {done}"));
+        assert_eq!(reports.len(), 1, "{done}");
+        assert_eq!(reports[0]["hits"], 10, "{done}");
+        assert_eq!(reports[0]["series"][0]["first"], "1", "{done}");
+        assert_eq!(reports[0]["series"][0]["last"], "10", "{done}");
+        assert_eq!(reports[0]["samples"][0]["hit"], 7, "{done}");
+        assert_eq!(reports[0]["samples"][0]["text"], "7", "{done}");
+
+        drop(client.stdin.take());
+        let status = client.child.wait().expect("wait for ferros-mcp");
+        assert!(status.success(), "ferros-mcp exited with {status}");
+    });
+}
+
 /// Issue #1277: `ferros-mcp` exposes `query`, which filters a 3,000-entry map in the
 /// debugger and answers with the matching entries and the map's total.
 #[test]

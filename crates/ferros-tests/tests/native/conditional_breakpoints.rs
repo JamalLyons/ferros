@@ -529,3 +529,100 @@ fn json_logpoint_events()
         assert!(logs.iter().all(|value| value["data"]["breakpoint_id"] == 1));
     });
 }
+
+/// Issue #1279: a `collect` logpoint over a 5,000-iteration loop emits zero per-hit
+/// `log` events and one `log_report` at exit with `hits: 5000`, capped series, and the
+/// matching `where` sample.
+#[test]
+fn logpoint_collect_5000_iterations_yields_one_report_with_where_sample()
+{
+    run_with_cli(|t| {
+        let fixture = fixture!("loop_counter");
+        let line = fixture.marker_line("loop_progress");
+        let cmd = format!("break loop_counter.rs:{line} log {{counter}} {{progress}} collect where counter == 3142");
+        let run = transcript::launch_batch_with(
+            &t.tag(),
+            &fixture,
+            &["--json"],
+            &["5000", "--no-sleep"],
+            &[&cmd, "continue"],
+            None,
+        );
+        assert!(run.status.success(), "stderr:\n{}\nstdout:\n{}", run.stderr, run.stdout);
+
+        let events: Vec<serde_json::Value> = run
+            .stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|value| value["kind"] == "event")
+            .collect();
+
+        let plain_logs: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "log").collect();
+        assert!(
+            plain_logs.is_empty(),
+            "collect logpoint must not stream per-hit log events: {plain_logs:?}"
+        );
+
+        let reports: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "log_report").collect();
+        assert_eq!(reports.len(), 1, "expected exactly one log_report:\n{}", run.stdout);
+        let data = &reports[0]["data"];
+        assert_eq!(data["breakpoint_id"], 1, "{data}");
+        assert_eq!(data["hits"], 5000, "{data}");
+
+        let series = data["series"].as_array().expect("series array");
+        assert_eq!(series.len(), 2, "{data}");
+        assert_eq!(series[0]["path"], "counter");
+        assert_eq!(series[0]["first"], "1");
+        assert_eq!(series[0]["last"], "5000");
+        assert_eq!(series[0]["distinct"], 32);
+        assert_eq!(series[0]["distinct_capped"], true);
+        assert!(
+            series[0].get("runs").is_none(),
+            "high-cardinality runs omitted: {}",
+            series[0]
+        );
+
+        assert_eq!(series[1]["path"], "progress");
+        assert_eq!(series[1]["first"], "false");
+        assert_eq!(series[1]["last"], "false");
+        assert_eq!(series[1]["distinct"], 1);
+        assert!(series[1].get("distinct_capped").is_none());
+        assert_eq!(
+            series[1]["runs"],
+            serde_json::json!([{"value": "false", "count": 5000}]),
+            "{}",
+            series[1]
+        );
+
+        let samples = data["samples"].as_array().expect("samples array");
+        assert_eq!(samples.len(), 1, "{data}");
+        assert_eq!(samples[0]["hit"], 3142, "{data}");
+        assert_eq!(samples[0]["text"], "3142 false", "{data}");
+        assert!(data.get("samples_dropped").is_none(), "{data}");
+    });
+}
+
+/// REPL plain-text mode: `collect` prints one summary line and matching samples at exit,
+/// and `breakpoints` shows `collect where ...`.
+#[test]
+fn repl_logpoint_collect_prints_summary_and_samples()
+{
+    run_with_cli(|t| {
+        let fixture = fixture!("loop_counter");
+        let line = fixture.marker_line("loop_progress");
+        let cmd = format!("break loop_counter.rs:{line} log {{counter}} collect where counter == 3");
+        let run = transcript::launch_batch(&t.tag(), &fixture, &["5", "--no-sleep"], &[&cmd, "breakpoints", "continue"]);
+        assert!(run.status.success(), "stderr:\n{}\nstdout:\n{}", run.stderr, run.stdout);
+        let all = format!("{}{}", run.stdout, run.stderr);
+        assert!(
+            all.contains("collect where counter == 3"),
+            "breakpoints listing should show collect:\n{all}"
+        );
+        assert!(
+            all.contains("log 1 summary: hits=5 counter=[1..5, distinct=5"),
+            "summary line missing:\n{all}"
+        );
+        assert!(all.contains("sample #3: 3"), "matching sample missing:\n{all}");
+        assert!(!all.contains("log 1: "), "plain per-hit log lines must not appear:\n{all}");
+    });
+}

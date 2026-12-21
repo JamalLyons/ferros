@@ -2,7 +2,7 @@
 
 use ferros_controller::BreakpointSpec;
 use ferros_core::values::{LogMessage, ValueCondition};
-use ferros_core::{BreakpointLocation, HitCondition, LogicalBreakpointId};
+use ferros_core::{BreakpointLocation, HitCondition, LogCollect, LogicalBreakpointId};
 use ferros_protocol::params::{BreakParams, BreakpointIdParams};
 use ferros_protocol::payloads::{BreakpointDeleted, BreakpointToggled, BreakpointsList};
 use ferros_protocol::{Breakpoint, ResponseData};
@@ -52,17 +52,18 @@ fn split_line(text: &str) -> Option<(&str, &str)>
         .then_some((file, line))
 }
 
-/// The clauses after a `break` location: `hits <op> <n>`, `if <condition>`, and
-/// `log <message>`, each at most once and in any order.
+/// The clauses after a `break` location: `hits <op> <n>`, `if <condition>`,
+/// `log <message>`, and `collect [where <cond>]`, each at most once and in any order.
 #[derive(Debug, Default)]
 struct Clauses<'a>
 {
     hits: Option<&'a str>,
     condition: Option<&'a str>,
     log: Option<&'a str>,
+    collect: Option<&'a str>,
 }
 
-const CLAUSE_WORDS: [&str; 3] = ["hits", "if", "log"];
+static CLAUSE_WORDS: [&str; 4] = ["hits", "if", "log", "collect"];
 
 /// The first whitespace-separated word of `text` and the trimmed rest (empty when there is
 /// none).
@@ -115,7 +116,8 @@ fn split_clauses(text: &str) -> Result<(&str, Clauses<'_>), CommandError>
         let slot = match word {
             "hits" => &mut clauses.hits,
             "if" => &mut clauses.condition,
-            _ => &mut clauses.log,
+            "log" => &mut clauses.log,
+            _ => &mut clauses.collect,
         };
         if slot.replace(body).is_some() {
             return Err(CommandError::invalid(format!("'{word}' appears twice")));
@@ -173,6 +175,24 @@ fn parse_log_template(text: &str) -> Result<LogMessage, CommandError>
     LogMessage::parse(text).map_err(|error| CommandError::invalid(format!("log message: {error}")))
 }
 
+/// Parse a `collect` clause body: empty, or `where <path> <op> <literal>`.
+fn parse_collect_body(text: &str) -> Result<LogCollect, CommandError>
+{
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(LogCollect { where_condition: None });
+    }
+    let (word, rest) = first_word(text);
+    if word == "where" && !rest.is_empty() {
+        return Ok(LogCollect {
+            where_condition: Some(parse_value_condition(rest)?),
+        });
+    }
+    Err(CommandError::invalid(
+        "usage: collect [where <path> <op> <literal>]",
+    ))
+}
+
 /// Parse a hit condition expression: `== <n>`, `>= <n>`, or `% <n>`.
 pub fn parse_hit_condition(text: &str) -> Result<HitCondition, CommandError>
 {
@@ -205,22 +225,39 @@ pub fn parse_hit_condition(text: &str) -> Result<HitCondition, CommandError>
 }
 
 /// What `break` asks for: where, and its conditions.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 struct BreakArgs
 {
     location: BreakpointLocation,
     hit_condition: Option<HitCondition>,
     condition: Option<ValueCondition>,
     log_message: Option<LogMessage>,
+    log_collect: Option<LogCollect>,
     /// `--hw`: a hardware execution breakpoint.
     hardware: bool,
+}
+
+#[cfg(test)]
+impl std::fmt::Debug for BreakArgs
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("BreakArgs")
+            .field("location", &self.location)
+            .field("hit_condition", &self.hit_condition)
+            .field("condition", &self.condition)
+            .field("log_message", &self.log_message)
+            .field("log_collect", &self.log_collect)
+            .field("hardware", &self.hardware)
+            .finish()
+    }
 }
 
 /// The flag of `break` that asks for a hardware execution breakpoint.
 const HARDWARE_FLAG: &str = "--hw";
 
 /// Parse `break` arguments: `[--hw] <location> [hits <op> <n>] [if <condition>] [log
-/// <message>]`.
+/// <message>] [collect [where <cond>]]`.
 fn parse_break_args(args: &str) -> Result<BreakArgs, CommandError>
 {
     let args = args.trim();
@@ -230,12 +267,18 @@ fn parse_break_args(args: &str) -> Result<BreakArgs, CommandError>
     };
     // A keyword starts a clause only after whitespace, so `break hits` names a function.
     let (location_text, clauses) = split_clauses(args)?;
+    let log_message = clauses.log.map(parse_log_message).transpose()?;
+    let log_collect = clauses.collect.map(parse_collect_body).transpose()?;
+    if log_collect.is_some() && log_message.is_none() {
+        return Err(CommandError::invalid("'collect' requires a 'log' clause"));
+    }
     Ok(BreakArgs {
         hardware,
         location: parse_location(location_text)?,
         hit_condition: clauses.hits.map(parse_hit_condition).transpose()?,
         condition: clauses.condition.map(parse_value_condition).transpose()?,
-        log_message: clauses.log.map(parse_log_message).transpose()?,
+        log_message,
+        log_collect,
     })
 }
 
@@ -249,11 +292,22 @@ impl BreakArgs
         if hit_condition == Some(HitCondition::Multiple(0)) {
             return Err(CommandError::invalid("hit condition modulo must be at least 1"));
         }
+        let log_message = params.log_message.as_deref().map(parse_log_template).transpose()?;
+        let log_collect = if params.collect || params.collect_where.is_some() {
+            let where_condition = params.collect_where.as_deref().map(parse_value_condition).transpose()?;
+            Some(LogCollect { where_condition })
+        } else {
+            None
+        };
+        if log_collect.is_some() && log_message.is_none() {
+            return Err(CommandError::invalid("'collect' requires 'log_message'"));
+        }
         Ok(Self {
             location: BreakpointLocation::from(&location),
             hit_condition,
             condition: params.condition.as_deref().map(parse_value_condition).transpose()?,
-            log_message: params.log_message.as_deref().map(parse_log_template).transpose()?,
+            log_message,
+            log_collect,
             hardware: params.hardware,
         })
     }
@@ -266,14 +320,16 @@ impl BreakArgs
             hit_condition,
             condition,
             log_message,
+            log_collect,
             hardware,
         } = self;
-        let breakpoint = if hardware {
+        let breakpoint = if hardware || log_collect.is_some() {
             ctx.controller().set_breakpoint_from_spec(BreakpointSpec {
                 location,
                 hit_condition,
                 condition,
                 log_message,
+                log_collect,
                 hardware,
             })?
         } else if condition.is_some() || log_message.is_some() {
@@ -330,13 +386,13 @@ impl ReplCommand for Break
 
     fn summary(&self) -> &'static str
     {
-        "add a breakpoint: break [--hw] <file:line | function | *address> [hits <op> <n>] [if <cond>] [log <msg>]"
+        "add a breakpoint: break [--hw] <file:line | function | *address> [hits <op> <n>] [if <cond>] [log <msg> [collect [where <cond>]]]"
     }
 
     fn help(&self) -> &'static str
     {
         "break [--hw] <file:line | function | *address> [hits <== | >= | %> <n>] [if <condition>] [log <message>] \
-         (alias: b)\n\nAdd a breakpoint at:\n  <file>:<line>  a source line; <file> is a full path or its last components \
+         [collect [where <condition>]] (alias: b)\n\nAdd a breakpoint at:\n  <file>:<line>  a source line; <file> is a full path or its last components \
          (main.rs, src/main.rs); your project's files win over dependency and standard library files that \
          also match. A line with no code uses the next line that has code in the same function, and says so; a line outside \
          every function is an error. A trailing :<column> is accepted and ignored.\n  <function>     a Rust function path (parse, my_crate::parse, \
@@ -348,16 +404,20 @@ impl ReplCommand for Break
          stop only when the hit count satisfies == <n>, >= <n> or % <n>.\n  if <condition>  stop only when \
          <path> <op> <literal> holds at the hit.\n  log <message>   print <message> at each hit instead of \
          stopping; it is a \"quoted string\" or the rest of the line, and each {path} in it is replaced by the \
-         value print <path> shows ({{ and }} are literal braces).\n\nCondition grammar: <path> is a print path \
+         value print <path> shows ({{ and }} are literal braces).\n  collect [where <condition>]  aggregate a \
+         logpoint's hits instead of streaming one event per hit: each {path} keeps a run-length series with first \
+         and last values (distinct values capped at 32), plus an optional 'where <condition>' sample list. One \
+         summary report arrives at the next stop or exit.\n\nCondition grammar: <path> is a print path \
          (a local, argument or static, then .field, [index] and *deref). <op> is one of == != < <= > >=. <literal> \
          is an integer (decimal, 0x, 0o, 0b, with _ separators, optionally negative), true or false, a 'c' char, \
          or a \"string\". Integers compare by value with any integer type, true/false with bool, a char with \
          char, and a string with String or &str. Function calls, arithmetic, floats and other types are not \
          supported. Examples: 'break main.rs:12 if i == 7', 'break parse if input.len != 0', 'break main.rs:20 if \
-         name == \"bob\"', 'break main.rs:12 log \"i={i}\"'.\n\nEach hit counts. The hit condition is \
+         name == \"bob\"', 'break main.rs:12 log \"i={i}\"', 'break main.rs:12 log {i} {it.qty} collect where it.qty == 0'.\n\nEach hit counts. The hit condition is \
          checked first, then the value condition, in the frame the breakpoint's line belongs to. A condition that \
          cannot be evaluated (an optimized-out variable, an unsupported type) stops the program and the stop says \
-         why. A logpoint never stops; its messages print as 'log <id>: <message>' (a 'log' event in JSON mode). \
+         why. A logpoint never stops; its messages print as 'log <id>: <message>' (a 'log' event in JSON mode, \
+         or a 'log_report' event with 'collect'). \
          One breakpoint can have several locations (generic instantiations, inlined copies); it stops at each, and \
          is listed, disabled and deleted as one. Prints 'breakpoint <id> at <address>: <function> at \
          <file>:<line>', or 'breakpoint <id>: <n> locations' followed by one line per location; a location in a \
@@ -423,9 +483,21 @@ impl ReplCommand for Condition
             ("" | "none", "") | ("clear", "" | "hit" | "hits") => controller.set_breakpoint_hit_condition(id, None)?,
             ("clear", "if") => controller.set_breakpoint_condition(id, None)?,
             ("clear", "log") => controller.set_breakpoint_log_message(id, None)?,
+            ("clear", "collect") => controller.set_breakpoint_log_collect(id, None)?,
             ("hit" | "hits", expr) => controller.set_breakpoint_hit_condition(id, Some(parse_hit_condition(expr)?))?,
             ("if", expr) => controller.set_breakpoint_condition(id, Some(parse_value_condition(expr)?))?,
-            ("log", message) => controller.set_breakpoint_log_message(id, Some(parse_log_message(message)?))?,
+            ("collect", expr) => controller.set_breakpoint_log_collect(id, Some(parse_collect_body(expr)?))?,
+            ("log", message) => {
+                let text = format!("_ log {message}");
+                let (_, clauses) = split_clauses(&text)?;
+                let log_message = parse_log_message(clauses.log.unwrap_or_default())?;
+                let collect = clauses.collect.map(parse_collect_body).transpose()?;
+                let bp = controller.set_breakpoint_log_message(id, Some(log_message))?;
+                match collect {
+                    Some(collect) => controller.set_breakpoint_log_collect(id, Some(collect))?,
+                    None => bp,
+                }
+            }
             _ => return Err(CommandError::invalid(CONDITION_USAGE)),
         };
         Ok(ResponseData::Breakpoint(Breakpoint::from(&breakpoint)))
@@ -692,6 +764,7 @@ mod tests
             hit_condition,
             condition: None,
             log_message: None,
+            log_collect: None,
             hardware: false,
         }
     }
@@ -765,5 +838,40 @@ mod tests
         assert!(parse_break_args("loop_counter.rs:40 log").is_err());
         assert!(parse_break_args("loop_counter.rs:40 log \"{counter\"").is_err());
         assert!(parse_break_args("loop_counter.rs:40 log \"open").is_err());
+    }
+
+    #[test]
+    fn break_args_parse_log_collect_and_where()
+    {
+        let args = parse_break_args("loop_counter.rs:40 log {i} {it.qty} collect").expect("collect");
+        assert_eq!(args.log_message.expect("log").to_string(), "{i} {it.qty}");
+        assert_eq!(args.log_collect, Some(LogCollect { where_condition: None }));
+
+        let args =
+            parse_break_args("loop_counter.rs:40 log {i} {it.qty} collect where it.qty == 0").expect("collect where");
+        assert_eq!(args.log_message.expect("log").to_string(), "{i} {it.qty}");
+        assert_eq!(
+            args.log_collect
+                .expect("collect")
+                .where_condition
+                .expect("where")
+                .to_string(),
+            "it.qty == 0"
+        );
+
+        // Quoted `collect` inside a log message is literal text, not a clause.
+        let args = parse_break_args(r#"loop_counter.rs:40 log "collect={i}""#).expect("quoted collect");
+        assert_eq!(args.log_message.expect("log").to_string(), "collect={i}");
+        assert!(args.log_collect.is_none());
+
+        // `break collect` names a function, not the clause.
+        let args = parse_break_args("collect").expect("function named collect");
+        assert_eq!(args.location, BreakpointLocation::Function("collect".into()));
+        assert!(args.log_collect.is_none());
+
+        // `collect` without `log` is rejected.
+        assert!(parse_break_args("loop_counter.rs:40 collect").is_err());
+        assert!(parse_break_args("loop_counter.rs:40 log {i} collect bogus").is_err());
+        assert!(parse_break_args("loop_counter.rs:40 log {i} collect where").is_err());
     }
 }

@@ -7,7 +7,7 @@ use crate::breakpoint::{BreakpointLocation, HitCondition};
 use crate::hex::HexAddress;
 use crate::params::{
     AddressParam, AsyncBacktraceParams, BacktraceParams, BreakParams, BreakpointIdParams, DisassembleParams,
-    ExpandValueParams, HandleParam, MemoryParams, PrintParams, ResumeParams, Show, decode,
+    ExpandValueParams, HandleParam, MemoryParams, PrintParams, ResumeParams, Show, TasksParams, decode,
 };
 
 fn object(value: &Value) -> &serde_json::Map<String, Value>
@@ -36,6 +36,23 @@ fn break_params()
         },
         r#"{"address":"0x1000","hit_condition":{"op":"multiple","count":3},"condition":"i == 7","log_message":"i={i}"}"#,
     );
+    golden(
+        &BreakParams {
+            file: Some("main.rs".into()),
+            line: Some(12),
+            log_message: Some("{i} {it.qty}".into()),
+            collect: true,
+            collect_where: Some("it.qty == 0".into()),
+            ..BreakParams::default()
+        },
+        r#"{"file":"main.rs","line":12,"log_message":"{i} {it.qty}","collect":true,"collect_where":"it.qty == 0"}"#,
+    );
+    let via_where: BreakParams = decode(object(
+        &json!({"file": "main.rs", "line": 12, "log_message": "{i}", "collect": true, "where": "i == 5"}),
+    ))
+    .unwrap();
+    assert!(via_where.collect);
+    assert_eq!(via_where.collect_where.as_deref(), Some("i == 5"));
     let line: BreakParams = decode(object(&json!({"file": "main.rs", "line": 3}))).unwrap();
     assert_eq!(
         line.location(),
@@ -209,6 +226,7 @@ fn other_params()
     assert_eq!(Show::parse("operands,bt:4").unwrap().bt, Some(4));
     assert!(Show::parse("bt:x").is_err());
     golden(&AsyncBacktraceParams { task_id: 7 }, r#"{"task_id":7}"#);
+    golden(&TasksParams { chains: true }, r#"{"chains":true}"#);
     let aliased: AsyncBacktraceParams = decode(object(&json!({"id": 9}))).unwrap();
     assert_eq!(aliased, AsyncBacktraceParams { task_id: 9 });
 }

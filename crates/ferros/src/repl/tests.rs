@@ -1064,7 +1064,7 @@ fn start_with_sets_the_configured_step_filter_and_break_on_panic()
 #[test]
 fn tasks_task_and_bt_async_handle_help_completion_and_no_runtime()
 {
-    const OK_COMMANDS: &[&str] = &["help tasks", "help task", "help bt", "tasks", "task"];
+    const OK_COMMANDS: &[&str] = &["help tasks", "help task", "help bt", "tasks", "tasks --chains", "task"];
     const BAD_COMMANDS: &[&str] = &[
         "tasks extra",
         "task 7",
@@ -1092,7 +1092,7 @@ fn tasks_task_and_bt_async_handle_help_completion_and_no_runtime()
 
     let bad = batch(&mock(), BAD_COMMANDS);
     assert!(!bad.ok);
-    assert!(bad.err.contains("'tasks' takes no arguments"), "{}", bad.err);
+    assert!(bad.err.contains("usage: tasks [--chains]"), "{}", bad.err);
     assert!(bad.err.contains("no async task 7"), "{}", bad.err);
     assert!(bad.err.contains("invalid number 'nope'"), "{}", bad.err);
     assert!(bad.err.contains("tokio"), "{}", bad.err);

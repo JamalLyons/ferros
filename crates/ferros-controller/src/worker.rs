@@ -296,10 +296,11 @@ impl Worker
         let started = Instant::now();
         let waited = self.session.wait(Some(self.options.wait_slice));
         let logged = self.publish_logs();
+        let reported = self.publish_log_reports();
         let changed = self.publish_breakpoint_changes();
         match waited {
             // A wait a logpoint or resolved breakpoint ended early is due again at once.
-            Ok(None) if logged || changed => self.idle_until = Instant::now(),
+            Ok(None) if logged || reported || changed => self.idle_until = Instant::now(),
             // A slice too long to add (`Duration::MAX`) leaves the next wait due at once;
             // that wait blocks for the whole slice anyway.
             Ok(None) => self.idle_until = started.checked_add(self.options.wait_slice).unwrap_or(started),
@@ -330,6 +331,18 @@ impl Worker
         any
     }
 
+    /// Publish aggregated `collect` logpoint reports flushed at the last stop or exit,
+    /// and say whether there were any.
+    fn publish_log_reports(&mut self) -> bool
+    {
+        let reports = self.session.take_logpoint_reports();
+        let any = !reports.is_empty();
+        for report in reports {
+            let _ = self.publish.send(ControllerEvent::LogReport(report));
+        }
+        any
+    }
+
     /// Publish pending logical breakpoints that resolved while the program ran, and say
     /// whether there were any.
     fn publish_breakpoint_changes(&mut self) -> bool
@@ -345,6 +358,7 @@ impl Worker
     fn publish_stop(&mut self, event: StopEvent)
     {
         let _ = self.publish_logs();
+        let _ = self.publish_log_reports();
         let _ = self.publish_breakpoint_changes();
         self.held_stop = None;
         self.user_interrupt = false;
@@ -421,6 +435,7 @@ impl Worker
     }
 
     /// Serve one request, rendering any values with `format`.
+    #[expect(clippy::too_many_lines, reason = "central request dispatch table")]
     fn serve_with(&mut self, request: Request, format: FormatOptions) -> Result<Response>
     {
         match request {
@@ -466,6 +481,7 @@ impl Worker
             | Request::SetBreakpointFromSpec(_)
             | Request::SetBreakpointCondition { .. }
             | Request::SetBreakpointLogMessage { .. }
+            | Request::SetBreakpointLogCollect { .. }
             | Request::DeleteBreakpoint(_)
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)

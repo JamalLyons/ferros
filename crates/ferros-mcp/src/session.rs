@@ -104,6 +104,7 @@ pub struct RpcSession
     next_id: u64,
     output: String,
     stops: VecDeque<StopEvent>,
+    log_reports: Vec<StopEvent>,
     ended: bool,
 }
 
@@ -164,6 +165,7 @@ impl RpcSession
             next_id: 1,
             output: String::new(),
             stops: VecDeque::new(),
+            log_reports: Vec::new(),
             ended: false,
         })
     }
@@ -186,6 +188,12 @@ impl RpcSession
     pub fn take_output(&mut self) -> String
     {
         std::mem::take(&mut self.output)
+    }
+
+    /// Aggregated `log_report` events received since the last call.
+    pub fn take_log_reports(&mut self) -> Vec<StopEvent>
+    {
+        std::mem::take(&mut self.log_reports)
     }
 
     /// Drop queued `stopped` / `exited` events (before a resume, so a stale stop is not
@@ -305,6 +313,11 @@ impl RpcSession
                     self.push_output(text);
                 }
             }
+            "log_report" => self.log_reports.push(StopEvent {
+                name: name.clone(),
+                data: data.clone(),
+                raw_data: raw_data.clone(),
+            }),
             "stopped" | "exited" => self.stops.push_back(StopEvent {
                 name: name.clone(),
                 data: data.clone(),

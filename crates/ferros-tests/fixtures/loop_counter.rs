@@ -29,6 +29,7 @@ fn main()
     let mut options = std::env::args().skip(2);
     let option = options.next();
     let progress = option.as_deref() == Some("--progress");
+    let no_sleep = option.as_deref() == Some("--no-sleep");
     if option.as_deref() == Some("--exit-gate") {
         let path = options.next().expect("exit gate path");
         while std::fs::metadata(&path).expect("read exit gate").len() == 0 {
@@ -41,7 +42,9 @@ fn main()
         if progress { // BREAK: loop_progress
             println!("tick: {counter}");
         }
-        std::thread::sleep(std::time::Duration::from_millis(10)); // BREAK: loop_sleep
+        if !no_sleep {
+            std::thread::sleep(std::time::Duration::from_millis(10)); // BREAK: loop_sleep
+        }
     }
     println!("final count: {counter}"); // BREAK: loop_final
 }

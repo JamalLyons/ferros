@@ -8,44 +8,44 @@
       "tokens": 112
     },
     {
-      "bytes": 537,
+      "bytes": 546,
       "command": "continue",
       "index": 1,
-      "tokens": 143
+      "tokens": 147
     },
     {
-      "bytes": 1966,
+      "bytes": 1975,
       "command": "locals",
       "index": 2,
-      "tokens": 599
+      "tokens": 603
     },
     {
-      "bytes": 537,
+      "bytes": 546,
       "command": "continue",
       "index": 3,
-      "tokens": 143
+      "tokens": 147
     },
     {
-      "bytes": 1969,
+      "bytes": 1978,
       "command": "locals",
       "index": 4,
-      "tokens": 599
+      "tokens": 603
     },
     {
-      "bytes": 447,
+      "bytes": 456,
       "command": "print items",
       "index": 5,
-      "tokens": 158
+      "tokens": 161
     },
     {
-      "bytes": 333,
+      "bytes": 342,
       "command": "print running_sum",
       "index": 6,
-      "tokens": 90
+      "tokens": 93
     }
   ],
   "session": "vec_loop_invariant",
   "tokenizer": "o200k_base",
-  "total_bytes": 6189,
-  "total_tokens": 1844
+  "total_bytes": 6243,
+  "total_tokens": 1866
 }

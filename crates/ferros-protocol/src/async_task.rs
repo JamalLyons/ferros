@@ -115,6 +115,21 @@ pub struct AsyncTasksList
     /// read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<String>,
+    /// The stop generation these tasks were read in; absent when unknown (added after v1
+    /// shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
+}
+
+impl AsyncTasksList
+{
+    /// Record the stop generation these tasks were read in.
+    #[must_use]
+    pub fn with_stop(mut self, stop: u64) -> Self
+    {
+        self.stop = Some(stop);
+        self
+    }
 }
 
 impl From<&ferros_core::AsyncTasks> for AsyncTasksList
@@ -125,6 +140,7 @@ impl From<&ferros_core::AsyncTasks> for AsyncTasksList
             runtime: tasks.runtime.map(str::to_owned),
             tasks: tasks.tasks.iter().map(AsyncTask::from).collect(),
             diagnostic: tasks.diagnostic.clone(),
+            stop: None,
         }
     }
 }

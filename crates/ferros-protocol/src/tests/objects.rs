@@ -417,6 +417,7 @@ fn async_task_and_frame_objects()
             runtime: Some("tokio".into()),
             tasks: vec![running],
             diagnostic: None,
+            stop: None,
         },
         r#"{"runtime":"tokio","tasks":[{"id":1,"state":"running","thread_id":259,"address":"0x600000010000","future":{"type_name":"app::serve::{async_fn_env#0}","function":"app::serve","address":"0x600000010040"}}]}"#,
     );
@@ -425,8 +426,9 @@ fn async_task_and_frame_objects()
             runtime: None,
             tasks: Vec::new(),
             diagnostic: Some("no supported async runtime is linked into the program (supported: tokio)".into()),
+            stop: Some(5),
         },
-        r#"{"runtime":null,"tasks":[],"diagnostic":"no supported async runtime is linked into the program (supported: tokio)"}"#,
+        r#"{"runtime":null,"tasks":[],"diagnostic":"no supported async runtime is linked into the program (supported: tokio)","stop":5}"#,
     );
 
     golden(&CoroutineState::Unresumed, r#"{"kind":"unresumed"}"#);

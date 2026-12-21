@@ -4,6 +4,20 @@
 //! Each payload is the `data` of a `response` (named by its `type`) or of an `event`
 //! (named by its `event`). Constructors take the `ferros-core` and controller types the
 //! front ends already hold.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Process lifecycle and events ----`: `Started`, `Continued`, `ExitReason`, `Exited`,
+//!   `OutputStream`, `Output`, `Log`, `OutputDropped`, `BreakpointEventReason`, `BreakpointEvent`,
+//!   `State`, `Status`, `Ownership`, `QuitAction`, `Quit`.
+//! - `---- Breakpoints and execution settings ----`: `BreakpointDeleted`, `BreakpointToggled`,
+//!   `BreakpointsList`, `Catch`, `StepFilterLevel`, `StepFilter`.
+//! - `---- Target state ----`: `RegisterValue`, `RegisterSet`, `Memory`, `ThreadEntry`,
+//!   `ThreadStop`, `ThreadsList`, `ThreadSelected`, `Backtrace`, `FrameSelected`, `ImageRole`,
+//!   `BuildIdInfo`, `Image`, `ImagesList`, `HelpEntry`, `Help`.
+//! - `---- Values ----`: `Locals`, `Print`, `StaticEntry`, `Globals`, `ValueChildrenPage`.
 
 use ferros_controller as controller;
 use ferros_controller::{Released, RenderedValue};
@@ -19,6 +33,8 @@ use crate::frame::Frame;
 use crate::hex::HexAddress;
 use crate::stop::Stop;
 use crate::variable::Variable;
+
+// ---- Process lifecycle and events ----
 
 /// A process the session started or attached to (`launched` / `attached`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,7 +304,14 @@ impl From<&controller::Status> for Status
             ownership: status.ownership.map(Ownership::from),
             selected_thread: status.selected_thread.map(ThreadId::raw),
             at_entry: status.at_entry,
-            last_stop: status.last_stop.as_ref().map(Stop::from),
+            last_stop: status.last_stop.as_ref().map(|event| {
+                let stop = Stop::from(event);
+                if status.stop_generation > 0 {
+                    stop.with_stop(status.stop_generation)
+                } else {
+                    stop
+                }
+            }),
         }
     }
 }
@@ -363,6 +386,8 @@ impl From<Option<Released>> for Quit
         }
     }
 }
+
+// ---- Breakpoints and execution settings ----
 
 /// A breakpoint was removed (`breakpoint_deleted`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -460,6 +485,8 @@ impl From<&[ferros_core::LogicalBreakpoint]> for BreakpointsList
         }
     }
 }
+
+// ---- Target state ----
 
 /// One named register value (`general[]` of `registers`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -702,6 +729,21 @@ pub struct Backtrace
     pub thread_id: u64,
     /// Its logical frames, innermost first.
     pub frames: Vec<Frame>,
+    /// The stop generation these frames were read in; absent when unknown (added after v1
+    /// shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
+}
+
+impl Backtrace
+{
+    /// Record the stop generation these frames were read in.
+    #[must_use]
+    pub fn with_stop(mut self, stop: u64) -> Self
+    {
+        self.stop = Some(stop);
+        self
+    }
 }
 
 /// The selected frame (`frame_selected`).
@@ -830,6 +872,8 @@ pub struct Help
     pub commands: Vec<HelpEntry>,
 }
 
+// ---- Values ----
+
 /// The selected frame's arguments and locals (`locals`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Locals
@@ -838,6 +882,10 @@ pub struct Locals
     pub frame_index: usize,
     /// Its variables.
     pub variables: Vec<Variable>,
+    /// The stop generation these variables were read in; absent when unknown (added after
+    /// v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
 }
 
 impl Locals
@@ -849,7 +897,16 @@ impl Locals
         Self {
             frame_index,
             variables: values.iter().map(Variable::from).collect(),
+            stop: None,
         }
+    }
+
+    /// Record the stop generation these variables were read in.
+    #[must_use]
+    pub fn with_stop(mut self, stop: u64) -> Self
+    {
+        self.stop = Some(stop);
+        self
     }
 }
 
@@ -865,6 +922,10 @@ pub struct Print
     pub static_name: Option<String>,
     /// The value.
     pub variable: Variable,
+    /// The stop generation this value was read in; absent when unknown (added after v1
+    /// shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
 }
 
 impl Print
@@ -883,7 +944,16 @@ impl Print
             is_static: static_name.is_some(),
             static_name,
             variable: Variable::from(value),
+            stop: None,
         }
+    }
+
+    /// Record the stop generation this value was read in.
+    #[must_use]
+    pub fn with_stop(mut self, stop: u64) -> Self
+    {
+        self.stop = Some(stop);
+        self
     }
 }
 
@@ -941,4 +1011,19 @@ pub struct ValueChildrenPage
     pub total: Option<usize>,
     /// The children.
     pub children: Vec<Variable>,
+    /// The stop generation these children were read in; absent when unknown (added after
+    /// v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<u64>,
+}
+
+impl ValueChildrenPage
+{
+    /// Record the stop generation these children were read in.
+    #[must_use]
+    pub fn with_stop(mut self, stop: u64) -> Self
+    {
+        self.stop = Some(stop);
+        self
+    }
 }

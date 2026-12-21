@@ -8,26 +8,26 @@
       "tokens": 27
     },
     {
-      "bytes": 516,
+      "bytes": 525,
       "command": "continue",
       "index": 1,
-      "tokens": 143
+      "tokens": 147
     },
     {
-      "bytes": 8238,
+      "bytes": 8246,
       "command": "backtrace",
       "index": 2,
-      "tokens": 2735
+      "tokens": 2739
     },
     {
-      "bytes": 1028,
+      "bytes": 1037,
       "command": "locals",
       "index": 3,
-      "tokens": 278
+      "tokens": 282
     }
   ],
   "session": "nested_panic",
   "tokenizer": "o200k_base",
-  "total_bytes": 9878,
-  "total_tokens": 3183
+  "total_bytes": 9904,
+  "total_tokens": 3195
 }

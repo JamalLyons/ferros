@@ -152,6 +152,7 @@ fn stop_with_details_and_policy()
         pc: None,
         position: position(),
         watchpoint: None,
+        stop_generation: None,
     };
     let stop = Stop::from(&event)
         .with_details(&details)
@@ -175,9 +176,13 @@ fn stop_with_details_and_policy()
     // A step takes its pc from the details; empty details add no location.
     let single_step = Stop::from(StopEvent::SingleStep { thread: THREAD }).with_details(&StopDetails {
         pc: Some(Address::new(0x20)),
+        stop_generation: Some(4),
         ..StopDetails::default()
     });
-    assert_eq!((single_step.pc, single_step.location), (Some(HexAddress(0x20)), None));
+    assert_eq!(
+        (single_step.pc, single_step.location, single_step.stop),
+        (Some(HexAddress(0x20)), None, Some(4))
+    );
 
     let signal = Stop::from(StopEvent::Signal {
         thread: THREAD,

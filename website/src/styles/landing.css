@@ -190,12 +190,16 @@ h2 {
 /* Hero */
 .hero {
   display: grid;
-  grid-template-columns: 1.1fr 1fr;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   align-items: center;
   gap: 2rem;
   min-height: min(84vh, 46rem);
   padding-top: clamp(1.5rem, 4vw, 3rem) !important;
   padding-bottom: clamp(4rem, 8vw, 7rem) !important;
+}
+
+.hero-text {
+  min-width: 0;
 }
 
 .hero h1 {
@@ -289,6 +293,7 @@ h2 {
   gap: 0.75rem;
   width: fit-content;
   max-width: 100%;
+  min-width: 0;
   margin: 2rem 0 0;
 }
 
@@ -296,9 +301,11 @@ h2 {
   display: block;
   width: fit-content;
   max-width: 100%;
+  min-width: 0;
   margin: 0;
   line-height: 1.6;
   font-size: 0.9rem;
+  overflow-x: auto;
 }
 
 .copy {
@@ -1015,7 +1022,7 @@ h2 {
 /* Narrow screens */
 @media (max-width: 860px) {
   .hero {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     min-height: 0;
     text-align: left;
   }

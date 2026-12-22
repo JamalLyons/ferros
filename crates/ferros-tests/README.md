@@ -76,6 +76,7 @@ whose name contains it:
 ```sh
 cargo nextest run -p ferros-tests --test native -E 'test(=<area>::<test_name>)'   # one test
 cargo nextest run -p ferros-tests --test native <area>::                          # one area
+just test-affected                                                                # what your changes can affect, unit tests included
 just test-integration                                                             # all of them
 ```
 

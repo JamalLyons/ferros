@@ -1022,7 +1022,7 @@ agent-eval *ARGS:
     sh tools/agent-eval/run.sh {{ARGS}}
 
 # Render the TUI demo (tools/demo/demo.tape, VHS 2: `brew install vhs`) into target/demo/:
-# demo.gif (README), demo.webm (website), demo.txt (every screen). Builds shipyard, signs
+# demo.gif (README), demo.webm (source of the short clip), demo.txt (every screen). Builds shipyard, signs
 # ferros, fills the tape's line markers, renders, checks the final TUI screen against
 # tools/demo/demo.golden.txt, and fails if a shipyard process is left. `just demo bless`
 # rewrites the golden after a deliberate change to the TUI or the tape.

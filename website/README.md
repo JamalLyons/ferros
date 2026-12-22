@@ -46,7 +46,6 @@ website/
   public/llms.txt             # Hand-written index for LLM tools (llmstxt.org)
   public/favicon.svg          # The small logo; same drawing as src/components/Mark.astro
   public/social-preview.png   # Link-preview image (og:image); a copy of assets/social-preview/social-preview.png
-  public/demo-poster.jpg      # Old terminal UI screenshot; nothing uses it
   public/llms-full.txt        # Generated, gitignored: every guide page as markdown
 scripts/gen-llms.mjs          # Writes llms-full.txt and checks every llms.txt link
 ```

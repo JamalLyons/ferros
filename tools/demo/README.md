@@ -68,4 +68,12 @@ The published copy is `assets/demo.gif`, in the root README. After a re-render, 
 cp target/demo/demo.gif assets/demo.gif
 ```
 
+`assets/demo-clip.mp4` is a silent clip of about 20 seconds for social posts: one uncut stretch of `demo.webm` at its recorded speed, from the inlined `apply_discount` frame to the caught panic, padded to 1280×720. Cut it again after a re-render, and check that it still ends before the quit prompt, because the times move a little between renders:
+
+```sh
+ffmpeg -y -ss 15.2 -i target/demo/demo.webm -t 19.8 -an \
+  -vf "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x0e1113,format=yuv420p" \
+  -c:v libx264 -crf 18 -preset slow -movflags +faststart assets/demo-clip.mp4
+```
+
 The website does not use this video. Its player, charts and terminal captures come from [`capture/`](capture/README.md).

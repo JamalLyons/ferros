@@ -28,6 +28,7 @@ pub mod debuginfo;
 #[cfg(any(test, fuzzing))]
 pub mod fuzz;
 pub mod image;
+mod object_record;
 pub(crate) mod symtab;
 
 use std::path::{Path, PathBuf};

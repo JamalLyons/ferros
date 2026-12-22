@@ -26,6 +26,37 @@ opt-level = 0
 debug = "full"
 split-debuginfo = "packed"
 
+# The integration tests spend far more CPU in the debugger than in rustc, so the engine and
+# what it parses DWARF with are optimized in dev builds (debug assertions stay on). Never list
+# a dependency of ferros-fixtures (tokio, rustc-demangle, ...): it would change the debuggees.
+# To step through the engine: cargo build --config 'profile.dev.package.ferros-core.opt-level=0'
+[profile.dev.package.ferros-core]
+opt-level = 1
+[profile.dev.package.ferros-macos]
+opt-level = 1
+[profile.dev.package.gimli]
+opt-level = 3
+[profile.dev.package.object]
+opt-level = 3
+
+# The tokenizer of the `token_budget` tests, and what it runs on.
+[profile.dev.package.tiktoken-rs]
+opt-level = 3
+[profile.dev.package.fancy-regex]
+opt-level = 3
+[profile.dev.package.regex-automata]
+opt-level = 3
+[profile.dev.package.regex-syntax]
+opt-level = 3
+[profile.dev.package.aho-corasick]
+opt-level = 3
+[profile.dev.package.rustc-hash]
+opt-level = 3
+[profile.dev.package.base64]
+opt-level = 3
+[profile.dev.package.bstr]
+opt-level = 3
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 # `cfg(fuzzing)`: set by cargo-fuzz for the check functions its targets call.

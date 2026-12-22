@@ -1,8 +1,8 @@
 class Ferros < Formula
   desc "Standalone source-level debugger for Rust programs on macOS"
   homepage "https://ferros.jamallyons.com"
-  url "https://github.com/JamalLyons/ferros/archive/refs/tags/0.1.0-beta.1.tar.gz"
-  sha256 "5652fba6da7120804bd0e74a4413430cdf6be0424d2eeeb1f4a91a7eef7f1a03"
+  url "https://github.com/JamalLyons/ferros/archive/refs/tags/0.1.0-beta.2.tar.gz"
+  sha256 "2f1d59f5ac6714bcc4f8ef3d719d71ad94388c973b111a7a4851bbb27fbe907a"
   license "Apache-2.0"
   head "https://github.com/JamalLyons/ferros.git", branch: "trunk"
 
@@ -16,7 +16,7 @@ class Ferros < Formula
     rm "rust-toolchain.toml"
     # `ferros report` prints the commit it was built from. The release tarball has no git
     # metadata, so name the tag's commit here; the tap sync workflow rewrites it per release.
-    ENV["FERROS_GIT_COMMIT"] = build.head? ? Utils.git_head : "91638667ad491b3b1d3a8564ded09d9604355adf"
+    ENV["FERROS_GIT_COMMIT"] = build.head? ? Utils.git_head : "accc3fbf126b2ca5402723ce45224fb96c550549"
     system "cargo", "install", *std_cargo_args(path: "crates/ferros")
 
     # macOS only lets a process debug another when it holds this entitlement. The binary is
@@ -26,10 +26,7 @@ class Ferros < Formula
            bin/"ferros"
 
     # The MCP server (issue #1069) runs the signed `ferros` beside it for every session, so it
-    # needs no entitlement of its own. Releases before the crate existed have no
-    # crates/ferros-mcp; drop this check once the published tarball has it.
-    return unless File.exist?("crates/ferros-mcp/Cargo.toml")
-
+    # needs no entitlement of its own.
     system "cargo", "install", *std_cargo_args(path: "crates/ferros-mcp")
   end
 
@@ -54,8 +51,6 @@ class Ferros < Formula
     assert_equal "ferros #{version}\n", shell_output("#{bin}/ferros --version")
     entitlements = shell_output("codesign -d --entitlements - #{bin}/ferros 2>&1")
     assert_match "com.apple.security.cs.debugger", entitlements
-    if (bin/"ferros-mcp").exist?
-      assert_equal "ferros-mcp #{version}\n", shell_output("#{bin}/ferros-mcp --version")
-    end
+    assert_equal "ferros-mcp #{version}\n", shell_output("#{bin}/ferros-mcp --version")
   end
 end

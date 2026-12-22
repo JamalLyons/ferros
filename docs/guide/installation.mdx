@@ -118,7 +118,7 @@ On a terminal that opens the [terminal UI](/docs/tui/) stopped at the program's 
 From a clone of the repository, you can also debug one of the small fixture programs that ship with the tests. `nested_calls` has a three-level call chain, which makes it a quick target:
 
 ```sh
-cargo build -p ferros-tests --bin ferros-fixture-nested_calls
+cargo build -p ferros-fixtures --bin ferros-fixture-nested_calls
 cargo run -p ferros -- launch \
   --command 'break level_a' --command continue --command bt \
   --command next --command step --command finish --command quit \

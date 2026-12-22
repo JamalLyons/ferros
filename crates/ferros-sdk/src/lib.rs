@@ -34,7 +34,8 @@
 //!
 //! - **macOS (Apple Silicon / arm64)**: backed by `ferros-macos` (Mach backend, native
 //!   object format, macOS runtime, and pipe stdio capture). Debugging another process
-//!   requires the `com.apple.security.cs.debugger` entitlement (see the repository README).
+//!   requires the `com.apple.security.cs.debugger` entitlement (see
+//!   [Signing and permissions](https://ferros.jamallyons.com/docs/signing/)).
 //! - **Other operating systems**: compiles cleanly; [`native`], [`native_with`],
 //!   [`native_capturing`], and [`native_session`] return
 //!   [`DebuggerError::Backend`]`(`[`BackendError::Unsupported`]`(_))`, and

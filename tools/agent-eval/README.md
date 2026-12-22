@@ -36,7 +36,7 @@ sh tools/agent-eval/run.sh build-stages       # builds each stage's commit into 
 just agent-eval --debugger-prompt --runs 5 --jobs 6 --arms baseline-cli,full-cli,baseline-mcp,full-mcp
 ```
 
-`stages/<stage>/` holds `stage.conf` (commit, optional patch, masking, hidden MCP tools, the arm it is compared with) and the `SKILL.md` its CLI arm gets. The skills of the middle stages are the current skill cut down to what the stage has. `delta` landed after `query`, so its build has the later features; its skill does not name them and `query` and `tasks` are left out of its MCP tools, but `collect` stays visible in the MCP `break` tool.
+`stages/<stage>/` holds `stage.conf` (commit, optional patch, masking, hidden MCP tools, the arm it is compared with) and the `SKILL.md` its CLI arm gets. `baseline` and `ids` share the skill from before the epic; the skills of the stages between them and `full` are the current skill cut down to what the stage has. `delta` landed after `query`, so its build has the later features; its skill does not name them and `query` and `tasks` are left out of its MCP tools, but `collect` stays visible in the MCP `break` tool.
 
 `--debugger-prompt` adds [`prompt-debugger.md`](prompt-debugger.md), which tells the agent to diagnose with ferros, to every arm. Without it agents fix most of these small cases from the source and never start ferros, so arms that differ only in ferros cannot be told apart. With it the numbers say what a debugging session costs, not whether an agent chooses the debugger.
 
@@ -50,7 +50,7 @@ Committed runs are in [`results/`](results/).
 
 | File | What it holds |
 |---|---|
-| `meta.json` | Start time, agent and version, model, effort, `ferros --version` and path, ferros commit and whether the tree was dirty, the skill's sha256, host, runs, timeout. |
+| `meta.json` | Start time, agent and version, model, effort, `ferros --version` and path, ferros commit and whether the tree was dirty, the skill's sha256, host, runs, timeout, jobs, whether `--debugger-prompt` was on, whether the API base URL was custom, each stage's commit and binary hash, and each `--resume`. |
 | `results.jsonl` | One row per run: `case`, `arm`, `run`, `fixed`, `timed_out`, `exit_status`, `wall_s`, `diff_lines`, `turns`, `tool_calls`, `ferros_calls`, `skill_loaded`, `skills_visible`, `mcp_visible`, `features`, `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`, `max_context`, `ferros_obs_bytes`, `ferros_obs_tokens`, `mcp_result_format`, `cost_usd`, `agent_duration_ms`, `result`, `is_error`, `valid`. |
 | `summary.md` | Tables by arm and by case, computed by `summarize.sh` from `results.jsonl` and `meta.json` only. |
 | `runs/<case>/<arm>/<n>/` | `prompt.md` as sent, `transcript.jsonl` (the agent's full stream), `agent.stderr`, `diff.patch` (the agent's edits), `check.log` (the hidden tests' output), `result.json`. `--keep` also keeps the workspace. |
@@ -60,7 +60,7 @@ Rerun `sh tools/agent-eval/summarize.sh <dir>` to regenerate `summary.md`.
 ## How a run works
 
 1. The case's `repo/` is copied to a fresh temporary git repository. In the `with` arm, `skills/ferros-debug` is copied into its `.claude/skills/` and `.agents/skills/`.
-2. The agent runs in that directory on the case's `prompt.md` plus [`prompt-footer.md`](prompt-footer.md), the same text in both arms, with permissions bypassed and a timeout (`--timeout`, default 1200 s). Nothing in the prompt mentions ferros.
+2. The agent runs in that directory on the case's `prompt.md` plus [`prompt-footer.md`](prompt-footer.md), the same text in both arms, with permissions bypassed and a timeout (`--timeout`, default 1200 s). Nothing in the prompt mentions ferros unless you pass `--debugger-prompt`.
 3. After it stops, the harness records the diff, copies the case's `hidden/` tests in, and runs `cargo test`. `fixed` is true when every test passes, including the crate's own.
 4. `--jobs N` runs N agents at a time, which makes `wall_s` depend on load. Runs alternate arm order (`with` first on odd runs, `without` first on even ones). The queue spreads the cases, so agents running at the same time rarely work on the same one. On macOS each agent runs under `sandbox-exec` and can signal only its own run's processes: agents do run `pkill -f ferros`, which would otherwise kill the other runs and any debugger you have open. The sandbox also blocks setuid programs such as `ps`.
 5. `--resume` with the same arguments and `--out` continues a run that stopped; it skips every run that has a row in `results.jsonl` and records itself under `resumed` in `meta.json`.

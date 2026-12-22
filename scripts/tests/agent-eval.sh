@@ -10,7 +10,18 @@ script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 repo_root=$(CDPATH='' cd -- "$script_dir/../.." && pwd -P)
 eval_dir="$repo_root/tools/agent-eval"
 work=$(mktemp -d "${TMPDIR:-/tmp}/agent-eval-test.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT INT TERM
+# A failure under set -e has no message of its own: show the last log written.
+finish() {
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        last=$(ls -t "$work"/*.log 2>/dev/null | head -n 1)
+        [ -z "$last" ] || { echo "agent-eval: exit $rc; end of $last:"; tail -n 20 "$last"; } >&2
+    fi
+    rm -rf -- "$work"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() {
     echo "FAIL: $*" >&2
@@ -264,7 +275,7 @@ if resume_stages >/dev/null 2>&1; then fail "--resume accepted a run without its
 sleep 600 &
 bystander=$!
 FAKE_KILL=$bystander resume_stages --debugger-prompt >"$work/resume.log" 2>&1 ||
-    { kill "$bystander" 2>/dev/null; cat "$work/resume.log" >&2; fail "run.sh --resume"; }
+    { kill "$bystander" 2>/dev/null || true; cat "$work/resume.log" >&2; fail "run.sh --resume"; }
 alive=1
 kill "$bystander" 2>/dev/null || alive=0
 [ "$(uname -s)" != Darwin ] || [ "$alive" -eq 1 ] || fail "an agent killed a process outside its run"

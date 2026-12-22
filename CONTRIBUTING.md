@@ -490,6 +490,13 @@ In Claude Code, the `LSP` tool (rust-analyzer) answers semantic questions about 
 
 `line` and `character` are 1-based and must point at the symbol's name. Right after a session starts, rust-analyzer is still indexing the workspace, so an empty `workspaceSymbol` or `findReferences` result means "not indexed yet", not "unused". Retry, or confirm with `rg`, before deleting or renaming anything. Other agents (Codex, Cursor) have no `LSP` tool; they use `rg` and the per-crate `AGENTS.md` maps.
 
+**rust-analyzer's own target directory.** Claude Code starts rust-analyzer from the repo-local plugin `.claude/skills/ferros-rust-analyzer`, and `.claude/settings.json` turns the two marketplace `rust-analyzer-lsp` plugins off here, because only one server can own `.rs` files. The plugin's `.lsp.json` sets two options:
+
+- `cargo.targetDir: true` puts rust-analyzer's Cargo output in `target/rust-analyzer`, so it never holds the build lock of `target/debug` while you build.
+- `checkOnSave: false` skips `cargo check --workspace` at startup and after every edit. rust-analyzer still reports the errors it finds itself; the compiler's come from your own build.
+
+A checked-in `rust-analyzer.toml` cannot replace the plugin: rust-analyzer 1.100.0 ignores `cargo.targetDir` there and still runs its startup check in `target/debug`. The plugin loads once you have trusted the repository in Claude Code, and only in sessions started at the repository root; `claude plugin list` shows it as `ferros-rust-analyzer@skills-dir`. Other editors keep their own settings; set the same two options there if your editor blocks your builds.
+
 <a id="agent-skills"></a>
 ## Agent skills
 

@@ -31,4 +31,6 @@ Look at the captures before committing them. A screen can show a path that belon
 
 Trimmed, because it differs on every run or machine: memory addresses, thread numbers, the directory in front of a file name, module paths and default parameters in type names, the hidden iterator of a `for` loop, and the random order of `HashMap` entries (sorted by key). A long value that can be opened is recorded as its parts.
 
+The agent recording keeps type names and program output as they are. It drops null fields, thread ids, program counters, addresses, child handles, the directory in front of a file name and the hidden iterator.
+
 The `dispatch` run depends on Tokio's scheduler, so its path differs each time. Record until tasks change workers, which is what the chart shows.

@@ -296,13 +296,6 @@ It takes no program argument, because the editor's first request names the targe
 
 These are the commands you type at the `(ferros)` prompt or put in a batch file, in the order `help` prints them. [Breakpoints](/docs/breakpoints/), [Stepping](/docs/stepping/) and [Inspecting values](/docs/values/) explain them in more depth.
 
-These are newer than the `0.1.0-beta.2` release:
-
-- `query`
-- `tasks --chains`
-- `backtrace --user`
-- `collect` on a logpoint, and its `log_report` event
-
 At an interactive prompt, Tab completes a command name or alias, and Enter on a blank line runs the last `next`, `step`, `finish`, `stepi`, `continue`, `up` or `down` again, with the same arguments. No other command repeats. Batch files and piped stdin skip blank lines.
 
 <!-- BEGIN GENERATED: repl-commands -->

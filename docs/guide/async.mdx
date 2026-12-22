@@ -44,7 +44,7 @@ You can drill into a future with `print` paths such as `print fut.__awaitee.coun
 | Command | What it does |
 | --- | --- |
 | `tasks` | List every live Tokio task with its id, state (`running`, `scheduled`, `idle`, `complete`), polling OS thread (when running), current function / `.await` location, and spawn location (`(spawned at <file>:<line>:<column>)`, when built with `--cfg tokio_unstable`). `*` marks the selected task. |
-| `tasks --chains` | (After `0.1.0-beta.2`.) Group the tasks by identical state and await chain, one line per group: task ids, the innermost `.await` in your own code (`file:line`) and the root future. `bt --async <id>` prints a member's chain. |
+| `tasks --chains` | Group the tasks by identical state and await chain, one line per group: task ids, the innermost `.await` in your own code (`file:line`) and the root future. `bt --async <id>` prints a member's chain. |
 | `task <id>` | Select an async task by id (as listed by `tasks`). `bt`, `frame`, `up`, `down`, `locals`, and `print` then inspect that task's await chain and suspension-point locals. |
 | `task` | Show the currently selected async task and frame (or report that none is selected). |
 | `bt --async [task_id]` | Print the logical async call chain (innermost awaited frame first) without changing the selected task. The frame a thread is polling on its first poll, before it reaches an `.await`, reads `[running]`. Without `task_id`, shows the selected async task or, if none is selected, the task running on the selected OS thread. |
@@ -128,7 +128,7 @@ Both interactive JSON-lines (`--json`) and JSON-RPC 2.0 (`ferros rpc`) expose tw
 | `tasks` | One entry per task, with `id`, `state`, `thread_id`, `address` and `future`. `name` and `spawn_location` are optional, and omitted when unknown. |
 | `diagnostic` | Optional: a message, such as why the list is empty |
 
-After `0.1.0-beta.2`, `tasks` can also group the tasks by identical state and await chain. Pass `"args": {"chains": true}` (or `"--chains"`); the `ferros-mcp` `tasks` tool does this by default. The answer is then an `async_task_chains` payload:
+`tasks` can also group the tasks by identical state and await chain. Pass `"args": {"chains": true}` (or `"--chains"`); the `ferros-mcp` `tasks` tool does this by default. The answer is then an `async_task_chains` payload:
 
 | Field | Holds |
 | --- | --- |

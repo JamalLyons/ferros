@@ -222,6 +222,10 @@ async function agent() {
     ['print', { expression: 'order.items[2]' }],
   ]) {
     const { structuredContent } = await session.tool(name, args);
+    // As in the player: no hidden iterator of a `for` loop, no pointer addresses.
+    if (structuredContent.stopped?.locals) {
+      structuredContent.stopped.locals = structuredContent.stopped.locals.filter((local) => local.name !== 'iter');
+    }
     // Null fields and per-run numbers say nothing about the program.
     const text = JSON.stringify(structuredContent, (key, value) =>
       value === null || ['pc', 'address', 'thread_id', 'children_handle'].includes(key) ? undefined : value,
@@ -229,6 +233,7 @@ async function agent() {
     const result = JSON.parse(
       text
         .replace(/"\/[^"]*\/(src\/[^"]+)"/g, '"$1"')
+        .replace(/0x[0-9a-f]+ -> /g, '')
         .replace(/thread '<unnamed>' \(\d+\)/, "thread '<unnamed>'"),
     );
     calls.push({ tool: name, arguments: args, result });

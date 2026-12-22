@@ -1,5 +1,5 @@
 {
- "ferros": "0.1.0-beta.2",
+ "ferros": "0.1.0-beta.3",
  "program": "tools/demo/capture/dispatch",
  "command": "ferros launch target/debug/dispatch",
  "setup": [
@@ -132,164 +132,6 @@
      "id": 4,
      "state": "running",
      "worker": 1,
-     "stopped": true,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    },
-    {
-     "id": 5,
-     "state": "running",
-     "worker": 0,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    },
-    {
-     "id": 6,
-     "state": "idle",
-     "chain": [
-      {
-       "function": "tokio::sync::semaphore::acquire",
-       "state": "suspended",
-       "at": "src/sync/semaphore.rs:626"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:34"
-      }
-     ]
-    },
-    {
-     "id": 7,
-     "state": "idle",
-     "chain": [
-      {
-       "function": "tokio::sync::semaphore::acquire",
-       "state": "suspended",
-       "at": "src/sync/semaphore.rs:626"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:34"
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "tasks": [
-    {
-     "id": 4,
-     "state": "running",
-     "worker": 1,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    },
-    {
-     "id": 5,
-     "state": "running",
-     "worker": 0,
-     "stopped": true,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    },
-    {
-     "id": 6,
-     "state": "idle",
-     "chain": [
-      {
-       "function": "tokio::sync::semaphore::acquire",
-       "state": "suspended",
-       "at": "src/sync/semaphore.rs:626"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:34"
-      }
-     ]
-    },
-    {
-     "id": 7,
-     "state": "idle",
-     "chain": [
-      {
-       "function": "tokio::sync::semaphore::acquire",
-       "state": "suspended",
-       "at": "src/sync/semaphore.rs:626"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:34"
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "tasks": [
-    {
-     "id": 4,
-     "state": "running",
-     "worker": 0,
      "chain": [
       {
        "function": "dispatch::seal",
@@ -368,7 +210,7 @@
     {
      "id": 4,
      "state": "running",
-     "worker": 0,
+     "worker": 1,
      "stopped": true,
      "chain": [
       {
@@ -445,9 +287,167 @@
   {
    "tasks": [
     {
-     "id": 6,
+     "id": 4,
      "state": "running",
      "worker": 0,
+     "stopped": true,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "state": "running",
+     "worker": 1,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "state": "idle",
+     "chain": [
+      {
+       "function": "tokio::sync::semaphore::acquire",
+       "state": "suspended",
+       "at": "src/sync/semaphore.rs:626"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:34"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "state": "idle",
+     "chain": [
+      {
+       "function": "tokio::sync::semaphore::acquire",
+       "state": "suspended",
+       "at": "src/sync/semaphore.rs:626"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:34"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tasks": [
+    {
+     "id": 4,
+     "state": "running",
+     "worker": 0,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "state": "running",
+     "worker": 1,
+     "stopped": true,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "state": "idle",
+     "chain": [
+      {
+       "function": "tokio::sync::semaphore::acquire",
+       "state": "suspended",
+       "at": "src/sync/semaphore.rs:626"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:34"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "state": "idle",
+     "chain": [
+      {
+       "function": "tokio::sync::semaphore::acquire",
+       "state": "suspended",
+       "at": "src/sync/semaphore.rs:626"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:34"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tasks": [
+    {
+     "id": 6,
+     "state": "running",
+     "worker": 1,
      "chain": [
       {
        "function": "tokio::sync::semaphore::acquire",
@@ -484,7 +484,7 @@
     {
      "id": 6,
      "state": "running",
-     "worker": 0,
+     "worker": 1,
      "stopped": true,
      "chain": [
       {
@@ -511,6 +511,147 @@
        "function": "dispatch::ship",
        "state": "suspended",
        "at": "src/main.rs:34"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tasks": [
+    {
+     "id": 6,
+     "state": "running",
+     "worker": 0,
+     "stopped": true,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "state": "running",
+     "worker": 1,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tasks": [
+    {
+     "id": 6,
+     "state": "running",
+     "worker": 0,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "state": "running",
+     "worker": 1,
+     "stopped": true,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tasks": [
+    {
+     "id": 6,
+     "state": "running",
+     "worker": 1,
+     "stopped": true,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "state": "running",
+     "worker": 0,
+     "chain": [
+      {
+       "function": "dispatch::seal",
+       "state": "running"
+      },
+      {
+       "function": "dispatch::pack",
+       "state": "suspended",
+       "at": "src/main.rs:27"
+      },
+      {
+       "function": "dispatch::ship",
+       "state": "suspended",
+       "at": "src/main.rs:35"
       }
      ]
     }
@@ -544,147 +685,6 @@
      "state": "running",
      "worker": 0,
      "stopped": true,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "tasks": [
-    {
-     "id": 6,
-     "state": "running",
-     "worker": 1,
-     "stopped": true,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    },
-    {
-     "id": 7,
-     "state": "running",
-     "worker": 0,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "tasks": [
-    {
-     "id": 6,
-     "state": "running",
-     "worker": 0,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    },
-    {
-     "id": 7,
-     "state": "running",
-     "worker": 2,
-     "stopped": true,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "tasks": [
-    {
-     "id": 6,
-     "state": "running",
-     "worker": 0,
-     "stopped": true,
-     "chain": [
-      {
-       "function": "dispatch::seal",
-       "state": "running"
-      },
-      {
-       "function": "dispatch::pack",
-       "state": "suspended",
-       "at": "src/main.rs:27"
-      },
-      {
-       "function": "dispatch::ship",
-       "state": "suspended",
-       "at": "src/main.rs:35"
-      }
-     ]
-    },
-    {
-     "id": 7,
-     "state": "running",
-     "worker": 2,
      "chain": [
       {
        "function": "dispatch::seal",

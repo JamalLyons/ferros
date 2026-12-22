@@ -96,7 +96,7 @@ LLDB and GDB were tested by hand on an Apple Silicon Mac against the `docs/guide
 
 | Tool | Cell | Source |
 |---|---|---|
-| Ferros | MCP server (ferros-mcp), ferros rpc and --json | `crates/ferros-mcp` is in the `0.1.0-beta.2` tag, and the Homebrew formula installs `ferros-mcp` beside `ferros` (checked 2026-12-21: `brew install` puts `ferros-mcp 0.1.0-beta.2` on `PATH`); `crates/ferros-tests/tests/native/mcp.rs`; `crates/ferros/src/rpc/`; `docs/guide/agents.md`; `crates/ferros-tests/tests/native/cli_rpc.rs` |
+| Ferros | MCP server (ferros-mcp), ferros rpc and --json | `crates/ferros-mcp` is in the `0.1.0-beta.3` tag, and the Homebrew formula installs `ferros-mcp` beside `ferros` (checked 2026-12-22: `brew upgrade` puts `ferros-mcp 0.1.0-beta.3` on `PATH`); `crates/ferros-tests/tests/native/mcp.rs`; `crates/ferros/src/rpc/`; `docs/guide/agents.md`; `crates/ferros-tests/tests/native/cli_rpc.rs` |
 | LLDB | MCP server since LLVM 21, Python API | LLVM 21.1.0 release notes ("protocol-server start MCP", https://releases.llvm.org/21.1.0/docs/ReleaseNotes.html); https://lldb.llvm.org/use/python-reference.html. Not checked whether Xcode's LLDB includes the MCP server. |
 | GDB | GDB/MI machine interface | GDB manual, "The GDB/MI Interface" (https://sourceware.org/gdb/current/onlinedocs/gdb.html/GDB_002fMI.html) |
 | CodeLLDB | Through VS Code | DAP adapter only; MANUAL.md `codelldb-launch` RPC starts sessions but does not inspect them |

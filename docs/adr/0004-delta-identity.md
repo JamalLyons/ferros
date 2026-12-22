@@ -1,8 +1,9 @@
 # 0004. Frame and variable identity across stops for delta reporting
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-21
-- Tracking: [#1273](https://github.com/JamalLyons/ferros/issues/1273) (sub-issue of [#1259](https://github.com/JamalLyons/ferros/issues/1259))
+- Accepted: owner decision 2026-12-22
+- Tracking: [#1273](https://github.com/JamalLyons/ferros/issues/1273), [#1274](https://github.com/JamalLyons/ferros/issues/1274) (sub-issues of [#1259](https://github.com/JamalLyons/ferros/issues/1259))
 - Related: [Epic #1259](https://github.com/JamalLyons/ferros/issues/1259) (More debugging insight per token for coding agents, criterion C6), [#1268](https://github.com/JamalLyons/ferros/issues/1268) (stop generation on stop and stop-scoped payloads), [#1272](https://github.com/JamalLyons/ferros/issues/1272) (stop bundle and agent view), [#1274](https://github.com/JamalLyons/ferros/issues/1274) (owner acceptance), [#1275](https://github.com/JamalLyons/ferros/issues/1275) (delta stops and pinned expressions), [ADR 0001](0001-object-file-boundary.md)
 
 ## Context
@@ -45,7 +46,7 @@ Any design must also preserve the crate boundary ([ADR 0001](0001-object-file-bo
 
 ## Decision
 
-Proposed (pending owner decision in [#1274](https://github.com/JamalLyons/ferros/issues/1274)).
+Accepted. Owner decision 2026-12-22 ([#1274](https://github.com/JamalLyons/ferros/issues/1274)).
 
 ### 1. Frame key (`FrameKey`)
 
@@ -116,11 +117,11 @@ Delta computation never dereferences pointers or scans collections automatically
 - **Depth 1 (bounded field diff)**: When a variable's summary changed and its children are `ChildKind::Fields` (struct, tuple, union, or active enum variant with the same discriminant) with at most **16** fields, the controller compares the depth-1 field summaries and reports only the changed fields as `var.field: old -> new` (each with its own fresh `ValueHandle` if expandable).
 - **Fallback to changed parent with handle**: In all other cases — changes deeper than depth 1, structs with more than 16 fields, enum variant changes, collections (`ChildKind::Elements`, `ChildKind::Entries`), or pointers/references (`ChildKind::Pointee`) — the controller stops descending and reports the **changed parent** (`var: old -> new`) together with its fresh per-stop `ValueHandle` (for example `"h": "7.1"` from [#1272](https://github.com/JamalLyons/ferros/issues/1272)) so the caller can inspect nested detail on demand with `expand_value`.
 
-No code changes in this pull request. Once accepted in [#1274](https://github.com/JamalLyons/ferros/issues/1274), [#1275](https://github.com/JamalLyons/ferros/issues/1275) implements the controller snapshot cache, delta wire types, `--delta` / `--full` flags, and `pin`/`unpin`/`pins`.
+No code changes in the pull request that records this decision. [#1275](https://github.com/JamalLyons/ferros/issues/1275) implements the controller snapshot cache, delta wire types, `--delta` / `--full` flags, and `pin`/`unpin`/`pins`.
 
 ## Consequences
 
-Once accepted and implemented in [#1275](https://github.com/JamalLyons/ferros/issues/1275):
+Once [#1275](https://github.com/JamalLyons/ferros/issues/1275) implements this decision:
 
 - **Boundary preserved**: `ferros-core` stays stateless across stops and requires at most a format-neutral accessor for a frame's scope DIE offset; `ferros-controller` owns the bounded snapshot cache and diffing; `ferros-protocol` adds optional fields with `skip_serializing_if` so contract v1 stays intact.
 - **Bounded per-step cost**: Automatic delta computation performs no pointer chasing and no full-collection scans, keeping step latency and token usage predictable.

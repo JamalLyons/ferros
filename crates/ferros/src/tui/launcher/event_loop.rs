@@ -201,24 +201,10 @@ impl Loop<'_>
                     }
                 }
             }
-            // Until the next frame when one is owed, else until the spinner's next step.
-            let frame = clock.wait(Instant::now());
-            let msg = match frame.or_else(|| state.is_starting().then_some(SPINNER_TICK)) {
-                Some(wait) => match rx.recv_timeout(wait) {
-                    Ok(msg) => msg,
-                    Err(RecvTimeoutError::Timeout) => {
-                        if frame.is_none() {
-                            state.tick_starting();
-                            clock.dirty();
-                        }
-                        continue;
-                    }
-                    Err(RecvTimeoutError::Disconnected) => return Ok(None),
-                },
-                None => match rx.recv() {
-                    Ok(msg) => msg,
-                    Err(_) => return Ok(None),
-                },
+            let msg = match next_msg(rx, &mut clock, state) {
+                Ok(msg) => msg,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return Ok(None),
             };
             let action = match msg {
                 Msg::Input(event) => state.handle_event(event),
@@ -269,4 +255,22 @@ impl Loop<'_>
             }
         }
     }
+}
+
+/// The next message. Times out when a frame is owed, or when the starting spinner takes its
+/// next step; the loop then draws.
+fn next_msg(rx: &mpsc::Receiver<Msg>, clock: &mut FrameClock, state: &mut LauncherState) -> Result<Msg, RecvTimeoutError>
+{
+    if let Some(wait) = clock.wait(Instant::now()) {
+        return rx.recv_timeout(wait);
+    }
+    if !state.is_starting() {
+        return rx.recv().map_err(RecvTimeoutError::from);
+    }
+    let msg = rx.recv_timeout(SPINNER_TICK);
+    if matches!(msg, Err(RecvTimeoutError::Timeout)) {
+        state.tick_starting();
+        clock.dirty();
+    }
+    msg
 }

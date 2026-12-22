@@ -101,16 +101,28 @@ async fn step_oneshot(tag: u32, started: Arc<AtomicBool>, rx: oneshot::Receiver<
 async fn steal_task(
     tag: u32,
     first_thread_ready: oneshot::Sender<ThreadId>,
-    yielded: Arc<AtomicBool>,
     rx: oneshot::Receiver<u32>,
     resumed_on_other: Arc<AtomicBool>,
 ) -> u32
 {
     let prefix = tag * 10;
     let _ = first_thread_ready.send(std::thread::current().id()); // BREAK: steal_before
-    let received = TrackPending::new(rx, yielded).await.unwrap_or(0); // BREAK: steal_await
+    let received = rx.await.unwrap_or(0); // BREAK: steal_await
     resumed_on_other.store(true, Ordering::Release); // BREAK: steal_after
     black_box(prefix + received)
+}
+
+/// Awaits [`steal_task`], so `finish` out of it has a caller to stop in on the other thread.
+#[cfg(target_os = "macos")]
+#[inline(never)]
+async fn steal_caller(
+    first_thread_ready: oneshot::Sender<ThreadId>,
+    rx: oneshot::Receiver<u32>,
+    resumed_on_other: Arc<AtomicBool>,
+) -> u32
+{
+    let got = steal_task(3, first_thread_ready, rx, resumed_on_other).await; // BREAK: steal_caller_await
+    black_box(got)
 }
 
 #[cfg(target_os = "macos")]
@@ -184,7 +196,9 @@ async fn run_work_steal()
     let yielded = Arc::new(AtomicBool::new(false));
     let (tx, rx) = oneshot::channel();
     let resumed_on_other = Arc::new(AtomicBool::new(false));
-    let target = tokio::spawn(steal_task(3, first_tx, yielded.clone(), rx, resumed_on_other.clone()));
+    // Tracked from outside, so `step` finds no fixture code to enter on the `.await` line.
+    let task = Box::pin(steal_caller(first_tx, rx, resumed_on_other.clone()));
+    let target = tokio::spawn(TrackPending::new(task, yielded.clone()));
 
     let first_tid = first_rx.await.expect("first thread id");
     wait_until(&yielded).await;

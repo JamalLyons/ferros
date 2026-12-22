@@ -1,7 +1,7 @@
 //! Real-process pty test for the Threads pane's Async Tasks view (#1084): `a` lists the live
 //! Tokio tasks with their id, state and await point, and `Enter` on a parked task moves
 //! Stack, Source and Variables to its await chain; `u` moves along the chain and selecting a
-//! thread goes back.
+//! thread goes back. `n` steps over a pending `.await`.
 
 use ferros_tests::fixture;
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
@@ -78,6 +78,27 @@ fn inspecting_a_parked_task_shows_its_await_chain_source_and_locals()
             "Stack still names the task\n{}",
             tui.dump()
         );
+
+        tui.send_keys(b"qy");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}
+
+#[test]
+fn n_steps_over_a_pending_await()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("async_stepping");
+        let before = fixture.marker_line("next_before");
+        let mut tui = TuiScreen::launch_args(&tag, &fixture, &[&format!("break main.rs:{before}"), "continue"], &["next"]);
+        tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
+        for marker in ["next_await", "next_after"] {
+            tui.send_keys(b"n");
+            tui.wait_for(&format!(r"▶ +{}  ", fixture.marker_line(marker)), TIMEOUT);
+            tui.wait_for(r"STOPPED +step", TIMEOUT);
+        }
+        tui.wait_for(r"received +42\b", TIMEOUT);
 
         tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());

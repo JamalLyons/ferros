@@ -125,6 +125,63 @@ fn next_over_pending_await_follows_work_stealing_thread()
 }
 
 #[test]
+fn step_into_over_pending_await_follows_work_stealing_thread()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_stepping");
+        let mut d = t.launch_with_args(&fixture, &["work_steal"]);
+        d.set_step_filter(StepFilter::Deps);
+        advance_to_initial_await(&mut d, &fixture, "steal_before", "steal_await");
+        let thread_before = d.selected_thread().expect("thread before .await");
+
+        d.step_into().expect("step across work-stolen .await");
+        let event = stop(&mut d);
+        let StopEvent::SingleStep { thread: thread_after } = event else {
+            panic!("expected SingleStep after work-stolen .await, got {event:?}");
+        };
+        assert_eq!(current_line(&mut d), fixture.marker_line("steal_after"));
+        assert!(
+            current_function(&mut d).contains("steal_task"),
+            "unexpected function: {}",
+            current_function(&mut d)
+        );
+        assert_ne!(
+            thread_after, thread_before,
+            "expected task to resume on a different OS worker thread"
+        );
+        assert!(d.address_traps().is_empty(), "continuation trap leaked");
+    });
+}
+
+#[test]
+fn finish_over_pending_await_follows_work_stealing_thread()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_stepping");
+        let mut d = t.launch_with_args(&fixture, &["work_steal"]);
+        start_at(&mut d, &fixture, "steal_before");
+        let thread_before = d.selected_thread().expect("thread before .await");
+
+        d.step_out().expect("finish out of work-stolen async fn");
+        let event = stop(&mut d);
+        let StopEvent::SingleStep { thread: thread_after } = event else {
+            panic!("expected SingleStep in awaiting caller, got {event:?}");
+        };
+        assert_ne!(
+            thread_after, thread_before,
+            "expected task to resume on a different OS worker thread"
+        );
+        assert!(
+            current_function(&mut d).contains("steal_caller"),
+            "expected to stop in steal_caller, got {}",
+            current_function(&mut d)
+        );
+        assert_eq!(current_line(&mut d), fixture.marker_line("steal_caller_await"));
+        assert!(d.address_traps().is_empty(), "continuation trap leaked");
+    });
+}
+
+#[test]
 fn concurrent_tasks_do_not_hijack_step_continuation()
 {
     harness::run(|t| {

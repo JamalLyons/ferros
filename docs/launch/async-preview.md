@@ -48,9 +48,10 @@ Tests are under `crates/ferros-tests/tests/native/`.
 | --- | --- |
 | `next` over a pending `.await` stops on the next line of the same task | `async_stepping.rs`: `next_over_pending_await_stops_on_next_line`, `concurrent_tasks_do_not_hijack_step_continuation` |
 | Even when it wakes on another thread | `async_stepping.rs`: `next_over_pending_await_follows_work_stealing_thread` |
-| `step` and `finish` too | `async_stepping.rs`: `step_into_across_pending_await_skips_executor_poll_dispatch`, `finish_out_of_awaited_async_fn_stops_in_awaiting_caller` |
+| `step` and `finish` too | `async_stepping.rs`: `step_into_over_pending_await_follows_work_stealing_thread`, `finish_over_pending_await_follows_work_stealing_thread` |
 | Lists live tasks and where each waits, on stable Tokio | `async_tokio.rs`: `multi_thread_runtime_tasks`, `current_thread_runtime_tasks`, `local_set_tasks` |
 | No `tokio_unstable` needed | `async_tokio_unstable.rs`: `stable_tokio_tasks_have_no_spawn_location` |
-| Terminal UI | `tui/async_tasks.rs` |
-| Editors | `dap_async.rs` for `ferros dap`; tried by hand in VS Code only, in [#1086](https://github.com/JamalLyons/ferros/issues/1086) |
+| `tasks` and `bt --async <id>` at the prompt | `cli.rs` |
+| Terminal UI, stepping included | `tui/async_tasks.rs` |
+| Editors, stepping included | `dap_async.rs` for `ferros dap`; tried by hand in VS Code only, in [#1086](https://github.com/JamalLyons/ferros/issues/1086) |
 | The limits | [Known issues](../guide/known-issues.md#async-debugging) |

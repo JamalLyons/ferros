@@ -317,3 +317,42 @@ fn dap_async_handles_invalidate_on_resume()
         ok(&mut dap, "disconnect", json!({"terminateDebuggee": true}));
     });
 }
+
+#[test]
+fn dap_next_over_pending_await_follows_the_task_to_another_thread()
+{
+    run(|_t| {
+        let fixture = fixture!("async_stepping");
+        let mut dap = DapClient::start();
+        ok(&mut dap, "initialize", json!({"adapterID": "ferros"}));
+        let source = fixture.source_path().to_str().expect("utf-8 path").to_owned();
+        ok(
+            &mut dap,
+            "setBreakpoints",
+            json!({"source": {"path": source}, "breakpoints": [{"line": fixture.marker_line("steal_before")}]}),
+        );
+        ok(&mut dap, "launch", json!({"program": fixture.path(), "args": ["work_steal"]}));
+        ok(&mut dap, "configurationDone", Value::Null);
+        let stopped = dap.wait_event("stopped")["body"].clone();
+        assert_eq!(stopped["reason"], "breakpoint", "{stopped}");
+        let before = stopped["threadId"].as_i64().expect("a thread id");
+
+        // To the `.await` line, then over it: the task parks and wakes on the other worker.
+        let mut thread = before;
+        for marker in ["steal_await", "steal_after"] {
+            ok(&mut dap, "next", json!({"threadId": thread}));
+            let stopped = dap.wait_event("stopped")["body"].clone();
+            assert_eq!(stopped["reason"], "step", "{stopped}");
+            thread = stopped["threadId"].as_i64().expect("a thread id");
+            let trace = ok(&mut dap, "stackTrace", json!({"threadId": thread}));
+            assert_eq!(
+                trace["stackFrames"][0]["line"],
+                fixture.marker_line(marker),
+                "{marker}: {trace}"
+            );
+        }
+        assert_ne!(thread, before, "expected task to resume on a different OS worker thread");
+
+        ok(&mut dap, "disconnect", json!({"terminateDebuggee": true}));
+    });
+}

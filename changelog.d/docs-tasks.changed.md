@@ -1,1 +1,0 @@
-The docs start from what you want to do, the Terminal UI guide is split into a getting-started page, task guides and a searchable key reference, and pages say when something is newer than the release.

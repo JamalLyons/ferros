@@ -734,7 +734,7 @@ docs-drift:
 score-pr PR *ARGS:
     @sh scripts/score-pr.sh --pr "$@"
 
-# Changelog fragments in changelog.d/: check, preview, release VERSION, notes VERSION, title VERSION
+# Changelog fragments in changelog.d/: check, preview, verify, release VERSION, notes VERSION, title VERSION
 # (see scripts/changelog.sh and "Changelog" in CONTRIBUTING.md).
 [positional-arguments]
 changelog *ARGS:

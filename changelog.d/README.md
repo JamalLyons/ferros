@@ -67,6 +67,7 @@ Ferros can now see inside async Rust: list a Tokio program's tasks, pick one, an
 ```sh
 just changelog check                  # validate every fragment and the release file
 just changelog preview                # the next release's section as it will appear
+just changelog verify                 # every entry links the PR GitHub has for it (run before release)
 just changelog release 0.1.0-beta.2   # write it into CHANGELOG.md, delete the fragments
 just changelog notes 0.1.0-beta.2     # that section's body, for the GitHub release
 just changelog title 0.1.0-beta.2     # "0.1.0-beta.2 - <title>", the GitHub release name

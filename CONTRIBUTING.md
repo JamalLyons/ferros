@@ -193,7 +193,7 @@ A maintainer will review it and may ask for changes.
 
 Ferros releases are tagged by the maintainer from `trunk`. All crates share one version (`[workspace.package]` in `Cargo.toml`); tags are the bare version, such as `0.1.0-beta.2`.
 
-1. On a branch from `trunk`, write `changelog.d/_release.md`: a `title:` header, a short summary of the version's biggest changes, and a `### Highlights` list ([format](./changelog.d/README.md#the-release-file)). Check it with `just changelog preview`.
+1. On a branch from `trunk`, write `changelog.d/_release.md`: a `title:` header, a short summary of the version's biggest changes, and a `### Highlights` list ([format](./changelog.d/README.md#the-release-file)). Check it with `just changelog preview`, then run `just changelog verify`: it fails when an entry would link a pull request other than the one GitHub has for it.
 2. Set the new version in `[workspace.package]` and run `just changelog release <version>`. It writes a `## [<version>] - <date> - <title>` section into `CHANGELOG.md` (summary, highlights, then Added, Changed, Deprecated, Removed, Fixed, Security and Internal entries, each linking its PR and issues, and a full-diff link), updates the compare links, and deletes the fragments and the release file.
 3. Run `just check`, open the PR, and merge it.
 4. Tag the merge commit with the bare version and push the tag.

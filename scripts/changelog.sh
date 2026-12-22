@@ -20,6 +20,7 @@
 #   sh scripts/changelog.sh check [DIR]          validate every fragment
 #   sh scripts/changelog.sh require BASE HEAD    fail unless BASE..HEAD adds a fragment
 #   sh scripts/changelog.sh preview [DIR]        print the pending release section
+#   sh scripts/changelog.sh verify               compare each entry's PR with GitHub's (needs gh)
 #   sh scripts/changelog.sh release VERSION [--date YYYY-MM-DD] [--repo-root DIR]
 #                                                write that section into CHANGELOG.md, delete fragments
 #   sh scripts/changelog.sh notes VERSION [FILE] print one version's section (release body)
@@ -38,7 +39,7 @@ repo_url="https://github.com/JamalLyons/ferros"
 types="added changed deprecated removed fixed security internal"
 
 usage() {
-    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 64
 }
 
@@ -135,6 +136,11 @@ check_one() {
             ;;
     esac
     check_header "$1" "pr closes part-of" || return 1
+    n=$(field "$1" pr | sed 's/[[:space:]]//g')
+    if [ -n "$n" ] && is_issue_of "$1" "$n"; then
+        echo "$1: 'pr: $n' is also listed as an issue; a number is one or the other" >&2
+        return 1
+    fi
     text=$(body "$1")
     if ! printf '%s\n' "$text" | grep -q '[^[:space:]]'; then
         echo "$1: empty" >&2
@@ -199,7 +205,9 @@ cmd_require() {
 }
 
 # pr_of FILE: the PR number from the header, else the PR that merged the commit
-# adding FILE (a "Merge pull request #N" merge or a squash subject ending "(#N)").
+# adding FILE (a "Merge pull request #N" merge or a squash subject ending "(#N)"). Nothing
+# when git shows none: never an issue number that a commit subject names, since GitHub
+# numbers issues and PRs in one sequence and the header says which are issues.
 pr_of() {
     n=$(field "$1" pr)
     if [ -n "$n" ]; then
@@ -210,9 +218,24 @@ pr_of() {
     rel=${1#"$root"/}
     c=$(git -C "$root" log --diff-filter=A --format=%H -1 -- "$rel" 2>/dev/null || true)
     [ -n "$c" ] || return 0
-    subject=$(git -C "$root" log --first-parent --merges --ancestry-path --format=%s "$c..HEAD" 2>/dev/null | tail -n 1)
-    [ -n "$subject" ] || subject=$(git -C "$root" log -1 --format=%s "$c")
-    printf '%s\n' "$subject" | sed -n -e 's/^Merge pull request #\([0-9][0-9]*\).*/\1/p' -e 's/.*(#\([0-9][0-9]*\))$/\1/p' | head -n 1
+    # A commit on HEAD's first-parent line landed by itself (a squash, or a direct commit): its
+    # own subject counts, not a later merge. Any other came with the oldest merge on that line
+    # that contains it. `git log` cannot answer that in one call: --first-parent stops
+    # --ancestry-path from following the branch.
+    merge=""
+    if ! git -C "$root" rev-list --first-parent HEAD | grep -Fxq -e "$c"; then
+        mainline=$(git -C "$root" rev-list --first-parent --merges "$c..HEAD" 2>/dev/null || true)
+        [ -z "$mainline" ] || merge=$(git -C "$root" rev-list --topo-order --merges --ancestry-path "$c..HEAD" \
+            | grep -Fx -e "$mainline" | tail -n 1 || true)
+    fi
+    subject=$(git -C "$root" log -1 --format=%s "${merge:-$c}")
+    n=$(printf '%s\n' "$subject" | sed -n -e 's/^Merge pull request #\([0-9][0-9]*\).*/\1/p' -e 's/.*(#\([0-9][0-9]*\))$/\1/p' | head -n 1)
+    is_issue_of "$1" "$n" || echo "$n"
+}
+
+# is_issue_of FILE N: whether FILE's header lists N as an issue.
+is_issue_of() {
+    printf '%s,%s\n' "$(field "$1" closes)" "$(field "$1" part-of)" | tr ',' '\n' | sed 's/[[:space:]]//g' | grep -Fxq -e "$2"
 }
 
 # links KIND LIST: "closes [#1](...), [#2](...)" for a comma-separated LIST.
@@ -322,6 +345,33 @@ cmd_preview() {
     render_section "$dir" NEXT "$(date +%Y-%m-%d)" "$prev"
 }
 
+# verify: fail unless the PR each entry will link is the merged one GitHub has for the commit
+# that added its fragment. Run it before `release`, which deletes the fragments. An entry with
+# a `pr:` header is the author's choice and is not compared.
+cmd_verify() {
+    [ $# -eq 0 ] || usage
+    command -v gh >/dev/null 2>&1 || { echo "changelog: verify needs the GitHub CLI (brew install gh)" >&2; exit 1; }
+    dir="$root/changelog.d"
+    validate_all "$dir"
+    bad=0 count=0
+    for f in $(fragments "$dir"); do
+        [ -z "$(field "$f" pr)" ] || continue
+        rel=${f#"$root"/}
+        count=$((count + 1))
+        c=$(git -C "$root" log --diff-filter=A --format=%H -1 -- "$rel")
+        [ -n "$c" ] || { echo "changelog: $rel is not committed" >&2; bad=1; continue; }
+        known=$(gh api "repos/${repo_url#https://github.com/}/commits/$c/pulls" --jq '.[] | select(.merged_at != null) | .number') \
+            || { echo "changelog: cannot ask GitHub about $rel ($c)" >&2; bad=1; continue; }
+        n=$(pr_of "$f")
+        if [ -z "$n" ] || ! printf '%s\n' "$known" | grep -Fxq -e "$n"; then
+            echo "changelog: $rel links PR '${n:-none}', GitHub has '$(echo $known)'; fix it with a 'pr:' header" >&2
+            bad=1
+        fi
+    done
+    [ "$bad" -eq 0 ] || exit 1
+    echo "changelog: $count entries link the PR GitHub has for them"
+}
+
 cmd_release() {
     [ $# -ge 1 ] || usage
     version=$1
@@ -361,6 +411,9 @@ cmd_release() {
     section=$(mktemp "${TMPDIR:-/tmp}/changelog-section.XXXXXX")
     trap 'rm -f -- "$tmp" "$section"' EXIT
     render_section "$dir" "$version" "$date" "$prev" >"$section"
+    for f in $(fragments "$dir"); do
+        [ -n "$(pr_of "$f")" ] || echo "changelog: no pull request found for ${f#"$root"/}; its entry has no PR link (add 'pr: N' to its header to set one)" >&2
+    done
     # Keep [Unreleased] and its text; insert the new section before the next "## [" heading.
     # Rewrite the [Unreleased] link and add the new version's link after it.
     awk -v version="$version" -v prev="$prev" -v url="$repo_url" -v section="$section" '
@@ -428,6 +481,7 @@ case $sub in
     check) cmd_check "$@" ;;
     require) cmd_require "$@" ;;
     preview) cmd_preview "$@" ;;
+    verify) cmd_verify "$@" ;;
     release) cmd_release "$@" ;;
     notes) cmd_notes "$@" ;;
     title) cmd_title "$@" ;;

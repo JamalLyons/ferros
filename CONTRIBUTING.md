@@ -367,6 +367,7 @@ Adding a subcommand: shared helpers (process running, terminal output and tables
 | `log-capture` | `just log-capture` | Collect macOS logs and crash reports for an integration run; see [Troubleshooting](#log-capture). |
 | `oracle` | `just oracle` | Cross-check Ferros's backtraces and images against LLDB. |
 | `bench` | `just bench` | Measure Ferros's own memory and CPU use on fixed scenarios. |
+| `bench-agents` | `just bench-agents` | Measure what N worktrees running the test loop at once cost; see [`bench-agents`](#bench-agents). |
 | `signed-ferros` | | Build `ferros` (`--release` for a release build) and print the path of a signed copy. |
 | `runner` | `.cargo/config.toml` via `scripts/cargo-test-runner.sh` | Cargo target runner: ad-hoc sign each executable Cargo runs with the debugger entitlement, then exec it; see [`runner`](#runner). |
 
@@ -440,6 +441,28 @@ It prints a table with the median and the min-max range per metric, and writes J
 **Updating the baseline.** `--update-baseline` writes the run to the baseline file. Rewrite it on a quiet machine when a change is meant to move the numbers. It refuses (exit 2), both before running and again before writing, if a tracked file other than the baseline has uncommitted changes or `git status` fails, so the baseline always names the commit it measured. `--allow-dirty` writes anyway and records the commit as `<sha>+dirty`.
 
 It measures a release build by default (`--release`: `cargo build --release -p ferros` and its signed copy; `$FERROS_BIN`, which the test recipes point at a debug build, is ignored). `--debug` measures a debug build, which is `$FERROS_BIN` when set. `--ferros <bin>` overrides either.
+
+<a id="bench-agents"></a>
+### `bench-agents`
+
+`just bench-agents --worktrees N` measures what N agents working at once cost the machine. Use it for before-and-after numbers when a change claims to make the test loop cheaper.
+
+```
+ferros-dev bench-agents --worktrees N [--runs R] [--touch CRATE] [--out FILE]
+```
+
+It creates N temporary worktrees of `HEAD` (commit first: uncommitted changes are not measured), clones this worktree's `target/` into each, and runs the loop once in each to warm it. Then, R times (default 3), all of them run the loop at the same moment: touch CRATE (default `ferros-core`), `just test`, `just test-integration`.
+
+It prints one row per worktree and one for all together, and writes JSON with every run to `target/bench-agents/bench-agents.json`:
+
+- **Wall and CPU seconds** per phase and for the whole loop, as medians over the runs. CPU is user plus system time of `just` and every descendant it waited for. In the `all` row, wall is the slowest worktree's and CPU is the sum.
+- **Peak `rustc` and fixture processes** running at once, sampled four times a second.
+- **Peak load average, peak swap and lowest free memory.** These are the whole machine's while that worktree's loop ran, so use an otherwise idle machine. Cached files count as free.
+- **Failures**, summed over the runs, with the name of each failed test below the table. Each phase's output is in `target/bench-agents/logs/`.
+
+The exit status is 0 even when tests failed. It is 1 when a phase failed without a failed test (a build error, a leaked fixture), 2 on a setup error, and 128 plus the signal number when interrupted. Ctrl-C (or SIGTERM or SIGHUP) kills the loops and their fixtures and removes the temporary worktrees. Only SIGKILL leaves them behind: `git worktree list` shows them under a `ferros-bench-agents-` directory, and `git worktree remove --force` removes them.
+
+It is not a CI gate and has no checked-in baseline.
 
 <a id="signed-ferros"></a>
 ### `signed-ferros`

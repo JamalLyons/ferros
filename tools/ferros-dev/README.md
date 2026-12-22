@@ -32,6 +32,7 @@ tools/ferros-dev/run.sh <subcommand> --help
 | `doctor` | `just doctor` | Checks signing, the debugger entitlement, the `task_for_pid` authorization rule, Developer Tools access and toolchains, and prints a fix for each failure. See [Troubleshooting](../../CONTRIBUTING.md#doctor). |
 | `oracle` | `just oracle` | Cross-checks ferros's backtrace and image UUIDs against lldb at every fixture `// BREAK:` marker. Cases are listed in [`oracle-cases.txt`](oracle-cases.txt). `--locals` also compares the stopped frame's arguments and locals against lldb (`SBFrame.GetVariables`), forgiving documented differences in its allowlist. |
 | `bench` | `just bench` | Peak memory, CPU and wall time of ferros on fixed fixture scenarios, compared with [`baselines/bench.json`](baselines/bench.json) (notes in [`baselines/README.md`](baselines/README.md)). |
+| `bench-agents` | `just bench-agents` | Wall time, CPU, peak processes, load, swap and test failures of N temporary worktrees running `just test` and `just test-integration` at once. See [`bench-agents`](../../CONTRIBUTING.md#bench-agents). |
 | `signed-ferros` | `just test-integration`, `just test-values` (as `FERROS_BIN`); used by `oracle` and `bench` | Runs `cargo build -p ferros` (enabling the `test-util` engine features on debug builds to reuse compiled engine crates; `--release` keeps default features) and prints the path of a copy, `<exe>-signed`, signed with the debugger entitlement. It re-signs only when the size or modification time of the binary or the entitlements file changed (key in `<exe>-signed.key`). |
 | `runner` | none: Cargo runs it through [`scripts/cargo-test-runner.sh`](../../scripts/cargo-test-runner.sh) (`.cargo/config.toml`) | The Cargo target runner. Ad-hoc signs each executable Cargo runs with the debugger entitlement in a per-executable cache (`<exe dir>/.ferros-runner/<exe>/`) and execs it. `FERROS_TEST_UNSIGNED=1` runs without the entitlement; `FERROS_RUNNER_SKIP=1` execs directly. The shell script runs the built binary only when `.build/release/ferros-dev` exists and is newer than every file under `Sources/` and `Package.swift`; otherwise it falls back to its own shell implementation. `run.sh` copies a cache hit into that path and touches it so a new worktree still hits this runner path. |
 
@@ -42,6 +43,7 @@ Every subcommand exits 0 on success and 2 on a usage error. The other statuses:
 - `signed-ferros` exits 1 when the build or signing failed.
 - `runner` exits with the executable's status, or 126/127 when exec fails.
 - `bench` exits 1 when a ferros run failed and 2 on a setup error. A regression is only a warning, so it still exits 0.
+- `bench-agents` exits 1 when a phase failed without a failed test and 128 + signal when interrupted. Failed tests are results, so it still exits 0.
 - `storage clean` exits 1 when the clean hit errors.
 - `reap --watch` exits 86 on a leaked fixture and 70 when it could not follow the command.
 
@@ -56,12 +58,13 @@ Sources/FerrosDevKit/         shared helpers: Shell (process running), Term (col
                               Worktrees (git worktree discovery), Router
 Sources/ferros-dev/main.swift the subcommand table, one line per subcommand
 Sources/ferros-dev/Commands/  the subcommands: Storage, Reap, Watch (`reap --watch`), LogCapture,
-                              Doctor, Oracle, OracleCases, Bench, SignedFerros, Runner;
+                              Doctor, Oracle, OracleCases, Bench, BenchAgents, SignedFerros,
+                              Runner;
                               Fixtures is shared fixture lookup
 Sources/ferros-dev/Storage/   storage's Scan, Cache, Sweep, Trash and Worktrees
 Tests/ferros-devTests/        XCTest: StorageTests, ReapTests, ReapSystemTests, WatchTests,
                               LogCaptureTests, DoctorTests, OracleTests, BenchTests,
-                              FixturesTests, RunnerTests (TestExecutables: shared helpers);
+                              BenchAgentsTests, FixturesTests, RunnerTests (TestExecutables: shared helpers);
                               kit: RouterTests, ShellTests
 Tests/OracleSamples/          captured ferros and lldb output for the oracle parser tests
 oracle-cases.txt              oracle's case table: one line per fixture marker

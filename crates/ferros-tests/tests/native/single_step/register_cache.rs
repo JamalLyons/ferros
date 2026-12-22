@@ -175,8 +175,8 @@ fn a_delivered_stop_is_read_once_from_the_kernel()
             );
             let (first, read) = calls_during(|| backend(&mut d).read_registers(thread).expect("registers"));
             let (again, reread) = calls_during(|| backend(&mut d).read_registers(thread).expect("registers"));
-            // `wait` already read the completed step's registers into the cache.
-            assert_eq!(first, (0, 0), "step {n}: the stop's registers were not cached by wait");
+            // GPR + NEON.
+            assert_eq!(first, (2, 0), "step {n}: not one kernel read of the stop's registers");
             assert_eq!(again, (0, 0), "step {n}");
             assert_eq!(read.pc, reread.pc);
         }

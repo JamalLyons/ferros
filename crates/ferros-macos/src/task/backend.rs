@@ -214,9 +214,10 @@ impl Backend for MacOSBackend
     ///
     /// The kqueue watcher publishes terminal events after waitpid has collected status.
     ///
-    /// A completed step the kernel raises again is not returned (see
-    /// `is_repeated_step`): the last resume is started again after a short pause and the
-    /// wait goes on, at most `MAX_REPEATED_STEPS` times per call.
+    /// A completed step the kernel raises again is not returned (see `is_stray_step`): the
+    /// last resume is started again after a short pause and the wait goes on, at most
+    /// `MAX_STRAY_STEPS` times per call. One queued behind another stop is dropped, and one
+    /// an interrupt counted on as its stop is replaced by `Interrupted`.
     fn wait(&mut self, timeout: Option<Duration>) -> BackendResult<Option<StopEvent>>
     {
         if self.state == BackendState::NoProcess {
@@ -224,7 +225,7 @@ impl Backend for MacOSBackend
         }
         // A timeout too long to add to now (`Duration::MAX`) is no limit: block.
         let deadline = timeout.and_then(|duration| Instant::now().checked_add(duration));
-        let mut repeats = 0;
+        let mut strays = 0;
         loop {
             let queued = self.try_next_event();
             let shared = lock_shared(&self.exception_state);
@@ -262,13 +263,24 @@ impl Backend for MacOSBackend
                 // from dead threads, even if those reached the channel first.
                 Ok(_) if dead || crate::lifecycle::task_is_dead(self.task) => continue,
                 Ok(Ok(event)) => {
-                    let repeated = repeats < MAX_REPEATED_STEPS && self.is_repeated_step(&event);
+                    let stray = self.is_stray_step(&event);
+                    // `deliver` stops the backend and forgets the interrupt.
+                    let queued_behind_stop = self.state == BackendState::Stopped;
+                    let interrupted = self.pending_interrupt || self.interrupt_owed;
                     let event = self.deliver(event);
-                    if repeated && self.resume_past_repeated_step(REPEATED_STEP_PAUSE * (1 << repeats)) {
-                        repeats += 1;
-                        continue;
+                    if stray {
+                        if interrupted {
+                            self.ensure_stop_queued();
+                            continue;
+                        }
+                        if queued_behind_stop {
+                            continue;
+                        }
+                        if strays < MAX_STRAY_STEPS && self.resume_past_stray_step(STRAY_STEP_PAUSE * (1 << strays)) {
+                            strays += 1;
+                            continue;
+                        }
                     }
-                    self.note_step(&event);
                     return Ok(Some(event));
                 }
                 Ok(Err(err)) => return Err(err),
@@ -324,6 +336,9 @@ impl Backend for MacOSBackend
     /// `task_suspend` failed (#191) is a pending stop too: the resume is refused with
     /// [`BackendError::StopPending`] after that stop is published, so the next `wait` returns it
     /// rather than reporting it after this resume, which it does not belong to.
+    ///
+    /// A stray step (see `is_stray_step`) is no pending stop: `wait` would drop it, so the
+    /// resume drops it and goes on.
     fn resume(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
         use tracing::info;
@@ -351,11 +366,13 @@ impl Backend for MacOSBackend
             let mut shared = lock_shared(&shared_state);
             if let Some(event) = self.try_next_event() {
                 self.peeked.push_front(event);
-                return Err(BackendError::StopPending);
+                drop(shared);
+                return self.refuse_resume(request, BackendError::StopPending);
             }
             if shared.held_unsuspended || shared.interrupt_suspend {
                 drop(shared);
-                return Err(self.publish_held_batch());
+                let refusal = self.publish_held_batch();
+                return self.refuse_resume(request, refusal);
             }
             let mut signal_threads: Vec<_> = shared
                 .soft_signals
@@ -440,12 +457,13 @@ impl Backend for MacOSBackend
                 self.peeked.push_front(event);
                 drop(shared);
                 restore(self);
-                return Err(BackendError::StopPending);
+                return self.refuse_resume(request, BackendError::StopPending);
             }
             if shared.held_unsuspended {
                 drop(shared);
                 restore(self);
-                return Err(self.publish_held_batch());
+                let refusal = self.publish_held_batch();
+                return self.refuse_resume(request, refusal);
             }
             // A thread receiving a signal must stay at its stop until the signal is
             // selected. Its held record keeps the thread right alive until Continue.
@@ -589,8 +607,10 @@ impl Backend for MacOSBackend
                     // An exception stop is already queued for `wait`, or a signal was
                     // deferred because an earlier interrupt holds the task: the interrupt
                     // lost the race and is consumed, as the contract requires.
-                    // So is one already handed to a held batch.
+                    // So is one already handed to a held batch. It is noted because
+                    // `wait` may find only a stray step there (see `is_stray_step`).
                     if shared.pending_exception || shared.interrupt_suspend {
+                        self.interrupt_owed = true;
                         return Ok(());
                     }
                     #[cfg(any(test, feature = "test-util"))]
@@ -644,7 +664,8 @@ impl Backend for MacOSBackend
 
     /// Moves every event the exception loop has published off the channel into the
     /// backend's own queue, which `wait` takes from first, and reports the stops among
-    /// them. Threads that stop together are published as one batch.
+    /// them. Threads that stop together are published as one batch. A stray step, which
+    /// `wait` drops, is left out.
     fn pending_stops(&mut self) -> BackendResult<Vec<StopEvent>>
     {
         self.require_stopped("pending_stops")?;
@@ -655,7 +676,7 @@ impl Backend for MacOSBackend
             .peeked
             .iter()
             .filter_map(|event| event.as_ref().ok())
-            .filter(|event| !event.is_terminal())
+            .filter(|event| !event.is_terminal() && !self.is_stray_step(event))
             .cloned()
             .collect())
     }

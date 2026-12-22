@@ -301,14 +301,14 @@ fn process_cpu_type(pid: ProcessId) -> BackendResult<u32>
     })
 }
 
-/// Most completed steps raised again that one `wait` resumes past (see
-/// `MacOSBackend::is_repeated_step`); a further one is reported. With
-/// [`REPEATED_STEP_PAUSE`] doubling each time, the pauses add up to about a quarter second.
-const MAX_REPEATED_STEPS: u32 = 8;
+/// Most stray steps that one `wait` resumes past (see
+/// `MacOSBackend::is_stray_step`); a further one is reported. With
+/// [`STRAY_STEP_PAUSE`] doubling each time, the pauses add up to about a quarter second.
+const MAX_STRAY_STEPS: u32 = 8;
 
-/// The pause before resuming past the first repeated step (see
-/// `MacOSBackend::resume_past_repeated_step`).
-const REPEATED_STEP_PAUSE: Duration = Duration::from_millis(1);
+/// The pause before resuming past the first stray step (see
+/// `MacOSBackend::resume_past_stray_step`).
+const STRAY_STEP_PAUSE: Duration = Duration::from_millis(1);
 
 /// Read the registers of `thread` for `architecture`.
 pub(crate) fn read_registers_for_port(architecture: Architecture, thread: thread_act_t) -> Result<Registers>
@@ -464,6 +464,10 @@ pub struct MacOSBackend
     peeked: VecDeque<LoopEvent>,
     /// Whether `interrupt` has already suspended the target and queued a stop for `wait`.
     pending_interrupt: bool,
+    /// Whether `interrupt` queued nothing because an exception was pending as its stop. If
+    /// that is only a stray step, `wait` owes an `Interrupted` (see `is_stray_step`). Apart
+    /// from `pending_interrupt`, so a later interrupt is not taken for already queued.
+    interrupt_owed: bool,
     /// Cached memory pages for repeated reads; cleared whenever the target may run.
     memory_cache: MemoryCache,
     /// Each thread's registers as first read in this stop, so repeated reads make no
@@ -480,10 +484,8 @@ pub struct MacOSBackend
     /// Threads whose single-step bit the last resume set (action `Step`); the bit is
     /// cleared when the next stop is delivered and on teardown.
     stepping_threads: Vec<thread_act_t>,
-    /// The thread and pc of the stop `wait` returned last, when it was a completed step
-    /// (`StopEvent::SingleStep`); `None` after any other stop. See `is_repeated_step`.
-    last_step: Option<(thread_act_t, u64)>,
-    /// The request of the last resume, started again past a repeated step.
+    /// The request of the last resume: it decides which completed steps are stray (see
+    /// `is_stray_step`), and is started again past one.
     last_resume: Option<ResumeRequest>,
     /// The hardware watchpoints and breakpoints programmed into the target's debug
     /// registers, so setting one kind keeps the other.
@@ -613,12 +615,12 @@ impl MacOSBackend
             events_rx: None,
             peeked: VecDeque::new(),
             pending_interrupt: false,
+            interrupt_owed: false,
             memory_cache: MemoryCache::new(),
             register_cache: HashMap::new(),
             mapped_uuids: images::MappedUuidCache::default(),
             suspended_threads: Vec::new(),
             stepping_threads: Vec::new(),
-            last_step: None,
             debug_registers: crate::registers::DebugRegisters::default(),
             last_resume: None,
         }

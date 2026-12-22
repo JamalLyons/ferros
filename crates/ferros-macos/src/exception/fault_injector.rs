@@ -863,7 +863,7 @@ pub(super) fn queued_messages(port: mach_port_t) -> std::result::Result<u32, ker
 /// Set or clear the single-step bit of a running `thread` under a balanced
 /// `thread_suspend`.
 #[cfg(target_os = "macos")]
-pub(super) fn set_single_step_while_suspended(thread: thread_act_t, enabled: bool) -> bool
+pub(crate) fn set_single_step_while_suspended(thread: thread_act_t, enabled: bool) -> bool
 {
     // SAFETY: the caller holds a right to this tracee thread; the suspend is balanced
     // at once, after the single-step bit is written.

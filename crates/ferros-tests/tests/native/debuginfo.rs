@@ -316,6 +316,12 @@ fn cache_runs_a_failing_dsymutil_once_for_unchanged_inputs()
 /// object files stay in `directory` for `dsymutil` to read.
 fn build_unpacked(directory: &Path, source: &Path) -> PathBuf
 {
+    build_unpacked_with(directory, source, &[])
+}
+
+/// [`build_unpacked`] with extra environment variables for Cargo.
+fn build_unpacked_with(directory: &Path, source: &Path, environment: &[(&str, &str)]) -> PathBuf
+{
     fs::write(
         directory.join("Cargo.toml"),
         format!(
@@ -333,6 +339,7 @@ fn build_unpacked(directory: &Path, source: &Path) -> PathBuf
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("CARGO_PROFILE_DEV_SPLIT_DEBUGINFO")
         .env_remove("CARGO_PROFILE_DEV_DEBUG")
+        .envs(environment.iter().copied())
         .output()
         .expect("plain cargo build");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -397,6 +404,76 @@ fn builds_sharing_a_uuid_keep_their_own_source_paths()
                 );
             }
         }
+    });
+}
+
+/// A rebuild that only moves lines keeps the UUID and the debug map, but not the cached
+/// line numbers. A kept copy of the first build and a cleaned build use the cache (#1371).
+#[test]
+fn a_rebuild_that_only_moves_lines_replaces_the_cached_lines()
+{
+    harness::run_with_timeout(Duration::from_secs(90), |t| {
+        const SHIFT: u32 = 4;
+        let scratch = Scratch::new();
+        t.remove_on_cleanup(scratch.0.clone());
+        let source = scratch.0.join("hello.rs");
+        // A panic location would put line numbers in the code, and so in the UUID.
+        let text =
+            "#[inline(never)]\nfn work(x: u32) -> u32 {\n    std::hint::black_box(x)\n}\nfn main() {\n    work(3);\n}\n";
+        let build = || build_unpacked_with(&scratch.0, &source, &[("CARGO_INCREMENTAL", "0")]);
+        let line = |executable: &Path, dsymutil: Option<&str>| {
+            let options = DebugInfoOptions {
+                dsymutil: dsymutil.map(PathBuf::from),
+                ..scratch.options()
+            };
+            let mut cache = SymbolCache::new(MachOFormat::with_debug_info_options(options).into_shared());
+            let image = cache.load_image(descriptor(executable, 0x3_0000_0000))?;
+            let (start, _) = symbol(executable, "ferros_fixture_hello::work");
+            let line = image
+                .runtime_address(start)
+                .and_then(|runtime| image.symbolicate(runtime))
+                .and_then(|result| result.frames.last().and_then(|frame| frame.location.clone()))
+                .and_then(|location| location.line);
+            Ok::<_, DebuggerError>(line.expect("source line of work"))
+        };
+        let uuid = |executable: &Path| {
+            let bytes = fs::read(executable).expect("read executable");
+            let file = object::File::parse(&*bytes).expect("parse executable");
+            file.mach_uuid().expect("read LC_UUID").expect("has LC_UUID")
+        };
+        let dsymutil = Some("/usr/bin/dsymutil");
+
+        fs::write(&source, text).expect("write source");
+        let executable = build();
+        let first_uuid = uuid(&executable);
+        let first = line(&executable, dsymutil).expect("generated DWARF");
+        assert_eq!(line(&executable, None).expect("cached DWARF"), first);
+        let kept = scratch.0.join("kept");
+        fs::copy(&executable, &kept).expect("keep the first build");
+
+        fs::write(&source, format!("{}{text}", "\n".repeat(SHIFT as usize))).expect("move lines");
+        assert_eq!(build(), executable);
+        assert_eq!(uuid(&executable), first_uuid, "the builds must share a UUID");
+        assert_eq!(
+            line(&kept, None).expect("the later build's object files do not describe the kept copy"),
+            first
+        );
+        let Err(DebuggerError::NoDebugInfo { detail, .. }) = line(&executable, None) else {
+            panic!("the first build's DWARF was used for the second");
+        };
+        assert!(detail.contains("does not match the current object files"), "{detail}");
+        assert_eq!(line(&executable, dsymutil).expect("regenerated DWARF"), first + SHIFT);
+        assert_eq!(
+            fs::read_dir(scratch.0.join("cache")).expect("cache").count(),
+            1,
+            "one shared entry"
+        );
+
+        // Moving the executable keeps its link time; the object files go with the rest.
+        let moved = scratch.0.join("moved");
+        fs::rename(&executable, &moved).expect("move the second build");
+        fs::remove_dir_all(scratch.0.join("cargo-output")).expect("remove object files");
+        assert_eq!(line(&moved, None).expect("cached DWARF after a clean"), first + SHIFT);
     });
 }
 

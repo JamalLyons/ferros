@@ -1,0 +1,50 @@
+{
+  "started": "2026-12-22T15:04:12Z",
+  "ferros_commit": "a4f1ee7ef4918f2899b4cf1481375bb345e32476",
+  "ferros_tree_dirty": false,
+  "skill_sha256": "47328e7624d477b05efa52480c0c40a739b66f2a5738e309fbd4eb46daa9dc24",
+  "agent": "claude",
+  "agent_version": "2.1.354 (Claude Code)",
+  "model": "sonnet",
+  "effort": "",
+  "ferros_path": "/opt/homebrew/bin/ferros",
+  "ferros_version": "ferros 0.1.0-beta.2",
+  "host": "Darwin arm64",
+  "runs": 3,
+  "timeout_s": 1200,
+  "jobs": 3,
+  "debugger_prompt": true,
+  "api_base": "custom",
+  "stages": {
+    "baseline": {
+      "commit": "79ed04d6c10cdec16f6610b1baa729dc603d19eb",
+      "patch": "",
+      "mask": "",
+      "hide_mcp_tools": "",
+      "against": "",
+      "ferros_sha256": "45980bde4719c8b3e0e1392eb258e05eaee4d40b1ef98f10bbb0c960201f03e3",
+      "skill_sha256": "b7e109c7743e5864df013d400cb7cbd1e30c7682b6956eb8270801a1f0548d63"
+    },
+    "full": {
+      "commit": "2022fe4a114413ec0f0891dbf19f9dc31717c522",
+      "patch": "",
+      "mask": "",
+      "hide_mcp_tools": "",
+      "against": "baseline",
+      "ferros_sha256": "aa416166679ca427cefcbfe8dd9eb162009fb9e025726da7eb949d72580c25d9",
+      "skill_sha256": "47328e7624d477b05efa52480c0c40a739b66f2a5738e309fbd4eb46daa9dc24"
+    }
+  },
+  "cases": [
+    "bin-balance",
+    "slot-drift",
+    "limb-vm",
+    "shard-stall"
+  ],
+  "arms": [
+    "baseline-cli",
+    "baseline-mcp",
+    "full-cli",
+    "full-mcp"
+  ]
+}

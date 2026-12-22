@@ -458,11 +458,15 @@ run_one() {
             cp -- "$skill/SKILL.md" "$ws/$d/skills/ferros-debug/"
         done
     fi
+    # ferros caches debug info by UUID, and two runs of one case build binaries
+    # with the same UUID, so a shared cache names another run's sources (#1369).
+    cache="$work/$c-$arm-$n/cache"
+    mkdir -p -- "$cache"
     mcp_config=""
     if [ "$interface" = mcp ]; then
         mcp_config="$work/$c-$arm-$n/mcp.json"
-        jq -n --arg mcp "$stage_bins/$stage/ferros-mcp" --arg ferros "$stage_bins/$stage/ferros" \
-            '{mcpServers: {ferros: {command: $mcp, args: ["--ferros", $ferros]}}}' >"$mcp_config"
+        jq -n --arg mcp "$stage_bins/$stage/ferros-mcp" --arg ferros "$stage_bins/$stage/ferros" --arg cache "$cache" \
+            '{mcpServers: {ferros: {command: $mcp, args: ["--ferros", $ferros], env: {XDG_CACHE_HOME: $cache}}}}' >"$mcp_config"
     fi
     {
         cat -- "$cases_dir/$c/prompt.md"
@@ -475,7 +479,7 @@ run_one() {
     status=0
     EVAL_CASE_DIR="$cases_dir/$c" EVAL_MCP_CONFIG="$mcp_config" EVAL_MASK_KEEP="$mask" \
         EVAL_HIDE_MCP_TOOLS="$hidden_tools" \
-        PATH="$run_path" timeout "$timeout_s" \
+        XDG_CACHE_HOME="$cache" PATH="$run_path" timeout "$timeout_s" \
         "$work/isolate" "$adapter" run "$ws" "$dir/prompt.md" >"$dir/transcript.jsonl" 2>"$dir/agent.stderr" || status=$?
     end=$(date +%s)
     stop_leftovers "$ws_real" || true
@@ -541,11 +545,13 @@ else
 fi
 
 # Each worker walks the queue and takes every run no other worker has claimed.
+# A claim is a file the shell creates exclusively (noclobber). It was a mkdir,
+# but on a Linux CI runner two workers got the same run.
 worker() {
     i=0
     while read -r qc qarm qn; do
         i=$((i + 1))
-        mkdir "$work/claim-$i" 2>/dev/null || continue
+        (set -C && : >"$work/claim-$i") 2>/dev/null || continue
         run_one "$qc" "$qarm" "$qn" </dev/null
     done <"$work/queue"
 }

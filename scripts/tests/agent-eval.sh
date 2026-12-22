@@ -245,11 +245,13 @@ run)
     fi
     [ -z "${FAKE_KILL:-}" ] || kill "$FAKE_KILL" 2>/dev/null || true
     grep -q 'ferros debugger' "$3" || { echo "prompt is missing the debugger text" >&2; exit 1; }
+    [ "$XDG_CACHE_HOME" = "$(dirname "$2")/cache" ] && [ -d "$XDG_CACHE_HOME" ] || { echo "no debug-info cache of its own" >&2; exit 1; }
     skills='[]' servers='[]' error=false
     if [ -n "${EVAL_MCP_CONFIG:-}" ]; then
         [ ! -e .claude/skills/ferros-debug ] || exit 1
         server=$(jq -r '.mcpServers.ferros.command' "$EVAL_MCP_CONFIG")
         [ -x "$server" ] || exit 1
+        [ "$(jq -r '.mcpServers.ferros.env.XDG_CACHE_HOME' "$EVAL_MCP_CONFIG")" = "$XDG_CACHE_HOME" ] || exit 1
         servers='[{"name":"ferros","status":"connected"}]'
         ferros --version >/dev/null 2>&1 && exit 1
         case $server in */baseline/*) error=true ;; esac

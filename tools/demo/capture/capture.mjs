@@ -128,7 +128,6 @@ async function shipyard() {
         .output()
         .map((o) => o.text)
         .join('')
-        .replace(/0x[0-9a-f]+ -> /g, '')
         .replace(/thread '<unnamed>' \(\d+\)/, "thread '<unnamed>'")
         .trimEnd(),
     };

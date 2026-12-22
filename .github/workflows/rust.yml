@@ -218,6 +218,19 @@ jobs:
     # checks report `skip`, not fail.
     - name: Debugging permission status
       run: just doctor || true
+    # The values-toolchains jobs run this job's `native` test binary, fixtures and ferros
+    # instead of compiling their own. Packed before the tests, so a failing test does not take
+    # the value jobs with it; the test step reuses the build.
+    - name: Pack the build for the values jobs
+      run: just values-bundle
+    - name: Upload the values bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: values-bundle
+        path: target/values-bundle.tar.gz
+        if-no-files-found: error
+        compression-level: 0
+        retention-days: 1
     - name: Integration tests
       env:
         NEXTEST_PROFILE: ci
@@ -308,7 +321,12 @@ jobs:
   # stable (`fixture_oldest` in JustFile) to the newest stable, plus a middle release whose
   # layouts neither end has (`fixture_middle`). Only the fixtures change; the debugger keeps
   # rust-toolchain.toml. See "Debuggee toolchains" in crates/ferros-tests/README.md.
+  # Everything else comes from integration-macos (`just values-bundle`), so there is no cargo
+  # build here and no cargo cache to restore. Both jobs must check out at the same path: keep
+  # the same `runs-on`. `!cancelled()` runs these jobs when an integration test failed.
   values-toolchains:
+    needs: integration-macos
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     timeout-minutes: 20
     strategy:
@@ -318,11 +336,15 @@ jobs:
         # value area with fixtures built by the pinned toolchain.
         fixture: [oldest, middle, stable]
     name: values (${{ matrix.fixture }} debuggee)
+    env:
+      FERROS_VALUES_BUNDLE: values-bundle/values-bundle.tar.gz
     steps:
     - uses: actions/checkout@v5
-    - uses: Swatinem/rust-cache@v2.9.3
+    - name: Download the values bundle
+      uses: actions/download-artifact@v4
       with:
-        key: values-${{ matrix.fixture }}
+        name: values-bundle
+        path: values-bundle
     - name: Install just
       run: brew install just
     # Same runner setup as integration-macos; the tests still run without sudo.

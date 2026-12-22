@@ -378,6 +378,8 @@ fixture_older := "1.91"
 # oldest, middle, pinned, stable (newest), older (below the window: `values_release` only),
 # or a rustup toolchain name for Rust 1.85 or newer. The debugger uses rust-toolchain.toml.
 # Runs under `ferros-dev reap --watch` on macOS and exports FERROS_BIN, as `test-integration` does.
+# With FERROS_VALUES_BUNDLE set to a `just values-bundle` file, unpacks it over `target/` and
+# compiles nothing but the value fixtures (CI's `values-toolchains` jobs).
 test-values WHICH="pinned":
     #!/usr/bin/env sh
     set -eu
@@ -392,6 +394,12 @@ test-values WHICH="pinned":
     esac
     rustup toolchain install "$toolchain" --profile minimal --no-self-update
     echo "Value areas ($filter) with a separate fixture build for rustup toolchain $toolchain..."
+    if [ -n "${FERROS_VALUES_BUNDLE:-}" ]; then
+        tar -xf "$FERROS_VALUES_BUNDLE"
+        FERROS_BIN="$PWD/target/debug/ferros-signed"
+        FERROS_MCP_BIN="$PWD/target/debug/ferros-mcp"
+        export FERROS_BIN FERROS_MCP_BIN
+    fi
     watch() { "$@"; }
     if [ "$(uname -s)" = Darwin ]; then
         watch() { sh tools/ferros-dev/run.sh reap --watch --prefix "${CARGO_TARGET_DIR:-target}" -- "$@"; }
@@ -406,8 +414,36 @@ test-values WHICH="pinned":
         FERROS_FIXTURE_TOOLCHAIN_DIR=$(sh scripts/value-fixtures.sh "$toolchain")
         export FERROS_FIXTURE_TOOLCHAIN_DIR
     fi
+    if [ -n "${FERROS_VALUES_BUNDLE:-}" ]; then
+        watch cargo nextest run --archive-file target/values-bundle/native.tar.zst \
+            --extract-to . --extract-overwrite "$filter"
+        exit
+    fi
     cargo build --quiet -p ferros-fixtures
     watch cargo nextest run -p ferros-tests --test native "$filter"
+
+# Writes target/values-bundle.tar.gz: the `native` test binary (a nextest archive), the
+# pinned-toolchain fixtures with their dSYMs, signed `ferros` and `ferros-mcp`. The test binary
+# holds absolute paths, so the bundle works only in a checkout at this same path, as on CI's
+# runners. Builds what `test-integration` builds, so running both compiles nothing twice.
+# Build and pack everything `test-values` needs (macOS; see FERROS_VALUES_BUNDLE there)
+values-bundle:
+    #!/usr/bin/env sh
+    set -eu
+    if [ "${CARGO_TARGET_DIR:-target}" != target ]; then
+        echo "values-bundle: unset CARGO_TARGET_DIR; the bundle unpacks into target/" >&2
+        exit 1
+    fi
+    sh tools/ferros-dev/run.sh signed-ferros >/dev/null
+    cargo build --quiet -p ferros-mcp
+    cargo build --quiet -p ferros-fixtures
+    mkdir -p target/values-bundle
+    cargo nextest archive -p ferros-tests --test native --archive-file target/values-bundle/native.tar.zst
+    # The nextest archive has the fixtures build.rs makes but not their dSYMs, and none of the
+    # ferros-fixtures package. `-L`: Cargo's dSYMs next to the fixtures are symlinks.
+    COPYFILE_DISABLE=1 tar -czLf target/values-bundle.tar.gz target/values-bundle/native.tar.zst \
+        target/debug/ferros-signed target/debug/ferros-mcp target/debug/ferros-fixture-* \
+        target/debug/build/ferros-tests/*/out/*.dSYM
 
 # Move the primary checkout's vendor/agent-skills submodule to the latest origin/trunk and run
 # its install.sh, which links every skill into the global skill directories (Claude Code,

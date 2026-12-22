@@ -14,14 +14,15 @@ The commands work from any directory. From a Ferros clone without an installed c
 This creates a small standalone project in a temporary directory. Keep this shell open:
 the later commands use the `FERROS_DEMO` variable.
 
-Cargo's default `dev` profile already works. On macOS it uses
-`split-debuginfo = "unpacked"`, which leaves the debug information in the build's object
-files; the first time Ferros debugs the program it links them into a `.dSYM` with
-`dsymutil` and keeps that in its cache (`~/.cache/ferros/debuginfo`), so later sessions
-start fast. The `split-debuginfo = "packed"` line below is optional: it makes Cargo write
-the `.dSYM` bundle next to the executable itself, which skips that first `dsymutil` run
-and keeps working after `cargo clean` removes the object files or when you copy the
-binary elsewhere. [Object files and DWARF](/docs/object-files/#where-ferros-finds-debug-information) has the
+Cargo's default `dev` profile already works. On macOS it leaves the debug information in the
+build's object files (`split-debuginfo = "unpacked"`). The first time Ferros debugs the
+program, it links them into a `.dSYM` with `dsymutil` and keeps that in its cache
+(`~/.cache/ferros/debuginfo`), so later sessions start fast.
+
+The `split-debuginfo = "packed"` line below is optional. It makes Cargo write the `.dSYM`
+bundle next to the executable itself, which skips that first `dsymutil` run and keeps working
+after `cargo clean` removes the object files or when you copy the binary elsewhere.
+[Object files and DWARF](/docs/object-files/#where-ferros-finds-debug-information) has the
 search order.
 
 ```sh
@@ -300,8 +301,12 @@ the function named in the stop line, which here is frame 0. In optimized builds 
 differ; [Inspecting values](/docs/values/) explains why.
 
 `help print` lists the full path syntax, including enum variant fields, indexes written
-as `0x10` or `1_000`, `char` and `bool` map keys, and looking through `Rc`, `Arc`, `Weak`,
-`Pin`, cells and `Cow`. `print` cannot call functions or evaluate arithmetic. When Ferros
+as `0x10` or `1_000`, and `char` and `bool` map keys.
+
+A path can also look through a pointer or wrapper to the value inside: `Rc`, `Arc`,
+`Weak`, `Pin`, cells and `Cow`.
+
+`print` cannot call functions or evaluate arithmetic. When Ferros
 cannot read a value, it prints the reason instead, such as `<unavailable: optimized out>`
 for a variable the compiler did not keep at the current point in the code.
 
@@ -612,10 +617,11 @@ process exited with status 0
 (ferros) quit
 ```
 
-The operators are `==`, `!=`, `<`, `<=`, `>` and `>=`. The hit condition is checked first, then
-the value condition. `hits` also accepts `>= <n>` (stop on that hit and every later one) and
-`% <n>` (stop on every nth hit). Function calls and arithmetic are not supported in
-conditions.
+The two values are compared with `==`, `!=`, `<`, `<=`, `>` or `>=`. Function calls and
+arithmetic are not supported in conditions.
+
+Besides `==`, `hits` accepts `>= <n>` (stop on that hit and every later one) and `% <n>` (stop
+on every nth hit). The hit condition is checked first, then the value condition.
 
 Add a condition after the breakpoint exists with `condition <id>`. `condition <id> hits % 2`
 sets the hit condition, `condition <id> if value == 3` sets the value condition, and

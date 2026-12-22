@@ -21,13 +21,33 @@ For a client configured with `mcpServers` JSON:
 {"mcpServers": {"ferros": {"command": "/opt/homebrew/bin/ferros-mcp"}}}
 ```
 
-Its tools follow a debugging session: `launch` or `attach`, `break`, then `continue`, `step_over`, `step_into` and `step_out`, then `backtrace`, `locals` and `print`. `wait` and `interrupt` handle a program that keeps running, `command` runs any other Ferros command, and `quit` ends the session. A resume tool returns the stop it leads to, so one call answers "where did it stop".
+Its tools follow the order of a debugging session:
+
+| To | Tools |
+| --- | --- |
+| Start | `launch`, `attach` |
+| Choose where to stop | `break` |
+| Resume | `continue`, `step_over`, `step_into`, `step_out` |
+| Look at the stop | `backtrace`, `locals`, `print` |
+| Handle a program that keeps running | `wait`, `interrupt` |
+| Run any other Ferros command | `command` |
+| End the session | `quit` |
+
+A resume tool returns the stop it leads to, so one call answers "where did it stop".
 
 Each session runs `ferros rpc` underneath. The signed `ferros` binary does the debugging, and `ferros-mcp` needs no entitlement of its own.
 
-> **Newer than `0.1.0-beta.2`.** The `expand_value`, `tasks` and `query` tools, the `show`, `view` and `full` arguments, and `--show` and `--view agent` on the command line came after the current release. Until the next one they need a build [from source](/docs/installation/#build-from-source). In `0.1.0-beta.2`, reach expanded values and tasks through the `command` tool.
+> **Newer than `0.1.0-beta.2`.** These came after the current release. Until the next one they need a build [from source](/docs/installation/#build-from-source):
+>
+> - the `expand_value`, `tasks` and `query` tools;
+> - the `show`, `view` and `full` arguments;
+> - `--show` and `--view agent` on the command line.
+>
+> In `0.1.0-beta.2`, reach expanded values and tasks through the `command` tool.
 
-`ferros-mcp` runs the `ferros` next to it, or the one named by `--ferros <path>` or `FERROS_BIN`. Tool results are the same payloads `ferros rpc` returns; a Ferros error sets `isError` and keeps its `code` and `detail.remedy`. The [crate README](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-mcp/README.md) lists every tool's arguments.
+The server runs the `ferros` next to it, or the one on your `PATH` if there is none. To use another one, pass `--ferros <path>` or set `FERROS_BIN`.
+
+Tool results are the same payloads `ferros rpc` returns. When Ferros reports an error, the result sets `isError` and keeps the error's `code` and `detail.remedy`. The [crate README](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-mcp/README.md) lists every tool's arguments.
 
 ## The ferros-debug skill
 
@@ -82,7 +102,15 @@ Instead of stopping on every loop iteration and reading `locals`, turn your hypo
 ferros launch --json -c 'break src/main.rs:95 if running_sum < 0' -c continue -c locals -c quit ./target/debug/my_app
 ```
 
-The left side is any `print` path (`idx`, `entry.len`, `map["key"]`, `*ptr`), the operator is `==`, `!=`, `<`, `<=`, `>` or `>=`, and the literal is an integer, `true`, `false`, `'c'` or `"text"` (compared against `String` or `&str`). Arithmetic and function calls are not supported; add `hits >= <n>` when the invariant only holds after warm-up.
+A condition compares one value with one literal:
+
+| Part | Accepts |
+| --- | --- |
+| Left side | Any `print` path: `idx`, `entry.len`, `map["key"]`, `*ptr` |
+| Operator | `==`, `!=`, `<`, `<=`, `>` or `>=` |
+| Literal | An integer, `true`, `false`, `'c'` or `"text"` (compared against `String` or `&str`) |
+
+Arithmetic and function calls are not supported. Add `hits >= <n>` when the invariant only holds after warm-up.
 
 ### 2. Direct map key lookup (`print map["key"]`)
 
@@ -96,7 +124,7 @@ Keys can be quoted strings (`"key_1500"`, matching `String` and `&str`), integer
 
 ### 3. Paged `expand_value` (`start` and `count`)
 
-Never send a bare `expand_value <handle>`: always pass explicit `start` and `count` (`expand_value <handle> <start> <count>`, or `{"handle": 1, "start": 0, "count": 8}` in JSON-RPC and MCP) so you choose the page size and track your offset against `data.total`:
+Never send a bare `expand_value <handle>`. Pass a start and a count every time, so you choose the page size and can track your offset against `data.total`. The command is `expand_value <handle> <start> <count>`; in JSON-RPC and MCP the arguments are `{"handle": 1, "start": 0, "count": 8}`.
 
 ```sh
 ferros launch --json -c 'break src/cache.rs:112' -c continue -c 'print map' -c 'expand_value 1 0 8' -c 'expand_value 1 8 8' -c quit ./target/debug/my_app
@@ -106,7 +134,7 @@ ferros launch --json -c 'break src/cache.rs:112' -c continue -c 'print map' -c '
 
 ### 4. Scripted `ferros rpc` loop (`sh` + `jq`) that prints only the answer
 
-When an investigation needs several dynamic steps—paging through a collection for an unknown key, or walking every Tokio task—drive `ferros rpc launch` over named pipes in `sh` and filter with `jq` so only the answer enters the model's context:
+Some investigations need several dynamic steps, such as paging through a collection for an unknown key or walking every Tokio task. Drive `ferros rpc launch` over named pipes in `sh` and filter with `jq`, so only the answer enters the model's context:
 
 ```sh
 sh -c '
@@ -161,7 +189,12 @@ wait "$rpc"
 
 Each command answers with one line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol.
 
-With `--json`, a resume command (`continue`, `next`, `step`, `finish`) answers with a `stop`. Its `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and its `data.location` names the function, file and line. In `ferros rpc`, a resume command answers `"state":"running"` at once, and the stop follows as an `event/stopped` notification.
+`continue`, `next`, `step` and `finish` resume the program. With `--json`, each one answers with a `stop` that says why and where the program stopped:
+
+- `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason.
+- `data.location` names the function, file and line.
+
+`ferros rpc` does not hold the reply until the stop. A resume command answers `"state":"running"` at once, and the stop follows as an `event/stopped` notification.
 
 After `0.1.0-beta.2`, a resume can also bring what you would read next. `continue --show operands,locals,bt:4 --view agent` answers with one compact record:
 

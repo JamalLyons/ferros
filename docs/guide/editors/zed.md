@@ -56,7 +56,9 @@ In your project's `.zed/debug.json`, use `"adapter": "CodeLLDB"`. Change `my_app
 
 The `args` setting replaces the arguments Zed would pass to CodeLLDB, so Zed runs `/opt/homebrew/bin/ferros dap` and talks to it over stdio.
 
-Zed still adjusts the request before sending it: it adds `name` from the label, may fill in `cwd` with the project root, and adds `sourceLanguages` for programs under `target/debug` or `target/release`. Ferros ignores keys it does not know. It reads `program`, `args`, `cwd`, `env` and `stopOnEntry` when launching, and `pid` when attaching.
+Zed still adjusts the request before sending it. It adds `name` from the label, may fill in `cwd` with the project root, and adds `sourceLanguages` for programs under `target/debug` or `target/release`.
+
+Ferros ignores keys it does not know. From a launch configuration it reads `program`, `args`, `cwd`, `env` and `stopOnEntry`; from an attach configuration it reads `pid`.
 
 Zed's `tcp_connection` option does not work for connecting to `ferros dap --port`, because Zed's CodeLLDB adapter ignores it and always starts its binary on stdio.
 

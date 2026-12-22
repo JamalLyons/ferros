@@ -7,7 +7,12 @@ description: Every key and colon command of the Ferros terminal UI, by task and 
 
 ## Keys
 
-`?` opens the help overlay: the focused pane's keys first, then every global key, built from the same tables the key handling uses. `:help` opens it with the TUI's commands too. In the overlay, `↑↓`/`jk`, `PgUp`/`PgDn`, `g`/`G` and the wheel scroll it; `Esc`, `?` or `q` close it.
+`?` opens the help overlay: the focused pane's keys first, then every global key, built from the same tables the key handling uses. `:help` opens it with the TUI's commands too. While it is open:
+
+| Key | Action |
+| --- | --- |
+| `↑↓`/`jk`, `PgUp`/`PgDn`, `g`/`G`, or the wheel | Scroll the overlay. |
+| `Esc`, `?` or `q` | Close it. |
 
 A global key works in every pane. A pane that is taking text (the `:` line, the `/` line) gets every key except `Ctrl-C`, `Ctrl-L` and `Ctrl-Z`.
 
@@ -56,9 +61,16 @@ F-keys are alternates because terminals and tmux often take them:
 
 To break in a function before the program runs, press `o` at the entry stop: the picker lists every source file and function with line information in the program and its loaded libraries with debug info.
 
-Type part of a name (the characters in order, any case; an exact function name or file name comes first, then the program's own code), move with `↑↓` (or `Ctrl-P`/`Ctrl-N`, `PgUp`/`PgDn`), and `Enter` shows the file or the function's line in Source. Then `b` puts a breakpoint there and `c` runs to it.
+| Key | Action |
+| --- | --- |
+| type | Filter by part of a name: the characters in order, any case. An exact function name or file name comes first, then the program's own code. |
+| `↑↓` (`Ctrl-P`/`Ctrl-N`), `PgUp`/`PgDn` | Move in the list. |
+| `Enter` | Show the file or the function's line in Source. |
+| `Esc` | Close the picker. |
 
-The list is read at each stop where `o` is pressed (a library loaded since may add to it); while the program runs, `o` opens the last stop's list. `Esc` closes the picker.
+Then `b` puts a breakpoint there and `c` runs to it.
+
+The list is read at each stop where `o` is pressed (a library loaded since may add to it); while the program runs, `o` opens the last stop's list.
 
 To add a condition, a hit count or a log message, use the REPL command: `:break src/main.rs:30 if count == 3`, `:break src/main.rs:30 log "count={count}"`. `:break --hw src/main.rs:30` sets a [hardware breakpoint](/docs/breakpoints/#hardware-breakpoints), which writes nothing into the program's code. See [Breakpoints](/docs/breakpoints/).
 
@@ -88,13 +100,27 @@ Kill has no key: use `:kill`. Destructive actions never sit on a single letter n
 
 ### Disassembly
 
-A frame without source (no line information, or a file that cannot be read, such as the loader's entry or a system library) shows its instructions in Source instead of the no-source message, and `D` switches any frame between its source and its instructions. The listing starts at the frame's function when the pc is near its start and runs well past the pc. Each row is the address, the offset into the function, the mnemonic and the operands; `▶` marks the pc and the first instruction of another function names it after `;`. The title names the function, and the bottom border shows the cursor instruction's `file:line`. At the stop a launch starts in, before `main`, a banner above the instructions says how to reach your code: `:break main` then `c`, or `o` to open a source file. It clears at the next stop, or when the selected frame has source.
+A frame without source shows its instructions in Source instead of the no-source message. That is a frame with no line information, or with a file that cannot be read, such as the loader's entry or a system library. `D` switches any frame between its source and its instructions.
 
-`i` steps one instruction and `▶` follows it. `b`/`F9`, or a click in the gutter, sets or removes a breakpoint at the cursor's instruction (`breakpoint 2 at 0x100000bf4`); the gutter shows `●` on an instruction with a breakpoint site. The same listing is the REPL's `disassemble` (`dis`).
+Each row is the address, the offset into the function, the mnemonic and the operands. `▶` marks the pc, and the first instruction of another function names it after `;`. The title names the function, and the bottom border shows the cursor instruction's `file:line`. The listing starts at the frame's function when the pc is near its start and runs well past the pc.
+
+At the stop a launch starts in, before `main`, a banner above the instructions says how to reach your code: `:break main` then `c`, or `o` to open a source file. It clears at the next stop, or when the selected frame has source.
+
+Stepping and breakpoints work on instructions here. `i` steps one instruction and `▶` follows it. `b`/`F9`, or a click in the gutter, sets or removes a breakpoint at the cursor's instruction (`breakpoint 2 at 0x100000bf4`); the gutter shows `●` on an instruction with a breakpoint site.
+
+The same listing is the REPL's `disassemble` (`dis`).
 
 ### Pane keys
 
-Every pane moves with `j`/`k` or the arrows, `PgUp`/`PgDn` a screen, and `g`/`G` (or `Home`/`End`) to the first or last row.
+Every pane moves with the same keys, except that Memory has its own `g` and `Home` (below) and no last row:
+
+| Key | Moves |
+| --- | --- |
+| `j`/`k` or the arrows | One row. |
+| `PgUp`/`PgDn` | A screen. |
+| `g`/`G` (or `Home`/`End`) | To the first or last row. |
+
+Each pane adds its own:
 
 | Pane | Key | Action |
 | --- | --- | --- |
@@ -136,7 +162,19 @@ A stop selects the stopped thread and frame and moves Source to the stop line, b
 
 ## Commands
 
-`:` opens a one-line editor on the message line. `Enter` runs the line through the same command registry as the REPL, and its text goes to the Console pane, so every REPL command and alias works with the same syntax and errors: `:break`, `:print inventory.owner`, `:frame 2`, `:thread 3`, `:step-filter deps`, `:kill`, `:detach`. Resuming commands (`:c`, `:next`) behave like their keys. `:help <command>` shows a command's help in the Console.
+`:` opens a one-line editor on the message line. `Enter` runs the line through the same command registry as the REPL, and its text goes to the Console pane. Every REPL command and alias therefore works, with the same syntax and errors:
+
+```ferros
+:break
+:print inventory.owner
+:frame 2
+:thread 3
+:step-filter deps
+:kill
+:detach
+```
+
+Resuming commands (`:c`, `:next`) behave like their keys. `:help <command>` shows a command's help in the Console.
 
 The TUI adds these:
 

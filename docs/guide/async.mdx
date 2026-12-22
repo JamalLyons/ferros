@@ -21,7 +21,7 @@ You can:
 - **Debug info:** Build your program with debug information (Cargo's default `dev` profile, or `debug = 2`). Ferros reads Tokio's task lists and coroutine layouts from DWARF types rather than hard-coded struct offsets.
 - **Stable Tokio 1.x:** Works out of the box with multi-thread runtimes, current-thread runtimes, and `tokio::task::LocalSet`. No special Cargo features or `tokio_unstable` flag are required.
 - **Optional `--cfg tokio_unstable`:** If you build your program with `RUSTFLAGS="--cfg tokio_unstable"`, Tokio records each task's `tokio::spawn` call site (`file`, `line`, `column`), and Ferros reports it automatically in task metadata. Stable Tokio builds omit this metadata; everything else works the same.
-- **No supported runtime linked:** If the program does not link Tokio (or no thread is currently running a Tokio runtime), listing tasks is not an error—Ferros returns an empty list with a diagnostic explaining why. Future state-machine pretty-printing and await-aware stepping still work for any Rust `async fn`, `async` block, or `async` closure regardless of executor.
+- **No supported runtime linked:** If the program does not link Tokio (or no thread is currently running a Tokio runtime), listing tasks is not an error: Ferros returns an empty list with a diagnostic explaining why. Future state-machine pretty-printing and await-aware stepping still work for any Rust `async fn`, `async` block, or `async` closure regardless of executor.
 
 <Aside type="note" title="Task names on Tokio">
 Tokio 1.x does not store task names in task memory (`tokio::task::Builder::name` records the name only in a `tracing` span). Ferros therefore omits `name` for Tokio tasks, even with `--cfg tokio_unstable`.
@@ -29,7 +29,13 @@ Tokio 1.x does not store task names in task memory (`tokio::task::Builder::name`
 
 ## Inspecting futures
 
-Rust compiles every `async fn` and `async` block into a coroutine state machine. `locals`, `print`, and the TUI/DAP variable trees show a future's current state (`Unresumed`, `Suspend0`, `Suspend1`, …, `Returned`, or `Panicked`) along with the fields live in that state: captured variables (upvars), locals held across the `.await`, and the awaited child future as `__awaitee`.
+Rust compiles every `async fn` and `async` block into a coroutine state machine. Ferros shows a future as its current state and the fields live in that state, in `locals`, in `print`, and in the TUI and DAP variable trees.
+
+A future that has not started is `Unresumed`, one waiting at an `.await` is `Suspend0`, `Suspend1` and so on, and a finished one is `Returned` or `Panicked`. The live fields are:
+
+- captured variables (upvars);
+- locals held across the `.await`;
+- the awaited child future, as `__awaitee`.
 
 You can drill into a future with `print` paths such as `print fut.__awaitee.count`. Boxed trait-object futures (`Pin<Box<dyn Future>>`) expand to their concrete underlying future. See [Inspecting values](/docs/values/) for path syntax and value formatting.
 
@@ -43,7 +49,7 @@ You can drill into a future with `print` paths such as `print fut.__awaitee.coun
 | `task` | Show the currently selected async task and frame (or report that none is selected). |
 | `bt --async [task_id]` | Print the logical async call chain (innermost awaited frame first) without changing the selected task. The frame a thread is polling on its first poll, before it reaches an `.await`, reads `[running]`. Without `task_id`, shows the selected async task or, if none is selected, the task running on the selected OS thread. |
 
-Selecting an OS thread with `thread <index>` or resuming execution (`continue`, `next`, `step`, `finish`, `stepi`) returns `bt`, `frame`, `locals`, and `print` to OS thread inspection.
+Task inspection lasts until you select an OS thread with `thread <index>` or resume the program, whether with `continue`, a source step or `stepi`. After that, `bt`, `frame`, `locals`, and `print` read the OS thread again.
 
 ### Example REPL session
 
@@ -74,10 +80,10 @@ scaled: u32 = 10
 
 ## Await-aware stepping
 
-When you step inside an `async fn`, `async` block, or `async` closure, Ferros tracks the pinned coroutine instance (`Pin<&mut Coroutine>`):
+When you step inside an `async fn`, `async` block, or `async` closure, Ferros follows that one future rather than the thread. It does this by tracking the pinned coroutine instance (`Pin<&mut Coroutine>`):
 
-- **`next` (`n`):** Stepping over an `.await` that yields `Poll::Pending` resumes execution and stops on the next line of that same `async fn` when the task is polled again—even if Tokio's work-stealing scheduler moves the task to a different OS worker thread. Other concurrent tasks polling the same `async fn` are stepped past silently and do not hijack the step.
-- **`step` (`s`):** Steps across a pending `.await` while respecting [`step-filter`](/docs/stepping/#the-step-filter-step-filter) (for example, `step-filter deps` skips executor poll dispatch).
+- **`next` (`n`):** Stepping over an `.await` that yields `Poll::Pending` resumes execution and stops on the next line of that same `async fn` when the task is polled again, even if Tokio's work-stealing scheduler moves the task to a different OS worker thread. Other concurrent tasks polling the same `async fn` are stepped past silently and do not hijack the step.
+- **`step` (`s`):** Steps across a pending `.await` in the same way, and respects the [step filter](/docs/stepping/#the-step-filter-step-filter). For example, `step-filter deps` skips the executor's poll dispatch.
 - **`finish` (`fin`):** Steps out of an awaited `async fn` and stops back in its awaiting caller, even across suspension points.
 - **Canceling a wait:** If you step over an `.await` that never wakes, press **Ctrl-C** (or send `interrupt`). Ferros stops the program and removes its internal continuation trap.
 
@@ -102,17 +108,37 @@ When debugging a Tokio program in [VS Code, Zed, or Neovim (`nvim-dap`)](/docs/e
 
 - Parked tasks appear with labels of the form `task #<id>: <function> [<state>]` (for example, `task #1: my_app::parked_outer [idle]`) and disjoint synthetic thread IDs that never collide with OS threads.
 - A task currently being polled on an OS thread is represented by that OS thread rather than duplicated as a parked task thread.
-- Clicking a parked task in your editor's Call Stack / Threads view fetches its await-aware `stackTrace` (with source files and `.await` lines), `scopes` (`Locals` and `Statics`, without `Registers`), `variables` (captured upvars and active suspension-point locals), and `evaluate` path lookups.
+- Clicking a parked task in your editor's Call Stack / Threads view loads that task's own stack and values:
+  - `stackTrace` is await-aware, with source files and `.await` lines.
+  - `scopes` returns `Locals` and `Statics`, without `Registers`.
+  - `variables` returns the captured upvars and the locals live at the suspension point.
+  - `evaluate` looks up paths.
 - Stepping (`next`, `stepIn`, `stepOut`) on a parked task returns a clear error because the task is not running on an OS thread; set a breakpoint inside it or step the running task instead.
 - Synthetic task thread IDs, frame IDs, and variable references are scoped to the current stop and invalidate on resume.
 
 ## Scripts and agents (`--json` and `ferros rpc`)
 
-Both interactive JSON-lines (`--json`) and JSON-RPC 2.0 (`ferros rpc`) expose two async commands:
+Both interactive JSON-lines (`--json`) and JSON-RPC 2.0 (`ferros rpc`) expose two async commands, `tasks` and `async_backtrace`.
 
-- `tasks` (no arguments): returns an `async_tasks_list` payload containing `runtime` (`"tokio"` or `null`), `tasks` (each with `id`, `state`, `thread_id`, `address`, `future`, and optional `name` and `spawn_location`, which are omitted when unknown), and an optional `diagnostic`.
-- `tasks` with `"args": {"chains": true}` (or `"--chains"`), after `0.1.0-beta.2`: returns an `async_task_chains` payload containing `runtime`, `groups` (each with `ids`, `state`, and optional `function`, `at` and `root`), and an optional `diagnostic`. The `ferros-mcp` `tasks` tool sends this by default.
-- `async_backtrace`: accepts a task id as a string (`"1"`) or structured params (`{"task_id": 1}`) and returns an `async_backtrace` payload with the task's logical `frames` (function, state, `await_location`, address, and `"polling": true` on the innermost frame of a running task).
+`tasks` lists the live tasks. With no arguments it returns an `async_tasks_list` payload:
+
+| Field | Holds |
+| --- | --- |
+| `runtime` | `"tokio"` or `null` |
+| `tasks` | One entry per task, with `id`, `state`, `thread_id`, `address` and `future`. `name` and `spawn_location` are optional, and omitted when unknown. |
+| `diagnostic` | Optional: a message, such as why the list is empty |
+
+After `0.1.0-beta.2`, `tasks` can also group the tasks by identical state and await chain. Pass `"args": {"chains": true}` (or `"--chains"`); the `ferros-mcp` `tasks` tool does this by default. The answer is then an `async_task_chains` payload:
+
+| Field | Holds |
+| --- | --- |
+| `runtime` | As above |
+| `groups` | One entry per group, with `ids`, `state`, and optional `function`, `at` and `root` |
+| `diagnostic` | Optional, as above |
+
+`async_backtrace` returns the logical await chain of one task. Pass the task id as a string (`"1"`) or as structured params (`{"task_id": 1}`).
+
+The reply is an `async_backtrace` payload whose `frames` each carry a function, state, `await_location` and address. The innermost frame of a running task also has `"polling": true`.
 
 See [Command reference](/docs/cli/) for framing details and [Coding agents](/docs/agents/) for agent workflows.
 

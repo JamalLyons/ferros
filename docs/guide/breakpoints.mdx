@@ -25,7 +25,12 @@ break *<address>
 
 `<file>` is a full path or its last components, such as `main.rs` or `src/main.rs`. If the line has no code, Ferros uses the next line that has code in the same function and says which line it chose. It never slides into a later function: a line outside every function body, such as a doc comment or attribute above a `fn`, is an error. A trailing `:<column>` is accepted and ignored.
 
-A short suffix such as `src/lib.rs` also matches the files of your dependencies. When it matches your project's own files, Ferros ignores matches under the Cargo registry and git checkouts (`~/.cargo/registry`, `~/.cargo/git`, and the remapped `/cargo/registry`, `/cargo/git`, `/cargo/deps`) and the standard library (`/rustc/`, `rustlib/src/rust`). Name a dependency's file with a longer path, such as `hashbrown-0.17.1/src/lib.rs`. If the suffix still matches more than one file, the error lists the first few matches, one per line, and suggests a longer path.
+A short suffix such as `src/lib.rs` also matches the files of your dependencies. When it matches your project's own files, Ferros ignores matches in:
+
+- the Cargo registry and git checkouts (`~/.cargo/registry`, `~/.cargo/git`), also when remapped (`/cargo/registry`, `/cargo/git`, `/cargo/deps`);
+- the standard library (`/rustc/`, `rustlib/src/rust`).
+
+Name a dependency's file with a longer path, such as `hashbrown-0.17.1/src/lib.rs`. If the suffix still matches more than one file, the error lists the first few matches, one per line, and suggests a longer path.
 
 ### Function
 
@@ -83,7 +88,15 @@ A breakpoint can stop only when a condition holds, or print a message instead of
 (ferros) break main.rs:20 if name == "bob"
 ```
 
-The left side is a path like the ones `print` accepts: a local, argument or static, followed by `.field`, `[index]` or `*`. The operator is `==`, `!=`, `<`, `<=`, `>` or `>=`. The right side is an integer, `true` or `false`, a `'c'` char, or a `"string"`, which compares with both `String` and `&str`. Function calls, arithmetic and floating-point values are not supported.
+The condition compares one value with one literal:
+
+| Part | Accepts |
+| --- | --- |
+| Left side | A path like the ones `print` accepts: a local, argument or static, followed by `.field`, `[index]` or `*` |
+| Operator | `==`, `!=`, `<`, `<=`, `>` or `>=` |
+| Right side | An integer, `true` or `false`, a `'c'` char, or a `"string"`, which compares with both `String` and `&str` |
+
+Function calls, arithmetic and floating-point values are not supported.
 
 If the condition cannot be evaluated, for example because the variable was optimized out, the program stops anyway and the stop says why.
 
@@ -118,7 +131,15 @@ A logpoint prints its message each time it is hit and keeps going. Each `{path}`
 (ferros) condition 2 clear
 ```
 
-`clear log` turns a logpoint back into a breakpoint that stops, `clear if` removes the value condition, and `clear hit` (or `clear hits`, or `clear` on its own) removes the hit condition. `condition <id> hit <op> <n>` and `condition <id> hits <op> <n>` are the same; `break` takes only `hits`. Changing a condition keeps the current hit count.
+Changing a condition keeps the current hit count. Each form of `clear` removes one part:
+
+| Form | Effect |
+| --- | --- |
+| `clear log` | Turns a logpoint back into a breakpoint that stops. |
+| `clear if` | Removes the value condition. |
+| `clear hit`, `clear hits`, or `clear` on its own | Removes the hit condition. |
+
+`condition <id> hit <op> <n>` and `condition <id> hits <op> <n>` are the same; `break` takes only `hits`.
 
 ### Stop when the program panics
 
@@ -154,7 +175,16 @@ stopped: watchpoint 1: counter (thread 5635)
 
 In the [terminal UI](/docs/tui/), `W` on a Variables row sets a write watchpoint on that value; the Breakpoints pane lists each watchpoint (`◉`) with its path, `write`, type and hit count, and `x` deletes it. `:watch` in the TUI adds a watch expression instead, so a `read` or `access` watchpoint needs the line REPL.
 
-In JSON mode the `stop` has `"reason": "watchpoint"` and a `watchpoint` object with `id`, `expression`, `hit_count`, `old` and `new`. `ferros dap` reports a watchpoint stop with reason `data breakpoint`, but an editor cannot set a watchpoint yet: the adapter does not implement `setDataBreakpoints`, and Debug Console evaluation reads paths only, so it cannot run `watch`.
+In JSON mode the `stop` has `"reason": "watchpoint"` and a `watchpoint` object:
+
+| Field | Holds |
+| --- | --- |
+| `id` | The watchpoint's id |
+| `expression` | The path it watches |
+| `hit_count` | Its hit count, this access included |
+| `old`, `new` | The value before and after the access |
+
+An editor cannot set a watchpoint yet. `ferros dap` reports a watchpoint stop with reason `data breakpoint`, but it does not implement `setDataBreakpoints`, and Debug Console evaluation reads paths only, so it cannot run `watch`.
 
 Limits:
 
@@ -181,7 +211,9 @@ A source breakpoint that cannot be resolved stays in the list as pending, with t
 
 ## Breakpoints in libraries that load later
 
-While the program is stopped, a `file:line` naming a file no loaded image has, or a function name no loaded image has, is not an error: the breakpoint is added as pending (`... in the loaded images; it may resolve when a library loads`) and resolves when a library that has it loads, whether a linked library dyld has not mapped yet at the entry stop or one the program `dlopen`s later. Resolving one does not stop the program; it stops when a thread reaches the breakpoint. `breakpoints` then names the library after the location (`... in libferros_plugin.dylib`). The [walkthrough](/docs/walkthrough/#break-in-a-library-that-loads-later) has an example.
+You can set a breakpoint in a library before it loads. While the program is stopped, a `file:line` naming a file no loaded image has, or a function name no loaded image has, is not an error. The breakpoint is added as pending (`... in the loaded images; it may resolve when a library loads`).
+
+It resolves when a library that has it loads, whether a linked library dyld has not mapped yet at the entry stop or one the program `dlopen`s later. Resolving does not stop the program; it stops when a thread reaches the breakpoint. `breakpoints` then names the library after the location (`... in libferros_plugin.dylib`). The [walkthrough](/docs/walkthrough/#break-in-a-library-that-loads-later) has an example.
 
 ## Memory reads hide traps
 
@@ -201,10 +233,14 @@ breakpoint 1 at 0x100000f2c: my_app::parse at src/main.rs:9 (hardware)
 (ferros) break --hw main.rs:17 hits >= 3
 ```
 
-It takes every location form and clause `break` does (`file:line`, function, `*address`, `hits`, `if`, `log`), resolves again across runs like any source breakpoint, and is listed, disabled, enabled and deleted the same way; `breakpoints` marks it `hardware`. Continuing or stepping from one clears the hardware breakpoints, executes that one instruction, and sets them again.
+Otherwise it works like any other breakpoint. It takes the same locations (`file:line`, function or `*address`) and the same `hits`, `if` and `log` clauses. It resolves again across runs like any source breakpoint, and is listed, disabled, enabled and deleted the same way; `breakpoints` marks it `hardware`.
 
-Limits:
+Continuing or stepping from one clears the hardware breakpoints, executes that one instruction, and sets them again.
 
-- The hardware has few slots: 6 on Apple silicon. Each distinct address takes one (two hardware breakpoints at one address share it), so a function or line with several locations takes several. Asking for more is an error (`ResourceExhausted`, code `resource_exhausted` in JSON) and adds nothing. A source breakpoint that no longer fits when the program is relaunched stays pending with that reason.
-- In JSON and `ferros rpc` mode a breakpoint has `"hardware": true`, and a structured `break` takes `"hardware": true`. `ferros dap` offers a `hardware` breakpoint mode (`breakpointModes`) for source breakpoints, and also accepts `mode: "hardware"` on function breakpoints.
-- The terminal UI sets one with `:break --hw <location>`.
+The other front ends can set one too:
+
+- **Terminal UI:** type `:break --hw <location>`.
+- **JSON and `ferros rpc`:** add `"hardware": true` to a structured `break`. A hardware breakpoint in a reply has the same field.
+- **Editors:** `ferros dap` offers a `hardware` breakpoint mode (`breakpointModes`) for source breakpoints, and also accepts `mode: "hardware"` on function breakpoints.
+
+The hardware has few slots: 6 on Apple silicon. Each distinct address takes one (two hardware breakpoints at one address share it), so a function or line with several locations takes several. Asking for more is an error (`ResourceExhausted`, code `resource_exhausted` in JSON) and adds nothing. A source breakpoint that no longer fits when the program is relaunched stays pending with that reason.

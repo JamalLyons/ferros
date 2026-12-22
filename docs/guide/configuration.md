@@ -21,7 +21,17 @@ From strongest to weakest:
 3. **`config.toml`.**
 4. **Built-in default.**
 
-So `--no-tui` beats `default_ui = "tui"`, `--tui` beats `default_ui = "repl"`, `--color never` and `NO_COLOR` beat `tui.color`, `--no-mouse` beats `tui.mouse = true`, and `--log-level` and `RUST_LOG` beat `log.level`. A session command such as `step-filter` or `catch panic` still changes its setting for that session; the file only sets where it starts.
+For example, these settings lose to these flags and variables:
+
+| In the file | Loses to |
+| --- | --- |
+| `default_ui = "tui"` | `--no-tui` |
+| `default_ui = "repl"` | `--tui` |
+| `tui.color` | `--color never`, `NO_COLOR` |
+| `tui.mouse = true` | `--no-mouse` |
+| `log.level` | `--log-level`, `RUST_LOG` |
+
+A session command such as `step-filter` or `catch panic` still changes its setting for that session; the file only sets where it starts.
 
 ## Errors
 
@@ -145,13 +155,20 @@ These are all 21 actions the file can rebind, with their default keys:
 | `next_match` | `]` | Next search match. |
 | `previous_match` | `[` | Previous search match. |
 
-`Esc`, `Ctrl-C`, `F6`, `Ctrl-L`, `Ctrl-Z` and the pane numbers (`1`-`7`, `8`, `9`, `0`) always work and cannot be rebound. Pane keys (`j`, `k`, `Enter`, ...) are not in `[tui.keys]` either.
+Two groups of keys are not in `[tui.keys]`:
+
+| Group | Keys |
+| --- | --- |
+| Always work, cannot be rebound | `Esc`, `Ctrl-C`, `F6`, `Ctrl-L`, `Ctrl-Z` and the pane numbers (`1`-`7`, `8`, `9`, `0`) |
+| Pane keys, used inside a pane | `j`, `k`, `g`, `Enter`, the arrows, `PgUp`/`PgDn`, `Home`/`End`, `Delete`, ... |
 
 **Key syntax.** A key is one of:
 
-- one character: `j`, `N`, `?`, `:`;
-- `F1` through `F24`;
-- a named key: `Tab`, `Enter`, `Esc`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PgUp`, `PgDn`, `Up`, `Down`, `Left`, `Right` (names are case-insensitive).
+| Kind | Written as |
+| --- | --- |
+| One character | `j`, `N`, `?`, `:` |
+| Function key | `F1` through `F24` |
+| Named key, in any case | `Tab`, `Enter`, `Esc`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PgUp`, `PgDn`, `Up`, `Down`, `Left`, `Right` |
 
 Any of these may follow one or more modifiers, each ending in `-`:
 
@@ -161,11 +178,19 @@ Any of these may follow one or more modifiers, each ending in `-`:
 | Alt (Option) | `Alt-`, `A-`, `M-`, `Meta-` |
 | Shift | `S-`, `Shift-` |
 
-Modifier names are case-insensitive, so `Shift-F11`, `shift-F11` and `S-F11` are the same key. The help overlay and error messages write Shift as `S-`. Shift with a character is the uppercase character: `S-j` is `J`. `S-Tab` is `Shift-Tab`.
+Modifier names are case-insensitive, so `Shift-F11`, `shift-F11` and `S-F11` are the same key. The help overlay and error messages write Shift as `S-`.
+
+Shift with a character is the uppercase character: `S-j` is `J`. `S-Tab` is `Shift-Tab`.
 
 **Shift-F11.** Some terminals send it as `F23` (xterm, kitty, VS Code) or `F19` (Terminal.app). The default `step_out` keys include both, so a rebind that should still work there lists them too: `step_out = ["f", "S-F11", "F19", "F23"]`.
 
-**Conflicts.** A key may do one thing. A rebound key that is already another global key, or a key a pane uses (`j`, `k`, `g`, `Enter`, the arrows, `PgUp`/`PgDn`, `Home`/`End`, `Delete`, ...), is an error naming both: `tui.keys: j is bound to both step_over and 'move' in Source, Variables, ...`. Rebind the other action too to free its key.
+**Conflicts.** A key may do one thing. Binding an action to a key that is already another global key, or that a pane uses, is an error naming both:
+
+```text
+tui.keys: j is bound to both step_over and 'move' in Source, Variables, ...
+```
+
+If the key belongs to another action, rebind that action too to free it.
 
 #### Theme: `[tui.theme]`
 
@@ -177,8 +202,10 @@ error = "light_red"
 current_line = "blue"
 ```
 
-- **Roles**: `normal`, `current_line`, `breakpoint`, `pending`, `disabled`, `error`, `warning`, `stderr`, `logpoint`, `focus`, `dim`, `selection`, `match`, `comment`, `string`, `keyword`, `number`, `lifetime`.
-- **Colors**: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `dark_gray`, `light_red`, `light_green`, `light_yellow`, `light_blue`, `light_magenta`, `light_cyan`, `white`, or `default` (the terminal's own color).
+| | Names |
+| --- | --- |
+| **Roles** | `normal`, `current_line`, `breakpoint`, `pending`, `disabled`, `error`, `warning`, `stderr`, `logpoint`, `focus`, `dim`, `selection`, `match`, `comment`, `string`, `keyword`, `number`, `lifetime` |
+| **Colors** | `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `dark_gray`, `light_red`, `light_green`, `light_yellow`, `light_blue`, `light_magenta`, `light_cyan`, `white`, or `default` (the terminal's own color) |
 
 A role keeps its bold, dim, reverse or underline. `NO_COLOR` and `--color never` still turn every color off.
 
@@ -204,7 +231,7 @@ The log file. Logs never go to the terminal; `ferros find-logs` prints their dir
 
 ### `[launch]`
 
-Only `ferros launch` reads these; `attach`, `rpc` and `dap` do not.
+Read by `ferros launch`, and by `ferros run` and `ferros test`, which launch what Cargo built. `attach`, `rpc` and `dap` do not read these.
 
 | Key | Type | Default | Overridden by | What it does |
 | --- | --- | --- | --- | --- |
@@ -227,7 +254,7 @@ The starting values of settings that session commands change.
 | `values.max_depth` | whole number, 1 or more | `8` | none | How many levels of a value `print`, `locals`, `globals` and the value views show, the root included. |
 | `values.max_elements` | whole number, 1 or more | `16` | none | How many children of an aggregate those show. |
 
-`[session]` and `[values]` apply to `launch`, `attach`, `tui` and `rpc`. `ferros dap` takes its settings from the editor's launch configuration and does not read them.
+The last two tables, `[session]` and `[values]`, apply to every session except an editor's: `ferros dap` takes its settings from the editor's launch configuration.
 
 ## Not in the file
 

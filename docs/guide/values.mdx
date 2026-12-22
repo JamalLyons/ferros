@@ -77,15 +77,30 @@ ages["ada"]: i32 = 36
 
 ### Index and key syntax
 
-- An index `n` can be written as a Rust integer literal: `1_000`, `0x10`, `0o7`, or `0b1`.
-- A map key is an integer (including a negative signed key), `true`, `false`, a `char` such as `'c'`, or a quoted string `"text"` for `&str` and `String` keys.
-- Quoted keys accept the escapes `\n`, `\r`, `\t`, `\0`, `\\`, `\'`, and `\"`.
+| Form | How to write it |
+| --- | --- |
+| Index `n` | A Rust integer literal: `1_000`, `0x10`, `0o7`, or `0b1` |
+| Integer key | The integer, including a negative one for a signed key |
+| `bool` key | `true` or `false` |
+| `char` key | A char such as `'c'` |
+| `&str` or `String` key | A quoted string `"text"` |
+
+Quoted keys accept these escapes:
+
+```text
+\n  \r  \t  \0  \\  \'  \"
+```
 
 Map lookup reads the map from the program's memory and gives up after scanning a bounded number of entries, so a lookup in a very large map can fail even when the key exists.
 
 ### Looking through pointers
 
-Field access and indexing look through references, `Box`, `Rc`, `Arc`, `Pin`, cells, and `Cow` automatically: `.field` on an `Rc` of a struct reaches the struct's field without a `*`. Raw pointers and `Weak` need an explicit `*`.
+Field access and indexing follow most pointers for you: `.field` on an `Rc` of a struct reaches the struct's field without a `*`.
+
+| Type | To reach the value inside |
+| --- | --- |
+| References, `Box`, `Rc`, `Arc`, `Pin`, cells, and `Cow` | Nothing extra: looked through automatically |
+| Raw pointers and `Weak` | Write an explicit `*` |
 
 ### Statics
 
@@ -149,7 +164,13 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 (4 matched, 3000 of 3000 visited)
 ```
 
-A query only reads memory: it calls no function and does no arithmetic. A walk stops at 100,000 elements, 16 MiB read or 250 ms; the answer then says `partial`, names the budget and the `--start <n>` to resume from. Matches take `#<handle>` as `print` does, so `expand_value` reaches their children. In JSON, `query` takes `{"query", "start"?}` and answers with the result's `answer` (its `kind` and the matches), `total`, `visited`, and `stop`. Over `ferros-mcp` the same query is the `query` tool.
+A query only reads memory: it calls no function and does no arithmetic. Matches take `#<handle>` as `print` does, so `expand_value` reaches their children.
+
+A walk stops at 100,000 elements, 16 MiB read or 250 ms. The answer then says `partial`, and names the budget and the `--start <n>` to resume from.
+
+In JSON, `query` takes `{"query", "start"?}`. The reply holds the result's `answer` (its `kind` and the matches), `total`, `visited`, and `stop`.
+
+Over `ferros-mcp` the same query is the `query` tool.
 
 ## How values are formatted
 
@@ -163,7 +184,11 @@ Ferros renders each value from its DWARF type, with Rust-specific pretty-printer
 - cells, locks, and atomics,
 - standard library newtypes,
 - trait objects, resolved through the vtable to the concrete type,
-- `async fn` and `async` block futures, shown as their state (`Unresumed`, `Suspend0`, `Suspend1`, ..., `Returned`, `Panicked`) with the fields live in it: captured variables, locals held across the `.await`, and the awaited future as `__awaitee`, including one behind `Pin<Box<dyn Future>>`. Listing Tokio tasks and their await chains is in [Async debugging](/docs/async/).
+- `async fn` and `async` block futures, shown as their state with the fields live in it.
+
+A future that has not started is `Unresumed`, one waiting at an `.await` is `Suspend0`, `Suspend1` and so on, and a finished one is `Returned` or `Panicked`.
+
+The live fields are the captured variables, the locals held across the `.await`, and the awaited future as `__awaitee`, including one behind `Pin<Box<dyn Future>>`. Listing Tokio tasks and their await chains is in [Async debugging](/docs/async/).
 
 Output is bounded: nesting stops at depth 8 and collections show 16 elements by default.
 

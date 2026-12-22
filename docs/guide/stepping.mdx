@@ -22,7 +22,9 @@ Ferros has four stepping commands. Three work in source lines and one works in m
 
 `step` enters a call when the callee has line information, and stops after the callee's prologue, at its first line. A call into code without line information, such as a system library, is stepped over.
 
-A call the compiler inlined (an `#[inline(always)]` function, or any call an optimized build inlines) is entered too: `step` stops at the first instruction of the inlined body, and the stop line names the inlined function; `backtrace` and the TUI's Stack pane mark its frame `[inlined]`. `finish` from there (or from any selected `[inlined]` frame) leaves just that inlined call: it stops back in its caller, on the rest of the call's line or the next line, running over any calls the inlined body makes. `next` runs over an inlined call as over any other.
+A call the compiler inlined (an `#[inline(always)]` function, or any call an optimized build inlines) is entered too: `step` stops at the first instruction of the inlined body, and the stop line names the inlined function. `backtrace` and the TUI's Stack pane mark its frame `[inlined]`.
+
+`finish` from there (or from any selected `[inlined]` frame) leaves just that inlined call: it stops back in its caller, on the rest of the call's line or the next line, running over any calls the inlined body makes. `next` runs over an inlined call as over any other.
 
 Calls into the Rust standard library (`std`, `core` and `alloc`, including the helpers a `format!` or `Option::as_ref` expands to) are stepped over too, although the standard library ships line information. The step filter decides this; see below.
 
@@ -38,9 +40,19 @@ Calls into the Rust standard library (`std`, `core` and `alloc`, including the h
 
 `step-filter` with no argument prints the current level, for example `step filter: std`. The level stays in force when you `run` the program again. The JSON front ends take the same command and answer with `{"step_filter": "std"}`; `ferros dap` uses the same filter for `stepIn`.
 
-A skipped call runs to its return. A breakpoint you set inside it still stops the step. A closure of yours that a skipped call invokes, such as the one you pass to `Iterator::map` or `Option::map`, is entered: `step` on `let doubled: Vec<_> = values.iter().map(|v| v * 2).collect();` stops inside the closure, at its first call. Only closures defined in the function you step from are caught this way. A named function you pass instead (`map(double)`) or a closure built elsewhere runs with the skipped call; set a breakpoint in it, use `step-filter off`, or `stepi` into the call. `stepi` is never filtered.
+A skipped call runs to its return. A breakpoint you set inside it still stops the step.
 
-A step that returns out of your code into code the filter skips keeps going until it reaches your code again. `next` or `step` off the end of the closure you passed to `map` returns into the standard library's iterator machinery; instead of stopping there, the step stops at the closure's next call, or, after the last call, on the line after the `collect` (or whatever called into the standard library) in your function. A breakpoint on the way still stops it. When no caller outside the filter is left, as when you step off the end of `main` or of a thread's closure, the step stops in the filtered code, as `step-filter off` always does.
+A closure of yours that a skipped call invokes, such as the one you pass to `Iterator::map` or `Option::map`, is entered. On this line, `step` stops inside the closure, at its first call:
+
+```rust
+let doubled: Vec<_> = values.iter().map(|v| v * 2).collect();
+```
+
+Only closures defined in the function you step from are caught this way. A named function you pass instead (`map(double)`) or a closure built elsewhere runs with the skipped call. To stop there, set a breakpoint in it, use `step-filter off`, or `stepi` into the call. `stepi` is never filtered.
+
+A step that returns out of your code into code the filter skips keeps going until it reaches your code again. For example, `next` or `step` off the end of the closure you passed to `map` returns into the standard library's iterator machinery. Instead of stopping there, the step stops at the closure's next call, or, after the last call, on the line after the `collect` (or whatever called into the standard library) in your function. A breakpoint on the way still stops it.
+
+When no caller outside the filter is left, as when you step off the end of `main` or of a thread's closure, the step stops in the filtered code, as `step-filter off` always does.
 
 A program that embeds Ferros sets the level with `Session::set_step_filter`, `Controller::set_step_filter`, or `ControllerOptions::step_filter`.
 
@@ -52,7 +64,13 @@ A frame can also be left without returning: a panic caught further out unwinds t
 
 ## Across `.await`
 
-Inside an `async fn`, `async` block, or `async` closure, `next` over an `.await` that returns `Poll::Pending` stops on the next line of the same future when it is polled again, even on another worker thread; other tasks running the same function do not end the step. `step` follows the step filter across the `.await`, and `finish` returns to the awaiting caller. Ctrl-C cancels a step whose `.await` never wakes. See [Async debugging](/docs/async/#await-aware-stepping).
+Inside an `async fn`, `async` block, or `async` closure, a step follows the future rather than the thread:
+
+- `next` over an `.await` that returns `Poll::Pending` stops on the next line of the same future when it is polled again, even on another worker thread. Other tasks running the same function do not end the step.
+- `step` follows the step filter across the `.await`.
+- `finish` returns to the awaiting caller.
+
+Ctrl-C cancels a step whose `.await` never wakes. See [Async debugging](/docs/async/#await-aware-stepping).
 
 ## One instruction: `stepi`
 
@@ -101,7 +119,13 @@ The stop that ended it is printed instead of a step stop.
 
 ## Choosing the thread
 
-`threads` lists the threads with an index, and `*` marks the selected one. A thread the program named (`std::thread::Builder::name`, or `main` once the Rust runtime starts) shows its name in quotes after its id: `* 1 thread 5123 "fixture-worker-1"`. `thread <index>` selects another. `stepi`, `registers`, and the source steps use the selected thread. Every stop selects the thread that stopped.
+`threads` lists the threads with an index, and `*` marks the selected one. `thread <index>` selects another, and every stop selects the thread that stopped. `stepi`, `registers`, and the source steps use the selected thread.
+
+A thread the program named shows its name in quotes after its id. The name comes from `std::thread::Builder::name`, or is `main` once the Rust runtime starts:
+
+```text
+* 1 thread 5123 "fixture-worker-1"
+```
 
 <Aside type="tip">
 After each step, Ferros selects the frame of the function the stop names, which is normally frame 0. Use `frame`, `up`, or `down` to look at callers. See [Inspecting values](/docs/values/).

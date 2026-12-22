@@ -35,7 +35,16 @@ A hint cannot describe a function before its frame record is built or after the 
 - **Prologue.** Otherwise, from the function's start up to the pc, it adds up what the code allocated and where it stored `x29`, `x30`, and `x19` to `x28`.
 - If neither is understood (a branch on the way, an undecoded instruction), the hint's rule applies unchanged.
 
-It recognizes `stp`, `ldp`, `str`, and `ldr` through `sp`, `sub` and `add` on `sp`, the `x29` setup forms, and pointer-authentication hints such as `pacibsp`. The memory it reads hides enabled breakpoints, so a stop at a breakpoint inside a prologue still decodes the real instructions.
+It recognizes the instructions that build and tear down a frame:
+
+| Kind | Instructions |
+| --- | --- |
+| Saving and reloading registers through `sp` | `stp`, `ldp`, `str`, `ldr` |
+| Moving `sp` | `sub`, `add` |
+| Setting up the frame pointer | the `x29` setup forms |
+| Pointer authentication | hints such as `pacibsp` |
+
+The memory it reads hides enabled breakpoints, so a stop at a breakpoint inside a prologue still decodes the real instructions.
 
 ## Caller frames
 
@@ -78,4 +87,11 @@ A backtrace that stops early, or shows frames without source lines, usually has 
 
 ## Internals note
 
-This section is for contributors. The unwinder is in `ferros-core` ([`symbols/unwind/`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/symbols/unwind/mod.rs)). It names no system library and no signal-frame layout: before the other rules, it asks the session's `TargetRuntime` whether a caller frame is a signal trampoline. On macOS, `MacOSRuntime` recognizes xnu's `_sigtramp` frame and returns where the saved state is, so the unwinder itself stays portable. Tests are real-process backtraces in `crates/ferros-tests/tests/native/backtrace.rs`, and `crates/ferros-tests/tests/portable/unwind_eh_frame.rs`, which builds a synthetic image in `MockObjectFormat` with fake memory and runs on any OS.
+This section is for contributors. The unwinder is in `ferros-core` ([`symbols/unwind/`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/symbols/unwind/mod.rs)).
+
+It names no system library and no signal-frame layout, so it stays portable. Before the other rules, it asks the session's `TargetRuntime` whether a caller frame is a signal trampoline. On macOS, `MacOSRuntime` recognizes xnu's `_sigtramp` frame and returns where the saved state is.
+
+There are two sets of tests:
+
+- `crates/ferros-tests/tests/native/backtrace.rs` checks backtraces of real processes.
+- `crates/ferros-tests/tests/portable/unwind_eh_frame.rs` builds a synthetic image in `MockObjectFormat` with fake memory, and runs on any OS.

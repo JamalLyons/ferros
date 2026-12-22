@@ -26,7 +26,7 @@ The TUI is the default on an interactive terminal. The line REPL's `(ferros)` pr
 - with `default_ui = "repl"` in the [config file](/docs/tui/screen/#config-file);
 - when stdin or stdout is not a terminal (a pipe).
 
-`--batch`, `--command` without `--tui`, `--json` and `--terminal` keep their own modes.
+The TUI does not replace the other modes. `--batch`, `--json` and `--terminal` keep their own, and so does `--command` without `--tui`.
 
 `--tui` asks for the TUI explicitly, over the config file. It needs a terminal on both stdin and stdout; otherwise ferros exits with `--tui needs a terminal: stdin and stdout must both be a terminal`. It cannot be combined with `--terminal` (see [Program output and stdin](/docs/tui/output/#program-output-and-stdin)).
 
@@ -43,7 +43,11 @@ The full flag list is in the [command reference](/docs/cli/#subcommand-options).
 
 ## Pick a target: `ferros tui`
 
-`ferros tui` takes no program or pid. It opens a dialog with two tabs, **Launch** and **Attach**, and hands the terminal straight to the debugging screen once the target starts. If the launch or attach fails, the error shows on the dialog's message line and the dialog stays open, so you can fix the input or pick another target. It takes `--color`, `--ascii`, `--no-mouse` and `--command` (`-c`) as `launch --tui` does, and needs a terminal on stdin and stdout. A bare `ferros` on a terminal opens it too, unless the config file sets `default_ui = "repl"`; then it prints a short quickstart and the usage and exits 0.
+`ferros tui` takes no program or pid. It opens a dialog with two tabs, **Launch** and **Attach**, and hands the terminal straight to the debugging screen once the target starts. If the launch or attach fails, the error shows on the dialog's message line and the dialog stays open, so you can fix the input or pick another target.
+
+It takes `--color`, `--ascii`, `--no-mouse` and `--command` (`-c`) as `launch --tui` does, and needs a terminal on stdin and stdout.
+
+A bare `ferros` on a terminal opens the dialog too, unless the config file sets `default_ui = "repl"`; then it prints a short quickstart and the usage and exits 0.
 
 ```sh
 ferros tui
@@ -73,7 +77,18 @@ Below them, **Recent** lists the last 20 launches that started, newest first, ke
 | `Enter` | Launch. On a Recent row, launch that entry as it was. In a completion list, insert the selected path. |
 | `Esc` | Close the completion list; otherwise quit. |
 
-A field edits with `←→`, `Home`/`End` (`Ctrl-A`/`Ctrl-E`), `Ctrl-B`/`Ctrl-F`, `Ctrl-Left`/`Ctrl-Right` (or `Alt-Left`/`Alt-Right`) a word, `Backspace`, `Delete` (`Ctrl-D`), `Ctrl-W` (or `Alt-Backspace`), `Ctrl-U` and `Ctrl-K`, as the [`:` line](/docs/tui/keys/#commands) does; a paste goes into the focused field. Without `Interactive stdin`, the launched program's stdin is `/dev/null`.
+A field takes these editing keys, as the [`:` line](/docs/tui/keys/#commands) does:
+
+| Key | Action |
+| --- | --- |
+| `←→` (`Ctrl-B`/`Ctrl-F`) | One character. |
+| `Ctrl-Left`/`Ctrl-Right` (or `Alt-Left`/`Alt-Right`) | One word. |
+| `Home`/`End` (`Ctrl-A`/`Ctrl-E`) | Start or end of the field. |
+| `Backspace`, `Delete` (`Ctrl-D`) | Delete a character. |
+| `Ctrl-W` (or `Alt-Backspace`) | Delete the word before the cursor. |
+| `Ctrl-U` / `Ctrl-K` | Delete everything before / after the cursor. |
+
+A paste goes into the focused field. Without `Interactive stdin`, the launched program's stdin is `/dev/null`.
 
 **Attach** lists the running processes with their pid, user, name and path, attachable ones first, then newest first.
 
@@ -93,7 +108,18 @@ macOS refuses every debugger a `[system protected]` process (a hardened app or a
 | `Tab` | Back to Launch. |
 | `Esc` | Quit. |
 
-On either tab, `Shift-Tab` switches tabs (the hint row shows it; `F1` or `Alt-1` shows Launch and `F2` or `Alt-2` shows Attach where the terminal passes those keys), `Ctrl-C` quits, `Ctrl-L` redraws and `Ctrl-Z` suspends. A click on a tab, a field or a list row selects it; a click on a toggle also flips it. With `--ascii`, the hint row draws the arrow keys as `^v`.
+These keys work on either tab:
+
+| Key | Action |
+| --- | --- |
+| `Shift-Tab` | Switch tabs (the hint row shows it). |
+| `F1` or `Alt-1` | Show Launch, where the terminal passes those keys. |
+| `F2` or `Alt-2` | Show Attach, where the terminal passes those keys. |
+| `Ctrl-C` | Quit. |
+| `Ctrl-L` | Redraw. |
+| `Ctrl-Z` | Suspend. |
+
+A click on a tab, a field or a list row selects it; a click on a toggle also flips it. With `--ascii`, the hint row draws the arrow keys as `^v`.
 
 While a target starts, the message line shows a spinner with `Starting <program>...` (or `Re-signing a copy of <program> and starting it...`, or `Attaching to process <pid>...`): copying and signing a program, or macOS asking for Developer Tools access, can take a while. Other keys wait meanwhile; `Ctrl-C` or `Esc` quits once the start returns, killing a program it launched.
 

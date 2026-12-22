@@ -436,6 +436,11 @@ The filter is `values_release::` for `older` and `values` for the other entries.
 You can also pass a rustup toolchain name such as `just test-values 1.95`. Fixtures
 require Rust 1.85 or newer.
 
+The CI jobs compile only the value fixtures. `integration-macos` packs its test binary, the
+other fixtures and signed `ferros` with `just values-bundle`, and `just test-values` unpacks
+that file over `target/` when `FERROS_VALUES_BUNDLE` names it. The test binary holds absolute
+paths, so a bundle works only in a checkout at the path it was built in.
+
 `scripts/value-fixtures.sh` compiles each `fixtures/values_*.rs` Cargo binary with that
 toolchain's `rustc`, using the flags Cargo uses for the fixtures, into
 `target/fixture-toolchains/<release>-<hash>/`, and prints that directory. The hash covers the

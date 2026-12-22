@@ -266,11 +266,11 @@ impl Backend for MacOSBackend
                     let stray = self.is_stray_step(&event);
                     // `deliver` stops the backend and forgets the interrupt.
                     let queued_behind_stop = self.state == BackendState::Stopped;
-                    let interrupted = self.pending_interrupt;
+                    let interrupted = self.pending_interrupt || self.interrupt_owed;
                     let event = self.deliver(event);
                     if stray {
                         if interrupted {
-                            self.queue_owed_interrupt();
+                            self.ensure_stop_queued();
                             continue;
                         }
                         if queued_behind_stop {
@@ -336,6 +336,9 @@ impl Backend for MacOSBackend
     /// `task_suspend` failed (#191) is a pending stop too: the resume is refused with
     /// [`BackendError::StopPending`] after that stop is published, so the next `wait` returns it
     /// rather than reporting it after this resume, which it does not belong to.
+    ///
+    /// A stray step (see `is_stray_step`) is no pending stop: `wait` would drop it, so the
+    /// resume drops it and goes on.
     fn resume(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
         use tracing::info;
@@ -363,11 +366,13 @@ impl Backend for MacOSBackend
             let mut shared = lock_shared(&shared_state);
             if let Some(event) = self.try_next_event() {
                 self.peeked.push_front(event);
-                return Err(BackendError::StopPending);
+                drop(shared);
+                return self.refuse_resume(request, BackendError::StopPending);
             }
             if shared.held_unsuspended || shared.interrupt_suspend {
                 drop(shared);
-                return Err(self.publish_held_batch());
+                let refusal = self.publish_held_batch();
+                return self.refuse_resume(request, refusal);
             }
             let mut signal_threads: Vec<_> = shared
                 .soft_signals
@@ -452,12 +457,13 @@ impl Backend for MacOSBackend
                 self.peeked.push_front(event);
                 drop(shared);
                 restore(self);
-                return Err(BackendError::StopPending);
+                return self.refuse_resume(request, BackendError::StopPending);
             }
             if shared.held_unsuspended {
                 drop(shared);
                 restore(self);
-                return Err(self.publish_held_batch());
+                let refusal = self.publish_held_batch();
+                return self.refuse_resume(request, refusal);
             }
             // A thread receiving a signal must stay at its stop until the signal is
             // selected. Its held record keeps the thread right alive until Continue.
@@ -604,7 +610,7 @@ impl Backend for MacOSBackend
                     // So is one already handed to a held batch. It is noted because
                     // `wait` may find only a stray step there (see `is_stray_step`).
                     if shared.pending_exception || shared.interrupt_suspend {
-                        self.pending_interrupt = true;
+                        self.interrupt_owed = true;
                         return Ok(());
                     }
                     #[cfg(any(test, feature = "test-util"))]

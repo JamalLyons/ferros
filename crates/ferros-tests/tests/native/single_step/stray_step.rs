@@ -87,6 +87,82 @@ fn interrupt_that_meets_a_stray_step_still_stops()
     });
 }
 
+/// Two stray steps in one batch: passing the first must not leave the target stopped at
+/// the second, where the caller would wait for it, and interrupt it, in vain.
+#[test]
+fn two_stray_steps_in_one_batch_leave_the_target_running()
+{
+    harness::run(|t| {
+        let fixture = fixture!("threads");
+        let debugger = MacOSBackend::new().expect("backend");
+        let faults = debugger.reply_fault_injector();
+        let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], debugger);
+        let tick = function_address(&mut d, &fixture, "worker_body");
+        let original = plant_trap(&mut d, tick);
+        let (first, second) = run_to_both_workers(&mut d, tick);
+        backend(&mut d).write_memory(tick, &original).expect("restore");
+
+        backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
+        faults.pause_next_stop_publication();
+        diagnostics::raise_stray_step(first).expect("raise a stray step");
+        wait_until("the first stray step", || faults.stop_publication_is_paused());
+        diagnostics::raise_stray_step(second).expect("raise a stray step");
+        wait_until("the second stray step", || step_was_raised(second));
+        faults.release_stop_publication();
+        wait_until("the batch", || faults.has_pending_stop());
+
+        assert_eq!(backend(&mut d).wait(Some(NO_STOP)).expect("wait"), None);
+        backend(&mut d).interrupt().expect("interrupt");
+        assert_eq!(
+            backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),
+            Some(StopEvent::Interrupted { thread: None })
+        );
+    });
+}
+
+/// A stray step published while the target is stopped, before the next resume or between
+/// its two checks for pending stops, must not refuse that resume: `wait` would never
+/// return the stop the refusal promises.
+#[test]
+fn stray_step_published_while_stopped_does_not_refuse_the_resume()
+{
+    harness::run(|t| {
+        let fixture = fixture!("hot_loop");
+        let debugger = MacOSBackend::new().expect("backend");
+        let faults = debugger.reply_fault_injector();
+        let mut d = t.launch_with_backend(&fixture, &["1"], debugger);
+        let thread = backend(&mut d).threads().expect("threads")[0];
+        for during_resume in [false, true] {
+            backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
+            faults.pause_next_stop_publication();
+            diagnostics::raise_stray_step(thread).expect("raise a stray step");
+            wait_until("the stray step", || faults.stop_publication_is_paused());
+            backend(&mut d).interrupt().expect("interrupt");
+            assert_eq!(
+                backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),
+                Some(StopEvent::Interrupted { thread: None })
+            );
+            if during_resume {
+                faults.publish_paused_stop_during_next_resume();
+            } else {
+                faults.release_stop_publication();
+                wait_until("the publication", || faults.has_pending_stop());
+            }
+            assert_eq!(
+                backend(&mut d).resume(&ResumeRequest::continue_all()),
+                Ok(()),
+                "during the resume: {during_resume}"
+            );
+            assert_eq!(backend(&mut d).wait(Some(NO_STOP)).expect("wait"), None);
+            backend(&mut d).interrupt().expect("interrupt");
+            assert_eq!(
+                backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),
+                Some(StopEvent::Interrupted { thread: None })
+            );
+        }
+    });
+}
+
 /// Publication of the requested step is held until another thread's stray step waits on
 /// the exception port, so both are published as one batch, the requested one first.
 #[test]

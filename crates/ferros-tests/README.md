@@ -744,8 +744,9 @@ control and real kernel exception messages:
   Session before continuing without a stray step.
 - `single_step::stray_step::` (#1361) sets MDSCR_EL1.SS behind the backend's back
   (`diagnostics::raise_stray_step`), so the kernel raises a real step exception no resume
-  asked for. Alone it must not stop a continue, behind a requested step it must be
-  dropped, and an interrupt that found it pending must still stop.
+  asked for. Alone, or two at once, it must not stop a continue; behind a requested step
+  it must be dropped; published while stopped it must not refuse the next resume; and an
+  interrupt that found it pending must still stop.
 - `single_step::late_real_internal_step_is_dropped_after_abandonment` pauses publication
   of the internal step-over's real completion until the one-second Session drive times
   out. An interrupt abandons the plan; after release, publication is acknowledged and

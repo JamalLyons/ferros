@@ -462,9 +462,12 @@ pub struct MacOSBackend
     /// `resume` took while checking for pending events, or every queued one
     /// `pending_stops` looked at.
     peeked: VecDeque<LoopEvent>,
-    /// Whether `interrupt` has queued a stop for `wait`, or found one pending that counts
-    /// as its stop.
+    /// Whether `interrupt` has already suspended the target and queued a stop for `wait`.
     pending_interrupt: bool,
+    /// Whether `interrupt` queued nothing because an exception was pending as its stop. If
+    /// that is only a stray step, `wait` owes an `Interrupted` (see `is_stray_step`). Apart
+    /// from `pending_interrupt`, so a later interrupt is not taken for already queued.
+    interrupt_owed: bool,
     /// Cached memory pages for repeated reads; cleared whenever the target may run.
     memory_cache: MemoryCache,
     /// Each thread's registers as first read in this stop, so repeated reads make no
@@ -612,6 +615,7 @@ impl MacOSBackend
             events_rx: None,
             peeked: VecDeque::new(),
             pending_interrupt: false,
+            interrupt_owed: false,
             memory_cache: MemoryCache::new(),
             register_cache: HashMap::new(),
             mapped_uuids: images::MappedUuidCache::default(),

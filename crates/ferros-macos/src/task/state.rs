@@ -74,6 +74,7 @@ impl MacOSBackend
     pub(super) fn deliver(&mut self, event: StopEvent) -> StopEvent
     {
         self.pending_interrupt = false;
+        self.interrupt_owed = false;
         self.clear_stop_caches();
         if !event.is_terminal() {
             self.undo_thread_actions();
@@ -120,21 +121,42 @@ impl MacOSBackend
             .is_some_and(|request| request.action_for(*thread) != ThreadAction::Step)
     }
 
-    /// Queue the `Interrupted` that a stray step leaves owing: `interrupt` found that
-    /// step's exception pending and counted on it as the stop. Another stop already queued
-    /// answers the interrupt instead.
-    pub(super) fn queue_owed_interrupt(&mut self)
+    /// Queue an `Interrupted` unless a stop is queued already, for a target that stays
+    /// stopped after its stray step was dropped, so the caller of `wait` learns of it:
+    /// `interrupt` counted on that step's exception as its stop, or only failures are
+    /// queued behind it.
+    pub(super) fn ensure_stop_queued(&mut self)
     {
         if let Some(rx) = self.events_rx.as_ref() {
             self.peeked.extend(rx.try_iter());
         }
-        let answered = self
+        let stop_queued = self
             .peeked
             .iter()
             .any(|event| event.as_ref().is_ok_and(|event| !self.is_stray_step(event)));
-        if !answered {
+        if !stop_queued {
             self.peeked.push_back(Ok(StopEvent::Interrupted { thread: None }));
         }
+    }
+
+    /// Refuse a resume with `refusal`, unless the event it is refused for is a stray step:
+    /// `wait` would drop that one, and its caller would wait for a stop that never comes,
+    /// with the target still stopped. Drop it here and resume again.
+    ///
+    /// Nothing of the refused resume may be left in effect, and the shared exception state
+    /// must be unlocked.
+    pub(super) fn refuse_resume(&mut self, request: &ResumeRequest, refusal: BackendError) -> BackendResult<()>
+    {
+        if refusal == BackendError::StopPending
+            && let Some(event) = self.try_next_event()
+        {
+            if event.as_ref().is_ok_and(|event| self.is_stray_step(event)) {
+                tracing::debug!(pid = %self.pid, "dropping a stray single-step exception before a resume");
+                return Backend::resume(self, request);
+            }
+            self.peeked.push_front(event);
+        }
+        Err(refusal)
     }
 
     /// Start the last resume's request again after a stray step was delivered, without
@@ -154,7 +176,11 @@ impl MacOSBackend
         tracing::debug!(pid = %self.pid, ?pause, "resuming past a stray single-step exception");
         thread::sleep(pause);
         match Backend::resume(self, &request) {
-            Ok(()) | Err(BackendError::StopPending) => true,
+            Ok(()) => true,
+            Err(BackendError::StopPending) => {
+                self.ensure_stop_queued();
+                true
+            }
             Err(error) => {
                 tracing::warn!("could not resume past a stray single-step exception: {error}");
                 false

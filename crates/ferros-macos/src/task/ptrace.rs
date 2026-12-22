@@ -123,6 +123,7 @@ impl MacOSBackend
         self.traced = false;
         self.state = BackendState::NoProcess;
         self.pending_interrupt = false;
+        self.interrupt_owed = false;
         self.last_resume = None;
         self.debug_registers = crate::registers::DebugRegisters::default();
         self.clear_stop_caches();

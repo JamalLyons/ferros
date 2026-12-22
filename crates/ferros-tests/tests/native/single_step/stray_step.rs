@@ -2,7 +2,8 @@
 //!
 //! With a watchpoint's debug state in use, XNU can raise a completed step again after the
 //! thread has run on, at any pc. That is rare and needs load, so these tests set the step
-//! bit behind the backend's back: the exception is real, only its cause is forced.
+//! bit behind the backend's back: the exception is real, only its cause is forced. The
+//! threads of `hot_loop` never sleep or exit, so the bit always traps.
 
 use std::time::{Duration, Instant};
 
@@ -93,14 +94,14 @@ fn interrupt_that_meets_a_stray_step_still_stops()
 fn two_stray_steps_in_one_batch_leave_the_target_running()
 {
     harness::run(|t| {
-        let fixture = fixture!("threads");
+        let fixture = fixture!("hot_loop");
         let debugger = MacOSBackend::new().expect("backend");
         let faults = debugger.reply_fault_injector();
-        let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], debugger);
-        let tick = function_address(&mut d, &fixture, "worker_body");
-        let original = plant_trap(&mut d, tick);
-        let (first, second) = run_to_both_workers(&mut d, tick);
-        backend(&mut d).write_memory(tick, &original).expect("restore");
+        let mut d = t.launch_with_backend(&fixture, &["2"], debugger);
+        let spin = function_address(&mut d, &fixture, "spin_site");
+        let original = plant_trap(&mut d, spin);
+        let (first, second) = run_to_both_workers(&mut d, spin);
+        backend(&mut d).write_memory(spin, &original).expect("restore");
 
         backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
         faults.pause_next_stop_publication();
@@ -169,19 +170,19 @@ fn stray_step_published_while_stopped_does_not_refuse_the_resume()
 fn stray_step_batched_behind_a_requested_step_is_dropped()
 {
     harness::run(|t| {
-        let fixture = fixture!("threads");
+        let fixture = fixture!("hot_loop");
         let debugger = MacOSBackend::new().expect("backend");
         let faults = debugger.reply_fault_injector();
-        let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], debugger);
-        let tick = function_address(&mut d, &fixture, "worker_body");
-        let original = plant_trap(&mut d, tick);
-        let (stepped, other) = run_to_both_workers(&mut d, tick);
-        backend(&mut d).write_memory(tick, &original).expect("restore");
+        let mut d = t.launch_with_backend(&fixture, &["2"], debugger);
+        let spin = function_address(&mut d, &fixture, "spin_site");
+        let original = plant_trap(&mut d, spin);
+        let (stepped, other) = run_to_both_workers(&mut d, spin);
+        backend(&mut d).write_memory(spin, &original).expect("restore");
 
         faults.pause_next_stop_publication();
         backend(&mut d)
             .resume(&ResumeRequest::continue_all().with_thread(stepped, ThreadAction::Step))
-            .expect("step one worker, continue the rest");
+            .expect("step one thread, continue the other");
         wait_until("the requested step", || faults.stop_publication_is_paused());
         diagnostics::raise_stray_step(other).expect("raise a stray step");
         wait_until("the stray step", || step_was_raised(other));

@@ -76,4 +76,20 @@ ffmpeg -y -ss 15.2 -i target/demo/demo.webm -t 19.8 -an \
   -c:v libx264 -crf 18 -preset slow -movflags +faststart assets/demo-clip.mp4
 ```
 
-The website does not use this video. Its player, charts and terminal captures come from [`capture/`](capture/README.md).
+### Async clip
+
+`assets/async-clip.mp4` is the same kind of silent clip for async: on [`dispatch`](capture/dispatch/src/main.rs), one `n` crosses a pending `.await`, then the Async Tasks view shows an order still waiting for a bench and its await chain. Like the website captures, it uses the released `ferros` on `PATH`:
+
+```sh
+mkdir -p target/demo
+cargo build --manifest-path tools/demo/capture/dispatch/Cargo.toml
+sh tools/demo/scripts/fill-lines.sh tools/demo/async-clip.tape tools/demo/capture/dispatch > target/demo/async-clip.tape
+vhs target/demo/async-clip.tape
+ffmpeg -y -i target/demo/async-clip.webm -an \
+  -vf "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x0e1113,format=yuv420p" \
+  -c:v libx264 -crf 18 -preset slow -movflags +faststart assets/async-clip.mp4
+```
+
+Tokio's scheduler picks which two orders get a bench. If the last task is not a waiting one, the tape fails or ends on the wrong frame: render it again. The tape skips the moment the Tokio frame is selected, because its source path shows a home directory; watch the whole clip before publishing it.
+
+The website does not use these videos. Its player, charts and terminal captures come from [`capture/`](capture/README.md).

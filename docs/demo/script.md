@@ -212,7 +212,7 @@ Limits, then the install line, as in the 5-minute run.
 
 Say these out loud in every run, in your own words. They match [Known issues and limitations](../guide/known-issues.md).
 
-- **No async debugging in the 0.1 beta.** Futures print their state and fields, but ferros does not list Tokio tasks, map state machines to `.await` points, or step across `.await` yet. It is the next phase (epic [#1074](https://github.com/JamalLyons/ferros/issues/1074)). Do not demo or promise any async feature.
+- **Async works, for Tokio 1.x only, and is not part of this demo.** Since `0.1.0-beta.2` ferros lists Tokio tasks, shows await chains and steps across `.await` ([Async debugging](../guide/async.mdx)). It does not find the tasks of other executors, show Tokio task names, or step a parked task. If someone asks to see it, play the [async clip](../../assets/async-clip.mp4).
 - **Apple Silicon Macs only.** No Intel Macs, no Linux, no Windows yet. The engine is portable; the other backends are not started.
 - **No expression evaluation.** `print` reads values by path (`a.b[3]`, `map["key"]`, `*ptr`); it cannot call functions or do arithmetic. Breakpoint conditions compare a path to a value.
 - **No ownership, borrow or MIR awareness yet.** That is the long-term goal, not the beta.

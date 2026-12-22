@@ -117,6 +117,7 @@ pub use self::conditions::{
 pub use self::disassemble::{DisassembledInstruction, MAX_DISASSEMBLY};
 pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
 pub use self::thread_stops::ThreadStopReason;
+pub use self::variables::{FrameKey, FrameScopeId};
 pub use self::watchpoints::{Watchpoint, WatchpointHit, WatchpointId};
 use crate::backend::{Backend, StopEvent};
 use crate::breakpoints::BreakpointStore;

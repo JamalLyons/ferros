@@ -330,6 +330,9 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | `watch` |  | stop when a value is accessed: watch &lt;path&gt; [read \| write \| access] |
 | `unwatch` |  | delete a watchpoint: unwatch &lt;id&gt; |
 | `watchpoints` |  | list the watchpoints with their hit counts |
+| `pin` |  | report an expression on every stop: pin &lt;path&gt; |
+| `unpin` |  | remove a pinned expression: unpin &lt;id \| path&gt; |
+| `pins` |  | list the pinned expressions |
 | `catch` |  | stop on Rust panics: catch [panic [on\|off]] |
 | `registers` | `regs` | show the selected thread's registers |
 | `memory` | `x` | hexdump memory: memory &lt;address&gt; [len] |

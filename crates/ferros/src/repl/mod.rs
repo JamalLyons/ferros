@@ -158,6 +158,7 @@ pub const ENTRY_STOP_HINT: &str =
 ///
 /// No front-end struct holds the [`Session`]: commands reach it through the controller's
 /// typed requests ([`Ctx::controller`]), served on the controller thread.
+#[allow(clippy::large_stack_arrays, reason = "derived Debug builds a field table on the stack")]
 #[derive(Debug)]
 pub struct Debugger
 {
@@ -167,6 +168,7 @@ pub struct Debugger
     value_handles: ValueHandles,
     selected_task: Option<SelectedAsyncTask>,
     task_await_points: Option<(u64, HashMap<u64, ferros_protocol::AsyncFrame>)>,
+    pub(crate) has_pins: bool,
 }
 
 impl Debugger
@@ -241,6 +243,7 @@ impl Debugger
                 value_handles: ValueHandles::default(),
                 selected_task: None,
                 task_await_points: None,
+                has_pins: false,
             },
             message,
         ))

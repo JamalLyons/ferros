@@ -595,6 +595,13 @@ impl DwarfFrames<'_>
         }
     }
 
+    /// Section-relative `.debug_info` offset of the scope DIE for `kind`, if present.
+    pub(crate) fn scope_debug_info_offset(&self, kind: FrameKind) -> Option<u64>
+    {
+        let offset = self.scope(kind)?;
+        offset.to_debug_info_offset(&self.unit.header).map(|offset| offset.0 as u64)
+    }
+
     pub(super) fn symbols(&self, pc: u64) -> Vec<SymbolFrame>
     {
         let lines = self.record.lines(self.unit.dwarf);

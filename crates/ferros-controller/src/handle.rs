@@ -32,9 +32,9 @@ use ferros_core::{
 };
 
 use crate::{
-    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NamedThread, NodeEvaluation,
-    ReadRequest, Released, RenderedValue, Request, Response, ResumeMode, Stamped, Status, StopDetails, Target, ThreadInfo,
-    events, worker,
+    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, DeltaObservation, Evaluation, NamedThread,
+    NodeEvaluation, Pin, PinId, PinnedValue, ReadRequest, Released, RenderedValue, Request, Response, ResumeMode, Stamped,
+    Status, StopDetails, Target, ThreadInfo, events, worker,
 };
 #[cfg(any(test, feature = "test-util"))]
 use crate::{OutputStream, SessionTask};
@@ -1579,6 +1579,87 @@ impl Requester
             Response::AsyncFrameVariables(variables) => Ok(variables),
             other => Err(unexpected(&other)),
         })
+    }
+
+    /// Observe the selected frame's locals as a delta against its cached baseline (or
+    /// full locals with a [`DeltaFallback`](crate::DeltaFallback) reason) plus all active
+    /// pinned expressions ([`Request::ObserveDelta`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn observe_delta(&self, base: Option<u64>, full: bool, source_file: Option<String>) -> Result<DeltaObservation>
+    {
+        match self.request(Request::ObserveDelta { base, full, source_file })? {
+            Response::Delta(observation) => Ok(*observation),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Add a pinned expression (`pin <path>`) reported at every stop ([`Request::AddPin`]).
+    /// Idempotent by canonical path.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn add_pin(&self, path: Path) -> Result<Pin>
+    {
+        match self.request(Request::AddPin(path))? {
+            Response::Pin(pin) => Ok(pin),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Remove a pinned expression by id ([`Request::RemovePin`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::InvalidArgument`] when no pin has that id.
+    pub fn remove_pin(&self, id: PinId) -> Result<Pin>
+    {
+        match self.request(Request::RemovePin(id))? {
+            Response::Pin(pin) => Ok(pin),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Remove a pinned expression by path ([`Request::RemovePinByPath`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::InvalidArgument`] when no pin matches that path.
+    pub fn remove_pin_by_path(&self, path: impl Into<String>) -> Result<Pin>
+    {
+        match self.request(Request::RemovePinByPath(path.into()))? {
+            Response::Pin(pin) => Ok(pin),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// List every active pinned expression, in id order ([`Request::Pins`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn pins(&self) -> Result<Vec<Pin>>
+    {
+        match self.request(Request::Pins)? {
+            Response::Pins(pins) => Ok(pins),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Evaluate every active pinned expression in the selected frame ([`Request::EvaluatePins`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn evaluate_pins(&self) -> Result<Vec<PinnedValue>>
+    {
+        match self.request(Request::EvaluatePins)? {
+            Response::PinnedValues(values) => Ok(values),
+            other => Err(unexpected(&other)),
+        }
     }
 
     /// Serve the read `read` as a [`Request::Stamped`] and `take` its answer.

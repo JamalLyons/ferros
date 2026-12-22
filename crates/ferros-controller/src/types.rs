@@ -37,7 +37,9 @@ use ferros_core::{
 
 #[cfg(doc)]
 use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD, Requester};
-use crate::{Evaluation, NodeEvaluation, Output, RenderedValue, StopDetails, stdio};
+use crate::{
+    DeltaObservation, Evaluation, NodeEvaluation, Output, Pin, PinId, PinnedValue, RenderedValue, StopDetails, stdio,
+};
 
 // ---- Constants ----
 /// Default length of each [`Session::wait`] slice while the program runs.
@@ -796,6 +798,30 @@ pub enum Request
     /// on, each evaluated in that frame ([`Session::source_line_operands`]), named by its
     /// path. Answered with [`Response::Values`].
     SourceOperands(String),
+    /// Observe the selected frame's locals as a delta against its cached baseline (or
+    /// full locals with a [`DeltaFallback`](crate::DeltaFallback) reason) plus all active
+    /// pinned expressions (ADR 0004). Answered with [`Response::Delta`].
+    ObserveDelta
+    {
+        /// Optional expected base stop generation; a mismatch falls back to full output.
+        base: Option<u64>,
+        /// Force full output (`explicit_full`) while refreshing the cached baseline.
+        full: bool,
+        /// The current stop's source file path, if known.
+        source_file: Option<String>,
+    },
+    /// Add a pinned expression (`pin <path>`) reported at every stop. Idempotent by
+    /// canonical path. Answered with [`Response::Pin`].
+    AddPin(Path),
+    /// Remove a pinned expression by id. Answered with [`Response::Pin`] (the removed pin).
+    RemovePin(PinId),
+    /// Remove a pinned expression by path. Answered with [`Response::Pin`] (the removed pin).
+    RemovePinByPath(String),
+    /// List every active pinned expression, in id order. Answered with [`Response::Pins`].
+    Pins,
+    /// Evaluate every active pinned expression in the selected frame. Answered with
+    /// [`Response::PinnedValues`].
+    EvaluatePins,
     /// What the session knows about a stop: the breakpoint hit, the pc and its source
     /// position. Answered with [`Response::StopDetails`].
     StopDetails(StopEvent),
@@ -1131,6 +1157,14 @@ pub enum Response
     },
     /// Rendered variables.
     Values(Vec<RenderedValue>),
+    /// Delta observation (or full-locals fallback) and evaluated pins.
+    Delta(Box<DeltaObservation>),
+    /// One pinned expression (added or removed).
+    Pin(Pin),
+    /// Every active pinned expression, in id order.
+    Pins(Vec<Pin>),
+    /// Evaluated pinned expressions at the current stop.
+    PinnedValues(Vec<PinnedValue>),
     /// The result of evaluating a path.
     Evaluation(Evaluation),
     /// What the session knows about a stop.

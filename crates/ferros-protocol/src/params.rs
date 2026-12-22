@@ -18,7 +18,9 @@
 //! | `print` | `{"path"}` (or `{"expression"}`) | [`PrintParams`] |
 //! | `expand_value` | `{"handle", "start"?, "count"?, "stop"?}` | [`ExpandValueParams`] |
 //! | `query` | `{"query", "start"?}` | [`QueryParams`] |
-//! | `continue` (`c`), `next` (`n`), `step` (`s`), `finish` (`fin`) | `{"show"?, "view"?, "full"?}` | [`ResumeParams`] |
+//! | `pin` | `{"path"}` (or `{"expression"}`) | [`PinParams`] |
+//! | `unpin` | `{"id"}` or `{"path"}` | [`UnpinParams`] |
+//! | `continue` (`c`), `next` (`n`), `step` (`s`), `finish` (`fin`) | `{"show"?, "view"?, "full"?, "delta"?, "base"?}` | [`ResumeParams`] |
 //!
 //! An address ([`AddressParam`]) is a JSON unsigned integer or a string in the CLI's number
 //! syntax (`"0x1000"`, `"4096"`, `_` separators allowed).
@@ -526,11 +528,44 @@ impl Show
     }
 }
 
+/// `pin` arguments: a value path to report on every stop.
+///
+/// ```json
+/// {"path": "acc"}
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinParams
+{
+    /// The path; `expression` is accepted as another name for it.
+    #[serde(alias = "expression")]
+    pub path: String,
+}
+
+/// `unpin` arguments: a pin id or path to remove.
+///
+/// ```json
+/// {"id": 1}
+/// {"path": "acc"}
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnpinParams
+{
+    /// The pin's id, as `pin` and `pins` report it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+    /// The pinned path (`expression` is accepted as another name for it).
+    #[serde(default, alias = "expression", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
 /// Resume arguments (`continue`, `next`, `step`, `finish`): what the stop brings along and
 /// in which view.
 ///
 /// ```json
 /// {"show": ["operands", "locals", "bt:4"], "view": "agent"}
+/// {"delta": true, "view": "agent"}
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -542,9 +577,17 @@ pub struct ResumeParams
     /// The stop's shape; `v1` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<crate::agent::StopView>,
-    /// In the agent view, keep addresses, scopes, the pc and the thread.
+    /// In the agent view, keep addresses, scopes, the pc and the thread; with `delta`,
+    /// force full locals (`explicit_full`) and refresh the cached snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<bool>,
+    /// Report only what changed since the cached base stop for this frame (`--delta`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta: Option<bool>,
+    /// Expected base stop generation for a delta (`--base <n>`); a mismatch falls back
+    /// to full locals with `delta_fallback: "base_mismatch"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<u64>,
 }
 
 /// `tasks` arguments: `chains` groups the tasks by identical await chain

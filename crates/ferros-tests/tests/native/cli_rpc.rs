@@ -1161,3 +1161,90 @@ fn json_rpc_break_collect_emits_log_report()
         assert!(rest.is_empty(), "lines after quit: {rest:?}");
     });
 }
+
+/// Issue #1275: `delta` / `base` resume options and `pin`/`unpin`/`pins` work over both
+/// JSON-RPC structured params and JSON-lines CLI flags.
+fn delta_and_pins_scenario(t: &TestContext, framing: Framing)
+{
+    let fixture = fixture!("token_budget");
+    let line = fixture.marker_line("step_start");
+    let mut client = Client::launch(t, framing, &fixture, &["twenty-line-step"]);
+    let _ = client.expect_event("launched");
+
+    let (kind, _) = client.request("break", &format!("token_budget/main.rs:{line}"));
+    assert_eq!(kind, "breakpoint");
+
+    let id = match framing {
+        Framing::JsonRpc => client.send_structured("pin", &json!({"path": "threshold"})),
+        Framing::Lines => client.send("pin", "threshold"),
+    };
+    let (kind, pin) = client.expect_response(&id);
+    assert_eq!(
+        (kind.as_str(), &pin["id"], &pin["path"]),
+        ("pin", &json!(1), &json!("threshold"))
+    );
+
+    // First stop: `first_stop` fallback + full locals + pin.
+    let id = match framing {
+        Framing::JsonRpc => client.send_structured("continue", &json!({"delta": true, "view": "agent"})),
+        Framing::Lines => client.send("continue", "--delta --view agent"),
+    };
+    let (kind, status_data) = client.expect_response(&id);
+    assert_eq!((kind.as_str(), &status_data["state"]), ("status", &json!("running")));
+    let first = client.expect_event("stopped");
+    assert_eq!(first["delta_fallback"], "first_stop", "{first}");
+    assert!(first["locals"].is_array(), "{first}");
+    assert_eq!(first["pins"], json!([{"path": "threshold", "value": "250"}]), "{first}");
+    let first_stop = first["stop"].as_u64().expect("stop generation");
+
+    // Step: compact agent delta + pin still reported even though unchanged.
+    let id = match framing {
+        Framing::JsonRpc => client.send_structured("next", &json!({"delta": true, "view": "agent"})),
+        Framing::Lines => client.send("next", "--delta --view agent"),
+    };
+    let _ = client.expect_response(&id);
+    let second = client.expect_event("stopped");
+    assert_eq!(second["base"], first_stop, "{second}");
+    assert_eq!(second["changed"], json!({"acc": "10->13"}), "{second}");
+    assert!(
+        second["same"].as_array().expect("same").contains(&json!("threshold")),
+        "{second}"
+    );
+    assert_eq!(second["pins"], json!([{"path": "threshold", "value": "250"}]), "{second}");
+
+    // Wrong `base` falls back to full locals with `base_mismatch`.
+    let id = match framing {
+        Framing::JsonRpc => client.send_structured("next", &json!({"delta": true, "base": 999, "view": "agent"})),
+        Framing::Lines => client.send("next", "--delta --base 999 --view agent"),
+    };
+    let _ = client.expect_response(&id);
+    let mismatch = client.expect_event("stopped");
+    assert_eq!(mismatch["delta_fallback"], "base_mismatch", "{mismatch}");
+    assert!(mismatch["locals"].is_array(), "{mismatch}");
+
+    // Unpin removes the pin.
+    let id = match framing {
+        Framing::JsonRpc => client.send_structured("unpin", &json!({"id": 1})),
+        Framing::Lines => client.send("unpin", "threshold"),
+    };
+    let (kind, deleted) = client.expect_response(&id);
+    assert_eq!((kind.as_str(), &deleted["id"]), ("pin_deleted", &json!(1)));
+
+    let (kind, _) = client.request("quit", "");
+    assert_eq!(kind, "quit");
+    let (status, rest) = client.session.finish();
+    assert!(status.success(), "status {status}");
+    assert!(rest.is_empty(), "lines after quit: {rest:?}");
+}
+
+#[test]
+fn json_rpc_delta_and_pins()
+{
+    run(|t| delta_and_pins_scenario(t, Framing::JsonRpc));
+}
+
+#[test]
+fn json_lines_delta_and_pins()
+{
+    run(|t| delta_and_pins_scenario(t, Framing::Lines));
+}

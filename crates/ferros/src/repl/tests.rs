@@ -938,6 +938,9 @@ fn every_command_returns_its_structured_payload()
         run("expand_value 99").map_err(|error| error.0.code),
         Err(ErrorCode::StaleHandle)
     );
+    assert!(matches!(ok(run("pin acc")), Data::Pin(pin) if pin.id == 1 && pin.path == "acc"));
+    assert!(matches!(ok(run("pins")), Data::PinsList(list) if list.pins.len() == 1));
+    assert!(matches!(ok(run("unpin 1")), Data::PinDeleted(deleted) if deleted.id == 1 && deleted.path == "acc"));
 
     mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }).set_pc(THREAD, Address::new(PC + 4)));
     assert_eq!(stop(ok(run("stepi"))).reason, StopReason::SingleStep);

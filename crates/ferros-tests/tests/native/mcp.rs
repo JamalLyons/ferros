@@ -457,3 +457,59 @@ fn an_mcp_client_queries_a_map_without_printing_it()
         assert!(status.success(), "ferros-mcp exited with {status}");
     });
 }
+
+/// Issue #1275: MCP resume tools accept `delta` and `base`, and `pin`/`unpin`/`pins`
+/// work through `command` with pinned expressions reported on every stop.
+#[test]
+fn mcp_resume_tools_support_delta_and_pins()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|_| {
+        let fixture = fixture!("token_budget");
+        let line = fixture.marker_line("step_start");
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+        let program = fixture.path().display().to_string();
+        client.call_ok("launch", &json!({"program": program, "args": ["twenty-line-step"]}));
+        client.call_ok("break", &json!({"location": format!("token_budget/main.rs:{line}")}));
+
+        let pin = client.call_ok("command", &json!({"command": "pin", "args": "threshold"}));
+        assert_eq!(pin["type"], "pin", "{pin}");
+
+        // First stop with `delta: true` returns `first_stop` + full `locals` + `pins`.
+        let first = client.call_ok("continue", &json!({"delta": true, "view": "agent"}));
+        let stopped = &first["stopped"];
+        assert_eq!(stopped["delta_fallback"], "first_stop", "{first}");
+        assert!(stopped["locals"].is_array(), "{first}");
+        assert_eq!(stopped["pins"], json!([{"path": "threshold", "value": "250"}]), "{first}");
+        let first_stop = stopped["stop"].as_u64().expect("first stop");
+
+        // Next step with `delta: true` reports only `acc` in `changed`, rest in `same`, plus `pins`.
+        let second = client.call_ok("step_over", &json!({"delta": true, "view": "agent"}));
+        let stopped2 = &second["stopped"];
+        assert_eq!(stopped2["base"], first_stop, "{second}");
+        assert_eq!(stopped2["changed"], json!({"acc": "10->13"}), "{second}");
+        assert!(
+            stopped2["same"].as_array().expect("same").contains(&json!("threshold")),
+            "{second}"
+        );
+        assert_eq!(stopped2["pins"], json!([{"path": "threshold", "value": "250"}]), "{second}");
+        assert!(stopped2.get("locals").is_none(), "{second}");
+
+        // Base mismatch returns full locals with `base_mismatch`.
+        let mismatch = client.call_ok("step_over", &json!({"delta": true, "base": 999, "view": "agent"}));
+        assert_eq!(mismatch["stopped"]["delta_fallback"], "base_mismatch", "{mismatch}");
+        assert!(mismatch["stopped"]["locals"].is_array(), "{mismatch}");
+
+        client.call_ok("quit", &json!({}));
+        drop(client.stdin.take());
+        let status = client.child.wait().expect("wait for ferros-mcp");
+        assert!(status.success(), "ferros-mcp exited with {status}");
+    });
+}

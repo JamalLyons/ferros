@@ -33,7 +33,7 @@ For clients configured with JSON (`mcpServers`):
 | `launch` | `program`, `args`, `cwd`, `env`, `stdin`, `stop_at_main` | Start a program stopped at its entry (`ferros rpc launch`). |
 | `attach` | `pid` | Attach to a running process (`ferros rpc attach`). |
 | `break` | `location`, `condition`, `log_message`, `collect`, `where` | Breakpoint at a function, `file:line` or address. With `log_message`, acts as a non-stopping logpoint; `collect: true` (and optional `where`) aggregates hits into one `log_reports` summary at the next stop or exit. |
-| `continue`, `step_over`, `step_into`, `step_out` | `timeout_ms`, `show`, `view`, `full` | Resume (`continue`, `next`, `step`, `finish`) and return the `stopped` or `exited` event it leads to. The stop brings the stopped line's `operands` and the `locals` unless `show` says otherwise (`["operands", "locals", "bt:4"]`, or `[]` for the stop alone); `view: "agent"` returns the compact agent record, `full: true` keeps addresses in it. |
+| `continue`, `step_over`, `step_into`, `step_out` | `timeout_ms`, `show`, `view`, `delta`, `base`, `full` | Resume (`continue`, `next`, `step`, `finish`) and return the `stopped` or `exited` event it leads to. The stop brings the stopped line's `operands` and the `locals` unless `show` or `delta: true` says otherwise (`["operands", "locals", "bt:4"]`, or `[]` for the stop alone); `delta: true` (with optional `base`) reports only what changed since the cached baseline (`base`, `changed`, `new`, `gone`, `same`) or falls back to full `locals` with `delta_fallback`; `view: "agent"` returns the compact agent record, `full: true` keeps addresses and forces full locals in delta mode. |
 | `wait` | `timeout_ms` | Wait again when a resume returned `state: running`. |
 | `interrupt` | | Stop the running program. |
 | `backtrace` | `limit` | The call stack. |
@@ -42,7 +42,7 @@ For clients configured with JSON (`mcpServers`):
 | `tasks` | `chains` | Async (Tokio) tasks grouped by identical await chain (`chains` defaults to `true`; `false` lists every task). |
 | `expand_value` | `handle`, `start`, `count` | Expand a page of a value's children by `children_handle`, or by an agent record's `h` such as `"7.1"` (default 16 from 0, up to 4096). |
 | `query` | `query`, `start` | Filter, project and count a collection in the selected frame, read-only and within budgets: `m \| where is Err`, `keys`, `len`, `map`, `first`, `slice`, `min`, `max`, `variants`. A partial result names a `cursor` to pass as `start`. |
-| `command` | `command`, `args` | Any other ferros command in CLI syntax (`frame 2`, `delete 1`, `catch panic`). |
+| `command` | `command`, `args` | Any other ferros command in CLI syntax (`pin acc`, `unpin 1`, `pins`, `frame 2`, `delete 1`, `catch panic`). |
 | `quit` | | End the session. |
 
 Each result is the `ferros rpc` payload as JSON (`type` and `data`), as text and as `structuredContent`. A Ferros error sets `isError` and keeps Ferros's `code`, `message` and `detail.remedy` ([error codes](https://ferros.jamallyons.com/docs/error-codes/)). Program output received since the previous call is in `program_output`.

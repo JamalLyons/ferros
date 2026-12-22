@@ -19,7 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::frame::Frame;
 use crate::hex::HexAddress;
-use crate::payloads::HiddenFrames;
+use crate::payloads::{DeltaFallback, HiddenFrames};
 use crate::stop::{FaultKind, Stop, StopReason};
 use crate::variable::{Variable, VariableScope};
 use crate::watchpoint::WatchpointHit;
@@ -132,6 +132,142 @@ pub struct AgentFrame
     pub at: Option<String>,
 }
 
+/// One changed value in an agent-view delta (`delta.changed`).
+///
+/// Serializes as `"old -> new"` when it is a leaf (no handle) and as
+/// `{"old": "...", "new": "...", "h": "<stop>.<handle>"}` when it has expandable children.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentDeltaChange
+{
+    /// Variable name (disambiguated when shadowed) or `var.field`.
+    pub path: String,
+    /// Rendered value at `base`.
+    pub old: String,
+    /// Rendered value at this stop.
+    pub new: String,
+    /// Stop-qualified handle (`<stop>.<handle>`), absent for a leaf.
+    pub h: Option<String>,
+}
+
+/// The `changed` map of an [`AgentStop`]: a JSON object from each changed path to
+/// `"old -> new"` (for a leaf) or `{"old", "new", "h"}` (when expandable), in source
+/// order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentDeltaChanges(pub Vec<AgentDeltaChange>);
+
+impl AgentDeltaChanges
+{
+    /// Whether no values changed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool
+    {
+        self.0.is_empty()
+    }
+}
+
+impl Serialize for AgentDeltaChanges
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    {
+        #[derive(Serialize)]
+        struct Expanded<'a>
+        {
+            old: &'a str,
+            new: &'a str,
+            h: &'a str,
+        }
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for change in &self.0 {
+            if let Some(h) = change.h.as_deref() {
+                map.serialize_entry(
+                    &change.path,
+                    &Expanded {
+                        old: &change.old,
+                        new: &change.new,
+                        h,
+                    },
+                )?;
+            } else {
+                let compact = format!("{}->{}", change.old, change.new);
+                map.serialize_entry(&change.path, &compact)?;
+            }
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentDeltaChanges
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error>
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Entry
+        {
+            Compact(String),
+            Expanded
+            {
+                old: String,
+                new: String,
+                h: Option<String>,
+            },
+        }
+
+        struct ChangesVisitor;
+
+        impl<'de> Visitor<'de> for ChangesVisitor
+        {
+            type Value = AgentDeltaChanges;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+            {
+                f.write_str("an object mapping changed paths to \"old -> new\" or {old, new, h}")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<AgentDeltaChanges, A::Error>
+            {
+                let mut changes = Vec::new();
+                while let Some((path, entry)) = map.next_entry::<String, Entry>()? {
+                    match entry {
+                        Entry::Compact(text) => {
+                            let (old, new) = text
+                                .split_once(" -> ")
+                                .or_else(|| text.split_once("->"))
+                                .ok_or_else(|| serde::de::Error::custom("expected \"<old>-><new>\""))?;
+                            changes.push(AgentDeltaChange {
+                                path,
+                                old: old.to_owned(),
+                                new: new.to_owned(),
+                                h: None,
+                            });
+                        }
+                        Entry::Expanded { old, new, h } => {
+                            changes.push(AgentDeltaChange { path, old, new, h });
+                        }
+                    }
+                }
+                Ok(AgentDeltaChanges(changes))
+            }
+        }
+
+        deserializer.deserialize_map(ChangesVisitor)
+    }
+}
+
+/// Evaluated pinned expression in the agent view (`pins[]` of [`AgentStop`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentPin
+{
+    /// The pinned path expression.
+    pub path: String,
+    /// Current rendered value (or `<unavailable: reason>`).
+    pub value: String,
+    /// Stop-qualified handle (`<stop>.<handle>`), absent for a leaf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h: Option<String>,
+}
+
 /// A stop in the agent view. Every field but `reason` is omitted when empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -169,6 +305,9 @@ pub struct AgentStop
     /// `file:line` of the stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+    /// 1-based line in the same file as `base` (compact delta stop when the file is unchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
     /// The source line's text, trimmed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_line: Option<String>,
@@ -193,6 +332,27 @@ pub struct AgentStop
     /// The names of compiler-desugared locals left out of `locals`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<Vec<String>>,
+    /// Stop generation a `--delta` stop was computed against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<u64>,
+    /// Variables or depth-1 fields whose rendered text changed since `base`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<AgentDeltaChanges>,
+    /// Variables newly in scope since `base`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<Vec<AgentValue>>,
+    /// Names of variables that left scope since `base`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<Vec<String>>,
+    /// Ordered names of in-scope variables whose values did not change since `base`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same: Option<Vec<String>>,
+    /// Why `--delta` returned full `locals` instead of a delta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_fallback: Option<DeltaFallback>,
+    /// Evaluated pinned expressions (`pin <path>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<Vec<AgentPin>>,
 }
 
 impl From<&AgentStop> for Stop
@@ -244,6 +404,17 @@ impl Stop
         let source_line = self.source_line.as_deref().map(str::trim).map(str::to_owned);
 
         let bundle = self.bundle.take().map_or_default(|bundle| *bundle);
+        let has_delta = bundle.delta.is_some();
+        let (at, line) = if has_delta && !options.full && bundle.delta_same_file {
+            match self.location.as_ref().and_then(|location| location.line) {
+                Some(line) => (None, Some(line)),
+                None => (at, None),
+            }
+        } else {
+            (at, None)
+        };
+        let function = if has_delta && !options.full { None } else { function };
+
         let (locals, hidden): (Vec<&Variable>, Vec<&Variable>) = bundle
             .locals
             .as_deref()
@@ -251,28 +422,19 @@ impl Stop
             .iter()
             .partition(|variable| !is_desugared(variable));
         let locals = on_line_first(locals, source_line.as_deref());
+        let new_vars: Vec<&Variable> = bundle.delta.as_ref().map_or_default(|delta| delta.new.iter().collect());
 
-        // One batch, so two shown types that would shorten alike both keep full paths.
+        // One batch across locals and delta.new, so two shown types that would shorten
+        // alike both keep full paths.
         let names: Vec<&str> = locals
             .iter()
+            .chain(&new_vars)
             .map(|variable| variable.type_name.as_deref().unwrap_or_default())
             .collect();
         let mut short = ferros_core::format_rust_type_names(&names, prefix).into_iter();
         let stop = self.stop;
-        let mut row = |variable: &Variable| {
-            let type_name = short.next().filter(|name| !name.is_empty());
-            AgentValue {
-                name: variable.name.clone(),
-                value: variable.value.clone(),
-                type_name,
-                h: variable.children_handle.map(|handle| match stop {
-                    Some(stop) => format!("{stop}.{handle}"),
-                    None => handle.to_string(),
-                }),
-                address: if options.full { variable.address } else { None },
-                scope: if options.full { variable.scope } else { None },
-            }
-        };
+        let mut row = |variable: &Variable| agent_value(variable, short.next(), stop, options.full);
+
         let operands = bundle.operands.as_ref().map(|operands| {
             AgentOperands(
                 operands
@@ -283,6 +445,16 @@ impl Stop
         });
         let locals_rows = bundle.locals.as_ref().map(|_| locals.into_iter().map(&mut row).collect());
         let hidden = (!hidden.is_empty()).then(|| hidden.iter().map(|variable| variable.name.clone()).collect());
+        let (delta_base, delta_changed, delta_new, delta_gone, delta_same) = split_agent_delta(bundle.delta, stop, &mut row);
+        let pins = bundle.pins.map(|pins| {
+            pins.into_iter()
+                .map(|pin| AgentPin {
+                    path: pin.path,
+                    value: pin.value,
+                    h: qualify_handle(pin.children_handle, stop),
+                })
+                .collect()
+        });
         let frames = bundle
             .frames
             .as_ref()
@@ -300,6 +472,7 @@ impl Stop
             detail: self.detail.clone(),
             function,
             at,
+            line,
             source_line: source_line.filter(|line| !line.is_empty()),
             watchpoint: self.watchpoint.clone(),
             stop,
@@ -308,10 +481,74 @@ impl Stop
             bt_hidden: bundle.bt_hidden,
             locals: locals_rows,
             hidden,
+            base: delta_base,
+            changed: delta_changed,
+            new: delta_new,
+            gone: delta_gone,
+            same: delta_same,
+            delta_fallback: bundle.delta_fallback,
+            pins,
         };
         self.agent = Some(Box::new(agent));
         self
     }
+}
+
+fn qualify_handle(handle: Option<u64>, stop: Option<u64>) -> Option<String>
+{
+    handle.map(|handle| match stop {
+        Some(stop) => format!("{stop}.{handle}"),
+        None => handle.to_string(),
+    })
+}
+
+fn agent_value(variable: &Variable, short_type: Option<String>, stop: Option<u64>, full: bool) -> AgentValue
+{
+    AgentValue {
+        name: variable.name.clone(),
+        value: variable.value.clone(),
+        type_name: short_type.filter(|name| !name.is_empty()),
+        h: qualify_handle(variable.children_handle, stop),
+        address: if full { variable.address } else { None },
+        scope: if full { variable.scope } else { None },
+    }
+}
+
+type SplitAgentDelta = (
+    Option<u64>,
+    Option<AgentDeltaChanges>,
+    Option<Vec<AgentValue>>,
+    Option<Vec<String>>,
+    Option<Vec<String>>,
+);
+
+fn split_agent_delta(
+    delta: Option<crate::payloads::StopDelta>,
+    stop: Option<u64>,
+    row: &mut impl FnMut(&Variable) -> AgentValue,
+) -> SplitAgentDelta
+{
+    let Some(delta) = delta else {
+        return (None, None, None, None, None);
+    };
+    let new: Vec<AgentValue> = delta.new.iter().map(row).collect();
+    let changed: Vec<AgentDeltaChange> = delta
+        .changed
+        .into_iter()
+        .map(|change| AgentDeltaChange {
+            path: change.path,
+            old: change.old,
+            new: change.new,
+            h: qualify_handle(change.children_handle, stop),
+        })
+        .collect();
+    (
+        Some(delta.base),
+        (!changed.is_empty()).then_some(AgentDeltaChanges(changed)),
+        (!new.is_empty()).then_some(new),
+        (!delta.gone.is_empty()).then_some(delta.gone),
+        (!delta.same.is_empty()).then_some(delta.same),
+    )
 }
 
 /// `frame` in the agent view.
@@ -483,5 +720,63 @@ mod tests
         );
         let back: Stop = serde_json::from_str(&json).unwrap();
         assert_eq!(back, Stop::new(StopReason::Interrupted));
+    }
+
+    #[test]
+    fn agent_delta_round_trips_compact_leaf_and_expandable_changes()
+    {
+        use crate::payloads::{DeltaChange, PinnedValue, StopDelta};
+        let mut stop = Stop::new(StopReason::SingleStep);
+        stop.location = Some(SourcePosition {
+            function: Some("demo::run".to_owned()),
+            file: Some("/work/demo/src/main.rs".to_owned()),
+            line: Some(15),
+        });
+        stop.source_line = Some("    step_count += 1;".to_owned());
+        stop.stop = Some(5);
+        stop.bundle = Some(Box::new(crate::stop::StopBundle {
+            delta: Some(StopDelta {
+                base: 4,
+                changed: vec![
+                    DeltaChange {
+                        path: "acc".to_owned(),
+                        old: "10".to_owned(),
+                        new: "13".to_owned(),
+                        children_handle: None,
+                    },
+                    DeltaChange {
+                        path: "items".to_owned(),
+                        old: "[1]".to_owned(),
+                        new: "[1, 2]".to_owned(),
+                        children_handle: Some(2),
+                    },
+                ],
+                new: Vec::new(),
+                gone: vec!["tmp".to_owned()],
+                same: vec!["limit".to_owned()],
+            }),
+            pins: Some(vec![PinnedValue {
+                id: 1,
+                path: "limit".to_owned(),
+                value: "100".to_owned(),
+                type_name: Some("i64".to_owned()),
+                unavailable_reason: None,
+                children_handle: None,
+                has_children: false,
+            }]),
+            delta_same_file: true,
+            ..Default::default()
+        }));
+        let agent_stop = stop.into_agent_view(&AgentViewOptions {
+            full: false,
+            base_dir: Some("/work/demo".to_owned()),
+        });
+        let json = serde_json::to_string(&agent_stop).unwrap();
+        assert_eq!(
+            json,
+            r#"{"reason":"single_step","line":15,"source_line":"step_count += 1;","stop":5,"base":4,"changed":{"acc":"10->13","items":{"old":"[1]","new":"[1, 2]","h":"5.2"}},"gone":["tmp"],"same":["limit"],"pins":[{"path":"limit","value":"100"}]}"#
+        );
+        let back: Stop = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.agent, agent_stop.agent);
     }
 }

@@ -170,14 +170,12 @@ impl<'a> Loop<'a>
     }
 
     /// The `stop` object for `event`, with what the session knows about it and the
-    /// bundle the resume that led to it asked for.
+    /// bundle, delta and pins the resume that led to it asked for.
     fn stop(&mut self, event: &StopEvent) -> Stop
     {
         let stop = self.debugger.stop(event).unwrap_or_else(|_| Stop::from(event));
-        match self.pending.take() {
-            Some(options) => self.debugger.with_bundle(stop, &options),
-            None => stop,
-        }
+        let options = self.pending.take().unwrap_or_default();
+        self.debugger.with_bundle(stop, &options)
     }
 
     /// Write every event published so far. With `answered`, a terminal stop is the one the

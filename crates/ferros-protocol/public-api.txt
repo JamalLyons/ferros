@@ -4,6 +4,18 @@ pub mod ferros_protocol::agent
 pub enum ferros_protocol::agent::StopView
 pub ferros_protocol::agent::StopView::Agent
 pub ferros_protocol::agent::StopView::V1
+pub struct ferros_protocol::agent::AgentDeltaChange
+pub ferros_protocol::agent::AgentDeltaChange::h: core::option::Option<alloc::string::String>
+pub ferros_protocol::agent::AgentDeltaChange::new: alloc::string::String
+pub ferros_protocol::agent::AgentDeltaChange::old: alloc::string::String
+pub ferros_protocol::agent::AgentDeltaChange::path: alloc::string::String
+pub struct ferros_protocol::agent::AgentDeltaChanges(pub alloc::vec::Vec<ferros_protocol::agent::AgentDeltaChange>)
+impl ferros_protocol::agent::AgentDeltaChanges
+pub fn ferros_protocol::agent::AgentDeltaChanges::is_empty(&self) -> bool
+impl serde_core::ser::Serialize for ferros_protocol::agent::AgentDeltaChanges
+pub fn ferros_protocol::agent::AgentDeltaChanges::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ferros_protocol::agent::AgentDeltaChanges
+pub fn ferros_protocol::agent::AgentDeltaChanges::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub struct ferros_protocol::agent::AgentFrame
 pub ferros_protocol::agent::AgentFrame::at: core::option::Option<alloc::string::String>
 pub ferros_protocol::agent::AgentFrame::function: core::option::Option<alloc::string::String>
@@ -13,20 +25,32 @@ impl serde_core::ser::Serialize for ferros_protocol::agent::AgentOperands
 pub fn ferros_protocol::agent::AgentOperands::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ferros_protocol::agent::AgentOperands
 pub fn ferros_protocol::agent::AgentOperands::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ferros_protocol::agent::AgentPin
+pub ferros_protocol::agent::AgentPin::h: core::option::Option<alloc::string::String>
+pub ferros_protocol::agent::AgentPin::path: alloc::string::String
+pub ferros_protocol::agent::AgentPin::value: alloc::string::String
 pub struct ferros_protocol::agent::AgentStop
 pub ferros_protocol::agent::AgentStop::at: core::option::Option<alloc::string::String>
+pub ferros_protocol::agent::AgentStop::base: core::option::Option<u64>
 pub ferros_protocol::agent::AgentStop::breakpoint_id: core::option::Option<u64>
 pub ferros_protocol::agent::AgentStop::bt_hidden: core::option::Option<ferros_protocol::payloads::HiddenFrames>
+pub ferros_protocol::agent::AgentStop::changed: core::option::Option<ferros_protocol::agent::AgentDeltaChanges>
+pub ferros_protocol::agent::AgentStop::delta_fallback: core::option::Option<ferros_protocol::payloads::DeltaFallback>
 pub ferros_protocol::agent::AgentStop::detail: core::option::Option<alloc::string::String>
 pub ferros_protocol::agent::AgentStop::exit_code: core::option::Option<i32>
 pub ferros_protocol::agent::AgentStop::fault_kind: core::option::Option<ferros_protocol::stop::FaultKind>
 pub ferros_protocol::agent::AgentStop::frames: core::option::Option<alloc::vec::Vec<ferros_protocol::agent::AgentFrame>>
 pub ferros_protocol::agent::AgentStop::function: core::option::Option<alloc::string::String>
+pub ferros_protocol::agent::AgentStop::gone: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ferros_protocol::agent::AgentStop::hidden: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ferros_protocol::agent::AgentStop::line: core::option::Option<u32>
 pub ferros_protocol::agent::AgentStop::locals: core::option::Option<alloc::vec::Vec<ferros_protocol::agent::AgentValue>>
+pub ferros_protocol::agent::AgentStop::new: core::option::Option<alloc::vec::Vec<ferros_protocol::agent::AgentValue>>
 pub ferros_protocol::agent::AgentStop::operands: core::option::Option<ferros_protocol::agent::AgentOperands>
 pub ferros_protocol::agent::AgentStop::pc: core::option::Option<ferros_protocol::hex::HexAddress>
+pub ferros_protocol::agent::AgentStop::pins: core::option::Option<alloc::vec::Vec<ferros_protocol::agent::AgentPin>>
 pub ferros_protocol::agent::AgentStop::reason: ferros_protocol::stop::StopReason
+pub ferros_protocol::agent::AgentStop::same: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ferros_protocol::agent::AgentStop::signal: core::option::Option<i32>
 pub ferros_protocol::agent::AgentStop::source_line: core::option::Option<alloc::string::String>
 pub ferros_protocol::agent::AgentStop::stop: core::option::Option<u64>
@@ -753,6 +777,9 @@ pub ferros_protocol::envelope::ResponseData::ImagesList(ferros_protocol::payload
 pub ferros_protocol::envelope::ResponseData::Launched(ferros_protocol::payloads::Started)
 pub ferros_protocol::envelope::ResponseData::Locals(ferros_protocol::payloads::Locals)
 pub ferros_protocol::envelope::ResponseData::Memory(ferros_protocol::payloads::Memory)
+pub ferros_protocol::envelope::ResponseData::Pin(ferros_protocol::payloads::Pin)
+pub ferros_protocol::envelope::ResponseData::PinDeleted(ferros_protocol::payloads::PinDeleted)
+pub ferros_protocol::envelope::ResponseData::PinsList(ferros_protocol::payloads::PinsList)
 pub ferros_protocol::envelope::ResponseData::Print(ferros_protocol::payloads::Print)
 pub ferros_protocol::envelope::ResponseData::Query(ferros_protocol::payloads::QueryResult)
 pub ferros_protocol::envelope::ResponseData::Quit(ferros_protocol::payloads::Quit)
@@ -1001,12 +1028,16 @@ pub fn ferros_protocol::params::HandleParam::deserialize<D: serde_core::de::Dese
 pub struct ferros_protocol::params::MemoryParams
 pub ferros_protocol::params::MemoryParams::address: ferros_protocol::params::AddressParam
 pub ferros_protocol::params::MemoryParams::length: core::option::Option<u64>
+pub struct ferros_protocol::params::PinParams
+pub ferros_protocol::params::PinParams::path: alloc::string::String
 pub struct ferros_protocol::params::PrintParams
 pub ferros_protocol::params::PrintParams::path: alloc::string::String
 pub struct ferros_protocol::params::QueryParams
 pub ferros_protocol::params::QueryParams::query: alloc::string::String
 pub ferros_protocol::params::QueryParams::start: core::option::Option<u64>
 pub struct ferros_protocol::params::ResumeParams
+pub ferros_protocol::params::ResumeParams::base: core::option::Option<u64>
+pub ferros_protocol::params::ResumeParams::delta: core::option::Option<bool>
 pub ferros_protocol::params::ResumeParams::full: core::option::Option<bool>
 pub ferros_protocol::params::ResumeParams::show: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ferros_protocol::params::ResumeParams::view: core::option::Option<ferros_protocol::agent::StopView>
@@ -1021,6 +1052,9 @@ pub fn ferros_protocol::params::Show::is_empty(&self) -> bool
 pub fn ferros_protocol::params::Show::parse(&str) -> core::result::Result<Self, alloc::string::String>
 pub struct ferros_protocol::params::TasksParams
 pub ferros_protocol::params::TasksParams::chains: bool
+pub struct ferros_protocol::params::UnpinParams
+pub ferros_protocol::params::UnpinParams::id: core::option::Option<u64>
+pub ferros_protocol::params::UnpinParams::path: core::option::Option<alloc::string::String>
 pub struct ferros_protocol::params::WatchParams
 pub ferros_protocol::params::WatchParams::access: core::option::Option<alloc::string::String>
 pub ferros_protocol::params::WatchParams::path: alloc::string::String
@@ -1039,6 +1073,19 @@ pub ferros_protocol::payloads::BuildIdInfo::Known::value: alloc::string::String
 pub ferros_protocol::payloads::BuildIdInfo::Unknown
 impl core::convert::From<ferros_core::types::build_id::BuildIdentity> for ferros_protocol::payloads::BuildIdInfo
 pub fn ferros_protocol::payloads::BuildIdInfo::from(ferros_core::types::build_id::BuildIdentity) -> Self
+#[non_exhaustive] pub enum ferros_protocol::payloads::DeltaFallback
+pub ferros_protocol::payloads::DeltaFallback::BaseMismatch
+pub ferros_protocol::payloads::DeltaFallback::ExplicitFull
+pub ferros_protocol::payloads::DeltaFallback::FirstStop
+pub ferros_protocol::payloads::DeltaFallback::MissingCfa
+pub ferros_protocol::payloads::DeltaFallback::Restarted
+pub ferros_protocol::payloads::DeltaFallback::ThreadSwitched
+impl ferros_protocol::payloads::DeltaFallback
+pub const fn ferros_protocol::payloads::DeltaFallback::as_str(self) -> &'static str
+impl core::convert::From<ferros_controller::observe::DeltaFallback> for ferros_protocol::payloads::DeltaFallback
+pub fn ferros_protocol::payloads::DeltaFallback::from(ferros_controller::observe::DeltaFallback) -> Self
+impl core::fmt::Display for ferros_protocol::payloads::DeltaFallback
+pub fn ferros_protocol::payloads::DeltaFallback::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_protocol::payloads::ExitReason
 pub ferros_protocol::payloads::ExitReason::Exited
 pub ferros_protocol::payloads::ExitReason::Killed
@@ -1120,6 +1167,11 @@ pub ferros_protocol::payloads::Continued::thread_id: core::option::Option<u64>
 impl ferros_protocol::payloads::Continued
 pub fn ferros_protocol::payloads::Continued::all() -> Self
 pub fn ferros_protocol::payloads::Continued::thread(ferros_core::types::process::ThreadId) -> Self
+pub struct ferros_protocol::payloads::DeltaChange
+pub ferros_protocol::payloads::DeltaChange::children_handle: core::option::Option<u64>
+pub ferros_protocol::payloads::DeltaChange::new: alloc::string::String
+pub ferros_protocol::payloads::DeltaChange::old: alloc::string::String
+pub ferros_protocol::payloads::DeltaChange::path: alloc::string::String
 pub struct ferros_protocol::payloads::Exited
 pub ferros_protocol::payloads::Exited::exit_code: core::option::Option<i32>
 pub ferros_protocol::payloads::Exited::reason: ferros_protocol::payloads::ExitReason
@@ -1212,6 +1264,28 @@ impl core::convert::From<&ferros_controller::stdio::Output> for ferros_protocol:
 pub fn ferros_protocol::payloads::Output::from(&ferros_controller::stdio::Output) -> Self
 pub struct ferros_protocol::payloads::OutputDropped
 pub ferros_protocol::payloads::OutputDropped::bytes: u64
+pub struct ferros_protocol::payloads::Pin
+pub ferros_protocol::payloads::Pin::id: u64
+pub ferros_protocol::payloads::Pin::path: alloc::string::String
+impl core::convert::From<&ferros_controller::observe::pins::Pin> for ferros_protocol::payloads::Pin
+pub fn ferros_protocol::payloads::Pin::from(&ferros_controller::observe::pins::Pin) -> Self
+pub struct ferros_protocol::payloads::PinDeleted
+pub ferros_protocol::payloads::PinDeleted::id: u64
+pub ferros_protocol::payloads::PinDeleted::path: alloc::string::String
+impl core::convert::From<&ferros_controller::observe::pins::Pin> for ferros_protocol::payloads::PinDeleted
+pub fn ferros_protocol::payloads::PinDeleted::from(&ferros_controller::observe::pins::Pin) -> Self
+pub struct ferros_protocol::payloads::PinnedValue
+pub ferros_protocol::payloads::PinnedValue::children_handle: core::option::Option<u64>
+pub ferros_protocol::payloads::PinnedValue::has_children: bool
+pub ferros_protocol::payloads::PinnedValue::id: u64
+pub ferros_protocol::payloads::PinnedValue::path: alloc::string::String
+pub ferros_protocol::payloads::PinnedValue::type_name: core::option::Option<alloc::string::String>
+pub ferros_protocol::payloads::PinnedValue::unavailable_reason: core::option::Option<alloc::string::String>
+pub ferros_protocol::payloads::PinnedValue::value: alloc::string::String
+impl ferros_protocol::payloads::PinnedValue
+pub fn ferros_protocol::payloads::PinnedValue::from_controller(&ferros_controller::observe::pins::PinnedValue, core::option::Option<u64>) -> Self
+pub struct ferros_protocol::payloads::PinsList
+pub ferros_protocol::payloads::PinsList::pins: alloc::vec::Vec<ferros_protocol::payloads::Pin>
 pub struct ferros_protocol::payloads::Print
 pub ferros_protocol::payloads::Print::is_static: bool
 pub ferros_protocol::payloads::Print::path: alloc::string::String
@@ -1279,6 +1353,12 @@ impl core::convert::From<&ferros_controller::types::Status> for ferros_protocol:
 pub fn ferros_protocol::payloads::Status::from(&ferros_controller::types::Status) -> Self
 pub struct ferros_protocol::payloads::StepFilter
 pub ferros_protocol::payloads::StepFilter::step_filter: ferros_protocol::payloads::StepFilterLevel
+pub struct ferros_protocol::payloads::StopDelta
+pub ferros_protocol::payloads::StopDelta::base: u64
+pub ferros_protocol::payloads::StopDelta::changed: alloc::vec::Vec<ferros_protocol::payloads::DeltaChange>
+pub ferros_protocol::payloads::StopDelta::gone: alloc::vec::Vec<alloc::string::String>
+pub ferros_protocol::payloads::StopDelta::new: alloc::vec::Vec<ferros_protocol::variable::Variable>
+pub ferros_protocol::payloads::StopDelta::same: alloc::vec::Vec<alloc::string::String>
 pub struct ferros_protocol::payloads::ThreadEntry
 pub ferros_protocol::payloads::ThreadEntry::index: usize
 pub ferros_protocol::payloads::ThreadEntry::name: core::option::Option<alloc::string::String>
@@ -1379,9 +1459,13 @@ impl<'de> serde_core::de::Deserialize<'de> for ferros_protocol::stop::Stop
 pub fn ferros_protocol::stop::Stop::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub struct ferros_protocol::stop::StopBundle
 pub ferros_protocol::stop::StopBundle::bt_hidden: core::option::Option<ferros_protocol::payloads::HiddenFrames>
+pub ferros_protocol::stop::StopBundle::delta: core::option::Option<ferros_protocol::payloads::StopDelta>
+pub ferros_protocol::stop::StopBundle::delta_fallback: core::option::Option<ferros_protocol::payloads::DeltaFallback>
+pub ferros_protocol::stop::StopBundle::delta_same_file: bool
 pub ferros_protocol::stop::StopBundle::frames: core::option::Option<alloc::vec::Vec<ferros_protocol::frame::Frame>>
 pub ferros_protocol::stop::StopBundle::locals: core::option::Option<alloc::vec::Vec<ferros_protocol::variable::Variable>>
 pub ferros_protocol::stop::StopBundle::operands: core::option::Option<alloc::vec::Vec<ferros_protocol::variable::Variable>>
+pub ferros_protocol::stop::StopBundle::pins: core::option::Option<alloc::vec::Vec<ferros_protocol::payloads::PinnedValue>>
 impl ferros_protocol::stop::StopBundle
 pub fn ferros_protocol::stop::StopBundle::is_empty(&self) -> bool
 pub mod ferros_protocol::variable
@@ -1590,6 +1674,9 @@ pub ferros_protocol::ResponseData::ImagesList(ferros_protocol::payloads::ImagesL
 pub ferros_protocol::ResponseData::Launched(ferros_protocol::payloads::Started)
 pub ferros_protocol::ResponseData::Locals(ferros_protocol::payloads::Locals)
 pub ferros_protocol::ResponseData::Memory(ferros_protocol::payloads::Memory)
+pub ferros_protocol::ResponseData::Pin(ferros_protocol::payloads::Pin)
+pub ferros_protocol::ResponseData::PinDeleted(ferros_protocol::payloads::PinDeleted)
+pub ferros_protocol::ResponseData::PinsList(ferros_protocol::payloads::PinsList)
 pub ferros_protocol::ResponseData::Print(ferros_protocol::payloads::Print)
 pub ferros_protocol::ResponseData::Query(ferros_protocol::payloads::QueryResult)
 pub ferros_protocol::ResponseData::Quit(ferros_protocol::payloads::Quit)
@@ -1883,9 +1970,13 @@ impl<'de> serde_core::de::Deserialize<'de> for ferros_protocol::stop::Stop
 pub fn ferros_protocol::stop::Stop::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub struct ferros_protocol::StopBundle
 pub ferros_protocol::StopBundle::bt_hidden: core::option::Option<ferros_protocol::payloads::HiddenFrames>
+pub ferros_protocol::StopBundle::delta: core::option::Option<ferros_protocol::payloads::StopDelta>
+pub ferros_protocol::StopBundle::delta_fallback: core::option::Option<ferros_protocol::payloads::DeltaFallback>
+pub ferros_protocol::StopBundle::delta_same_file: bool
 pub ferros_protocol::StopBundle::frames: core::option::Option<alloc::vec::Vec<ferros_protocol::frame::Frame>>
 pub ferros_protocol::StopBundle::locals: core::option::Option<alloc::vec::Vec<ferros_protocol::variable::Variable>>
 pub ferros_protocol::StopBundle::operands: core::option::Option<alloc::vec::Vec<ferros_protocol::variable::Variable>>
+pub ferros_protocol::StopBundle::pins: core::option::Option<alloc::vec::Vec<ferros_protocol::payloads::PinnedValue>>
 impl ferros_protocol::stop::StopBundle
 pub fn ferros_protocol::stop::StopBundle::is_empty(&self) -> bool
 pub struct ferros_protocol::TaskFuture

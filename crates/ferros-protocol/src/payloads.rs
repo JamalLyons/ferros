@@ -20,6 +20,8 @@
 //!   `BuildIdInfo`, `Image`, `ImagesList`, `HelpEntry`, `Help`.
 //! - `---- Values ----`: `Locals`, `Print`, `StaticEntry`, `Globals`, `ValueChildrenPage`,
 //!   `QueryResult`, `QueryAnswer`, `QueryBudgetExceeded`, `QueryVariantCount`.
+//! - `---- Delta stops and pins ----`: `Pin`, `PinDeleted`, `PinsList`, `PinnedValue`,
+//!   `DeltaFallback`, `DeltaChange`, `StopDelta`.
 
 use ferros_controller as controller;
 use ferros_controller::{Released, RenderedValue};
@@ -1295,4 +1297,194 @@ pub struct QueryVariantCount
     pub name: String,
     /// Elements that hold it.
     pub count: u64,
+}
+
+// ---- Delta stops and pins ----
+
+/// One pinned path expression (`pin`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pin
+{
+    /// The pin's 1-based id.
+    pub id: u64,
+    /// The canonical path expression.
+    pub path: String,
+}
+
+impl From<&controller::Pin> for Pin
+{
+    fn from(pin: &controller::Pin) -> Self
+    {
+        Self {
+            id: pin.id.raw(),
+            path: pin.path.to_string(),
+        }
+    }
+}
+
+/// A pinned expression was removed (`pin_deleted`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinDeleted
+{
+    /// Its id.
+    pub id: u64,
+    /// Its canonical path expression.
+    pub path: String,
+}
+
+impl From<&controller::Pin> for PinDeleted
+{
+    fn from(pin: &controller::Pin) -> Self
+    {
+        Self {
+            id: pin.id.raw(),
+            path: pin.path.to_string(),
+        }
+    }
+}
+
+/// Every active pinned expression, in id order (`pins_list`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinsList
+{
+    /// The active pins.
+    pub pins: Vec<Pin>,
+}
+
+/// One pinned expression evaluated at a stop (`pins[]` of a `stop`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedValue
+{
+    /// The pin's id.
+    pub id: u64,
+    /// The canonical path expression.
+    pub path: String,
+    /// The rendered value, or `<unavailable: reason>`.
+    pub value: String,
+    /// The value's type name, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_name: Option<String>,
+    /// Why the expression could not be evaluated or read, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    /// Handle for `expand_value`, when the value has children.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub children_handle: Option<u64>,
+    /// Whether the value has expandable children.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_children: bool,
+}
+
+impl PinnedValue
+{
+    /// Build a wire [`PinnedValue`] from the controller's evaluated pin and its registered
+    /// wire children handle.
+    #[must_use]
+    pub fn from_controller(value: &controller::PinnedValue, children_handle: Option<u64>) -> Self
+    {
+        Self {
+            id: value.id.raw(),
+            path: value.path.clone(),
+            value: value.text.clone(),
+            type_name: value.type_name.clone(),
+            unavailable_reason: value.unavailable.clone(),
+            children_handle,
+            has_children: value.children.is_some(),
+        }
+    }
+}
+
+/// Why a `--delta` stop returned full `locals` instead of a delta (ADR 0004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DeltaFallback
+{
+    /// First stop observed for this frame (including new callee, inline frame, or LRU eviction).
+    FirstStop,
+    /// Stopping thread differed from the previously observed stop's thread.
+    ThreadSwitched,
+    /// The process was restarted, re-launched, or re-attached.
+    Restarted,
+    /// Requested `base` stop did not match the cached snapshot, or memory/registers were written.
+    BaseMismatch,
+    /// Current frame has no stable `FrameKey` (`cfa()` is `None` or unnamed without DWARF).
+    MissingCfa,
+    /// Caller passed `--full` (`full: true`).
+    ExplicitFull,
+}
+
+impl DeltaFallback
+{
+    /// Stable `snake_case` name of this fallback reason.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str
+    {
+        match self {
+            Self::FirstStop => "first_stop",
+            Self::ThreadSwitched => "thread_switched",
+            Self::Restarted => "restarted",
+            Self::BaseMismatch => "base_mismatch",
+            Self::MissingCfa => "missing_cfa",
+            Self::ExplicitFull => "explicit_full",
+        }
+    }
+}
+
+impl std::fmt::Display for DeltaFallback
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.write_str(self.as_str())
+    }
+}
+
+impl From<controller::DeltaFallback> for DeltaFallback
+{
+    fn from(reason: controller::DeltaFallback) -> Self
+    {
+        match reason {
+            controller::DeltaFallback::FirstStop => Self::FirstStop,
+            controller::DeltaFallback::ThreadSwitched => Self::ThreadSwitched,
+            controller::DeltaFallback::Restarted => Self::Restarted,
+            controller::DeltaFallback::BaseMismatch => Self::BaseMismatch,
+            controller::DeltaFallback::MissingCfa => Self::MissingCfa,
+            controller::DeltaFallback::ExplicitFull | _ => Self::ExplicitFull,
+        }
+    }
+}
+
+/// One variable or depth-1 field whose value changed since `base` (`delta.changed[]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeltaChange
+{
+    /// Variable name (disambiguated when shadowed) or `var.field` for a depth-1 field diff.
+    pub path: String,
+    /// Rendered value at the `base` stop.
+    pub old: String,
+    /// Rendered value at the current stop.
+    pub new: String,
+    /// Handle for `expand_value`, when the new value has children.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub children_handle: Option<u64>,
+}
+
+/// Diff of the selected frame's locals against a cached base stop (`delta` of a `stop`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopDelta
+{
+    /// Stop generation this delta was computed against.
+    pub base: u64,
+    /// Variables or depth-1 fields whose rendered text changed since `base`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<DeltaChange>,
+    /// Variables newly in scope since `base`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new: Vec<Variable>,
+    /// Names of variables that left scope since `base`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<String>,
+    /// Ordered names of in-scope variables whose values did not change since `base`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same: Vec<String>,
 }

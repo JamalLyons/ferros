@@ -10,6 +10,7 @@ Open first: `src/lib.rs` (policy, events, and the `ferros-core` types the API ex
 - `handle.rs`: `Controller`, `Interrupter`, `Requester`, and the request channel. `with_session` is `test-util` only.
 - `worker.rs`: worker thread that owns `Session`.
 - `inspect.rs`: typed inspect and edit payloads (`RenderedValue`, `Evaluation`, `StopDetails`).
+- `observe/`: cross-stop frame snapshot cache, delta diffing, and pinned expressions (`mod.rs`, `diff.rs`, `pins.rs`, `tests.rs`).
 - `events.rs`: bounded event queue.
 - `stdio.rs`: reader threads for captured program output (`Output`, `OutputStream`). The traits a platform implements (`StdioCapture`, `StreamProbe`) are in `ferros-core/src/backend/capture.rs` and re-exported here.
 - `breakpoints.rs`: breakpoint edits while the target runs.

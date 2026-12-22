@@ -149,15 +149,15 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | Command | Aliases | Arguments | JSON Response `type` | Notes |
 |---|---|---|---|---|
 | `run` | `r` | *(none)* | `stop` or `launched` | At entry (`at_entry`), resumes and waits, returning `stop` (interactive JSON-lines and `ferros rpc`: answers `status` with `state: "running"` at once; the stop follows as a `stopped`/`exited` event). From `NotStarted` or `Exited`, relaunches stopped at entry and returns `launched` (with `pending_breakpoints`; rejects `attach` targets). Address breakpoints are deleted when the process ends; only file and function breakpoints carry over as pending. A stopped process that is not at entry returns `invalid_argument` ("the program has already started (use 'continue')"). |
-| `continue` | `c` | `[--show <items>] [--view agent] [--full]` | `stop` | Resumes all threads (forwarding non-suppressed held signal) and waits for next stop. The `stop` result of this row and of `next`, `step`, `finish` and `stepi` is batch `--json`; interactive JSON-lines and `ferros rpc` answer `status` with `state: "running"` at once and deliver the stop as a `stopped` or `exited` event. `--show`, `--view` and `--full` (also on `next`, `step` and `finish`) add the [stop bundle](#stop-bundle-and-agent-view-1272) to that stop. |
+| `continue` | `c` | `[--show <items>] [--delta] [--base <n>] [--view agent] [--full]` | `stop` | Resumes all threads (forwarding non-suppressed held signal) and waits for next stop. The `stop` result of this row and of `next`, `step`, `finish` and `stepi` is batch `--json`; interactive JSON-lines and `ferros rpc` answer `status` with `state: "running"` at once and deliver the stop as a `stopped` or `exited` event. `--show`, `--view` and `--full` (also on `next`, `step` and `finish`) add the [stop bundle](#stop-bundle-and-agent-view-1272) to that stop; `--delta`, `--base` and `--full` report [delta stops](#delta-stops-and-pinned-expressions-1275). |
 | `interrupt` | — | *(none)* | `stop` or `status` | In JSON/RPC while running, interrupts and yields `stop` (a JSON-RPC notification gets no reply; its stop is a `stopped` event); when already stopped, returns `status` (plain REPL prints `the process is already stopped`). |
 | `kill` | — | *(none)* | `stop` | Sends `SIGKILL` and returns the terminal `StopEvent` `Session::kill` returns: usually `reason: "killed"`, but an already-queued `exited` is returned unchanged. `BackendError::KillCleanup` returns `cleanup_failed`. |
 | `status` | — | *(none)* | `status` | Reports `state` (`not_started` \| `stopped` \| `running` \| `exited`), `pid`, `ownership` (`launched` \| `attached`, `null` before a start), `selected_thread`, `at_entry` (a launch only; `false` after attach), and `last_stop`. Text output says `at entry` for a launch and `stopped by attach` for an attach before its first resume. |
 | `detach` | — | `[--suspended]` | `quit` | Detaches the process, attached or launched, and ends the session (see [Cross-surface consistency](#cross-surface-consistency-669)). Without arguments the process keeps running (`action: "detached"`); with `--suspended` it is left job-control stopped, state `T`, until it gets `SIGCONT` (`action: "detached_suspended"`). The process must be stopped (`not_stopped` otherwise; `interrupt` first). `--suspended` on a program the CLI launched is refused with `invalid_argument` and the session goes on: it shares ferros's session, so its stopped group would be sent `SIGHUP` once ferros exits. JSON lines: `"args": "--suspended"`; `ferros rpc`: `"params": {"args": "--suspended"}` ([#534](https://github.com/JamalLyons/ferros/issues/534)). |
 | `quit` | `q`, `exit` | *(none)* | `quit` | Releases the target (kills launched, detaches attached) and returns what that did; the session loop then ends, even when the release failed. |
-| `next` | `n` | `[--show ...] [--view agent] [--full]` | `stop` | Source-line step over calls on the selected thread. Other threads run while a call runs to its return. |
-| `step` | `s` | `[--show ...] [--view agent] [--full]` | `stop` | Source-line step into calls with line info; skips calls without line info. |
-| `finish` | — | `[--show ...] [--view agent] [--full]` | `stop` | Step out to caller of selected thread's current frame (including non-local exits). |
+| `next` | `n` | `[--show ...] [--delta] [--base <n>] [--view agent] [--full]` | `stop` | Source-line step over calls on the selected thread. Other threads run while a call runs to its return. |
+| `step` | `s` | `[--show ...] [--delta] [--base <n>] [--view agent] [--full]` | `stop` | Source-line step into calls with line info; skips calls without line info. |
+| `finish` | `fin` | `[--show ...] [--delta] [--base <n>] [--view agent] [--full]` | `stop` | Step out to caller of selected thread's current frame (including non-local exits). |
 | `stepi` | `si` | *(none)* | `stop` | Execute one machine instruction on selected thread; other threads stay suspended. |
 | `step-filter` | — | `[off \| std \| deps]` | `step_filter` | Shows or sets which callees `step` runs over: none, the standard library (default), or the standard library and dependencies. Returns `{ "step_filter": "off" \| "std" \| "deps" }`. `stepi` is never filtered. |
 | `break` | `b` | `<file:line \| function \| *address>` | `breakpoint` | Accepts `file:line`, `file:line:column` (column ignored), function path, `*address`, or bare digit address. Returns the created `Breakpoint` (with resolved `sites` or `pending`). |
@@ -165,6 +165,9 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `enable` | — | `<id>` | `breakpoint_toggled` | Re-arms all sites of logical breakpoint `<id>`. |
 | `disable` | — | `<id>` | `breakpoint_toggled` | Disarms all sites of logical breakpoint `<id>` while keeping it in the list. |
 | `breakpoints` | `info-breakpoints` | *(none)* | `breakpoints_list` | Lists all `LogicalBreakpoint`s in ID order with `sites`, `enabled`, `hit_count`, and `pending`. |
+| `pin` | — | `<path>` | `pin` | Pins a `print` path expression (`{"id", "path"}`) so every stop reports its current value, even when unchanged in `--delta` mode. Idempotent by canonical path. |
+| `unpin` | — | `<id \| path>` | `pin_deleted` | Removes a pinned expression by id or canonical path (`{"id", "path"}`). |
+| `pins` | — | *(none)* | `pins_list` | Lists every active pinned expression (`{"pins": [{"id", "path"}]}`). |
 | `catch` | — | `[panic [on\|off]]` | `catch` | Shows or toggles stopping when the debuggee panics (`catch panic`, `catch panic off`). Returns `{ "panic": bool }`. |
 | `registers` | `regs` | *(none)* | `registers` | Selected thread's `architecture`, `pc`, `sp`, `fp`, `lr` (arm64), `status` (`cpsr`/`flags`), and general registers (`x0`..`x28` or `r0`..). |
 | `memory` | `x` | `<address> [len]` | `memory` | Reads `len` bytes (default 64, min 1, max 1 MiB = 1048576) at `address` with software traps hidden. |
@@ -327,6 +330,28 @@ In the v1 view the bundle adds `operands` (`Variable[]`, each named by its path)
 ```
 
 `ferros-mcp`'s resume tools ask for `show: ["operands", "locals"]` unless the call names `show` (`[]` for the stop alone), and pass `view` and `full` through. The golden token benchmark (`crates/ferros-tests/tests/native/token_budget.rs`) keeps the agent-view panic and loop sessions at least five times smaller than their v1 sessions.
+
+#### Delta stops and pinned expressions ([#1275](https://github.com/JamalLyons/ferros/issues/1275))
+
+Stepping line by line in a function where most locals stay unchanged does not need to resend every local on every stop. `continue`, `next`, `step` and `finish` accept `--delta` (RPC/MCP `"delta": true`), optional `--base <stop>` (RPC/MCP `"base": <n>`), and `--full` (RPC/MCP `"full": true`). The controller (`crates/ferros-controller/src/observe/`) keeps a bounded LRU cache of rendered frame snapshots keyed by cross-stop `FrameKey` (`thread`, `cfa`, and DWARF scope DIE or symbol name; [ADR 0004](../adr/0004-delta-identity.md), default capacity 16 frames, cleared on restart/detach/kill). Variables are keyed by `(frame, name, image_id, die_offset)` so lexical shadowing disambiguates with `#<n>` instead of reporting a false mutation, and register/stack transitions stay in `changed`.
+
+When a cached baseline matches, a v1 `--delta` stop adds `delta`:
+
+- `base`: `u64` — the stop generation the delta was computed against.
+- `changed`: `[{"path", "old", "new", "children_handle"?}]` — changed variables, or changed depth-1 fields (`var.field`) for structs/tuples/enums with at most 16 `ChildKind::Fields` fields and an unchanged variant; deeper changes, collections, pointers and variant changes fall back to the changed parent with its fresh handle.
+- `new`: newly in-scope `Variable[]` (omitted when empty).
+- `gone`: `string[]` of variables that left scope (omitted when empty).
+- `same`: `string[]` of in-scope variables whose value did not change since `base` (so a value that failed to change stays visible).
+
+In `--view agent`, delta fields sit at the top level of `AgentStop`: `function` is omitted (same frame as `base`), `line` replaces `at` when the source file is unchanged, `changed` maps each path to `"<old>-><new>"` (or `{"old", "new", "h"}` when expandable), and `new`, `gone` and `same` are omitted when empty:
+
+```json
+{"reason":"single_step","line":263,"source_line":"step_count += 1;","stop":12,"base":3,"changed":{"acc":"10->13"},"same":["step_count","delta","threshold","checksum","phase"]}
+```
+
+Whenever a baseline cannot be used — `first_stop` (new frame or LRU eviction), `thread_switched`, `restarted`, `base_mismatch` (wrong `base` or memory/register write since `base`), `missing_cfa`, or `explicit_full` (`--full`) — the stop returns full `locals` and sets `delta_fallback` to that `snake_case` reason while refreshing the cached snapshot.
+
+`pin <path>` (structured `{"path": "..."}`), `unpin <id | path>` (`{"id": 1}` or `{"path": "..."}`) and `pins` manage pinned expressions. Active pins are evaluated on every non-terminal stop and attached in `pins` (`[{"id", "path", "value", ...}]` in v1, `[{"path", "value", "h"?}]` in agent view), even when unchanged in delta mode; out-of-scope pins report `<unavailable: not in scope>`. `ferros-mcp` resume tools accept `delta` and `base` (omitting the default `show: ["operands", "locals"]` when `delta: true` unless `show` is explicitly given).
 
 #### 2. `Error` (`error`) and Stable Error Codes
 

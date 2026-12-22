@@ -31,19 +31,22 @@ Every item below links to the documentation or GitHub issue that explains it. Qu
 ## No expression evaluation
 
 - **No `expr` command, function calls, or operators.** `print` reads DWARF and target memory without executing code in the target ([Inspecting values](/docs/values/#print), [Roadmap](/docs/roadmap/)).
-- **`print` supports value paths only.** You can inspect locals, arguments, and statics via `.field`, `.0`, `[index]`, `[key]`, and `*` ([Inspecting values](/docs/values/#print)).
+- **`print` supports value paths only.** You can inspect locals, arguments, and statics, and reach inside them by field (`.field`, `.0`), by index (`[index]`), by map key (`[key]`), or through a pointer (`*`) ([Inspecting values](/docs/values/#print)).
 - **Breakpoint conditions are path comparisons.** `break ... if ...` compares a path to an integer, boolean, char, or string; function calls, arithmetic, and floating-point comparisons are not supported ([Breakpoints](/docs/breakpoints/#stop-when-a-value-matches)).
 - **Few hardware slots.** Hardware execution breakpoints (`break --hw`) are limited to Apple Silicon's 6 breakpoint slots, and hardware watchpoints to its 4 watchpoint slots ([Breakpoints](/docs/breakpoints/#hardware-breakpoints)).
 - **Other value and register limits.** `globals` does not list thread-locals ([Inspecting values](/docs/values/#globals)), and `registers` does not yet display vector or floating-point registers ([Roadmap](/docs/roadmap/)).
 
 ## No MIR or borrow tracking
 
-- **No ownership, lifetime, or MIR awareness yet.** Ferros debugs from DWARF and machine state; understanding Rust's MIR and borrow checker is a long-term goal ([Introduction](/docs/), [Roadmap](/docs/roadmap/)).
+- **No ownership, lifetime, or MIR awareness yet.** Ferros debugs from DWARF and machine state; understanding Rust's MIR and borrow checker is a long-term goal ([Roadmap](/docs/roadmap/)).
 - **`ferros-mir` is an empty placeholder.** The workspace reserves the crate for future compiler-IR integration, with no implementation yet ([Roadmap](/docs/roadmap/)).
 
 ## Async debugging
 
-- **Tokio 1.x only for task discovery.** Ferros lists live Tokio 1.x tasks (`tasks`, `task <id>`, `bt --async`), shows await-aware backtraces, and steps over `.await` in the REPL, `--json`, `ferros rpc`, editors and the TUI ([Async debugging](/docs/async/)). Other executors (`async-std`, `smol`, custom ones) are not discovered by `tasks` yet; future pretty-printing and await-aware stepping still work for any Rust `async fn` or `async` block.
+- **Tokio 1.x only for task discovery.** Ferros lists live Tokio 1.x tasks (`tasks`, `task <id>`, `bt --async`), shows await-aware backtraces, and steps over `.await`. This works in the REPL, `--json`, `ferros rpc`, editors and the TUI ([Async debugging](/docs/async/)).
+
+  Tasks of other executors (`async-std`, `smol`, custom ones) are not discovered yet. Future pretty-printing and await-aware stepping still work for any Rust `async fn` or `async` block.
+
 - **Tokio task names are not shown, and spawn locations need `--cfg tokio_unstable`.** Tokio 1.x does not keep task names in task memory (`task::Builder::name` goes only to a `tracing` span), so every task's name is empty. Spawn locations appear only when your program is built with `--cfg tokio_unstable` ([Async debugging](/docs/async/)).
 - **Parked tasks cannot be stepped directly.** In DAP and the REPL, stepping acts on a running OS thread; stepping a parked task returns an error ([Async debugging](/docs/async/#editors-ferros-dap)).
 

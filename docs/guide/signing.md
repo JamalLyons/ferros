@@ -56,7 +56,17 @@ codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign -
 ferros setup
 ```
 
-It writes the entitlements to a temporary file and runs `codesign --force --sign - --entitlements <file>` on its own executable. That needs `codesign` from the Xcode command-line tools, which building Rust on macOS already requires, and no `sudo`. Running it again is a no-op: when the binary's signature already grants `com.apple.security.cs.debugger`, it says so and changes nothing. It refuses a Homebrew install (run `brew reinstall ferros` instead, which restores the formula's signature) and a binary that you cannot write. `ferros report` names `ferros setup` as the fix when an installed binary outside Homebrew and outside a Cargo `target/` directory lacks the entitlement.
+It writes the entitlements to a temporary file and signs its own executable with this command:
+
+```sh
+codesign --force --sign - --entitlements <file> <ferros>
+```
+
+That needs `codesign` from the Xcode command-line tools, which building Rust on macOS already requires, and no `sudo`. Running it again is a no-op: when the binary's signature already grants `com.apple.security.cs.debugger`, it says so and changes nothing.
+
+It refuses a binary that you cannot write, and a Homebrew install. For Homebrew, run `brew reinstall ferros` instead, which restores the formula's signature.
+
+`ferros report` tells you when you need this. It names `ferros setup` as the fix when an installed binary outside Homebrew and outside a Cargo `target/` directory lacks the entitlement.
 
 `ferros setup` only signs the binary it is run as. A rebuild still replaces `target/debug/ferros` with an unsigned file, so the debug-build steps above still apply.
 
@@ -87,17 +97,40 @@ ferros launch --resign /Applications/Ghostty.app
 - The copy has none of the original's other entitlements and no Hardened Runtime. Library validation is off in the copy, so libraries signed by the original's team still load. A program that depends on a restricted entitlement (an app group, a keychain group, an Apple-private one) may lose that capability or refuse to start.
 - A running process cannot be re-signed. To debug a `[system protected]` program, launch a copy of it; the running original stays out of reach.
 
-In the TUI launcher, the Launch tab's `Resign copy` toggle launches a re-signed copy of the program typed in, and `Ctrl-O` on a `[system protected]` Attach row launches a re-signed copy of that process's program ([Pick a target](/docs/tui/#pick-a-target-ferros-tui)).
+In the TUI launcher, the Launch tab's `Resign copy` toggle launches a re-signed copy of the program typed in, and `Ctrl-O` on a `[system protected]` Attach row launches a re-signed copy of that process's program ([Pick a target](/docs/tui/launch/#pick-a-target-ferros-tui)).
 
 ## Troubleshooting
 
-If you are running an installed `ferros` binary and hit a bug or permission error, run `ferros report` (pass `--target <binary>` to inspect the program you were debugging, or `--json` for machine-readable output). It checks the running binary's signature and debugger entitlement, Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing anything, redacts your home directory as `~`, and ends with a short GitHub Issues link to paste the output into (`--issue-url` prints a prefilled issue URL instead). With `--target`, it also prints the program's CPU architecture and warns when it has no arm64 slice (an x86_64-only build).
+If an installed `ferros` hits a bug or a permission error, run `ferros report`. It needs no `sudo`, writes nothing, and redacts your home directory as `~`. It checks:
+
+- the running binary's signature and debugger entitlement,
+- Developer Mode,
+- the macOS rule that controls debugging, `system.privilege.taskport`,
+- System Integrity Protection (SIP).
+
+The output ends with a short GitHub Issues link to paste it into. These flags change it:
+
+| Flag | Effect |
+| --- | --- |
+| `--target <binary>` | Also inspects the program you were debugging. Prints its CPU architecture and warns when it has no arm64 slice (an x86_64-only build). |
+| `--json` | Prints machine-readable output. |
+| `--issue-url` | Prints a prefilled issue URL instead of the short link. |
 
 If you have a clone of the repository, run `just doctor` first. It checks the debugger's signature and entitlement, Developer Mode, the macOS authorization rule that controls debugging, your `_developer` group membership, and your toolchains. It needs no sudo and changes nothing, and for each problem it prints the command that fixes it.
 
 ### `task_for_pid` was denied
 
-- **The binary is not signed with the debugger entitlement.** Run `ferros report` or `codesign -d --entitlements - "$(command -v ferros)"` to confirm `com.apple.security.cs.debugger` is present. For a Homebrew install, `brew reinstall ferros` rebuilds and re-signs `/opt/homebrew/bin/ferros`. For any other installed copy, run `ferros setup`. From a clone, `target/debug/ferros` loses its signature on every rebuild; sign it with `just sign-debugger target/debug/ferros`, run it through `cargo run`, or use the copy from `just install`.
+- **The binary is not signed with the debugger entitlement.** Run `ferros report` to confirm, or look for `com.apple.security.cs.debugger` in the signature yourself:
+
+  ```sh
+  codesign -d --entitlements - "$(command -v ferros)"
+  ```
+
+  The fix depends on where the binary came from:
+
+  - **Homebrew:** `brew reinstall ferros` rebuilds and re-signs `/opt/homebrew/bin/ferros`.
+  - **Any other installed copy:** run `ferros setup`.
+  - **A clone:** `target/debug/ferros` loses its signature on every rebuild. Sign it with `just sign-debugger target/debug/ferros`, run it through `cargo run`, or use the copy from `just install`.
 - **Developer Mode is off.** Check it and enable it if disabled:
 
   ```sh

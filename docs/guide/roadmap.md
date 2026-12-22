@@ -3,7 +3,7 @@ title: Roadmap
 description: Phases shipped and ahead, what automated tests verify today, and the subsystem checklist.
 ---
 
-This page shows where Ferros is today and what comes next. An item is ticked only once an automated test exercises it, so the checklist is a conservative picture of what works.
+This page shows where Ferros is today and what comes next. Planned, not built: Linux and Windows, expressions with operators and calls, MIR debugging, and showing borrows. An item is ticked only once an automated test exercises it, so the checklist is a conservative picture of what works.
 
 ## Phases
 
@@ -21,7 +21,7 @@ Work is planned in phases. Each phase is a GitHub epic, and [#41](https://github
 | TUI 3 ([#864](https://github.com/JamalLyons/ferros/issues/864)) | Disassembly, interactive program stdin, `ferros tui` with a launcher and process picker, hardware watchpoints, and stepping through std into user closures | Done |
 | Perf ([#982](https://github.com/JamalLyons/ferros/issues/982)) | Runtime performance: faster DWARF function and line indexing, image loading, line stepping and value rendering, with no change in behavior | Done |
 | 0.1 beta | `ferros report` diagnostics ([#928](https://github.com/JamalLyons/ferros/issues/928)), `launch --resign` for hardened and system programs ([#1024](https://github.com/JamalLyons/ferros/issues/1024)), the Homebrew tap; `0.1.0-beta.1` released | Done, 2026-12-16 |
-| 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | [Async debugging](/docs/async/): future state machines, Tokio 1.x task discovery, await-aware backtraces and stepping, async tasks in the REPL, JSON/RPC, DAP and TUI | Implemented (sign-off pending) |
+| 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | [Async debugging](/docs/async/): future state machines, Tokio 1.x task discovery, await-aware backtraces and stepping, async tasks in the REPL, JSON/RPC, DAP and TUI | Done, 2026-12-20 |
 
 The first end-to-end test on real projects ([#40](https://github.com/JamalLyons/ferros/issues/40)) is done. The design behind Phase 3 is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
@@ -55,31 +55,42 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 - [x] **Stop handling loop:** Event pump that listens for Mach exceptions and surfaces asynchronous stop reasons (`StopEvent` for signals, exits, breakpoints) to `Session::wait` without polling (`tests/exceptions.rs`, `tests/native/lifecycle/`).
 - [ ] **Register writes + context switching:** Per-thread general-purpose `write_registers` / `write_registers_for` is implemented and exercised (`tests/exceptions.rs`, `tests/portable/backend_mock/`). Vector and floating-point registers are read and written by the arm64 macOS backend but have no test and are not shown by `registers`. The x86-64 register code is carried and unverified.
 - [x] **Software breakpoints:** Software breakpoints (`BRK`), hit counting, enable/disable/toggle, trap hiding in memory reads, cleanup on drop/detach, serial step-over on resume (`tests/native/breakpoints.rs`), source breakpoints by `file:line` and function name (`tests/native/source_breakpoints.rs`), plus hit-count/value conditions, logpoints, and Rust panic catchpoints.
-- [x] **Single-step execution:** Hardware single-step (`MDSCR_EL1.SS`) and per-thread stepping, automatic step-over on resume (`tests/native/single_step/`, `tests/native/breakpoints.rs`), and source-level `next`, `step`, and `finish` (`tests/native/stepping.rs`).
+- [x] **Single-step execution:** Runs one instruction at a time in hardware (`MDSCR_EL1.SS`), per thread, and steps over a breakpoint automatically on resume (`tests/native/single_step/`, `tests/native/breakpoints.rs`). On top of that, `next`, `step`, and `finish` move by source line (`tests/native/stepping.rs`).
 - [x] **Hardware breakpoints:** CPU debug-register execution breakpoints (`DBGBVR`/`DBGBCR` on ARM64), `break --hw` ([#1088](https://github.com/JamalLyons/ferros/issues/1088)), sharing the debug-register machinery of hardware watchpoints. x86-64 (`DR0`-`DR7`) waits for an Intel backend.
 - [x] **Watchpoints:** Hardware data watchpoints (`watch <path> [read|write|access]`) on arm64 macOS, up to 4 at once ([#873](https://github.com/JamalLyons/ferros/issues/873); `tests/native/watchpoints.rs`). The TUI sets write watchpoints with `W` ([#874](https://github.com/JamalLyons/ferros/issues/874)).
 - [x] **Stack unwinding & frame info:** Compact unwind, DWARF CFI (`__eh_frame`, `.eh_frame_hdr`, `.debug_frame`), prologue/epilogue analysis, signal and alternate-stack frames, inlined frames, and `FrameId`s (`tests/native/backtrace.rs`, `tests/portable/unwind_eh_frame.rs`).
 - [x] **Symbol + DWARF ingestion:** Caching symbol layer (Mach-O and dSYM loading, demangling, line tables, function lookup, loaded-image identity), lazy `TypeTable`, and Rust pretty-printers for enums, trait objects, strings, collections, maps, smart pointers, cells, and async state machines (`tests/native/symbols.rs`, `debuginfo.rs`, `types.rs`, `values_*.rs`, `async_futures.rs`).
 - [ ] **Memory APIs:** Reads, writes, region lists, trap hiding, and page caching are tested. Pattern search (`find_pattern`) is unused and untested, and there is no portable pattern-search API.
-- [x] **Async-aware runtime:** Stable Tokio 1.x task discovery (multi-thread, current-thread, `LocalSet`, plus `--cfg tokio_unstable` spawn locations), coroutine state machines, logical async call chains, and await-aware `next`/`step`/`finish` (`tests/native/async_futures.rs`, `async_tokio.rs`, `async_tokio_unstable.rs`, `async_stepping.rs`; [Async debugging](/docs/async/)).
+- [x] **Async-aware runtime:** Finds the tasks of stable Tokio 1.x programs, on multi-thread and current-thread runtimes and in a `LocalSet`, with spawn locations under `--cfg tokio_unstable`. Reads coroutine state machines and logical async call chains, and makes `next`, `step`, and `finish` await-aware. See [Async debugging](/docs/async/); the tests are in the async row of [the table above](#verified-by-automated-tests-today).
 - [ ] **More async executors:** Task discovery for executors other than Tokio, such as `smol` or custom ones.
 - [ ] **Remote/recording support:** `RecordingBackend` (`FERROS_RECORD_TRACE`) and `ReplayBackend` record and replay backend traces as JSONL on any OS. Full remote transport (TCP/Unix socket) for `ferros-protocol` and rr-style deterministic record/replay remain future work.
-- [ ] **Cross-platform parity:** `LinuxBackend` (ptrace + `/proc`, ELF) and `WindowsBackend` (DbgHelp/DbgEng, PE/COFF) implementing `Backend`, `ObjectFormat`, and `TargetRuntime`.
+- [ ] **Cross-platform parity:** A Linux backend (`LinuxBackend`, with ptrace, `/proc` and ELF) and a Windows one (`WindowsBackend`, with DbgHelp/DbgEng and PE/COFF). Each has to implement three traits: `Backend`, `ObjectFormat`, and `TargetRuntime`.
 - [ ] **Testing & safety:** Real-process integration tests on macOS arm64, scripted `MockBackend` tests on any OS (`tests/portable/backend_mock/`), and `cargo-fuzz` targets in `fuzz/` with corpus replay in `just test`. Linux and Windows integration suites remain planned.
 
 ### `ferros` (CLI experience)
 
-- [x] **Persistent session manager:** `ferros launch` and `attach` open a line-oriented REPL (interactive, piped, `--batch`/`--command`, `--json`, `ferros rpc`, and `ferros dap`).
-- [ ] **LLDB/GDB-compatible commands:** Verified: `break`, `condition`, `catch`, `run`, `continue`, `detach`, `step`, `next`, `finish`, `stepi`, `step-filter`, `disassemble`, `backtrace` (`bt --async`), `frame`, `up`, `down`, `locals`, `print`, `globals`, `threads`, `thread`, `tasks`, `task`, `registers`, `memory`, `images`, `watch`.
+- [x] **Persistent session manager:** `ferros launch` and `attach` keep a session open in the terminal UI, or in a line-oriented REPL with `--no-tui`. In the REPL you can type commands, pipe them in, or pass them as a batch (`--batch`/`--command`). Other programs can drive a session with `--json`, `ferros rpc`, or `ferros dap`.
+- [ ] **LLDB/GDB-compatible commands:** These are verified:
+
+  | Area | Commands |
+  | --- | --- |
+  | Breakpoints and watchpoints | `break`, `condition`, `catch`, `watch` |
+  | Process control | `run`, `continue`, `detach` |
+  | Stepping | `step`, `next`, `finish`, `stepi`, `step-filter` |
+  | Stack | `backtrace` (`bt --async`), `frame`, `up`, `down` |
+  | Values | `locals`, `print`, `globals` |
+  | Threads and tasks | `threads`, `thread`, `tasks`, `task` |
+  | Machine state | `registers`, `memory`, `images`, `disassemble` |
+
 - [ ] **Expression evaluation:** `print <path>` reads locals and statics and follows fields, `.0`, enum variant fields, indexes, map keys, and `*`. Not done: `expr`, function calls, operators, and MIR evaluation.
 - [ ] **Configuration & scripting:** One [config file](/docs/configuration/) (`ferros config path|init|check`) holds defaults for each feature. Not done: user-defined aliases, macro commands, and scripting hooks.
-- [ ] **Cargo integration:** `ferros run` / `ferros test` wrappers that build with debug info and launch the resulting binary automatically.
+- [x] **Cargo integration:** `ferros run` and `ferros test` build with Cargo and launch the binary they built (`tests/native/cargo_targets.rs`).
 - [ ] **Remote targets:** `ferros connect <uri>` over `ferros-protocol`, similar to `lldb-server`/`gdbserver`.
 - [ ] **Session transcripts:** Interactive history is saved (`~/.ferros_history` or `$FERROS_HISTORY`); a shareable transcript of command outcomes is not implemented.
 
 ### Terminal UI
 
-`ferros launch --tui`, `attach --tui` and `ferros tui` ([guide](/docs/tui/)), in `crates/ferros/src/tui/`. Real-process tests in `tests/native/tui/`.
+The full-screen interface, opened with `ferros launch --tui`, `attach --tui` or `ferros tui` ([guide](/docs/tui/)). The code is in `crates/ferros/src/tui/`, and the tests that debug real processes are in `tests/native/tui/`.
 
 - [ ] **Command palette / mini-console:** `:` runs every REPL command with history and completion, and its text goes to the Console pane (`tests/native/tui/console.rs`). No fuzzy palette.
 - [x] **Source + breakpoint view:** Source pane with breakpoint marks, `b`/`F9` and gutter clicks, Rust token coloring, and `o` to find a file or function by fuzzy search before running (`tests/native/tui/source.rs`, `gutter.rs`, `breakpoints.rs`, `open_file.rs`).

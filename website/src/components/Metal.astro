@@ -1,0 +1,147 @@
+---
+// The hero art: the theme's still, with the live shader laid over it when the machine can
+// run it. Fills its positioned parent. Sizes below are the stills' own (1440x900, 390x844).
+import { getImage } from 'astro:assets';
+import { stillTall, stillWide } from '../theme';
+
+const [wide, wideSmall, tall] = await Promise.all([
+  getImage({ src: stillWide, format: 'avif', quality: 58 }),
+  getImage({ src: stillWide, format: 'webp', quality: 72 }),
+  getImage({ src: stillTall, format: 'avif', quality: 58 }),
+]);
+const tallWebp = await getImage({ src: stillTall, format: 'webp', quality: 72 });
+---
+
+<div class="metal" aria-hidden="true">
+  <div class="metal-frame">
+    <picture>
+      <source media="(max-width: 60rem)" type="image/avif" srcset={tall.src} />
+      <source media="(max-width: 60rem)" srcset={tallWebp.src} />
+      <source type="image/avif" srcset={wide.src} />
+      <img src={wideSmall.src} alt="" width="1440" height="900" fetchpriority="high" decoding="sync" />
+    </picture>
+  </div>
+</div>
+<button class="metal-toggle" type="button" hidden>Pause motion</button>
+
+<script>
+  import { mountMetal, type Metal } from '../theme/metal';
+
+  const KEY = 'ferros-motion';
+  const host = document.querySelector<HTMLElement>('.metal')!;
+  const frame = host.querySelector<HTMLElement>('.metal-frame')!;
+  const toggle = document.querySelector<HTMLButtonElement>('.metal-toggle')!;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+  const read = () => {
+    try {
+      return localStorage.getItem(KEY) === 'paused';
+    } catch {
+      return false;
+    }
+  };
+  let metal: Metal | null = null;
+  let paused = read();
+  const apply = () => {
+    metal?.setPaused(paused || reduced.matches);
+    toggle.hidden = !metal || reduced.matches;
+    toggle.textContent = paused ? 'Play motion' : 'Pause motion';
+  };
+  const start = () => {
+    if (!metal && !reduced.matches && !paused) metal = mountMetal(host, frame);
+    // The canvas leaves the page when the shader gives up; the button goes with it.
+    if (metal && !frame.querySelector('canvas')) metal = null;
+    apply();
+    if (paused && !metal && !reduced.matches) toggle.hidden = false;
+  };
+  toggle.addEventListener('click', () => {
+    paused = !paused;
+    try {
+      localStorage.setItem(KEY, paused ? 'paused' : 'playing');
+    } catch {}
+    start();
+  });
+  reduced.addEventListener('change', start);
+  // After first paint: the still is already on screen, and compiling a shader is not free.
+  addEventListener('load', () => (window.requestIdleCallback ?? setTimeout)(start), { once: true });
+</script>
+
+<style>
+  .metal {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    container-type: size;
+    background: var(--bg);
+  }
+
+  /* `object-fit: cover` for the still and the canvas together. */
+  .metal-frame {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100cqw, 160cqh);
+    aspect-ratio: 1440 / 900;
+    translate: -50% -50%;
+  }
+
+  .metal-frame :global(:is(img, canvas)) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+  }
+
+  .metal-frame :global(canvas) {
+    opacity: 0;
+    transition: opacity 0.6s;
+  }
+
+  .metal-frame :global(canvas.live) {
+    opacity: 1;
+  }
+
+  .metal-toggle {
+    position: absolute;
+    right: var(--gutter);
+    bottom: 1rem;
+    z-index: 1;
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    border: 0;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    color: var(--ink);
+    font: 500 var(--t1) / 1 var(--sans);
+    cursor: pointer;
+  }
+
+  .metal-toggle:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  /* The tall still puts the opening above the text. */
+  @media (max-width: 60rem) {
+    .metal-frame {
+      top: 0;
+      width: max(100cqw, 50cqh);
+      aspect-ratio: 390 / 844;
+      translate: -50% -7%;
+    }
+
+    .metal-toggle {
+      top: var(--bar);
+      right: var(--gutter);
+      bottom: auto;
+    }
+  }
+
+  /* Tablets are wide for the tall still: lift the opening clear of the headline. */
+  @media (min-width: 40.01rem) and (max-width: 60rem) {
+    .metal-frame {
+      translate: -50% -15%;
+    }
+  }
+</style>

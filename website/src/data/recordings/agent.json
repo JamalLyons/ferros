@@ -1,0 +1,59 @@
+{
+ "ferros": "0.1.0-beta.2",
+ "program": "tools/demo (shipyard)",
+ "command": "ferros-mcp",
+ "calls": [
+  {
+   "tool": "command",
+   "arguments": {
+    "command": "catch",
+    "args": "panic"
+   },
+   "result": {
+    "data": {
+     "panic": true
+    },
+    "type": "catch"
+   }
+  },
+  {
+   "tool": "continue",
+   "arguments": {},
+   "result": {
+    "program_output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49\n\nthread '<unnamed>' panicked at src/pricing.rs:49:9:\norder 1042: quantity must be positive, got -3\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n",
+    "stopped": {
+     "detail": "order 1042: quantity must be positive, got -3",
+     "location": {
+      "file": "src/pricing.rs",
+      "function": "shipyard::pricing::price_order",
+      "line": 49
+     },
+     "reason": "panic",
+     "source_line": "        assert!(",
+     "terminal": false
+    }
+   }
+  },
+  {
+   "tool": "print",
+   "arguments": {
+    "expression": "order.items[2]"
+   },
+   "result": {
+    "data": {
+     "is_static": false,
+     "path": "order.items[2]",
+     "variable": {
+      "available": true,
+      "has_children": true,
+      "name": "order.items[2]",
+      "scope": "argument",
+      "type_name": "shipyard::pricing::Item",
+      "value": "shipyard::pricing::Item { sku: \"VALVE-BR\", qty: -3, unit: 3200 }"
+     }
+    },
+    "type": "print"
+   }
+  }
+ ]
+}

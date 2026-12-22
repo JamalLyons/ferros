@@ -1,0 +1,1925 @@
+{
+ "ferros": "0.1.0-beta.2",
+ "program": "tools/demo (shipyard)",
+ "command": "ferros launch target/debug/shipyard -- orders.csv",
+ "setup": [
+  "break main.rs:132",
+  "break price_order if order.id == 1042",
+  "catch panic",
+  "step-filter deps",
+  "continue"
+ ],
+ "files": {
+  "src/main.rs": [
+   "mod pricing;",
+   "",
+   "use std::collections::HashMap;",
+   "use std::path::{Path, PathBuf};",
+   "use std::{env, fs, process};",
+   "",
+   "use libloading::{Library, Symbol};",
+   "use pricing::{Customer, Item, Money, Order, price_all};",
+   "",
+   "fn price_table() -> HashMap<String, Money>",
+   "{",
+   "    HashMap::from([",
+   "        (\"BOLT-M6\".into(), 120),",
+   "        (\"NUT-M6\".into(), 80),",
+   "        (\"WASHER-10\".into(), 50),",
+   "        (\"CABLE-2M\".into(), 1450),",
+   "        (\"VALVE-BR\".into(), 3200),",
+   "        (\"GASKET-4\".into(), 640),",
+   "    ])",
+   "}",
+   "",
+   "fn parse_customer(raw: &str) -> Customer",
+   "{",
+   "    match raw.split_once(':') {",
+   "        Some((\"wholesale\", tier)) => Customer::Wholesale {",
+   "            tier: tier.parse().expect(\"valid wholesale tier\"),",
+   "        },",
+   "        _ => Customer::Retail,",
+   "    }",
+   "}",
+   "",
+   "fn load_orders(path: &Path) -> (Vec<Order>, Vec<Order>)",
+   "{",
+   "    let text = fs::read_to_string(path).unwrap_or_else(|err| panic!(\"failed to read {}: {err}\", path.display()));",
+   "    let mut standard: Vec<Order> = Vec::new();",
+   "    let mut rush: Vec<Order> = Vec::new();",
+   "",
+   "    for line in text.lines().skip(1) {",
+   "        let line = line.trim();",
+   "        if line.is_empty() || line.starts_with('#') {",
+   "            continue;",
+   "        }",
+   "        let cols: Vec<&str> = line.split(',').collect();",
+   "        let (batch, id, customer, sku, qty, unit, note) = (",
+   "            cols[0],",
+   "            cols[1].parse::<u32>().expect(\"order id\"),",
+   "            parse_customer(cols[2]),",
+   "            cols[3].to_string(),",
+   "            cols[4].parse::<i32>().expect(\"quantity\"),",
+   "            cols[5].parse::<Money>().expect(\"unit price\"),",
+   "            cols.get(6).copied().unwrap_or(\"\").trim(),",
+   "        );",
+   "",
+   "        let target = if batch == \"rush\" { &mut rush } else { &mut standard };",
+   "        let item = Item { sku, qty, unit };",
+   "        if let Some(existing) = target.iter_mut().find(|o| o.id == id) {",
+   "            existing.items.push(item);",
+   "        } else {",
+   "            let notes = (!note.is_empty()).then(|| note.to_string());",
+   "            target.push(Order {",
+   "                id,",
+   "                customer,",
+   "                items: vec![item],",
+   "                notes,",
+   "            });",
+   "        }",
+   "    }",
+   "    (standard, rush)",
+   "}",
+   "",
+   "fn find_tax_plugin() -> PathBuf",
+   "{",
+   "    if let Some(path) = env::var_os(\"SHIPYARD_TAX_PLUGIN\") {",
+   "        return PathBuf::from(path);",
+   "    }",
+   "    // The copy next to the executable and the `build.rs` copy can differ after a",
+   "    // partial rebuild; load whichever was built last.",
+   "    let mut candidates = vec![PathBuf::from(env!(\"SHIPYARD_TAX_BUILD_PATH\"))];",
+   "    if let Some(dir) = env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {",
+   "        candidates.push(dir.join(\"libshipyard_tax.dylib\"));",
+   "    }",
+   "",
+   "    let modified = |p: &PathBuf| p.metadata().and_then(|m| m.modified()).ok();",
+   "    candidates",
+   "        .into_iter()",
+   "        .filter(|p| modified(p).is_some())",
+   "        .max_by_key(modified)",
+   "        .unwrap_or_else(|| {",
+   "            eprintln!(\"shipyard: libshipyard_tax.dylib not found\");",
+   "            process::exit(3);",
+   "        })",
+   "}",
+   "",
+   "fn compute_tax(region: u8, subtotal: Money) -> Money",
+   "{",
+   "    let plugin_path = find_tax_plugin();",
+   "    // SAFETY: `libshipyard_tax.dylib` is built from `tax/src/lib.rs` in this workspace",
+   "    // and exports `extern \"C\" fn shipyard_tax_rate(u8, i64) -> i64`.",
+   "    unsafe {",
+   "        let lib = Library::new(&plugin_path).unwrap_or_else(|err| panic!(\"failed to load {}: {err}\", plugin_path.display()));",
+   "        let rate_fn: Symbol<'_, unsafe extern \"C\" fn(u8, i64) -> i64> =",
+   "            lib.get(b\"shipyard_tax_rate\\0\").expect(\"symbol shipyard_tax_rate\");",
+   "        rate_fn(region, subtotal)",
+   "    }",
+   "}",
+   "",
+   "fn format_money(cents: Money) -> String",
+   "{",
+   "    format!(\"${}.{:02}\", cents / 100, (cents % 100).abs())",
+   "}",
+   "",
+   "fn main()",
+   "{",
+   "    let Some(csv_path) = env::args().nth(1) else {",
+   "        eprintln!(\"usage: shipyard <orders.csv>\");",
+   "        process::exit(2);",
+   "    };",
+   "",
+   "    let prices = price_table();",
+   "    let (standard, rush) = load_orders(Path::new(&csv_path));",
+   "",
+   "    let subtotal = price_all(&standard, &prices); // parallel batch",
+   "    println!(\"standard: {} orders, subtotal {}\", standard.len(), format_money(subtotal));",
+   "",
+   "    let tax = compute_tax(1, subtotal);",
+   "    println!(",
+   "        \"tax:      {}  grand total: {}\",",
+   "        format_money(tax),",
+   "        format_money(subtotal + tax)",
+   "    );",
+   "",
+   "    let rush_total = price_all(&rush, &prices);",
+   "    println!(\"rush:     {} orders, subtotal {}\", rush.len(), format_money(rush_total));",
+   "}"
+  ],
+  "src/pricing.rs": [
+   "use std::collections::HashMap;",
+   "use std::hint::black_box;",
+   "",
+   "use rayon::prelude::*;",
+   "",
+   "/// Amount in cents.",
+   "pub type Money = i64;",
+   "",
+   "#[derive(Debug, Clone)]",
+   "pub enum Customer",
+   "{",
+   "    Retail,",
+   "    Wholesale",
+   "    {",
+   "        tier: u8,",
+   "    },",
+   "}",
+   "",
+   "#[derive(Debug, Clone)]",
+   "pub struct Item",
+   "{",
+   "    pub sku: String,",
+   "    pub qty: i32,",
+   "    pub unit: Money,",
+   "}",
+   "",
+   "#[derive(Debug, Clone)]",
+   "pub struct Order",
+   "{",
+   "    pub id: u32,",
+   "    pub customer: Customer,",
+   "    pub items: Vec<Item>,",
+   "    pub notes: Option<String>,",
+   "}",
+   "",
+   "/// Price every order in parallel with rayon.",
+   "#[inline(never)]",
+   "pub fn price_all(orders: &[Order], prices: &HashMap<String, Money>) -> Money",
+   "{",
+   "    orders.par_iter().map(|order| price_order(order, prices)).sum()",
+   "}",
+   "",
+   "/// Price a single order, validating item quantities and applying any tier discount.",
+   "#[inline(never)]",
+   "pub fn price_order(order: &Order, prices: &HashMap<String, Money>) -> Money",
+   "{",
+   "    let mut subtotal: Money = 0;",
+   "    for item in &order.items {",
+   "        assert!(",
+   "            item.qty > 0,",
+   "            \"order {}: quantity must be positive, got {}\",",
+   "            order.id,",
+   "            item.qty",
+   "        );",
+   "        let unit = prices.get(&item.sku).copied().unwrap_or(item.unit);",
+   "        subtotal += i64::from(item.qty) * unit;",
+   "    }",
+   "",
+   "    let note = order.notes.as_deref().unwrap_or(\"-\");",
+   "    let label = format!(\"order #{} ({} items, {note})\", order.id, order.items.len());",
+   "    let total = apply_discount(subtotal, &order.customer); // apply discount",
+   "    black_box(&label);",
+   "    black_box(total); // order total",
+   "    total",
+   "}",
+   "",
+   "/// Apply a wholesale tier discount (5% per tier, capped at 20%).",
+   "#[inline(always)]",
+   "pub fn apply_discount(subtotal: Money, customer: &Customer) -> Money",
+   "{",
+   "    let pct = match customer {",
+   "        Customer::Retail => 0,",
+   "        Customer::Wholesale { tier } => {",
+   "            let capped = if *tier > 4 { 4 } else { *tier };",
+   "            i64::from(capped) * 5",
+   "        }",
+   "    };",
+   "    subtotal - (subtotal * pct) / 100",
+   "}"
+  ]
+ },
+ "trees": [
+  {
+   "name": "csv_path",
+   "type": "String",
+   "value": "\"orders.csv\""
+  },
+  {
+   "name": "prices",
+   "type": "HashMap<String, i64>",
+   "children": [
+    {
+     "name": "\"BOLT-M6\"",
+     "type": "i64",
+     "value": "120"
+    },
+    {
+     "name": "\"CABLE-2M\"",
+     "type": "i64",
+     "value": "1450"
+    },
+    {
+     "name": "\"GASKET-4\"",
+     "type": "i64",
+     "value": "640"
+    },
+    {
+     "name": "\"NUT-M6\"",
+     "type": "i64",
+     "value": "80"
+    },
+    {
+     "name": "\"VALVE-BR\"",
+     "type": "i64",
+     "value": "3200"
+    },
+    {
+     "name": "\"WASHER-10\"",
+     "type": "i64",
+     "value": "50"
+    }
+   ]
+  },
+  {
+   "name": "standard",
+   "type": "Vec<Order>",
+   "children": [
+    {
+     "name": "[0]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1001"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Wholesale { tier: 2 }",
+       "children": [
+        {
+         "name": "tier",
+         "type": "u8",
+         "value": "2"
+        }
+       ]
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"BOLT-M6\", qty: 2, unit: 120 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"BOLT-M6\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "2"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "120"
+          }
+         ]
+        },
+        {
+         "name": "[1]",
+         "type": "Item",
+         "value": "Item { sku: \"NUT-M6\", qty: 2, unit: 80 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"NUT-M6\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "2"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "80"
+          }
+         ]
+        },
+        {
+         "name": "[2]",
+         "type": "Item",
+         "value": "Item { sku: \"WASHER-10\", qty: 2, unit: 50 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"WASHER-10\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "2"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "50"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "None"
+      }
+     ]
+    },
+    {
+     "name": "[1]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1002"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Retail"
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"GASKET-4\", qty: 4, unit: 640 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"GASKET-4\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "4"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "640"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "Some(\"leave at dock B\")",
+       "children": [
+        {
+         "name": "0",
+         "type": "String",
+         "value": "\"leave at dock B\""
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "[2]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1003"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Wholesale { tier: 1 }",
+       "children": [
+        {
+         "name": "tier",
+         "type": "u8",
+         "value": "1"
+        }
+       ]
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"CABLE-2M\", qty: 2, unit: 1450 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"CABLE-2M\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "2"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "1450"
+          }
+         ]
+        },
+        {
+         "name": "[1]",
+         "type": "Item",
+         "value": "Item { sku: \"BOLT-M6\", qty: 10, unit: 120 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"BOLT-M6\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "10"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "120"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "None"
+      }
+     ]
+    },
+    {
+     "name": "[3]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1004"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Retail"
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"VALVE-BR\", qty: 2, unit: 3200 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"VALVE-BR\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "2"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "3200"
+          }
+         ]
+        },
+        {
+         "name": "[1]",
+         "type": "Item",
+         "value": "Item { sku: \"GASKET-4\", qty: 3, unit: 640 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"GASKET-4\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "3"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "640"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "Some(\"fragile\")",
+       "children": [
+        {
+         "name": "0",
+         "type": "String",
+         "value": "\"fragile\""
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "[4]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1005"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Wholesale { tier: 3 }",
+       "children": [
+        {
+         "name": "tier",
+         "type": "u8",
+         "value": "3"
+        }
+       ]
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"CABLE-2M\", qty: 5, unit: 1450 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"CABLE-2M\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "5"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "1450"
+          }
+         ]
+        },
+        {
+         "name": "[1]",
+         "type": "Item",
+         "value": "Item { sku: \"VALVE-BR\", qty: 2, unit: 3200 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"VALVE-BR\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "2"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "3200"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "Some(\"bulk crate\")",
+       "children": [
+        {
+         "name": "0",
+         "type": "String",
+         "value": "\"bulk crate\""
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "[5]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1006"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Retail"
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"NUT-M6\", qty: 6, unit: 80 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"NUT-M6\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "6"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "80"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "None"
+      }
+     ]
+    },
+    {
+     "name": "[6]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1007"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Wholesale { tier: 2 }",
+       "children": [
+        {
+         "name": "tier",
+         "type": "u8",
+         "value": "2"
+        }
+       ]
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"VALVE-BR\", qty: 3, unit: 3200 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"VALVE-BR\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "3"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "3200"
+          }
+         ]
+        },
+        {
+         "name": "[1]",
+         "type": "Item",
+         "value": "Item { sku: \"BOLT-M6\", qty: 12, unit: 120 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"BOLT-M6\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "12"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "120"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "None"
+      }
+     ]
+    },
+    {
+     "name": "[7]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1008"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Retail"
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"WASHER-10\", qty: 8, unit: 50 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"WASHER-10\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "8"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "50"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "None"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "rush",
+   "type": "Vec<Order>",
+   "children": [
+    {
+     "name": "[0]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1041"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Retail"
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"CABLE-2M\", qty: 1, unit: 1450 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"CABLE-2M\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "1"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "1450"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "Some(\"overnight\")",
+       "children": [
+        {
+         "name": "0",
+         "type": "String",
+         "value": "\"overnight\""
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "[1]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1042"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Wholesale { tier: 1 }",
+       "children": [
+        {
+         "name": "tier",
+         "type": "u8",
+         "value": "1"
+        }
+       ]
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"BOLT-M6\", qty: 4, unit: 120 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"BOLT-M6\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "4"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "120"
+          }
+         ]
+        },
+        {
+         "name": "[1]",
+         "type": "Item",
+         "value": "Item { sku: \"NUT-M6\", qty: 4, unit: 80 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"NUT-M6\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "4"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "80"
+          }
+         ]
+        },
+        {
+         "name": "[2]",
+         "type": "Item",
+         "value": "Item { sku: \"VALVE-BR\", qty: -3, unit: 3200 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"VALVE-BR\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "-3"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "3200"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "Some(\"backorder correction\")",
+       "children": [
+        {
+         "name": "0",
+         "type": "String",
+         "value": "\"backorder correction\""
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subtotal",
+   "type": "i64",
+   "value": "37644"
+  },
+  {
+   "name": "tax",
+   "type": "i64",
+   "value": "3105"
+  },
+  {
+   "name": "order",
+   "type": "&Order",
+   "children": [
+    {
+     "name": "id",
+     "type": "u32",
+     "value": "1042"
+    },
+    {
+     "name": "customer",
+     "type": "Customer",
+     "value": "Wholesale { tier: 1 }",
+     "children": [
+      {
+       "name": "tier",
+       "type": "u8",
+       "value": "1"
+      }
+     ]
+    },
+    {
+     "name": "items",
+     "type": "Vec<Item>",
+     "children": [
+      {
+       "name": "[0]",
+       "type": "Item",
+       "value": "Item { sku: \"BOLT-M6\", qty: 4, unit: 120 }",
+       "children": [
+        {
+         "name": "sku",
+         "type": "String",
+         "value": "\"BOLT-M6\""
+        },
+        {
+         "name": "qty",
+         "type": "i32",
+         "value": "4"
+        },
+        {
+         "name": "unit",
+         "type": "i64",
+         "value": "120"
+        }
+       ]
+      },
+      {
+       "name": "[1]",
+       "type": "Item",
+       "value": "Item { sku: \"NUT-M6\", qty: 4, unit: 80 }",
+       "children": [
+        {
+         "name": "sku",
+         "type": "String",
+         "value": "\"NUT-M6\""
+        },
+        {
+         "name": "qty",
+         "type": "i32",
+         "value": "4"
+        },
+        {
+         "name": "unit",
+         "type": "i64",
+         "value": "80"
+        }
+       ]
+      },
+      {
+       "name": "[2]",
+       "type": "Item",
+       "value": "Item { sku: \"VALVE-BR\", qty: -3, unit: 3200 }",
+       "children": [
+        {
+         "name": "sku",
+         "type": "String",
+         "value": "\"VALVE-BR\""
+        },
+        {
+         "name": "qty",
+         "type": "i32",
+         "value": "-3"
+        },
+        {
+         "name": "unit",
+         "type": "i64",
+         "value": "3200"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "notes",
+     "type": "Option<String>",
+     "value": "Some(\"backorder correction\")",
+     "children": [
+      {
+       "name": "0",
+       "type": "String",
+       "value": "\"backorder correction\""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "prices",
+   "type": "&HashMap<String, i64>",
+   "children": [
+    {
+     "name": "\"BOLT-M6\"",
+     "type": "i64",
+     "value": "120"
+    },
+    {
+     "name": "\"CABLE-2M\"",
+     "type": "i64",
+     "value": "1450"
+    },
+    {
+     "name": "\"GASKET-4\"",
+     "type": "i64",
+     "value": "640"
+    },
+    {
+     "name": "\"NUT-M6\"",
+     "type": "i64",
+     "value": "80"
+    },
+    {
+     "name": "\"VALVE-BR\"",
+     "type": "i64",
+     "value": "3200"
+    },
+    {
+     "name": "\"WASHER-10\"",
+     "type": "i64",
+     "value": "50"
+    }
+   ]
+  },
+  {
+   "name": "orders",
+   "type": "&[Order]",
+   "children": [
+    {
+     "name": "[0]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1041"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Retail"
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"CABLE-2M\", qty: 1, unit: 1450 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"CABLE-2M\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "1"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "1450"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "Some(\"overnight\")",
+       "children": [
+        {
+         "name": "0",
+         "type": "String",
+         "value": "\"overnight\""
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "[1]",
+     "type": "Order",
+     "children": [
+      {
+       "name": "id",
+       "type": "u32",
+       "value": "1042"
+      },
+      {
+       "name": "customer",
+       "type": "Customer",
+       "value": "Wholesale { tier: 1 }",
+       "children": [
+        {
+         "name": "tier",
+         "type": "u8",
+         "value": "1"
+        }
+       ]
+      },
+      {
+       "name": "items",
+       "type": "Vec<Item>",
+       "children": [
+        {
+         "name": "[0]",
+         "type": "Item",
+         "value": "Item { sku: \"BOLT-M6\", qty: 4, unit: 120 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"BOLT-M6\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "4"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "120"
+          }
+         ]
+        },
+        {
+         "name": "[1]",
+         "type": "Item",
+         "value": "Item { sku: \"NUT-M6\", qty: 4, unit: 80 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"NUT-M6\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "4"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "80"
+          }
+         ]
+        },
+        {
+         "name": "[2]",
+         "type": "Item",
+         "value": "Item { sku: \"VALVE-BR\", qty: -3, unit: 3200 }",
+         "children": [
+          {
+           "name": "sku",
+           "type": "String",
+           "value": "\"VALVE-BR\""
+          },
+          {
+           "name": "qty",
+           "type": "i32",
+           "value": "-3"
+          },
+          {
+           "name": "unit",
+           "type": "i64",
+           "value": "3200"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "notes",
+       "type": "Option<String>",
+       "value": "Some(\"backorder correction\")",
+       "children": [
+        {
+         "name": "0",
+         "type": "String",
+         "value": "\"backorder correction\""
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subtotal",
+   "type": "i64",
+   "value": "0"
+  },
+  {
+   "name": "subtotal",
+   "type": "i64",
+   "value": "800"
+  },
+  {
+   "name": "item",
+   "type": "&Item",
+   "value": "Item { sku: \"VALVE-BR\", qty: -3, unit: 3200 }",
+   "children": [
+    {
+     "name": "sku",
+     "type": "String",
+     "value": "\"VALVE-BR\""
+    },
+    {
+     "name": "qty",
+     "type": "i32",
+     "value": "-3"
+    },
+    {
+     "name": "unit",
+     "type": "i64",
+     "value": "3200"
+    }
+   ]
+  },
+  {
+   "name": "item",
+   "type": "&Item",
+   "value": "Item { sku: \"BOLT-M6\", qty: 4, unit: 120 }",
+   "children": [
+    {
+     "name": "sku",
+     "type": "String",
+     "value": "\"BOLT-M6\""
+    },
+    {
+     "name": "qty",
+     "type": "i32",
+     "value": "4"
+    },
+    {
+     "name": "unit",
+     "type": "i64",
+     "value": "120"
+    }
+   ]
+  },
+  {
+   "name": "unit",
+   "type": "i64",
+   "value": "120"
+  },
+  {
+   "name": "subtotal",
+   "type": "i64",
+   "value": "480"
+  },
+  {
+   "name": "item",
+   "type": "&Item",
+   "value": "Item { sku: \"NUT-M6\", qty: 4, unit: 80 }",
+   "children": [
+    {
+     "name": "sku",
+     "type": "String",
+     "value": "\"NUT-M6\""
+    },
+    {
+     "name": "qty",
+     "type": "i32",
+     "value": "4"
+    },
+    {
+     "name": "unit",
+     "type": "i64",
+     "value": "80"
+    }
+   ]
+  },
+  {
+   "name": "unit",
+   "type": "i64",
+   "value": "80"
+  }
+ ],
+ "stops": [
+  {
+   "reason": "breakpoint",
+   "breakpoint": 1,
+   "function": "main",
+   "file": "src/main.rs",
+   "line": 132,
+   "locals": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "stack": [
+    {
+     "function": "shipyard::main",
+     "at": "src/main.rs:132",
+     "selected": true
+    },
+    {
+     "hidden": 7
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 1,
+    "step": 2,
+    "continue": 1
+   }
+  },
+  {
+   "reason": "breakpoint",
+   "breakpoint": 2,
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 47,
+   "locals": [
+    6,
+    7
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:47",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 3,
+    "step": 3,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_all",
+   "file": "src/pricing.rs",
+   "line": 40,
+   "locals": [
+    8,
+    7
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_all",
+     "at": "src/pricing.rs:40",
+     "selected": true
+    },
+    {
+     "function": "shipyard::main",
+     "at": "src/main.rs:132",
+     "selected": false
+    },
+    {
+     "hidden": 7
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 1,
+    "step": 1,
+    "continue": 1
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 48,
+   "locals": [
+    6,
+    7,
+    9
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:48",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 5,
+    "step": 5,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "panic",
+   "detail": "order 1042: quantity must be positive, got -3",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 49,
+   "locals": [
+    6,
+    7,
+    10,
+    11
+   ],
+   "stack": [
+    {
+     "hidden": 5
+    },
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:49",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49\n\nthread '<unnamed>' panicked at src/pricing.rs:49:9:\norder 1042: quantity must be positive, got -3\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 50,
+   "locals": [
+    6,
+    7,
+    9,
+    12
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:50",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 6,
+    "step": 6,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 55,
+   "locals": [
+    6,
+    7,
+    9,
+    12
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:55",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 7,
+    "step": 7,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 56,
+   "locals": [
+    6,
+    7,
+    9,
+    12,
+    13
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:56",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 8,
+    "step": 8,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 48,
+   "locals": [
+    6,
+    7,
+    14
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:48",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 9,
+    "step": 9,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 50,
+   "locals": [
+    6,
+    7,
+    14,
+    15
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:50",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 10,
+    "step": 10,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 55,
+   "locals": [
+    6,
+    7,
+    14,
+    15
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:55",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 11,
+    "step": 11,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 56,
+   "locals": [
+    6,
+    7,
+    14,
+    15,
+    16
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:56",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 12,
+    "step": 12,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 48,
+   "locals": [
+    6,
+    7,
+    10
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:48",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 13,
+    "step": 13,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 50,
+   "locals": [
+    6,
+    7,
+    10,
+    11
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:50",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 14,
+    "step": 14,
+    "continue": 4
+   }
+  },
+  {
+   "reason": "step",
+   "function": "pricing::price_order",
+   "file": "src/pricing.rs",
+   "line": 49,
+   "locals": [
+    6,
+    7,
+    10,
+    11
+   ],
+   "stack": [
+    {
+     "function": "pricing::price_order",
+     "at": "src/pricing.rs:49",
+     "selected": true
+    },
+    {
+     "function": "pricing::price_all::{closure#0}",
+     "at": "src/pricing.rs:40",
+     "selected": false
+    },
+    {
+     "hidden": 41
+    }
+   ],
+   "output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49",
+   "next": {
+    "next": 4,
+    "step": 4,
+    "continue": 4
+   }
+  }
+ ]
+}

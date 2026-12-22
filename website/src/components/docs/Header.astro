@@ -1,0 +1,11 @@
+---
+// Starlight's header, replaced by the site's own bar plus search and the theme button.
+import Search from 'virtual:starlight/components/Search';
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+import SiteHeader from '../SiteHeader.astro';
+---
+
+<SiteHeader menu={false}>
+  <Search slot="search" />
+  <ThemeSelect slot="end" />
+</SiteHeader>

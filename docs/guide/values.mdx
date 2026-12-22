@@ -40,7 +40,7 @@ Every stop, resume, step, and `thread` resets the selection. A stop selects the 
 
 From the [walkthrough](/docs/walkthrough/), in `main`:
 
-```text
+```ferros
 seed: u64 = 40
 point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 } #1
 pair: (u64, &str) = (40, "two") #2
@@ -64,7 +64,7 @@ A value with fields, elements, or a pointee ends in `#<handle>`; see [expand_val
 | `*name` | The value a reference, `Box`, raw pointer, `Rc`, `Arc`, live `Weak`, `Pin`, `Cell`, `RefCell`, or `Cow` points to or holds. |
 | `(path)` | Grouping, as in `(*name).field`. |
 
-```text
+```ferros
 (ferros) print point.x
 point.x: i32 = 3
 (ferros) print numbers[1]
@@ -77,15 +77,30 @@ ages["ada"]: i32 = 36
 
 ### Index and key syntax
 
-- An index `n` can be written as a Rust integer literal: `1_000`, `0x10`, `0o7`, or `0b1`.
-- A map key is an integer (including a negative signed key), `true`, `false`, a `char` such as `'c'`, or a quoted string `"text"` for `&str` and `String` keys.
-- Quoted keys accept the escapes `\n`, `\r`, `\t`, `\0`, `\\`, `\'`, and `\"`.
+| Form | How to write it |
+| --- | --- |
+| Index `n` | A Rust integer literal: `1_000`, `0x10`, `0o7`, or `0b1` |
+| Integer key | The integer, including a negative one for a signed key |
+| `bool` key | `true` or `false` |
+| `char` key | A char such as `'c'` |
+| `&str` or `String` key | A quoted string `"text"` |
+
+Quoted keys accept these escapes:
+
+```text
+\n  \r  \t  \0  \\  \'  \"
+```
 
 Map lookup reads the map from the program's memory and gives up after scanning a bounded number of entries, so a lookup in a very large map can fail even when the key exists.
 
 ### Looking through pointers
 
-Field access and indexing look through references, `Box`, `Rc`, `Arc`, `Pin`, cells, and `Cow` automatically: `.field` on an `Rc` of a struct reaches the struct's field without a `*`. Raw pointers and `Weak` need an explicit `*`.
+Field access and indexing follow most pointers for you: `.field` on an `Rc` of a struct reaches the struct's field without a `*`.
+
+| Type | To reach the value inside |
+| --- | --- |
+| References, `Box`, `Rc`, `Arc`, `Pin`, cells, and `Cow` | Nothing extra: looked through automatically |
+| Raw pointers and `Weak` | Write an explicit `*` |
 
 ### Statics
 
@@ -115,7 +130,7 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 
 `expand_value <handle> [start [count]]` lists a page of the children of the value whose line ended in `#<handle>`, one per line, each with its own `#<handle>` when it has children. `start` defaults to 0 and `count` to 16 (at most 4096); pass `start` and `count` to reach further elements:
 
-```text
+```ferros
 (ferros) expand_value 3 1 2
 [1]: i32 = 20
 [2]: i32 = 30
@@ -124,6 +139,8 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 `locals`, `print`, `globals`, and `expand_value` each hand out new handles. Handles expire when the program resumes or its memory or registers change; an expired one is an error. JSON clients read the same number from `children_handle`.
 
 ## query
+
+`query` was added after `0.1.0-beta.2`; until the next release it needs a build [from source](/docs/installation/#build-from-source).
 
 `query <path> | <stage> | ...` filters, projects and counts a collection in the debugger, so a 3,000-entry map costs the answer's lines rather than the map's. The path is read as `print` reads it, from a local of the selected frame or a static. The stages:
 
@@ -138,7 +155,7 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 | `min`, `max` | the least or greatest integer, bool, char or string element |
 | `variants` | how many elements hold each enum variant |
 
-```text
+```ferros
 (ferros) query m | where is Err
 749: core::result::Result<u32, alloc::string::String> = Err("e749")
 1499: core::result::Result<u32, alloc::string::String> = Err("e1499")
@@ -147,7 +164,13 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 (4 matched, 3000 of 3000 visited)
 ```
 
-A query only reads memory: it calls no function and does no arithmetic. A walk stops at 100,000 elements, 16 MiB read or 250 ms; the answer then says `partial`, names the budget and the `--start <n>` to resume from. Matches take `#<handle>` as `print` does, so `expand_value` reaches their children. In JSON, `query` takes `{"query", "start"?}` and answers with the result's `answer` (its `kind` and the matches), `total`, `visited`, and `stop`. Over `ferros-mcp` the same query is the `query` tool.
+A query only reads memory: it calls no function and does no arithmetic. Matches take `#<handle>` as `print` does, so `expand_value` reaches their children.
+
+A walk stops at 100,000 elements, 16 MiB read or 250 ms. The answer then says `partial`, and names the budget and the `--start <n>` to resume from.
+
+In JSON, `query` takes `{"query", "start"?}`. The reply holds the result's `answer` (its `kind` and the matches), `total`, `visited`, and `stop`.
+
+Over `ferros-mcp` the same query is the `query` tool.
 
 ## How values are formatted
 
@@ -161,7 +184,11 @@ Ferros renders each value from its DWARF type, with Rust-specific pretty-printer
 - cells, locks, and atomics,
 - standard library newtypes,
 - trait objects, resolved through the vtable to the concrete type,
-- `async fn` and `async` block futures, shown as their state (`Unresumed`, `Suspend0`, `Suspend1`, ..., `Returned`, `Panicked`) with the fields live in it: captured variables, locals held across the `.await`, and the awaited future as `__awaitee`, including one behind `Pin<Box<dyn Future>>`. Listing Tokio tasks and their await chains is in [Async debugging](/docs/async/).
+- `async fn` and `async` block futures, shown as their state with the fields live in it.
+
+A future that has not started is `Unresumed`, one waiting at an `.await` is `Suspend0`, `Suspend1` and so on, and a finished one is `Returned` or `Panicked`.
+
+The live fields are the captured variables, the locals held across the `.await`, and the awaited future as `__awaitee`, including one behind `Pin<Box<dyn Future>>`. Listing Tokio tasks and their await chains is in [Async debugging](/docs/async/).
 
 Output is bounded: nesting stops at depth 8 and collections show 16 elements by default.
 

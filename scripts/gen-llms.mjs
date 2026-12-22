@@ -10,8 +10,8 @@
 // Starlight components become plain markdown, and site-relative links become absolute.
 //
 // llms.txt is hand-written. This script fails if any of its links to the site's /docs/
-// pages names a page that docs/guide/ does not have, or if a link into this repository
-// names a file that does not exist.
+// pages names a page that docs/guide/ does not have, if a link to another page or file of the
+// site has none behind it, or if a link into this repository names a file that does not exist.
 //
 // Usage: node scripts/gen-llms.mjs [--check]
 //   --check  validate llms.txt and generate into memory only; write nothing.
@@ -86,7 +86,8 @@ function toMarkdown(body) {
     }
     if (open) {
       fence = open[1];
-      out.push(line);
+      // `ferros` fences are debugger transcripts, a name only this site's highlighter knows.
+      out.push(line.replace(/^(\s*`{3,})ferros$/, '$1text'));
       continue;
     }
     if (/^import\s.+\sfrom\s.+;?$/.test(trimmed)) continue;
@@ -104,6 +105,12 @@ function toMarkdown(body) {
     if (/^<LinkCard\b/.test(trimmed)) {
       const desc = attr(trimmed, 'description');
       out.push(absolute(`- [${attr(trimmed, 'title')}](${attr(trimmed, 'href')})${desc ? `: ${desc}` : ''}`));
+      continue;
+    }
+    // A capture's alt text says what it shows; the picture itself is not in this file.
+    const image = trimmed.match(/^!\[([^\]]+)\]\([^)]+\)$/);
+    if (image) {
+      out.push(`${line.match(/^\s*/)[0]}Image: ${image[1]}`);
       continue;
     }
     out.push(absolute(line));
@@ -137,7 +144,8 @@ for (const [, url] of llms.matchAll(/\]\((\S+?)\)/g)) {
     if (!pages.has(slug)) broken.push(url);
   } else if (target.startsWith(`${SITE}/`)) {
     const file = target.slice(SITE.length + 1);
-    if (file && file !== 'llms-full.txt' && !existsSync(join(publicDir, file))) broken.push(url);
+    const page = join(root, 'website/src/pages', `${file.replace(/\/$/, '')}.astro`);
+    if (file && file !== 'llms-full.txt' && !existsSync(join(publicDir, file)) && !existsSync(page)) broken.push(url);
   } else if (target.startsWith(REPO_BLOB) || target.startsWith(REPO_TREE)) {
     const file = target.slice(REPO_BLOB.length);
     if (!existsSync(join(root, file))) broken.push(url);

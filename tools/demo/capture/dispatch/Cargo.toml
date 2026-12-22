@@ -1,0 +1,15 @@
+[package]
+name = "dispatch"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone, like shipyard: the async program the website's Tokio recording debugs.
+[workspace]
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+
+[profile.dev]
+debug = 2
+split-debuginfo = "packed"

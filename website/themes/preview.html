@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- From website/themes: python3 -m http.server 8123, then open
+     http://localhost:8123/preview.html?theme=bore or ?theme=oxide-map -->
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Theme preview</title>
+<style>
+  body { margin: 0; background: #121518; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+<canvas></canvas>
+<script type="module">
+  const theme = new URLSearchParams(location.search).get('theme') === 'oxide-map' ? 'oxide-map' : 'bore';
+  const source = await (await fetch(`./${theme}/metal.frag`)).text();
+  const c = document.querySelector('canvas');
+  const g = c.getContext('webgl', { preserveDrawingBuffer: true });
+  const program = g.createProgram();
+  for (const [type, text] of [
+    [g.VERTEX_SHADER, 'attribute vec2 a; void main() { gl_Position = vec4(a, 0, 1); }'],
+    [g.FRAGMENT_SHADER, source],
+  ]) {
+    const shader = g.createShader(type);
+    g.shaderSource(shader, text);
+    g.compileShader(shader);
+    if (!g.getShaderParameter(shader, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(shader));
+    g.attachShader(program, shader);
+  }
+  g.linkProgram(program);
+  g.useProgram(program);
+  g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
+  g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+  const a = g.getAttribLocation(program, 'a');
+  g.enableVertexAttribArray(a);
+  g.vertexAttribPointer(a, 2, g.FLOAT, false, 0, 0);
+  const at = (name) => g.getUniformLocation(program, name);
+  const [r, m, t] = [at('r'), at('m'), at('t')];
+  const scale = Math.min(2, Math.max(1.5, devicePixelRatio));
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let pointer = null;
+  addEventListener('pointermove', (e) => (pointer = [e.clientX, e.clientY]));
+  document.documentElement.addEventListener('pointerleave', () => (pointer = null));
+  const draw = (now) => {
+    const w = Math.round(c.clientWidth * scale), h = Math.round(c.clientHeight * scale);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; g.viewport(0, 0, w, h); }
+    g.uniform2f(r, w, h);
+    g.uniform2f(m, ...(pointer ? [pointer[0] * scale, h - pointer[1] * scale] : [-9000, -9000]));
+    g.uniform1f(t, still ? 8 : 8 + now / 1000);
+    g.drawArrays(g.TRIANGLES, 0, 3);
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+</script>
+</html>

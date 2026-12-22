@@ -33,9 +33,16 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 | `ferros setup` | Sign this ferros binary with the debugger entitlement it needs (macOS) |
 <!-- END GENERATED: cli-subcommands -->
 
-`ferros tui` takes no program or pid: it opens a dialog to type a program to launch (with arguments, working directory, environment and a list of recent launches) or to pick a running process to attach to, then the terminal UI. See [Pick a target](/docs/tui/#pick-a-target-ferros-tui).
+`ferros tui` takes no program or pid: it opens a dialog to type a program to launch (with arguments, working directory, environment and a list of recent launches) or to pick a running process to attach to, then the terminal UI. See [Pick a target](/docs/tui/launch/#pick-a-target-ferros-tui).
 
-`ferros run` and `ferros test` save looking up `target/debug/...` paths in a Cargo project. `ferros run` runs `cargo build` and launches the binary it built; `ferros test [<FILTER>]` runs `cargo test --no-run` and launches the test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows. Cargo's progress and errors print on stderr first. Every `launch` flag works with both, and program arguments go after `--`. A project with several binaries or test binaries is an error that lists the flag picking each one, except that when all the binaries come from one package that sets Cargo's `default-run`, `ferros run` launches that binary, as `cargo run` does:
+`ferros run` and `ferros test` build your Cargo project and debug what Cargo built, so you never look up a `target/debug/...` path:
+
+- `ferros run` runs `cargo build` and launches the binary it built.
+- `ferros test [<FILTER>]` runs `cargo test --no-run` and launches the test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows.
+
+Cargo's progress and errors print on stderr first. Every `launch` flag works with both commands, and program arguments go after `--`.
+
+When a project has several binaries or test binaries, the command stops with an error that lists the flag picking each one. There is one exception: if all the binaries come from one package that sets Cargo's `default-run`, `ferros run` launches that binary, as `cargo run` does.
 
 ```text
 $ ferros test
@@ -134,10 +141,18 @@ Every `--json` output line is one envelope with `"version": 1` and a `kind`; a r
 | --- | --- |
 | request (stdin) | `id` (number or string, echoed back), `command` (a name or alias), `args` (prompt text or structured fields, optional). No `kind`. |
 | `response` | `id`, `command` (the canonical name, `break` even if you sent `b`), `type` (the payload's type, such as `breakpoint` or `stop`), `data`. |
-| `event` | `event` (`launched`, `attached`, `stopped`, `continued`, `exited`, `output`, `output_dropped`, `breakpoint`, `log`), `data`. |
+| `event` | `event` (`launched`, `attached`, `stopped`, `continued`, `exited`, `output`, `output_dropped`, `breakpoint`, `log`, `log_report`), `data`. |
 | `error` | `id` and `command` when known, and `error` with `code`, `message` and `detail` ([Error codes](/docs/error-codes/)). |
 
-`ferros rpc` carries the same payloads: a request's `method` is the command and `params` its `args`, a `result` holds `version`, `type` and `data`, an event is a notification whose method is `event/<name>`, and an error puts the string code in `error.data.code`.
+`ferros rpc` carries the same payloads in JSON-RPC 2.0 messages:
+
+| With `--json` | With `ferros rpc` |
+| --- | --- |
+| A request's `command` | `method` |
+| A request's `args` | `params` |
+| A `response` | A `result` that holds `version`, `type` and `data` |
+| An `event` | A notification whose method is `event/<name>` |
+| An error's string `code` | `error.data.code` |
 
 ### Batch `--json`
 
@@ -146,7 +161,19 @@ ferros launch --json -c 'break main' -c continue -c locals -c quit ./target/debu
 ferros attach --json --batch script.ferros <pid>
 ```
 
-The output starts with a `launched` (or `attached`) event, followed by one `response` or `error` line per command. The program's output arrives as `output` events, and logpoint messages as `log` events, in between. Commands that resume the program (`run`, `start`, `continue`, `next`, `step`, `finish`, `stepi`) and `kill` wait until it stops, and their response has `"type": "stop"`. After a terminal stop (`exited` or `killed`), any remaining commands that require a live process are skipped and reported together in one `not_attached` error line whose `error.detail.skipped` lists the skipped commands and `error.detail.reason` gives the stop reason; commands that work without a process (`run`, `start`, `status`, `help`, `quit`) still run, and relaunching with `run` or `start` resumes normal execution for later commands. The exit status is `0` if every command succeeded and `1` otherwise.
+The output starts with a `launched` (or `attached`) event. Each command then adds one `response` or `error` line. The program's output arrives in between as `output` events, and logpoint messages as `log` events.
+
+Some commands wait for the program, and some work without one:
+
+| Commands | In batch mode |
+| --- | --- |
+| `run`, `start`, `continue`, `next`, `step`, `finish`, `stepi` | Resume the program and wait until it stops. The response has `"type": "stop"`. |
+| `kill` | Ends the program and waits for that stop. The response has `"type": "stop"` too. |
+| `run`, `start`, `status`, `help`, `quit` | Still run after the program has ended. |
+
+A terminal stop (`exited` or `killed`) ends the program. From then on, commands that need a live process are skipped and reported together in one `not_attached` error line: `error.detail.skipped` lists them and `error.detail.reason` gives the stop reason. Relaunching with `run` or `start` makes later commands run normally again.
+
+The exit status is `0` if every command succeeded and `1` otherwise.
 
 ### Interactive JSON-lines (`--json` without `--batch`/`--command`)
 
@@ -189,7 +216,18 @@ or structured fields:
 {"jsonrpc":"2.0","id":1,"method":"break","params":{"file":"src/main.rs","line":10}}
 ```
 
-Other commands with structured fields include `memory` (`address`, `length`), `disassemble` (`address` or `function`, `count`), `backtrace` (`limit`, `origin`), `delete`, `enable` and `disable` (`id`), `print` (`path`) and `expand_value` (`handle`, `start`, `count`). The interface layer document lists every field.
+These commands also take structured fields:
+
+| Method | Fields |
+| --- | --- |
+| `memory` | `address`, `length` |
+| `disassemble` | `address` or `function`, `count` |
+| `backtrace` | `limit`, `origin` |
+| `delete`, `enable`, `disable` | `id` |
+| `print` | `path` |
+| `expand_value` | `handle`, `start`, `count` |
+
+They are not the only ones: the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) lists every field.
 
 A successful response wraps the same payload `--json` prints:
 
@@ -215,21 +253,55 @@ Events arrive as notifications whose method starts with `event/`:
 {"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint",...}}
 ```
 
-The events are `event/launched`, `event/attached`, `event/continued`, `event/stopped`, `event/exited`, `event/output`, `event/output_dropped`, and `event/log` for a logpoint hit.
+The events are:
+
+| Method | Sent when |
+| --- | --- |
+| `event/launched`, `event/attached` | The session has its process. |
+| `event/continued` | The program resumed. |
+| `event/stopped` | The program stopped. |
+| `event/exited` | The program ended. |
+| `event/output` | The program wrote to a captured stdout or stderr. |
+| `event/output_dropped` | Some of that output was discarded because too much was waiting to be read. |
+| `event/log` | A logpoint was hit. |
+| `event/log_report` | The program stopped or ended after a logpoint with `collect` was hit. Sums up its hits. |
+| `event/breakpoint` | A breakpoint changed outside a request's own response. |
 
 ### How interactive sessions handle a running program
 
-In interactive `--json` mode and in `ferros rpc`, commands that resume the program (`continue`, `run` from the entry stop, `start`, `next`, `step`, `finish`, `stepi`) answer right away with a `status` payload saying `"state": "running"`. When the program stops later, a `stopped` or `exited` event follows.
+In interactive `--json` mode and in `ferros rpc`, a command that resumes the program answers right away, with a `status` payload saying `"state": "running"`. When the program stops later, a `stopped` or `exited` event follows. The resuming commands are the ones in the first row of the [batch table](#batch---json); `run` counts only from the entry stop.
 
-While the program runs, you can still send `status` and edit breakpoints (`break`, `delete`, `enable`, `disable`). An `interrupt` sent with an `id` waits for the program to stop and answers with that stop. A line that is not valid JSON gets a `parse_error` (`-32700`), and the session carries on.
+While the program runs, you can still:
+
+- ask for its state with `status`;
+- edit breakpoints with `break`, `delete`, `enable` and `disable`;
+- stop it with `interrupt`. Sent with an `id`, it waits for the program to stop and answers with that stop.
+
+A line that is not valid JSON gets a `parse_error` (`-32700`), and the session carries on.
 
 ### Debug Adapter Protocol (`ferros dap`)
 
-`ferros dap` speaks the Debug Adapter Protocol on stdin and stdout, or on `127.0.0.1:<PORT>` with `--port <PORT>`. It takes no program argument: the editor's `launch` request names the program (with `program`, `args`, `cwd`, `env` and `stopOnEntry`), or its `attach` request names a `pid`. [Editor integrations](/docs/editors/) has setups for VS Code, Zed and Neovim and lists the supported requests.
+`ferros dap` speaks the Debug Adapter Protocol on stdin and stdout. With `--port <PORT>` it uses `127.0.0.1:<PORT>` instead.
+
+It takes no program argument, because the editor's first request names the target:
+
+| Request | Fields |
+| --- | --- |
+| `launch` | `program`, `args`, `cwd`, `env` and `stopOnEntry` |
+| `attach` | `pid` |
+
+[Editor integrations](/docs/editors/) has setups for VS Code, Zed and Neovim and lists the supported requests.
 
 ## Session commands
 
 These are the commands you type at the `(ferros)` prompt or put in a batch file, in the order `help` prints them. [Breakpoints](/docs/breakpoints/), [Stepping](/docs/stepping/) and [Inspecting values](/docs/values/) explain them in more depth.
+
+These are newer than the `0.1.0-beta.2` release:
+
+- `query`
+- `tasks --chains`
+- `backtrace --user`
+- `collect` on a logpoint, and its `log_report` event
 
 At an interactive prompt, Tab completes a command name or alias, and Enter on a blank line runs the last `next`, `step`, `finish`, `stepi`, `continue`, `up` or `down` again, with the same arguments. No other command repeats. Batch files and piped stdin skip blank lines.
 
@@ -281,9 +353,20 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 
 ### Disassembly
 
-`disassemble` (`dis`) decodes instructions: at the selected frame's pc with no argument, at an address (`dis 0x100000bf4`), or at a function's entry (`dis my_app::level_b`, any name or path `break` takes). A count after it sets how many (default 16, at most 4096); `dis pc 32` gives a count at the pc. Each instruction is `<address> <symbol+offset>: <mnemonic> <operands>`, `=>` marks the selected frame's pc, and a `file:line` line comes before each run of instructions from one source line. A breakpoint's trap is hidden: the original instruction is shown.
+`disassemble` (`dis`) decodes instructions. Its argument says where to start:
 
-```text
+| Command | Starts at |
+| --- | --- |
+| `dis` | The selected frame's pc. |
+| `dis 0x100000bf4` | That address. |
+| `dis my_app::level_b` | The function's entry. Takes any name or path `break` takes. |
+| `dis pc 32` | The selected frame's pc, for 32 instructions. |
+
+A count after the argument sets how many instructions to list (default 16, at most 4096).
+
+Each instruction prints as `<address> <symbol+offset>: <mnemonic> <operands>`. `=>` marks the selected frame's pc, and a `file:line` line comes before each run of instructions from one source line. A breakpoint's trap is hidden: the original instruction is shown.
+
+```ferros
 (ferros) dis pc 4
 src/main.rs:12
 => 0x100000bf4 <my_app::level_b+8>: mov x0, x19
@@ -293,7 +376,7 @@ src/main.rs:13
    0x100000c00 <my_app::level_b+20>: ldp x29, x30, [sp, #16]
 ```
 
-Alternate `stepi` and `dis` to follow code one instruction at a time; the [terminal UI](/docs/tui/#disassembly) shows the same listing in its Source pane, where `i` steps it. With `--json` and `ferros rpc` the reply is a `disassembly` object, and the request can take structured fields (see [JSON-RPC 2.0](#json-rpc-20-ferros-rpc)).
+Alternate `stepi` and `dis` to follow code one instruction at a time; the [terminal UI](/docs/tui/keys/#disassembly) shows the same listing in its Source pane, where `i` steps it. With `--json` and `ferros rpc` the reply is a `disassembly` object, and the request can take structured fields (see [JSON-RPC 2.0](#json-rpc-20-ferros-rpc)).
 
 ## Not available
 

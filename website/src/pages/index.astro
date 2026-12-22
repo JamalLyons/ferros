@@ -1,507 +1,205 @@
 ---
-import { Image } from 'astro:assets';
-import logo from '../assets/ferros-logo.png';
+import { Picture, getImage } from 'astro:assets';
 import '../styles/landing.css';
-import { compareChecked, compareRows, faq, testimonials, tools } from '../data/landing';
-import { integrationTests, testAreas, unitTests } from '../data/tests';
+import tuiNarrow from '../../../docs/guide/images/tui-panic-narrow.webp';
+import tui from '../../../docs/guide/images/tui-panic.webp';
+import Dock from '../components/Dock.astro';
+import Install from '../components/Install.astro';
+import Metal from '../components/Metal.astro';
+import Player from '../components/Player.astro';
+import Tasks from '../components/Tasks.astro';
+import agentRecording from '../data/recordings/agent.json';
+import { discord, fromRelease, release, releaseUrl, tagline } from '../data/site';
+import { integrationTests, unitTests } from '../data/tests';
+import Base from '../layouts/Base.astro';
+import { stillWide } from '../theme';
 
-const title = 'Ferros: a debugger for Rust, written in Rust';
-const description = 'A debugger for Rust, written in Rust, from the syscall up.';
-const repo = 'https://github.com/JamalLyons/ferros';
-const discord = 'https://discord.gg/THJnqmUSuC';
-const testimonialForm = `${repo}/issues/new?template=testimonial.yml`;
-const install = 'brew install jamallyons/tap/ferros';
-const release = '0.1.0-beta.2';
-const site = 'https://ferros.jamallyons.com';
-// assets/social-preview/social-preview.png, copied to public/. Re-copy after re-rendering it.
-const shareImage = `${site}/social-preview.png`;
+const description =
+  'Ferros is a Rust-native debugger for macOS on Apple Silicon. Stop a running program and read its enums, hash maps and await chains as Rust.';
 
-// The stack, bottom to top. Each layer is code in this repository except the kernel.
-const layers = [
-  { name: 'ferros', what: 'Front ends: terminal UI, REPL, JSON-RPC, and a DAP server for editors' },
-  { name: 'ferros-controller', what: 'A worker thread that owns the session. Every front end drives it.' },
-  { name: 'ferros-core', what: 'Portable engine. Breakpoints, stepping, DWARF, unwinding, values. No unsafe.' },
-  { name: 'ferros-macos', what: 'Mach exception ports, Mach-O, dyld image list' },
-  { name: 'XNU', what: 'The kernel. Ferros talks to it directly.', kernel: true },
+// The still again, cropped and quiet, behind the async and install sections.
+const texture = await getImage({ src: stillWide, format: 'webp', quality: 60, width: 1440 });
+
+const agent = fromRelease(agentRecording);
+const stopped = agent.calls.find((c) => c.tool === 'continue')!.result.stopped!;
+const printed = agent.calls.find((c) => c.tool === 'print')!;
+const item = printed.result.data!.variable!;
+
+// Both columns come from the walkthrough program stopped at the same line; the transcripts
+// are in src/data/compare-sources.md.
+const alsoFails = [
+  { path: 'numbers[1]', lldb: 'error: type Vec<int> does not provide a subscript operator', ferros: '20' },
+  { path: 'ages["ada"]', lldb: 'error: no viable overloaded operator[] for type HashMap<&str, int>', ferros: '36' },
 ];
-
-// Real output, from the `locals` step in docs/guide/walkthrough.md.
-const locals = [
-  ['seed', 'u64', '40'],
-  ['result', 'u64', '41'],
-  ['point', 'Point', 'Point { x: 3, y: -4 }'],
-  ['pair', '(u64, &str)', '(40, "two")'],
-  ['numbers', 'Vec<i32>', '[10, 20, 30] (len: 3, capacity: 3)'],
-  ['ages', 'HashMap<&str, i32>', '{"ada": 36}'],
-  ['boxed', 'Box<i32>', '-1'],
-];
-
-// Mirrors the phase table in docs/guide/roadmap.md. A phase is `done` only when that table says so.
-const roadmap = [
-  { phase: 'Engine, CLI and reliable stops', state: 'done', href: `${repo}/issues/26` },
-  { phase: 'Value inspection', state: 'done', href: `${repo}/issues/380` },
-  { phase: 'Editors over DAP, JSON-RPC', state: 'done', href: `${repo}/issues/362` },
-  { phase: 'Terminal UI, three releases', state: 'done', href: `${repo}/issues/803` },
-  { phase: 'Hardware watchpoints', state: 'done', href: `${repo}/issues/873` },
-  { phase: 'Performance pass', state: 'done', href: `${repo}/issues/982` },
-  { phase: `${release} on Homebrew`, state: 'done', href: `${repo}/releases/tag/${release}` },
-  { phase: 'Async tasks (Tokio)', state: 'next', href: `${repo}/issues/1074` },
-];
-const roadDone = roadmap.filter((r) => r.state === 'done').length;
-
-const maxArea = Math.max(...testAreas.map((a) => a.n));
-// FAQ answers mark code with backticks and links with [label](url); escape the text,
-// then wrap those spans. Only site paths and https URLs become links.
-const inline = (text: string) =>
-  text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/"/g, '&quot;')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\[([^\]]+)\]\(((?:\/|https:\/\/)[^)\s]+)\)/g, '<a href="$2">$1</a>');
-const cellText = (c: string | { text: string }) => (typeof c === 'string' ? c : c.text);
-const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? undefined : c.tone);
 ---
 
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    <meta name="theme-color" content="#14171b" />
-    <meta name="color-scheme" content="dark" />
-    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="canonical" href="https://ferros.jamallyons.com/" />
-    <link rel="alternate" type="application/rss+xml" title="Ferros Blog" href="/blog/rss.xml" />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Ferros" />
-    <meta property="og:url" content="https://ferros.jamallyons.com/" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:image" content={shareImage} />
-    <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:width" content="1280" />
-    <meta property="og:image:height" content="640" />
-    <meta
-      property="og:image:alt"
-      content="The Ferros logo and name beside a screenshot of its terminal UI stopped in a Rust program"
-    />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:site" content="@ferros_rs" />
-    <meta name="twitter:title" content={title} />
-    <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content={shareImage} />
-  </head>
-  <body>
-    <a class="skip" href="#main">Skip to content</a>
+<Base title={`Ferros: ${tagline.toLowerCase()}`} shareTitle={tagline} description={description} overlay>
+  <script is:inline slot="head">
+    // The FAQ moved to the docs. `#compare` still names the section that links the table.
+    if (location.hash === '#faq') location.replace('/docs/faq/');
+  </script>
 
-    <header class="bar">
-      <a class="brand" href="/">
-        <Image src={logo} alt="" width={28} height={28} densities={[1, 2]} loading="eager" />
-        <span>Ferros</span>
-      </a>
-      <nav aria-label="Primary">
-        <a href="/docs/">Docs</a>
-        <a href="/blog/">Blog</a>
-        <a href="#compare">Compare</a>
-        <a href="#faq">FAQ</a>
-        <a href="/docs/known-issues/">Known issues</a>
-        <a href={repo}>GitHub</a>
-        <a href={discord}>Discord</a>
-      </nav>
-    </header>
+  <section class="hero">
+    <div class="stage">
+      <Metal />
+      <div class="hero-text">
+        <h1>{tagline}</h1>
+        <p class="lead">
+          Stop a running program and read its enums, hash maps and await chains as Rust, not as raw memory.
+        </p>
+        <Install />
+        <a class="docs-link" href="/docs/">Read the docs</a>
+      </div>
+    </div>
+    <Dock />
+  </section>
 
-    <main id="main">
-      <section class="hero">
-        <div class="hero-text">
-          <h1>Ferros</h1>
-          <p class="pitch">A debugger for Rust, written in Rust, from the syscall up.</p>
-          <p class="sub">
-            No LLDB. No GDB. No debugserver. Every layer above the kernel is Rust you can read.
-          </p>
-          <div class="install">
-            <pre class="cmd hero-cmd" id="install-commands" tabindex="0" aria-label="Install commands"><code><span class="prompt">$</span> {install}
-<span class="prompt">$</span> ferros report</code></pre>
-            <button type="button" class="copy" data-label="Copy" aria-live="polite">Copy</button>
-          </div>
-          <script is:inline>
-            const installBlock = document.querySelector('.install');
-            const copyButton = installBlock?.querySelector('.copy');
-            const installPre = installBlock?.querySelector('pre');
-            copyButton?.addEventListener('click', async () => {
-              const text = installPre.innerText
-                .split('\n')
-                .map((line) => line.replace(/^\s*\$\s*/, '').trim())
-                .filter(Boolean)
-                .join('\n');
-              let copied = false;
-              try {
-                await navigator.clipboard.writeText(text);
-                copied = true;
-              } catch {
-                const area = document.createElement('textarea');
-                area.value = text;
-                area.setAttribute('readonly', '');
-                area.style.position = 'fixed';
-                area.style.opacity = '0';
-                document.body.append(area);
-                area.select();
-                copied = document.execCommand('copy');
-                area.remove();
-              }
-              copyButton.textContent = copied ? 'Copied' : 'Copy failed';
-              window.setTimeout(() => {
-                copyButton.textContent = copyButton.getAttribute('data-label') || 'Copy';
-              }, 2000);
-            });
-          </script>
-          <div class="actions">
-            <a class="btn primary" href="/docs/installation/">Install guide</a>
-            <a class="btn" href={repo}>Source on GitHub</a>
-          </div>
-          <p class="status">
-            Beta, <a href={`${repo}/releases/tag/${release}`}>{release}</a>. macOS on Apple Silicon.{' '}
-            <a href="/docs/known-issues/">Known issues</a> · <a href={discord}>Discord</a>
-          </p>
-        </div>
-        <div class="hero-mark" aria-hidden="true">
-          <div class="halo"></div>
-          <Image
-            src={logo}
-            alt=""
-            width={1040}
-            height={1040}
-            widths={[320, 480, 640, 1040]}
-            sizes="(max-width: 860px) 18rem, 32rem"
-            priority
-          />
-        </div>
-      </section>
+  <section class="session pale" id="session" aria-labelledby="session-h">
+    <div class="wrap">
+      <header>
+        <h2 id="session-h">One of these orders crashes the program</h2>
+        <p>
+          <code>shipyard</code> prices orders in parallel, then panics. This is Ferros debugging it, recorded.
+          Step until you find the bad value.
+        </p>
+      </header>
+      <Player />
+      <p class="note">
+        Recorded with Ferros {release}. Each button leads where the real run went.{' '}
+        <span class="key-hint">Inside the player, <kbd>n</kbd>, <kbd>s</kbd> and <kbd>c</kbd> work too.</span>
+      </p>
+    </div>
+  </section>
 
-      <section class="demo" aria-labelledby="demo-h">
-        <div class="head">
-          <h2 id="demo-h">A full-screen debugger in your terminal</h2>
-          <p>
-            <code>ferros launch</code> opens the terminal UI: source, variables, the stack, threads, breakpoints
-            and the program's output on one screen. Here it debugs a multithreaded program from entry to the
-            panic.{' '}
-            <a href="/docs/tui/">Terminal UI guide</a>
-          </p>
-        </div>
-        <figure class="term demo-video">
-          <video
-            src="/demo.webm"
-            poster="/demo-poster.jpg"
-            width="1266"
-            height="706"
-            autoplay
-            muted
-            loop
-            playsinline
-            controls
-            preload="metadata"
-            aria-label="The Ferros terminal UI debugging a multithreaded Rust program: it stops at entry, sets a line breakpoint, a logpoint and a pending breakpoint in a library that loads later, steps into an inlined function and back out, stops in a rayon worker on a conditional breakpoint, expands order.items[2].qty to -3 in the variables tree, and catches the panic that bad quantity causes."
-          ></video>
-          <figcaption>
-            Ferros stops at the start of a multithreaded program, sets breakpoints (including one in a library
-            that loads later), steps through an inlined function, inspects a bad quantity, and catches the panic
-            that quantity causes.
-          </figcaption>
+  <section class="async" aria-labelledby="async-h" style={`--texture:url(${texture.src})`}>
+    <div class="wrap">
+      <h2 id="async-h">Follow one task across threads</h2>
+      <p>
+        Tokio resumes a task on whichever worker is free. Ferros reads each task, the worker running it and its
+        whole await chain. <a href="/docs/async/">Debug async code</a>
+      </p>
+      <Tasks />
+    </div>
+  </section>
+
+  <section class="readers pale" aria-labelledby="readers-h">
+    <div class="wrap">
+      <figure class="human">
+        <Picture
+          src={tui}
+          formats={['avif']}
+          fallbackFormat="webp"
+          widths={[760, 1100, tui.width]}
+          sizes="(max-width: 60rem) 92vw, 56vw"
+          class="wide"
+          alt="The Ferros terminal UI stopped at the shipyard panic. Source is on line 49 of pricing.rs, Variables has order.items[2] open with qty -3 selected, and a panel reads: order 1042: quantity must be positive, got -3."
+        />
+        <Picture
+          src={tuiNarrow}
+          formats={['avif']}
+          fallbackFormat="webp"
+          widths={[720, tuiNarrow.width]}
+          sizes="92vw"
+          class="narrow"
+          alt="The Ferros terminal UI in a narrow terminal, stopped at the shipyard panic with order.items[2].qty open: -3."
+        />
+        <figcaption>You, in the terminal UI</figcaption>
+      </figure>
+      <div class="machine">
+        <h2 id="readers-h">Your coding agent reads the same stop</h2>
+        <p>
+          Homebrew installs <code>ferros-mcp</code> next to Ferros. An agent sets breakpoints, steps and reads
+          values through it instead of adding prints. <a href="/docs/agents/">Set up an agent</a>
+        </p>
+        <figure>
+          <pre><code><b>continue</b>
+{'{'}
+<span class="field">  <span class="name">"reason"</span>: <span class="value">"{stopped.reason}"</span>,</span>
+<span class="field">  <span class="name">"detail"</span>: <span class="value">"{stopped.detail}"</span>,</span>
+<span class="field">  <span class="name">"function"</span>: <span class="value">"{stopped.location.function}"</span>,</span>
+<span class="field">  <span class="name">"line"</span>: <span class="value">{stopped.location.line}</span></span>
+{'}'}
+<b>print</b> {printed.arguments.expression}
+{'{'}
+<span class="field">  <span class="name">"type_name"</span>: <span class="value">"{item.type_name}"</span>,</span>
+<span class="field">  <span class="name">"value"</span>: <span class="value">{JSON.stringify(item.value)}</span></span>
+{'}'}</code></pre>
+          <figcaption>An agent, through MCP. Fields shortened.</figcaption>
         </figure>
-        <script is:inline>
-          // Autoplay ignores prefers-reduced-motion; stop it here and leave the controls.
-          if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            const v = document.querySelector('.demo-video video');
-            v.removeAttribute('autoplay');
-            v.pause();
-          }
-        </script>
-      </section>
+      </div>
+    </div>
+  </section>
 
-      <section class="stack" aria-labelledby="stack-h">
-        <h2 id="stack-h">The whole stack, in one repo</h2>
-        <ol class="layers">
-          {
-            layers.map((l, i) => (
-              <li class:list={['layer', { kernel: l.kernel }]} style={`--i:${layers.length - 1 - i}`}>
-                <code>{l.name}</code>
-                <span>{l.what}</span>
-              </li>
-            ))
-          }
-        </ol>
-        <p class="aside">
-          The engine has no OS code in it, and CI checks that. Linux and Windows backends are planned, not
-          built.{' '}
-          <a href="/docs/architecture/">How it fits together</a>
+  <section class="proof pale" id="compare" aria-labelledby="proof-h">
+    <div class="wrap">
+      <h2 id="proof-h">
+        Ask for <code>pair.1</code>, where <code>pair</code> is <code>(40, "two")</code>
+      </h2>
+      <dl class="answers">
+        <div class="wrong">
+          <dt>rust-lldb <code>(double) 0.10000000000000001</code></dt>
+          <dd>0.1</dd>
+        </div>
+        <div>
+          <dt>Ferros <code>&amp;str</code></dt>
+          <dd>"two"</dd>
+        </div>
+      </dl>
+      <div class="evidence">
+        <p>
+          LLDB evaluates Rust paths as C++. It rewrote this one to <code>pair;.1</code> and returned a number,
+          with a note but no error. Indexing a <code>Vec</code> or a <code>HashMap</code> fails outright.
         </p>
-      </section>
-
-      <section class="stop" aria-labelledby="stop-h">
-        <div class="stop-text">
-          <h2 id="stop-h">Stop anywhere. Read everything.</h2>
-          <p>
-            Break on a function or a line, step over, into and out, then read the frame. Structs, tuples,{' '}
-            <code>Vec</code>, <code>HashMap</code>, <code>Box</code>, <code>Rc</code>{' '}and statics print as
-            Rust, not as raw memory.
-          </p>
-          <a class="more" href="/docs/walkthrough/">Follow the walkthrough</a>
-        </div>
-        <figure class="term">
-          <div class="term-bar" aria-hidden="true"><span></span><span></span><span></span><b>ferros_walkthrough</b></div>
-          <pre tabindex="0" aria-label="Debugger session"><code><span class="prompt">(ferros)</span> up
-<span class="dim">#1 ... * in ferros_walkthrough::main at .../src/main.rs:17</span>
-<span class="prompt">(ferros)</span> locals
-{locals.map(([n, t, v]) => (
-  <><span class="name">{n}</span>: <span class="type">{t}</span> = <span class="val">{v}</span>{'\n'}</>
-))}<span class="prompt">(ferros)</span> print ages["ada"]
-<span class="name">ages["ada"]</span>: <span class="type">i32</span> = <span class="val">36</span></code></pre>
-          <figcaption>Output from the walkthrough. Types shortened to fit.</figcaption>
-        </figure>
-      </section>
-
-      <section class="versus" aria-labelledby="versus-h">
-        <div class="head">
-          <h2 id="versus-h">Same program, same stop, two debuggers</h2>
-          <p>
-            <code>rust-lldb</code> prints Rust values through Python scripts, but its expressions run as C++.
-            Indexing a <code>Vec</code> or a <code>HashMap</code> fails, and <code>pair.1</code> quietly
-            returns the wrong number. Ferros reads the same paths as Rust.
-          </p>
-        </div>
-        <div class="versus-pair">
-          <figure class="term">
-            <div class="term-bar" aria-hidden="true"><span></span><span></span><span></span><b>rust-lldb</b></div>
-            <pre tabindex="0" aria-label="rust-lldb session"><code><span class="prompt">(lldb)</span> p numbers[1]
-<span class="err">error: type 'alloc::vec::Vec&lt;int, alloc::alloc::Global&gt;'
-does not provide a subscript operator</span>
-<span class="prompt">(lldb)</span> p ages["ada"]
-<span class="err">error: no viable overloaded operator[] for type
-'std::collections::hash::map::HashMap&lt;&amp;str, int, ...&gt;'</span>
-<span class="prompt">(lldb)</span> p pair.1
-<span class="type">(double)</span> <span class="err">0.10000000000000001</span>
-<span class="dim">  Evaluated this expression after applying Fix-It(s):
-    pair;.1</span></code></pre>
-            <figcaption>
-              Xcode LLDB with Rust 1.100.0's formatters. <code>pair</code> is <code>(40, "two")</code>; no error
-              is shown for <code>0.1</code>.
-            </figcaption>
-          </figure>
-          <figure class="term">
-            <div class="term-bar" aria-hidden="true"><span></span><span></span><span></span><b>ferros</b></div>
-            <pre tabindex="0" aria-label="Ferros session"><code><span class="prompt">(ferros)</span> print numbers[1]
-<span class="name">numbers[1]</span>: <span class="type">i32</span> = <span class="val">20</span>
-<span class="prompt">(ferros)</span> print ages["ada"]
-<span class="name">ages["ada"]</span>: <span class="type">i32</span> = <span class="val">36</span>
-<span class="prompt">(ferros)</span> print pair.1
-<span class="name">pair.1</span>: <span class="type">&amp;str</span> = <span class="val">"two"</span></code></pre>
-            <figcaption>The walkthrough program, stopped at the same line.</figcaption>
-          </figure>
-        </div>
-        <p class="aside">
-          LLDB does run arithmetic and calls, which Ferros cannot yet. Both transcripts come from the{' '}
-          <a href="/docs/walkthrough/">walkthrough</a> program.
-        </p>
-      </section>
-
-      <section class="compare" id="compare" aria-labelledby="compare-h">
-        <div class="head">
-          <h2 id="compare-h">How it compares</h2>
-          <p>
-            Rust developers debug today with LLDB, GDB, or an editor built on one of them. Ferros is younger
-            and does less. What it does differently is below.
-          </p>
-        </div>
-        <div class="matrix" tabindex="0" role="region" aria-label="Debugger comparison table, scrolls sideways">
-          <table>
-            <thead>
-              <tr>
-                <td></td>
-                {
-                  tools.map((t, i) => (
-                    <th scope="col" class:list={{ self: i === 0 }}>
-                      {t.name}
-                      <small>{t.note}</small>
-                    </th>
-                  ))
-                }
-              </tr>
-            </thead>
-            <tbody>
-              {
-                compareRows.map((r) => (
-                  <tr>
-                    <th scope="row">{r.label}</th>
-                    {r.cells.map((c, i) => (
-                      <td class:list={[cellTone(c), { self: i === 0 }]}>{cellText(c)}</td>
-                    ))}
-                  </tr>
-                ))
-              }
-            </tbody>
-          </table>
-        </div>
-        <p class="aside">
-          Last reviewed {compareChecked}. Something out of date?{' '}
-          <a href={`${repo}/issues/new`}>Open an issue</a>
-        </p>
-      </section>
-
-      <section class="tests" aria-labelledby="tests-h">
-        <div class="tests-text">
-          <h2 id="tests-h">Tested on real processes</h2>
-          <p>
-            Every engine change lands with a test that launches or attaches to a real program, and fails
-            without the change. Counted from the repository when this page was built.
-          </p>
-          <dl class="totals">
-            <div>
-              <dt>Integration tests</dt>
-              <dd>{integrationTests}</dd>
-            </div>
-            <div>
-              <dt>Unit tests</dt>
-              <dd>{unitTests}</dd>
-            </div>
-          </dl>
-        </div>
-        <figure class="bars">
-          <figcaption>Integration tests by area</figcaption>
-          <ul>
+        <table>
+          <thead>
+            <tr><th scope="col">Types shortened</th><th scope="col">rust-lldb</th><th scope="col">Ferros</th></tr>
+          </thead>
+          <tbody>
             {
-              testAreas.map((a) => (
-                <li>
-                  <span class="bar-label">{a.label}</span>
-                  <span class="bar-track">
-                    <span class="bar-fill" style={`--w:${(a.n / maxArea) * 100}%`} />
-                  </span>
-                  <span class="bar-n">{a.n}</span>
-                </li>
+              alsoFails.map((r) => (
+                <tr>
+                  <th scope="row"><code>{r.path}</code></th>
+                  <td data-tool="rust-lldb"><code>{r.lldb}</code></td>
+                  <td data-tool="Ferros"><code class="value">{r.ferros}</code></td>
+                </tr>
               ))
             }
-          </ul>
-        </figure>
-      </section>
-
-      <section class="road" aria-labelledby="road-h">
-        <h2 id="road-h">Where it is going</h2>
-        <ol
-          class="track"
-          style={`--n:${roadmap.length};--done:${((roadDone + 0.5) / roadmap.length) * 100}%`}
-        >
-          {
-            roadmap.map((r) => (
-              <li class={r.state}>
-                <a href={r.href}>
-                  <span class="dot" />
-                  <span class="label">{r.phase}</span>
-                  <span class="state">{r.state === 'done' ? 'Shipped' : r.state === 'next' ? 'In progress' : 'Planned'}</span>
-                </a>
-              </li>
-            ))
-          }
-        </ol>
-        <p class="aside">
-          Planned, not built: Linux and Windows, expressions with operators and calls, MIR debugging, borrow
-          visualization.{' '}<a href="/docs/roadmap/">Full roadmap</a>
-        </p>
-      </section>
-
-      {
-        testimonials.length > 0 && (
-          <section class="voices" aria-labelledby="voices-h">
-            <h2 id="voices-h">From people debugging with it</h2>
-            <ul class="quotes">
-              {testimonials.map((t) => (
-                <li>
-                  <blockquote cite={t.source}>
-                    <p>{t.quote}</p>
-                  </blockquote>
-                  <p class="who">
-                    <span class="initial" aria-hidden="true">
-                      {t.name[0]}
-                    </span>
-                    <span>
-                      <b>{t.name}</b>
-                      {t.role}
-                    </span>
-                  </p>
-                </li>
-              ))}
-            </ul>
-            <p class="aside">
-              Using ferros? <a href={testimonialForm}>Add your testimonial</a>
-            </p>
-          </section>
-        )
-      }
-
-      <section class="faq" id="faq" aria-labelledby="faq-h">
-        <h2 id="faq-h">Questions</h2>
-        <div class="qa">
-          {
-            faq.map((f) => (
-              <details>
-                <summary>{f.q}</summary>
-                <p set:html={inline(f.a)} />
-              </details>
-            ))
-          }
-        </div>
-      </section>
-
-      <section class="build" aria-labelledby="build-h">
-        <h2 id="build-h">Try it on your own program</h2>
-        <pre class="cmd" tabindex="0" aria-label="Install and run commands"><code><span class="prompt">$</span> {install}
-<span class="prompt">$</span> ferros report      <span class="dim"># every check should say "pass"</span>
-<span class="prompt">$</span> ferros launch target/debug/your-program</code></pre>
+          </tbody>
+        </table>
         <p>
-          The formula builds from source and signs the binary, so you do not need <code>sudo</code>. Not on
-          crates.io yet. Something broken? Check the <a href="/docs/known-issues/">known issues</a> or ask in{' '}
-          <a href={discord}>Discord</a>.
+          LLDB does run arithmetic and calls, which Ferros cannot yet.{' '}
+          <a href="/compare/">See the full comparison</a>
         </p>
-        <div class="actions center">
-          <a class="btn primary" href="/docs/installation/">Install guide</a>
-          <a class="btn" href="/docs/walkthrough/">Follow the walkthrough</a>
-        </div>
-      </section>
-    </main>
-
-    <footer class="foot">
-      <div class="foot-brand">
-        <a class="brand" href="/">
-          <Image src={logo} alt="" width={28} height={28} densities={[1, 2]} />
-          <span>Ferros</span>
-        </a>
-        <p>Ferros, from <em>ferrum</em>: the same element as rust.</p>
-        <p>Apache-2.0.</p>
+        <p class="tests">
+          {integrationTests} integration tests and {unitTests} unit tests, counted from the repository when this
+          page was built.
+        </p>
       </div>
-      <nav aria-label="Learn">
-        <h3>Learn</h3>
-        <a href="/docs/">Docs</a>
-        <a href="/blog/">Blog</a>
-        <a href="/docs/walkthrough/">Walkthrough</a>
-        <a href="/docs/cli/">Commands</a>
-        <a href="/docs/architecture/">Architecture</a>
-      </nav>
-      <nav aria-label="Project">
-        <h3>Project</h3>
-        <a href={repo}>GitHub</a>
-        <a href="/docs/roadmap/">Roadmap</a>
-        <a href="/docs/known-issues/">Known issues</a>
-        <a href={`${repo}/issues`}>Issues</a>
-        <a href={`${repo}/blob/trunk/CONTRIBUTING.md`}>Contributing</a>
-        <a href={testimonialForm}>Add a testimonial</a>
-      </nav>
-      <nav aria-label="Follow">
-        <h3>Follow</h3>
-        <a href="/blog/rss.xml">RSS</a>
-        <a href="https://x.com/ferros_rs">X</a>
-        <a href={discord}>Discord</a>
-      </nav>
-    </footer>
-  </body>
-</html>
+    </div>
+  </section>
+
+  <section class="start" aria-labelledby="start-h" style={`--texture:url(${texture.src})`}>
+    <div class="wrap">
+      <h2 id="start-h">Point it at your own program</h2>
+      <ol>
+        <li>
+          <Install />
+          <p>Homebrew builds Ferros and signs it.</p>
+        </li>
+        <li>
+          <code>ferros report</code>
+          <p>Checks that macOS lets it debug, and prints a fix if not.</p>
+        </li>
+        <li>
+          <code>ferros launch target/debug/my_app</code>
+          <p>Opens the terminal UI at the program's entry.</p>
+        </li>
+      </ol>
+      <p>
+        <a href={releaseUrl}>{release}</a> is a beta for macOS on Apple Silicon. Linux and Windows are planned,
+        not built. Read the <a id="faq" href="/docs/faq/">common questions</a> or ask on{' '}
+        <a href={discord}>Discord</a>.
+      </p>
+    </div>
+  </section>
+</Base>

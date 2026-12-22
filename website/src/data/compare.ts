@@ -1,4 +1,4 @@
-// Content for the landing page sections that are long enough to crowd index.astro.
+// The table on /compare/.
 
 // How Ferros compares with the debuggers Rust developers use today. Every cell has a
 // source or a test transcript in compare-sources.md next to this file (internal, not
@@ -100,7 +100,7 @@ export const compareRows: { label: string; cells: Cell[] }[] = [
   {
     label: 'Coding agents, JSON-RPC',
     cells: [
-      { text: 'ferros rpc and --json, one JSON object per line', tone: 'good' },
+      { text: 'MCP server (ferros-mcp), ferros rpc and --json', tone: 'good' },
       'MCP server since LLVM 21, Python API',
       'GDB/MI machine interface',
       'Through VS Code',
@@ -126,52 +126,5 @@ export const compareRows: { label: string; cells: Cell[] }[] = [
       'MIT',
       'Proprietary, free for non-commercial use',
     ],
-  },
-];
-
-export type Testimonial = { quote: string; name: string; role?: string; source: string };
-
-// Real quotes only. A quote goes here after its author consented through the
-// testimonial issue form (or in writing elsewhere) and Jamal approved it.
-// `source` links that consent. An empty list omits the Testimonials section;
-// the footer still links the form. See website/README.md, "Testimonials".
-export const testimonials: Testimonial[] = [];
-
-export const faq: { q: string; a: string }[] = [
-  {
-    q: 'Why build a new debugger when LLDB and GDB exist?',
-    a: 'Both are large C and C++ codebases with Rust support added on through Python scripts. Ferros is Rust from the kernel interface up, so the engine understands Rust types directly and anyone who writes Rust can read, fix and extend it.',
-  },
-  {
-    q: 'Does it run on Linux, Windows or Intel Macs?',
-    a: 'Not yet. Ferros is verified on macOS with Apple Silicon. The engine has no OS code in it, which CI enforces, so Linux and Windows backends can be added without touching it. Intel Mac code is carried but untested.',
-  },
-  {
-    q: 'How do I install it?',
-    a: 'On an Apple Silicon Mac, run `brew install jamallyons/tap/ferros`, then `ferros report`, which checks the signature and Developer Mode and prints a fix for anything that fails. The formula builds from source and signs the binary for you.',
-  },
-  {
-    q: 'Do I need sudo?',
-    a: 'Not to run Ferros. macOS lets a process debug another only if it is signed with the debugger entitlement, and the Homebrew formula signs the binary when it installs it (so does a Cargo build in the repository). A new Mac also has Developer Mode off: `ferros report` flags it and prints the one-time fix, `sudo DevToolsSecurity -enable`. After that, no `sudo`.',
-  },
-  {
-    q: 'Can I use it from my editor?',
-    a: '`ferros dap` is a Debug Adapter Protocol server. Launch, attach, breakpoints, stepping, the stack and variables views, and hovers work today, with setups for [VS Code, Zed and Neovim](/docs/editors/) in the docs. There is no published VS Code extension yet.',
-  },
-  {
-    q: 'Can it evaluate expressions?',
-    a: '`print` reads a local or a static and follows fields, tuple indexes, enum variants, list indexes, map keys and `*`. Arithmetic, function calls and a full `expr` command are not built yet.',
-  },
-  {
-    q: 'Which Rust versions does it support?',
-    a: 'Standard library values print as Rust for releases from about one year back to the newest stable. Code from an older compiler shows its raw fields and a note naming the release, rather than a pretty form that might be wrong.',
-  },
-  {
-    q: 'Can I debug async code?',
-    a: 'Yes. Ferros prints futures by state, lists Tokio tasks, shows await-aware backtraces and steps across an `.await`, in the REPL, the terminal UI and editors. [Async debugging](/docs/async/) has the details.',
-  },
-  {
-    q: 'How do I contribute?',
-    a: 'Read [CONTRIBUTING.md](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md), pick an [open issue](https://github.com/JamalLyons/ferros/issues), and land your change with an integration test that fails without it. That rule is how the test suite got to its current size.',
   },
 ];

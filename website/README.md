@@ -1,6 +1,6 @@
 # Ferros website
 
-The public site for Ferros: a custom landing page at `/`, a blog at `/blog` (with RSS at `/blog/rss.xml`), and Starlight docs at `/docs`. One Astro project, built to static HTML and deployed to [GitHub Pages](https://docs.github.com/en/pages) at `ferros.jamallyons.com`.
+The public site for Ferros: a landing page at `/`, the comparison at `/compare/`, a blog at `/blog/` (with RSS at `/blog/rss.xml`), and Starlight docs at `/docs/`. One Astro project, built to static HTML and deployed to [GitHub Pages](https://docs.github.com/en/pages) at `ferros.jamallyons.com`.
 
 It stays outside the Cargo workspace. pnpm is the package manager (`pnpm-lock.yaml`).
 
@@ -24,18 +24,29 @@ From `website/`:
 ```text
 docs/guide/                   # Canonical published docs (loaded directly by Starlight at /docs/...)
 website/
-  astro.config.mjs            # Starlight, sitemap, sidebar
+  theme.mjs                   # The active visual theme, one value; code colors
+  themes/                     # Art and color tokens per theme (themes/README.md)
+  astro.config.mjs            # Fonts, Starlight, sitemap, sidebar
   src/content.config.ts       # Loads ../docs/guide and ./src/content/blog via Astro's glob loader
   src/content/blog/           # Blog posts (.md/.mdx); _template.md and _topics.md are ignored by the loader
   src/lib/blog.ts             # Blog collection filtering (hides draft: true in prod) and formatting
+  src/lib/player*.ts, tasks.ts # The landing page's recorded session and async chart
+  src/layouts/Base.astro      # Shell of every page outside the docs: metadata, header, footer
+  src/components/             # Header, footer, small logo, player, hero art; docs/ overrides Starlight's
+  src/theme/                  # The theme's art for the page: stills, shader and the WebGL runner
+  src/styles/tokens.css       # Colors, text sizes and spacing shared by every page
   src/pages/index.astro       # Landing page. Not a Starlight page.
+  src/pages/compare.astro     # /compare/
   src/pages/blog/             # /blog/, /blog/<slug>/, and /blog/rss.xml
-  src/data/landing.ts         # Landing copy: comparison table, testimonials (approved only), FAQ
+  src/data/site.ts            # Release, install command and links that pages repeat
+  src/data/compare.ts         # The comparison table
   src/data/compare-sources.md # Internal: a source for every comparison cell (not published)
-  src/data/tests.ts           # Counts #[test]s in ../crates at build time for the test chart
+  src/data/recordings/        # Recorded debugger sessions (tools/demo/capture/README.md)
+  src/data/tests.ts           # Counts #[test]s in ../crates at build time; fails when a test file has no area
   public/llms.txt             # Hand-written index for LLM tools (llmstxt.org)
+  public/favicon.svg          # The small logo; same drawing as src/components/Mark.astro
   public/social-preview.png   # Link-preview image (og:image); a copy of assets/social-preview/social-preview.png
-  public/demo.webm, demo-poster.jpg # TUI demo video and poster; refresh with tools/demo/README.md
+  public/demo-poster.jpg      # Source image of assets/social-preview; no page uses it
   public/llms-full.txt        # Generated, gitignored: every guide page as markdown
 scripts/gen-llms.mjs          # Writes llms-full.txt and checks every llms.txt link
 ```
@@ -46,9 +57,21 @@ The docs are whatever is deployed from `trunk`.
 
 `docs/guide/` is the single canonical source of truth for user and public architecture documentation. Starlight loads those files directly via `website/src/content.config.ts` with no copy or sync script. Internal engineering docs (`docs/adr/`, `docs/design/`, `docs/reviews/`) stay outside `docs/guide/` and are not published to the website.
 
+## Design
+
+- **Theme.** `theme.mjs` names one folder of `themes/`. Its `theme.json` fills `src/styles/tokens.css`, and its shader and stills are the hero art. To try the alternate, change that value to `oxide-map`.
+- **Copper** (`--accent`) marks the current stop, the bug, the primary action and focus. Nothing else.
+- **Art.** The still image is the first paint. `src/theme/metal.ts` draws the shader over it, capped at 30 fps and 1.5x resolution, and falls back to the still without WebGL, with reduced motion, or when the machine cannot keep up.
+- **Debugger output is recorded, never typed.** See [`tools/demo/capture`](../tools/demo/capture/README.md). Do not show a feature the current release lacks as if it had it. Every release needs new recordings: the last step of [Releasing](../CONTRIBUTING.md#releasing). The build fails while a recording and `src/data/site.ts` name different versions.
+- **Transcripts** in `docs/guide/` use ` ```ferros ` fences, which color prompts, stops and values.
+- **Dark by default.** The docs remember a reader's choice of light. Other pages are dark, with `.pale` sections on the light tokens.
+- **Spaces.** Astro drops a line break before a tag. End the line with `{' '}` when a link or code starts the next one.
+
+If the docs lose their code block styles after a theme change, clear Astro's cache: `rm -rf .astro node_modules/.astro`.
+
 ## Blog
 
-Posts live in `website/src/content/blog/` as Markdown or MDX files and are served at `/blog/<slug>/` with a list at `/blog/` and an RSS 2.0 feed at `/blog/rss.xml`. Files starting with `_` (`_template.md`, `_topics.md`) are skipped by the content loader. With no published posts, `/blog/` shows an empty-state message and `/blog/rss.xml` is a valid feed with no items.
+Posts live in `website/src/content/blog/` as Markdown or MDX files and are served at `/blog/<slug>/` with a list at `/blog/` and an RSS 2.0 feed at `/blog/rss.xml`. Files starting with `_` (`_template.md`, `_topics.md`) are skipped by the content loader. The header and footer link the blog once a post without `draft: true` exists. With no published posts, `/blog/` shows an empty-state message and `/blog/rss.xml` is a valid feed with no items.
 
 - **Drafts:** Set `draft: true` in frontmatter until Jamal has rewritten and approved the final text. Production builds (`pnpm build`) exclude `draft: true` posts from `/blog/`, `/blog/<slug>/`, and `/blog/rss.xml`, so unapproved drafts are never deployed on pushes to `trunk`. Preview drafts locally with `pnpm dev` or `SHOW_DRAFTS=1 pnpm build && pnpm preview`.
 - **New posts:** Copy `website/src/content/blog/_template.md` and check `website/src/content/blog/_topics.md` for planned topics. The first real `.md` or `.mdx` file in that directory (no leading underscore) is enough for `/blog/`, `/blog/<slug>/`, and RSS to pick it up.
@@ -56,12 +79,12 @@ Posts live in `website/src/content/blog/` as Markdown or MDX files and are serve
 
 ## Testimonials
 
-The landing page shows only real quotes. A quote goes on the site only after both:
+The site shows no testimonials yet. A quote goes on it only after both:
 
 1. The person consented to show it, with the name and role used. The [testimonial issue form](../.github/ISSUE_TEMPLATE/testimonial.yml) has a required consent checkbox; a quote from anywhere else (Discord #showcase, email) needs the same consent in writing.
 2. Jamal approved it.
 
-Then add it to `testimonials` in `src/data/landing.ts`, with `source` linking to the consent. Never invent a quote or a name, even as a layout placeholder. With no approved quotes, the homepage omits the Testimonials section. The footer still links the form ("Add a testimonial"). If someone withdraws consent, remove their quote.
+Never invent a quote or a name, even as a layout placeholder.
 
 ## Versions
 

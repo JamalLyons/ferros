@@ -1,5 +1,5 @@
 ---
-title: Install and build
+title: Install
 description: Install Ferros with Homebrew or build it from source, verify permissions, and run a first session on macOS arm64.
 ---
 
@@ -30,7 +30,7 @@ ferros launch --no-tui -c 'break main' -c continue -c bt -c quit target/debug/he
 
 The output includes:
 
-```text
+```ferros
 (ferros) continue
 stopped: breakpoint 1 at 0x100cc4998 (thread 6403)
   hello::main at .../hello/src/main.rs:2
@@ -81,7 +81,15 @@ If you build from a clone instead of using Homebrew, you also need:
    just install
    ```
 
-   This builds a release binary, signs it with the debugger entitlement macOS requires, and copies it to `~/.cargo/bin/ferros`. It does not need `sudo`. To install somewhere else, pass a path (`just install /other/path/ferros`) or set `FERROS_INSTALL_PATH`. If another `ferros` (such as a Homebrew install) is already on your `PATH`, `just install` prints a warning; `ferros report` also flags duplicate installs on `PATH`.
+   This builds a release binary, signs it with the debugger entitlement macOS requires, and copies it to `~/.cargo/bin/ferros`. It does not need `sudo`.
+
+   To install somewhere else, set `FERROS_INSTALL_PATH` or pass a path:
+
+   ```sh
+   just install /other/path/ferros
+   ```
+
+   If another `ferros` (such as a Homebrew install) is already on your `PATH`, `just install` prints a warning. `ferros report` also flags duplicate installs.
 
    To remove a source install, run `just uninstall` (or `just uninstall /other/path/ferros`). To clear logs, caches, and saved session state while keeping `config.toml`, run `ferros clean` (add `--include-config` to remove `config.toml` too, or `--dry-run` to preview).
 
@@ -126,7 +134,7 @@ Each `--command` runs in order, then the session ends:
 
 The first stop looks like this (your addresses, IDs and paths will differ):
 
-```text
+```ferros
 (ferros) continue
 stopped: breakpoint 1 at 0x1026d8bb0 (thread 3331)
   ferros_fixture_nested_calls::level_a at .../crates/ferros-tests/fixtures/nested_calls.rs:41
@@ -151,7 +159,18 @@ If launching or attaching fails with a permission error, start with `ferros repo
 
 - **`ferros: command not found` after `brew install`.** Homebrew's `bin` directory is not on your `PATH`. Run `eval "$(/opt/homebrew/bin/brew shellenv)"` and add that line to your shell profile, or run `/opt/homebrew/bin/ferros` directly.
 - **`brew install` fails while building.** The formula compiles Ferros from source and needs the Xcode command-line tools (`xcode-select --install`). Re-run with `brew install --verbose jamallyons/tap/ferros` and include the output and `brew config` in a bug report.
-- **Missing debugger entitlement (`task_for_pid` denied).** Check the installed binary with `codesign -d --entitlements - /opt/homebrew/bin/ferros` and confirm `com.apple.security.cs.debugger` is present. For a Homebrew install, run `brew reinstall ferros` to rebuild and re-sign it. For a debug binary built from a clone, run `just sign-debugger target/debug/ferros` or install a stable copy with `just install`. For any other copy, such as one from `cargo install --path crates/ferros`, run `ferros setup` once: it signs itself with the entitlement ([Signing and permissions](/docs/signing/#letting-ferros-sign-itself)).
+- **Missing debugger entitlement (`task_for_pid` denied).** Check that the installed binary's signature lists `com.apple.security.cs.debugger`:
+
+  ```sh
+  codesign -d --entitlements - /opt/homebrew/bin/ferros
+  ```
+
+  If it does not, sign the binary again. How depends on where it came from:
+
+  - **Homebrew:** run `brew reinstall ferros` to rebuild and re-sign it.
+  - **A debug build from a clone:** run `just sign-debugger target/debug/ferros`, or install a stable copy with `just install`.
+  - **Any other copy**, such as one from `cargo install --path crates/ferros`: run `ferros setup` once. It signs itself with the entitlement ([Signing and permissions](/docs/signing/#letting-ferros-sign-itself)).
+
 - **Developer Mode is off.** Run `DevToolsSecurity -status`. If it reports disabled, enable it with `sudo DevToolsSecurity -enable`.
 - **macOS permission prompt (`Developer Tools Access`).** The first time you debug a process, macOS may show a **Developer Tools Access** dialog (sometimes hidden behind other windows). Approve it once; if a launch appears to hang or times out waiting for the session, check for that dialog.
 

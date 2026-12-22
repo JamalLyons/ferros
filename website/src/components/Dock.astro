@@ -1,0 +1,123 @@
+---
+// One recorded stop along the bottom of the hero. It is the breakpoint where the function that
+// later panics begins: its arguments are an enum, an option and a map, and none is the bad
+// value the player below asks for. All of it is read from the recording.
+import { Code } from 'astro:components';
+import { codeLines, linesFrom, recorded, valueAt } from '../lib/player';
+import { reasonText } from '../lib/player-view';
+
+const stop = recorded('breakpoint', 'pricing::price_order');
+const values = [
+  valueAt(stop, 'order', 'customer'),
+  valueAt(stop, 'order', 'notes'),
+  valueAt(stop, 'prices', '"BOLT-M6"'),
+];
+---
+
+<section class="dock" aria-label="A recorded stop">
+  <div class="dock-stop">
+    <p>{reasonText(stop)}</p>
+    <a href="#session">See the recording</a>
+  </div>
+  <div class="code-lines" style={`--start:${stop.line - 1}`}>
+    <Code code={linesFrom(stop, 3)} lang="rust" theme="css-variables" transformers={[codeLines(stop.line, stop.line)]} />
+  </div>
+  <ul>
+    {
+      values.map((v) => (
+        <li>
+          <span class="name">{v.path}</span>: <span class="type">{v.type}</span> = <span class="value">{v.value}</span>
+        </li>
+      ))
+    }
+  </ul>
+</section>
+
+<style>
+  .dock {
+    display: grid;
+    --number: 1.75em;
+    grid-template-columns: auto minmax(0, 36rem) auto;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.25rem clamp(1.5rem, 3vw, 3rem);
+    padding: 0.75rem var(--gutter);
+    border-top: 1px solid var(--rule);
+    background: var(--bg);
+    font-size: var(--t1);
+  }
+
+  .dock-stop p {
+    font-size: var(--t2);
+    font-weight: 600;
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    font-size: var(--t2);
+  }
+
+  ul {
+    margin: 0;
+    padding: 0;
+    font-family: var(--mono);
+    font-stretch: 80%;
+    line-height: var(--row);
+    list-style: none;
+  }
+
+  li {
+    padding-inline-start: 2ch;
+    overflow-wrap: anywhere;
+    text-indent: -2ch;
+    text-wrap: balance;
+  }
+
+  @media (max-width: 75rem) {
+    .dock {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+    }
+
+    .dock-stop {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      column-gap: 1rem;
+    }
+  }
+
+  @media (max-width: 60rem) {
+    li:nth-child(2) {
+      display: none;
+    }
+  }
+
+  /* Phones: the stop, its line and one value. */
+  @media (max-width: 40rem) {
+    .dock {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+      padding-block: 0.25rem 0.75rem;
+    }
+
+    .dock-stop p,
+    a {
+      font-size: var(--t1);
+    }
+
+    .dock :global(pre) {
+      height: var(--row);
+      margin-bottom: 0.25rem;
+      overflow: hidden;
+    }
+
+    li + li {
+      display: none;
+    }
+  }
+</style>

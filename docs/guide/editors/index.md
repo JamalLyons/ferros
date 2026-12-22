@@ -7,11 +7,11 @@ description: Configure VS Code, Zed, and Neovim (nvim-dap) to debug Rust program
 
 | Editor | Setup | Tested version |
 | --- | --- | --- |
-| [VS Code](/docs/editors/vscode/) | A small local extension and `.vscode/launch.json` | VS Code 1.150.0 |
+| [VS Code](/docs/editors/vscode/) | A small local extension and `.vscode/launch.json` | VS Code 1.151.1 |
 | [Zed](/docs/editors/zed/) | Borrows Zed's CodeLLDB adapter slot and points it at `ferros` | Zed 1.31.0 |
 | [Neovim](/docs/editors/nvim-dap/) | An `nvim-dap` adapter and configuration | Neovim 0.12.7 with nvim-dap |
 
-All three were tested on macOS arm64 on 2026-12-09 ([results](https://github.com/JamalLyons/ferros/issues/758#issuecomment-7566561276)). Each guide notes anything that editor cannot do.
+All three were tested on macOS arm64: Zed and Neovim on 2026-12-09, VS Code again on 2026-12-19 ([results](https://github.com/JamalLyons/ferros/issues/758#issuecomment-7566561276)). Each guide notes anything that editor cannot do.
 
 ## Before you start
 
@@ -43,7 +43,24 @@ The panic filter catches panics whether or not `catch_unwind` later recovers the
 ## Details for adapter authors
 
 - **Transport.** `ferros dap` uses stdio by default. `ferros dap --port <PORT>` listens on `127.0.0.1:<PORT>` instead, which helps when debugging the adapter itself.
-- **Requests.** `initialize`, `launch` (`program`, `args`, `cwd`, `env`, `stopOnEntry`), `attach` (`pid`), `configurationDone`, `setBreakpoints`, `setFunctionBreakpoints`, `setExceptionBreakpoints`, `exceptionInfo`, `threads`, `stackTrace` (with `startFrame` and `levels`), `scopes`, `variables` (with `start` and `count`), `evaluate` (`hover`, `watch` and `repl` contexts), `disassemble` (a negative `instructionOffset` lists the instructions before the address; unreadable memory is padded with `invalid` rows), `continue`, `next`, `stepIn`, `stepOut`, `pause`, `disconnect` and `terminate` (which sends `SIGKILL`).
 - **Exception filters.** The only filter is `rust-panic`. `filters: []` turns it off, and any other filter is rejected. A panic stop has `reason: "exception"`.
 - **Indexing.** `linesStartAt1` and `columnsStartAt1` must both be `true`, which is the default in all three editors.
 - **Unknown launch keys** are ignored.
+
+`ferros dap` supports these requests:
+
+| Request | Details |
+| --- | --- |
+| `initialize`, `configurationDone` | Session setup |
+| `launch` | Takes `program`, `args`, `cwd`, `env` and `stopOnEntry` |
+| `attach` | Takes `pid` |
+| `setBreakpoints`, `setFunctionBreakpoints` | Line and function breakpoints |
+| `setExceptionBreakpoints`, `exceptionInfo` | Panic stops |
+| `continue`, `next`, `stepIn`, `stepOut`, `pause` | Running and stepping |
+| `threads`, `scopes` | The threads, and a frame's scopes |
+| `stackTrace` | Supports `startFrame` and `levels` |
+| `variables` | Supports `start` and `count` |
+| `evaluate` | Supports the `hover`, `watch` and `repl` contexts |
+| `disassemble` | A negative `instructionOffset` lists the instructions before the address; unreadable memory is padded with `invalid` rows |
+| `disconnect` | Ends the session |
+| `terminate` | Sends `SIGKILL` |

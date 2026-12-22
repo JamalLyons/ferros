@@ -13,7 +13,19 @@ Every failure Ferros reports has a stable `code`: a `snake_case` string that kee
 - **The [terminal UI](/docs/tui/)**: the same `error: <message>` and `hint: <next step>` lines, in the Console pane for a `:` command and on the launcher's message line for a failed start.
 - **`ferros dap`**: a failed DAP response whose `message` is the error text. DAP responses carry no string `code` or `remedy`; read the message, or reproduce the step with `--json` or `ferros rpc` to get the code.
 
-`detail` holds the structured facts that apply: `pid`, `breakpoint_id`, `thread_id`, `os_code`, `path`, `remedy`, `skipped`, and `reason`. It is `null` when none apply. `remedy` is the next step from the table below, in plain words, for the codes that have one. Its wording may change between releases; the code does not. In batch `--json` mode, commands skipped after a terminal stop (`exited` or `killed`) are combined into one `not_attached` error with `detail.skipped` listing those commands and `detail.reason` naming the stop reason.
+`detail` holds the facts that apply to the error, as named fields. It is `null` when none apply.
+
+| What it says | Field |
+|---|---|
+| The process, breakpoint or thread concerned | `pid`, `breakpoint_id`, `thread_id` |
+| The operating system's own error code | `os_code` |
+| The file concerned | `path` |
+| What to do next | `remedy` |
+| Batch commands that did not run, and why | `skipped`, `reason` |
+
+`remedy` is the next step from the table below, in plain words, for the codes that have one. Its wording may change between releases; the code does not.
+
+In batch `--json` mode, the commands skipped after a terminal stop (`exited` or `killed`) are combined into one `not_attached` error. Its `detail.skipped` lists those commands, and its `detail.reason` names the stop reason.
 
 ## Codes
 

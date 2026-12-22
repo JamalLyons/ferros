@@ -1,4 +1,4 @@
-// Counts the repository's tests at build time, so the landing page chart never drifts.
+// Counts the repository's tests at build time, so the line on the landing page never drifts.
 // A test is a `#[test]` attribute. Integration tests live in crates/ferros-tests/tests;
 // unit tests are the ones under each crate's src/. ferros-tests is counted with the integration suite.
 
@@ -104,9 +104,5 @@ for (const name of readdirSync(crates)) {
   }
 }
 
-export const testAreas = [...totals]
-  .map(([label, n]) => ({ label, n }))
-  .filter((a) => a.n > 0)
-  .sort((a, b) => b.n - a.n);
 export const integrationTests = integration;
 export const unitTests = unit;

@@ -46,7 +46,9 @@ ferros-macos
 XNU / Mach
 ```
 
-The CLI names a platform crate in exactly one file, [`crates/ferros/src/platform.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/platform.rs). That module's `create_session()` calls `ferros_macos::new_session()`, which pairs `MacOSBackend`, `MachOFormat`, and `MacOSRuntime`. Outside the platform and test crates, it and [`ferros-sdk`](#ferros-sdk) are the only places with a `cfg(target_os)` switch.
+The CLI names a platform crate in exactly one file, [`crates/ferros/src/platform.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/platform.rs). Its `create_session()` calls `ferros_macos::new_session()`, which pairs the three macOS types at the bottom of the diagram.
+
+Outside the platform and test crates, only that file and [`ferros-sdk`](#ferros-sdk) have a `cfg(target_os)` switch.
 
 ## Core components
 
@@ -54,11 +56,24 @@ The CLI names a platform crate in exactly one file, [`crates/ferros/src/platform
 
 **Location:** [`crates/ferros/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros)
 
-The `ferros` binary parses arguments with `clap` in [`crates/ferros/src/main.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/main.rs), initializes file-only logging (`--log-level`, `--log-format`, `--log-file`; nothing is logged to the terminal), creates the platform session through `platform.rs`, and hands it to a `Controller` driven by one of its front ends:
+The `ferros` binary starts in [`crates/ferros/src/main.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/main.rs). It:
+
+1. Parses the arguments with `clap`.
+2. Starts logging to a file (`--log-level`, `--log-format`, `--log-file`). Nothing is logged to the terminal.
+3. Creates the platform session through `platform.rs`.
+4. Hands the session to a `Controller`, driven by one of the front ends below.
 
 - **REPL ([`src/repl/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/repl)):** `ferros launch` and `ferros attach` in interactive (rustyline), piped, or `--batch`/`--command` mode. Commands are registered in `src/repl/commands/mod.rs`, one module per area. See [Command reference](/docs/cli/).
-- **JSON-lines and JSON-RPC 2.0 ([`src/rpc/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/rpc)):** `ferros launch --json` / `attach --json` (batch or interactive JSON-lines) and `ferros rpc launch` / `rpc attach` (JSON-RPC 2.0 on stdio). A stdin reader thread feeds requests to a loop that owns the controller and writes its events between requests, so `interrupt`, breakpoint edits, and `status` are served while the program runs. `wire.rs` parses and writes both framings over the REPL's command layer.
-- **Debug Adapter Protocol ([`src/dap/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/dap)):** `ferros dap [--port PORT]` serves DAP over stdio (or one TCP client on `127.0.0.1:PORT`). `transport.rs` frames messages, `mod.rs` dispatches requests and converts controller events into DAP events, and per-area modules handle lifecycle (`lifecycle.rs`), breakpoints (`breakpoints.rs`), execution control (`execution.rs`), and inspection (`inspect.rs` with stop-scoped handles in `handles.rs`). See [Editor integrations](/docs/editors/).
+- **JSON-lines and JSON-RPC 2.0 ([`src/rpc/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/rpc)):** the interfaces for scripts and agents. `ferros launch --json` and `attach --json` speak JSON-lines, in batch or interactively. `ferros rpc launch` and `rpc attach` speak JSON-RPC 2.0 on stdio.
+
+  A reader thread feeds requests from stdin to a loop that owns the controller. The loop writes the controller's events between requests, so `interrupt`, breakpoint edits, and `status` are served while the program runs. `wire.rs` parses and writes both framings over the REPL's command layer.
+
+- **Debug Adapter Protocol ([`src/dap/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/dap)):** `ferros dap [--port PORT]` serves editors over stdio, or one TCP client on `127.0.0.1:PORT`. See [Editor integrations](/docs/editors/). Its files:
+  - `transport.rs` frames messages.
+  - `mod.rs` dispatches requests and converts controller events into DAP events.
+  - `lifecycle.rs`, `breakpoints.rs`, and `execution.rs` handle lifecycle, breakpoints, and execution control.
+  - `inspect.rs` handles inspection, with stop-scoped handles in `handles.rs`.
+
 - **Terminal UI ([`src/tui/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/tui)):** the default front end on an interactive terminal, and the `ferros tui` launcher. See [Terminal UI](#terminal-ui) below.
 
 ### Terminal UI
@@ -69,7 +84,7 @@ The `ferros` binary parses arguments with `clap` in [`crates/ferros/src/main.rs`
 
 #### Lifecycle and signals
 
-- `terminal.rs` takes over the terminal and restores it on quit, a panic, `SIGTERM`, `SIGHUP`, and `Ctrl-Z` until `fg`.
+- `terminal.rs` takes over the terminal and restores it whenever ferros lets go: on quit, on a panic, on `SIGTERM` or `SIGHUP`, and while it is suspended with `Ctrl-Z` until `fg`.
 - `signals.rs` turns those signals into messages through a watcher that `platform.rs` starts.
 - `Ctrl-C` interrupts the program through an `Interrupter` the UI thread holds; it never ends ferros.
 
@@ -77,8 +92,30 @@ The `ferros` binary parses arguments with `clap` in [`crates/ferros/src/main.rs`
 
 - One input thread (`input.rs`) reads the terminal. The UI thread redraws on change, at most every 16 ms.
 - A driver thread (`driver.rs`) owns the `Debugger`, wakes on commands and controller events, and sends a stamped stop snapshot after each stop. The UI thread applies each message to an `AppState` (`state/`).
-- `keymap.rs` routes keys (run control in `actions/`), `help.rs` builds the `?` overlay and hints line from the same key tables, `search.rs` serves `/`, `picker.rs` is the `o` overlay (a fuzzy picker over the source files and functions `driver/listing.rs` reads at a stop), and `mouse.rs` hit-tests clicks.
-- A `:` line runs through the REPL's command registry on the driver (`driver/commands.rs`; resuming commands answer at once, as in `ferros rpc`), and its text goes to the Console pane. The commands the TUI adds are looked up first in `commands.rs` and run on the UI thread: `:mouse`, `:output colors on|off`, `:layout`, `:expand <path>`, `:display <path>`, `:undisplay <n>`, `:memory <address or path>` (the REPL keeps `memory <address> <len>`), `:config path|reload`, and `:help` with no argument, which opens the help overlay.
+- A `:` line runs through the REPL's command registry on the driver (`driver/commands.rs`), and its text goes to the Console pane. Resuming commands answer at once, as in `ferros rpc`.
+
+These files turn input into actions:
+
+| File | What it does |
+| --- | --- |
+| `keymap.rs` | Routes keys. Run control is in `actions/`. |
+| `help.rs` | Builds the `?` overlay and the hints line from the same key tables. |
+| `search.rs` | Serves the `/` search. |
+| `picker.rs` | Draws the `o` overlay, a fuzzy picker over the source files and functions that `driver/listing.rs` reads at a stop. |
+| `mouse.rs` | Hit-tests clicks. |
+
+The TUI also adds commands of its own. They are looked up first, in `commands.rs`, and run on the UI thread:
+
+| Command | What it does |
+| --- | --- |
+| `:mouse` | Turns mouse capture on or off. |
+| `:output colors on\|off` | Shows or hides the program's ANSI colors. |
+| `:layout` | Arranges the panes. |
+| `:expand <path>` | Opens a value in Variables. |
+| `:display <path>`, `:undisplay <n>` | Adds or removes a watch expression. |
+| `:memory <address or path>` | Shows memory in its pane. The REPL keeps `memory <address> <len>`. |
+| `:config path\|reload` | Shows where the config file is, or reads it again. |
+| `:help` with no argument | Opens the help overlay. |
 
 #### Panes
 
@@ -115,14 +152,25 @@ Interrupter         ── Request ──▶   requests are served between slice
 - Adding, removing, enabling, or disabling a breakpoint while the program runs interrupts it, applies the change, and resumes; that internal stop is not published.
 - Concurrency uses plain `std::thread` and `std::sync::mpsc`, with no async runtime.
 - Dropping a `Controller` kills a launched process and detaches a stopped attached process (a running attach is interrupted and detached by `Session`'s drop).
-- `ferros-controller` depends on `ferros-core` only and is held to core's boundary rules (no OS API, no object-file format, no `unsafe`). The output-capture traits (`StdioCapture`, `StreamProbe`) live in `ferros-core::backend::capture`, so `ferros-macos` does not depend on `ferros-controller`.
-- Its clients are the REPL, the terminal UI, JSON-lines / `ferros rpc`, and `ferros dap` in `ferros`, plus `ferros-protocol`, `ferros-sdk` and `ferros-tests`.
+- `ferros-controller` depends on `ferros-core` only and is held to core's boundary rules: no OS API, no object-file format, no `unsafe`.
+- The output-capture traits, `StdioCapture` and `StreamProbe`, live in the engine (`ferros-core::backend::capture`), so `ferros-macos` does not depend on the controller crate.
+- Its clients are every front end in `ferros` (the REPL, the terminal UI, JSON-lines, JSON-RPC and DAP), plus the `ferros-protocol`, `ferros-sdk` and `ferros-tests` crates.
 
 ### `ferros-sdk`
 
 **Location:** [`crates/ferros-sdk/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-sdk)
 
-A thin facade for programs that embed Ferros ([ADR 0002](https://github.com/JamalLyons/ferros/blob/trunk/docs/adr/0002-host-controller-facade.md)). It re-exports `ferros_controller::*` and adds one-call constructors that pick the host platform crate with `cfg(target_os)`: `native()`, `native_with(options)`, `native_capturing(options)`, `native_session()` and `native_stdio_capture()`. It still forbids `unsafe` and depends on no OS API or file-format parser.
+A thin facade for programs that embed Ferros ([ADR 0002](https://github.com/JamalLyons/ferros/blob/trunk/docs/adr/0002-host-controller-facade.md)). It re-exports `ferros_controller::*` and adds one-call constructors that pick the host platform crate with `cfg(target_os)`:
+
+| Constructor | Gives you |
+| --- | --- |
+| `native()` | A `Controller` with default options. |
+| `native_with(options)` | A `Controller` with your options. |
+| `native_capturing(options)` | The same, with the program's output captured. |
+| `native_session()` | A `Session` without a controller. |
+| `native_stdio_capture()` | The platform's output capture on its own. |
+
+It still forbids `unsafe` and depends on no OS API or file-format parser.
 
 ### `ferros-core`
 
@@ -139,13 +187,17 @@ The portable debugging engine splits policy from mechanism:
 | `TargetRuntime` | **Runtime knowledge:** non-local exit hooks (unwinder resumes, `longjmp`), signal trampoline saved state, system mutex lock state. | [`ferros-core/src/runtime/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/runtime) |
 | `AsyncRuntime` | **Executor knowledge:** an async runtime's live tasks, read from target memory and DWARF types (today Tokio). | [`ferros-core/src/async_rt/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/async_rt) |
 
-A backend never interprets what it is asked to do. Software breakpoints show the split: `Session` reads the original bytes with `Backend::read_memory`, writes the trap from `Arch::trap_instruction` with `Backend::write_memory`, and keeps the original bytes in its own `BreakpointStore`. The backend knows nothing about breakpoints; it reports a trap as `StopEvent::Breakpoint` with the raw pc, and `Session` maps that pc with `Arch::pc_after_trap` and counts the hit.
+A backend never interprets what it is asked to do. Software breakpoints show the split:
+
+- **`Session` sets the breakpoint.** It reads the original bytes with `Backend::read_memory`, writes the trap from `Arch::trap_instruction` over them with `Backend::write_memory`, and keeps the original bytes in its own `BreakpointStore`.
+- **The backend reports a trap.** It knows nothing about breakpoints, so it returns `StopEvent::Breakpoint` with the raw pc.
+- **`Session` works out what was hit.** It maps that pc with `Arch::pc_after_trap` and counts the hit.
 
 The `Backend` interface is synchronous and deliberately small. Its implementations are:
 
 - **`MacOSBackend`** (`crates/ferros-macos`): Mach process control (`task_for_pid`, thread state, `mach_vm` memory calls, Mach exception ports, `posix_spawn`) and dyld image enumeration.
 - **`MockBackend`** (`ferros-core`, `test-util`): scripted, in-memory backend used by `Session` unit and integration tests on any OS, including Linux CI.
-- **`RecordingBackend`** (`ferros-core`, `record` / `test-util`): wraps any `Backend` and writes JSONL traces (enabled in `ferros` via `FERROS_RECORD_TRACE=<path>`, and saved automatically by failing harness tests).
+- **`RecordingBackend`** (`ferros-core`, `record` / `test-util`): wraps any other backend and writes a JSONL trace of what it does. In `ferros`, `FERROS_RECORD_TRACE=<path>` turns it on; the test harness saves a trace automatically when a test fails.
 - **`ReplayBackend`** (`ferros-core`): replays a recorded JSONL trace deterministically on any OS without launching a target process.
 
 #### Stop channel
@@ -167,11 +219,23 @@ On macOS, `MacOSBackend` produces these from a Mach exception-port loop that que
 
 #### Breakpoints
 
-`Session` manages logical breakpoints (`session/breakpoints.rs`, `session/location.rs`, `breakpoints/mod.rs`) covering `file:line`, function paths, and raw addresses, plus hit-count/value conditions, logpoints, and Rust panic catchpoints. `BreakpointStore` is an address-keyed `HashMap` with `&mut self` methods owned by the single thread running `Session`. Hardware watchpoints are `Session` operations (`session/watchpoints.rs`) over `Backend::watchpoint_slots` and `Backend::set_watchpoints`. Hardware execution breakpoints are logical breakpoints with `hardware` set (`session/hardware_breakpoints.rs`) over `Backend::hardware_breakpoint_slots` and `Backend::set_hardware_breakpoints`; the step-over of `session/stepping.rs` clears them for the step.
+A logical breakpoint is what the user asked for: a `file:line`, a function path, or a raw address, with optional hit-count and value conditions. `Session` manages these, along with logpoints and Rust panic catchpoints. `BreakpointStore` finds a breakpoint by its id, or by its address and kind. The single thread running `Session` owns it.
+
+Hardware breakpoints and watchpoints are `Session` operations too. They need the CPU's debug registers, so each has its own pair of backend calls:
+
+| Kind | Code | Backend calls |
+| --- | --- | --- |
+| Software breakpoints | `session/breakpoints.rs`, `session/location.rs`, `breakpoints/mod.rs` | `Backend::read_memory`, `Backend::write_memory` |
+| Hardware breakpoints | `session/hardware_breakpoints.rs` | `Backend::hardware_breakpoint_slots`, `Backend::set_hardware_breakpoints` |
+| Hardware watchpoints | `session/watchpoints.rs` | `Backend::watchpoint_slots`, `Backend::set_watchpoints` |
+
+A hardware breakpoint is a logical breakpoint with `hardware` set. The step-over in `session/stepping.rs` clears hardware breakpoints for the step.
 
 #### Symbols, images, and unwinding
 
-The `symbols` module ([`crates/ferros-core/src/symbols/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/symbols)) caches `BinaryImage` entries in `SymbolCache` and consumes DWARF with `gimli` and `rustc-demangle`. `BinaryImage` holds an opaque extension slot where `values` stores its lazy `TypeTable` and static index so `symbols` never depends on `values`.
+The `symbols` module ([`crates/ferros-core/src/symbols/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/symbols)) reads debug information. It consumes DWARF with `gimli`, demangles names with `rustc-demangle`, and caches each image as a `BinaryImage` in `SymbolCache`.
+
+`symbols` never depends on `values`. Instead, each `BinaryImage` holds an opaque extension slot, where `values` stores its lazy `TypeTable` and static index.
 
 See [Object files and DWARF](/docs/object-files/) and [Unwinding](/docs/unwinding/) for full details.
 
@@ -186,7 +250,7 @@ The `values` module ([`crates/ferros-core/src/values/`](https://github.com/Jamal
 - **Release window (`values/release.rs`):** layout probes for private std layouts cover Rust releases from about one year back (`OLDEST_SUPPORTED`) to the newest stable; older compilers fall back to raw fields with a note.
 - **Paths (`values/path/`):** parses and evaluates `print <path>` (fields, `.0`, enum variant fields, `[n]`, map keys, `*`, parentheses, statics) directly against target memory.
 - **Statics (`values/statics.rs`):** indexes fixed-address variables (excluding thread-locals) under qualified names, following the image's load slide.
-- **Value trees (`values/tree.rs`, `session/value_tree.rs`):** stop-scoped `ValueHandle`s and paged `ValueNode` expansion used by DAP `variables`.
+- **Value trees (`values/tree.rs`, `session/value_tree.rs`):** a `ValueHandle` names a value for the length of one stop, and expanding it returns its children as `ValueNode`s, a page at a time. DAP `variables` uses these.
 
 #### Async runtimes
 
@@ -217,25 +281,31 @@ Depends only on `ferros-core`, `ferros-controller`, `serde`, and `serde_json`, a
 Workspace boundary, layering and documentation tests run by `just check-boundary`. They launch nothing, so they run on any OS:
 
 - `platform_boundary.rs`: enforces the platform and object-file format boundary across `ferros-core`, `ferros-controller`, and `ferros-protocol`, plus file-map checks on source files over 1,000 lines.
-- `core_layers.rs`: keeps `ferros-core`'s lowest modules below DWARF (`types` names neither `objfile` nor `symbols`, and `objfile` does not name `symbols`).
+- `core_layers.rs`: keeps `ferros-core`'s lowest modules below DWARF. The layers are `types`, then `objfile`, then `symbols`, and neither of the first two may name a layer after it.
 - `docs_invariants.rs`: every workspace crate appears on this page and in `AGENTS.md`, every CLI subcommand appears in the [command reference](/docs/cli/), the docs-site sidebar matches the files in `docs/guide/`, and relative links in the docs resolve.
 
 ### `ferros-macos`
 
 **Location:** [`crates/ferros-macos/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-macos) (file map: [`crates/ferros-macos/AGENTS.md`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-macos/AGENTS.md))
 
-The macOS arm64 platform crate and the only workspace crate permitted to use `unsafe` (for Mach FFI). Implements `MacOSBackend` (`task/`, `exception/`, `launch.rs`, `images.rs`, `memory/`, `threads.rs`, `registers/`), `MachOFormat` (`macho/`), and `MacOSRuntime` (`runtime.rs`). Compiles as an empty crate off macOS.
+The macOS arm64 platform crate, and the only workspace crate permitted to use `unsafe` (for Mach FFI). Off macOS it compiles as an empty crate. It implements three of the engine's traits:
+
+| Type | Trait | Where |
+| --- | --- | --- |
+| `MacOSBackend` | `Backend` | `task/`, `exception/`, `launch.rs`, `images.rs`, `memory/`, `threads.rs`, `registers/` |
+| `MachOFormat` | `ObjectFormat` | `macho/` |
+| `MacOSRuntime` | `TargetRuntime` | `runtime.rs` |
 
 ### `ferros-utils` and `ferros-mir`
 
-- **`ferros-utils`** ([`crates/ferros-utils/src/logging.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-utils/src/logging.rs)): structured `tracing` file-only logging (`start_file_logging` returning a bounded-flush `LoggingSession`, `log_directory()` returning `~/.ferros` or the OS temp dir).
+- **`ferros-utils`** ([`crates/ferros-utils/src/logging.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-utils/src/logging.rs)): structured `tracing` logging that goes only to a file. `start_file_logging` starts it and returns a `LoggingSession` whose flush is bounded. `log_directory()` returns `~/.ferros`, or the OS temp dir.
 - **`ferros-mir`** ([`crates/ferros-mir/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir)): empty placeholder reserved for future MIR integration.
 
 ## Data flow
 
 ### Launching and attaching
 
-1. The front end (`ferros launch`, `attach`, `tui`, `rpc`, or `dap`) creates a `Session` via `platform::create_session()` and wraps it in a `Controller`.
+1. Every front end starts the same way: it creates a `Session` via `platform::create_session()` and wraps it in a `Controller`.
 2. `launch` spawns the target suspended at entry (`posix_spawn` on macOS) and publishes `Launched`; `attach` acquires the task port, stops the process, and publishes `Attached`.
 3. Commands run against the stopped target through `Controller` requests until `quit`, `disconnect`, or EOF.
 4. On exit, a launched process is killed (`Session::kill`); an attached process is released with `Session::detach` (resumed by default, or left suspended with `DetachMode::LeaveSuspended`).
@@ -247,7 +317,7 @@ From `break <location>` in the REPL (or `--json` / `ferros rpc`; DAP `setBreakpo
 1. **Parse:** `parse_location` (`crates/ferros/src/repl/commands/breakpoints.rs`) turns text into a `BreakpointLocation` (function, `file:line`, or address).
 2. **Request:** `Controller::set_breakpoint` sends `Request::SetBreakpoint` to the worker thread.
 3. **Resolve:** `Session::set_breakpoint` records a logical breakpoint and resolves sites in the main executable and loaded libraries with debug info (`session/location.rs`).
-4. **Install:** `insert_sites` reads original bytes with `Backend::read_memory`, writes `Arch::trap_instruction` with `Backend::write_memory`, and records original bytes in `BreakpointStore`.
+4. **Install:** `insert_sites` reads the original bytes, writes the trap instruction in their place, and records the originals in `BreakpointStore`.
 5. **Wait:** on `continue`, the worker resumes the target and waits in `Session::wait` slices.
 6. **Trap:** the target executes the trap. On macOS, the kernel sends `EXC_BREAKPOINT` to the backend's exception thread, which builds `StopEvent::Breakpoint { thread, pc }` with every thread stopped. `Session::wait` records the hit, and `Session::read_memory` hides trap bytes.
 7. **Publish:** the worker selects the frame named by the stop position (`select_frame_at`) and sends `ControllerEvent::Stopped` to the front end.
@@ -259,13 +329,20 @@ All operating-system and object-file format knowledge sits behind `Backend`, `Ob
 
 ### Rules
 
-1. `ferros-core`, `ferros-controller`, and `ferros-protocol` have no OS dependency (`mach2`, `libproc`, `libc`, or a platform crate), no OS `cfg` (`target_os`, `target_family`, `unix`, `windows`, `std::os::unix`, `std::os::windows`), no `unsafe`, and no object-file parser dependency (`object`).
+1. The portable crates, `ferros-core`, `ferros-controller`, and `ferros-protocol`, know nothing about an operating system or a file format. They have no `unsafe` and none of these:
+
+   | Not allowed | Names |
+   | --- | --- |
+   | OS dependency | `mach2`, `libproc`, `libc`, or a platform crate |
+   | OS `cfg` | `target_os`, `target_family`, `unix`, `windows`, `std::os::unix`, `std::os::windows` |
+   | Object-file parser dependency | `object` |
+
 2. `unsafe` is forbidden workspace-wide (`unsafe_code = "forbid"` in root `Cargo.toml`) and allowed only in `crates/ferros-macos` for raw Mach FFI.
 3. The CLI names a platform crate in exactly one file, `crates/ferros/src/platform.rs`. The only other `cfg(target_os)` switch outside the platform and test crates is `ferros-sdk`, which selects the host platform for embedders.
 4. `ferros-core` names no Mach-O terms, system library names, or kernel signal-frame layouts, even in comments: those come from `ObjectFormat` and `TargetRuntime`.
 5. Engine behavior is tested twice: against `MockBackend` in `ferros-core` / `tests/portable/backend_mock/` (any OS), and against real fixture processes in `crates/ferros-tests` (macOS arm64).
 
-[`scripts/check-boundary.sh`](https://github.com/JamalLyons/ferros/blob/trunk/scripts/check-boundary.sh) (`just check-boundary`) and `crates/ferros-lints/tests/` (`platform_boundary.rs`, `core_layers.rs`) enforce these rules on both Linux and macOS CI.
+CI enforces these rules on both Linux and macOS. To run the same checks yourself, use `just check-boundary`. It runs [`scripts/check-boundary.sh`](https://github.com/JamalLyons/ferros/blob/trunk/scripts/check-boundary.sh) and the tests in `crates/ferros-lints/tests/` (`platform_boundary.rs`, `core_layers.rs`).
 
 ### How to Add a Platform
 
@@ -302,8 +379,10 @@ pub fn create_session() -> ferros_core::Result<Session> {
 
 ## Error handling
 
-- **Library errors (`ferros-core`):** structured `DebuggerError` and `BackendError` enums using `thiserror` (`crates/ferros-core/src/error.rs`).
-- **Application errors (`ferros`):** `anyhow` context chains at the CLI boundary.
+| Errors from | Form | Where |
+| --- | --- | --- |
+| The library (`ferros-core`) | Structured `DebuggerError` and `BackendError` enums, using `thiserror` | `crates/ferros-core/src/error.rs` |
+| The application (`ferros`) | `anyhow` context chains | The CLI boundary |
 
 ## Testing
 

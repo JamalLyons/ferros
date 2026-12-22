@@ -131,7 +131,7 @@ just kill-fixtures
 It runs `ferros-dev reap` (process table, not `ps`), prints `killed <pid> <path>` for each process, and exits 0 when none match. Do not use `pkill -f ferros-fixture-`: it also kills fixtures that agents in other worktrees are debugging and fails their runs.
 
 ## Parallel worktrees
-Agents work in parallel git worktrees. A worktree not made by `wt switch -c` has an empty `target/`: run `wt step copy-ignored` once before the first build. Disk cleanup must not pass `--worktrees`, `--targets`, or `--discard-dirty` unless asked, and must pass `--ignore` for this worktree. Setup and flags: [Parallel worktrees](CONTRIBUTING.md#parallel-worktrees).
+Agents work in parallel git worktrees. A worktree not made by `wt switch -c` has an empty `target/`: run `wt step copy-ignored` once before the first build. Disk cleanup must not pass `--worktrees`, `--targets`, or `--discard-dirty` unless asked, and must pass `--ignore` for this worktree. On macOS the build and test recipes share compile permits with other worktrees; prefer them to bare `cargo`, or prefix it with `sh scripts/permits.sh` ([Compile permits](CONTRIBUTING.md#compile-permits)). Setup and flags: [Parallel worktrees](CONTRIBUTING.md#parallel-worktrees).
 
 ## Skills
 Shared skills are the `vendor/agent-skills` submodule (`.claude/skills/<name>` symlinks; `.claude/skills/ferros-rust-analyzer` is a plugin, not a skill). Do not commit a `just skills-sync` dirty submodule. Repo-local skills are `.agents/skills/<name>/SKILL.md`, invoked by `name`. Upkeep: [Agent skills](CONTRIBUTING.md#agent-skills).

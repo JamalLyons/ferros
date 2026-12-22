@@ -630,7 +630,7 @@ enum BenchAgents {
             try (encoder.encode(report) + Data("\n".utf8)).write(to: URL(fileURLWithPath: outPath))
         } catch { throw Fixtures.Setup(message: "write \(outPath): \(error.localizedDescription)") }
 
-        print("ferros \(commit), \(o.worktrees) worktrees, touch \(o.touch), median of \(o.runs) runs, \(report.machine.display)")
+        print("ferros \(commit), worktrees: \(o.worktrees), runs: \(o.runs) (medians), touched: \(o.touch), \(report.machine.display)")
         print("load average before the start: \(String(format: "%.1f", startLoad))")
         print(table(report.summary).render())
         for f in failureCounts(runs) { print("failed \(f.count)x: \(f.test)") }

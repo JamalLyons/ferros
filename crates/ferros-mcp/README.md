@@ -36,7 +36,7 @@ For clients configured with JSON (`mcpServers`):
 | `continue`, `step_over`, `step_into`, `step_out` | `timeout_ms`, `show`, `view`, `delta`, `base`, `full` | Resume (`continue`, `next`, `step`, `finish`) and return the `stopped` or `exited` event it leads to. The stop brings the stopped line's `operands` and the `locals` unless `show` or `delta: true` says otherwise (`["operands", "locals", "bt:4"]`, or `[]` for the stop alone); `delta: true` (with optional `base`) reports only what changed since the cached baseline (`base`, `changed`, `new`, `gone`, `same`) or falls back to full `locals` with `delta_fallback`; `view: "agent"` returns the compact agent record, `full: true` keeps addresses and forces full locals in delta mode. |
 | `wait` | `timeout_ms` | Wait again when a resume returned `state: running`. |
 | `interrupt` | | Stop the running program. |
-| `backtrace` | `limit` | The call stack. |
+| `backtrace` | `limit`, `user` | The call stack. `user: true` keeps only the program's own frames, at their full-stack indices, and counts the rest by origin in `hidden`. |
 | `locals` | | Arguments and locals of the selected frame. |
 | `print` | `expression` | A variable or a path into one. |
 | `tasks` | `chains` | Async (Tokio) tasks grouped by identical await chain (`chains` defaults to `true`; `false` lists every task). |

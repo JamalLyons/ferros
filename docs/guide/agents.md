@@ -26,22 +26,24 @@ Its tools follow the order of a debugging session:
 | To | Tools |
 | --- | --- |
 | Start | `launch`, `attach` |
-| Choose where to stop | `break` |
+| Choose where to stop, or collect values without stopping | `break` |
 | Resume | `continue`, `step_over`, `step_into`, `step_out` |
-| Look at the stop | `backtrace`, `locals`, `print` |
+| Look at the stop | `backtrace`, `locals`, `print`, `expand_value` |
+| Search a collection | `query` |
+| See async tasks | `tasks` |
 | Handle a program that keeps running | `wait`, `interrupt` |
-| Run any other Ferros command | `command` |
+| Run any other Ferros command (`pin`, `frame`, `catch panic`) | `command` |
 | End the session | `quit` |
 
-A resume tool returns the stop it leads to, so one call answers "where did it stop".
+A resume tool returns the stop it leads to, with the stopped line's values and the locals, so one call answers "where did it stop, and with what". `view: "agent"` makes that record compact, `delta: true` reports only what changed, and `tasks` groups tasks by await chain unless `chains` is `false`.
 
 Each session runs `ferros rpc` underneath. The signed `ferros` binary does the debugging, and `ferros-mcp` needs no entitlement of its own.
 
 > **Newer than `0.1.0-beta.2`.** These came after the current release. Until the next one they need a build [from source](/docs/installation/#build-from-source):
 >
-> - the `expand_value`, `tasks` and `query` tools;
+> - the `expand_value`, `tasks` and `query` tools, and `collect` and `where` on `break`;
 > - the `show`, `view`, `delta`, `base` and `full` arguments;
-> - `--show`, `--delta`, `--base`, `--view agent` and `pin`/`unpin`/`pins` on the command line.
+> - on the command line: `--show`, `--view agent`, `--delta`, `--base`, `--full`, `pin`/`unpin`/`pins`, `query`, `tasks --chains`, `bt --user` and `collect` on a logpoint.
 >
 > In `0.1.0-beta.2`, reach expanded values and tasks through the `command` tool.
 
@@ -51,7 +53,7 @@ Tool results are the same payloads `ferros rpc` returns. When Ferros reports an 
 
 ## The ferros-debug skill
 
-[`skills/ferros-debug/SKILL.md`](https://github.com/JamalLyons/ferros/blob/trunk/skills/ferros-debug/SKILL.md) is an [Agent Skill](https://agentskills.io): recipes for invariant breakpoints, map lookups and paged expansion, panics, failing tests, scripted `ferros rpc` loops, live sessions and attaching, and what each error code means. Copy the `ferros-debug` folder into your agent's skills folder (for Claude Code, `.claude/skills/` in your project or `~/.claude/skills/`):
+[`skills/ferros-debug/SKILL.md`](https://github.com/JamalLyons/ferros/blob/trunk/skills/ferros-debug/SKILL.md) is an [Agent Skill](https://agentskills.io). It teaches the agent view first, then a recipe per kind of bug: panics, invariant breakpoints, `collect` for how a value evolves, `--delta` and `pin` for stepping, `query` for large collections, `tasks --chains` for hangs, failing tests and live `ferros rpc` sessions, with what each error code means and what to do on an older `ferros`. Copy the `ferros-debug` folder into your agent's skills folder (for Claude Code, `.claude/skills/` in your project or `~/.claude/skills/`):
 
 ```sh
 git clone --depth 1 https://github.com/JamalLyons/ferros /tmp/ferros-src
@@ -70,19 +72,23 @@ a hang) that reading code and tests have not explained, debug it with ferros ins
 adding prints. Install: `brew install jamallyons/tap/ferros`. Build with `cargo build`
 first (debug info is required).
 
-Check an invariant in one call (stops only when the condition holds):
-```sh
-ferros launch --json -c 'break src/parse.rs:42 if count > 100' -c continue -c locals -c quit ./target/debug/my_app -- args
-```
-
-Read one map key with `print map["key"]`; never call a bare `expand_value`, always page with `expand_value <handle> <start> <count>`.
-
-Stop where a panic happens, with that frame's locals:
+Stop where a panic happens, with the line's values, the locals and your own frames in one record:
 ```sh
 ferros launch --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 --view agent' -c quit ./target/debug/my_app
 ```
-If that is rejected with `'continue' takes no arguments`, this ferros predates `--show`: use
-`-c continue -c locals -c 'bt 12'` instead.
+
+Check an invariant in one call (stops only when the condition holds):
+```sh
+ferros launch --json -c 'break src/parse.rs:42 if count > 100' -c 'continue --show operands,locals --view agent' -c quit ./target/debug/my_app -- args
+```
+
+Search a collection in the debugger instead of printing it: `query map | where < 0`,
+`query items | where is Err`, `query items | len`. When stepping, pass `--delta --view agent`
+on every resume so each stop lists only what changed. For a hang in async code, `tasks --chains`.
+
+If `continue --show` is rejected with `'continue' takes no arguments`, this ferros predates
+these features: use `-c continue -c locals -c 'bt 12'`, read one map key with `print map["key"]`,
+and page values with `expand_value <handle> <start> <count>`, never a bare `expand_value`.
 
 An `error` line's `code` says what failed and its `detail.remedy` what to do next; for
 `permission_denied`, run `ferros report` and follow its `fix:` lines. Never use sudo. Docs: https://ferros.jamallyons.com/docs/agents/
@@ -90,16 +96,36 @@ An `error` line's `code` says what failed and its `detail.remedy` what to do nex
 
 Replace `src/parse.rs:42` and `./target/debug/my_app` with a source line and binary from your project.
 
+## What the agent sees
+
+Each command answers with one line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol.
+
+`continue`, `next`, `step` and `finish` resume the program. With `--json`, each one answers with a `stop` that says why and where the program stopped: `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and `data.location` names the function, file and line. `ferros rpc` does not hold the reply until the stop: a resume command answers `"state":"running"` at once, and the stop follows as an `event/stopped` notification.
+
+### The agent view
+
+A resume can also bring what you would read next. `continue --show operands,locals,bt:8 --view agent` (in `ferros rpc`, `{"show": ["operands", "locals", "bt:8"], "view": "agent"}`) answers with one compact record:
+
+```json
+{"reason":"panic","detail":"division by zero in batch-alpha record 7: 12648 / 0 (bias 1)","function":"scenarios::compute_ratio","at":"src/main.rs:69","source_line":"assert!(","stop":3,"frames":[{"index":5,"function":"scenarios::compute_ratio","at":"src/main.rs:69"},{"index":6,"function":"scenarios::process_record","at":"src/main.rs:61"}],"bt_hidden":{"std":10,"unknown":2},"locals":[{"name":"record_idx","value":"7","type":"usize"},{"name":"label","value":"\"batch-alpha\"","type":"&str"},{"name":"numerator","value":"12648","type":"u64"},{"name":"divisor","value":"0","type":"u32"}]}
+```
+
+- `operands`: the values on the stopped line, by path.
+- `frames`: the program's own frames (at most the `n` in `bt:<n>`), with the standard-library and unknown frames counted in `bt_hidden`.
+- `locals`: `{"name", "value", "type", "h"}` rows. `h` (such as `"7.1"`) is a handle that `expand_value` takes while the program stays at that stop.
+
+The MCP resume tools add `operands` and `locals` by default and take `show`, `view: "agent"`, `delta`, `base` and `full`. The [stop bundle](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#stop-bundle-and-agent-view-1272) section of the interface layer document describes every field.
+
 ## Cheap investigation recipes
 
-Four habits with today's commands keep an agent's context small and save round-trips:
+Each of these answers a question in one call that would otherwise take many stops or a large dump of values.
 
-### 1. Invariant breakpoints (`break file:line if path op literal`)
+### Invariant breakpoints (`break file:line if path op literal`)
 
-Instead of stopping on every loop iteration and reading `locals`, turn your hypothesis into a negated invariant on `break`. Ferros evaluates the condition in the session and stops only on the offending state:
+Instead of stopping on every loop iteration, turn your hypothesis into a negated invariant on `break`. Ferros evaluates the condition in the session and stops only on the offending state:
 
 ```sh
-ferros launch --json -c 'break src/main.rs:95 if running_sum < 0' -c continue -c locals -c quit ./target/debug/my_app
+ferros launch --json -c 'break src/main.rs:95 if running_sum < 0' -c 'continue --show operands,locals --view agent' -c quit ./target/debug/my_app
 ```
 
 A condition compares one value with one literal:
@@ -112,97 +138,59 @@ A condition compares one value with one literal:
 
 Arithmetic and function calls are not supported. Add `hits >= <n>` when the invariant only holds after warm-up.
 
-### 2. Direct map key lookup (`print map["key"]`)
+### How a value evolves (`log ... collect`)
 
-When you know the key in a `HashMap` or `BTreeMap`, read that entry straight from target memory instead of listing or expanding the map:
-
-```sh
-ferros launch --json -c 'break src/cache.rs:112' -c continue -c 'print map["key_1500"]' -c quit ./target/debug/my_app
-```
-
-Keys can be quoted strings (`"key_1500"`, matching `String` and `&str`), integers (including negative signed keys), booleans or chars, and you can project fields or elements past the entry (`print users["ada"].roles[0]`).
-
-### 3. Paged `expand_value` (`start` and `count`)
-
-Never send a bare `expand_value <handle>`. Pass a start and a count every time, so you choose the page size and can track your offset against `data.total`. The command is `expand_value <handle> <start> <count>`; in JSON-RPC and MCP the arguments are `{"handle": 1, "start": 0, "count": 8}`.
+When the question is how a value changed over many hits, not which hit was wrong, make the breakpoint a logpoint with `collect`. The program keeps running, and at the next stop or exit one `log_report` event sums up every hit:
 
 ```sh
-ferros launch --json -c 'break src/cache.rs:112' -c continue -c 'print map' -c 'expand_value 1 0 8' -c 'expand_value 1 8 8' -c quit ./target/debug/my_app
+ferros launch --json -c 'break src/main.rs:95 log sum={running_sum} collect where running_sum > 600' -c continue -c quit ./target/debug/my_app
 ```
 
-`count` is capped at 4096 (and defaults to 16 when omitted). Keep pages small when reading raw JSON, or scan larger pages in a shell script that filters with `jq`.
+```json
+{"version":1,"kind":"event","event":"log_report","data":{"breakpoint_id":1,"hits":16,"series":[{"path":"running_sum","first":"5","last":"1280","distinct":16,"runs":[{"value":"5","count":1},{"value":"20","count":1}]}],"samples":[{"hit":11,"thread_id":6147,"text":"sum=605"}]}}
+```
 
-### 4. Scripted `ferros rpc` loop (`sh` + `jq`) that prints only the answer
+Each `{path}` gets a series with its first and last value, how many distinct values it took (counted up to 32) and run-length `runs` (left empty past 32 runs). `where` keeps the message of up to 32 matching hits as `samples`. No `log` event is sent per hit. In `ferros rpc` the report is an `event/log_report` notification; the MCP `break` tool takes `log_message`, `collect: true` and `where`.
 
-Some investigations need several dynamic steps, such as paging through a collection for an unknown key or walking every Tokio task. Drive `ferros rpc launch` over named pipes in `sh` and filter with `jq`, so only the answer enters the model's context:
+### Stepping with `--delta` and `pin`
+
+Pass `--delta --view agent` on every resume, starting with the one that reaches the function you will step through, and each stop lists only what changed in that frame:
 
 ```sh
-sh -c '
-set -eu
-dir=$(mktemp -d "${TMPDIR:-/tmp}/ferros-rpc.XXXXXX")
-mkfifo "$dir/in" "$dir/out"
-trap '\''rm -rf "$dir"'\'' EXIT
-prog=$1; shift
-ferros rpc launch "$prog" -- "$@" <"$dir/in" >"$dir/out" &
-rpc=$!
-exec 3>"$dir/in" 4<"$dir/out"
-id=0
-req() {
-  id=$((id + 1))
-  printf '\''{"jsonrpc":"2.0","id":%d,"method":"%s","params":%s}\n'\'' "$id" "$1" "${2:-"{}"}" >&3
-  while IFS= read -r line <&4; do
-    case "$line" in *"\"id\":$id,"*|*"\"id\":$id}"*) printf "%s\n" "$line"; return ;; esac
-  done
-}
-wait_stop() {
-  while IFS= read -r line <&4; do
-    case "$line" in
-      *"\"method\":\"event/stopped\""*) return 0 ;;
-      *"\"method\":\"event/exited\""*) return 1 ;;
-    esac
-  done
-}
-req break '\''{"file":"src/cache.rs","line":112}'\'' >/dev/null
-req continue >/dev/null
-wait_stop
-h=$(req print '\''{"path":"map"}'\'' | jq -r ".result.data.variable.children_handle")
-start=0
-while :; do
-  page=$(req expand_value "{\"handle\":$h,\"start\":$start,\"count\":256}")
-  hit=$(printf "%s\n" "$page" | jq -r '\''.result.data.children[] | select(.value == "-1") | "\(.name) = \(.value)"'\'')
-  if [ -n "$hit" ]; then
-    printf "%s\n" "$hit"
-    break
-  fi
-  n=$(printf "%s\n" "$page" | jq ".result.data.children | length")
-  total=$(printf "%s\n" "$page" | jq ".result.data.total")
-  start=$((start + n))
-  [ "$n" -eq 0 ] || [ "$start" -ge "$total" ] && break
-done
-req quit >/dev/null
-exec 3>&- 4<&-
-wait "$rpc"
-' _ ./target/debug/my_app
+ferros launch --json -c 'break src/main.rs:262' -c 'continue --delta --view agent' -c 'pin threshold' -c 'next --delta --view agent' -c 'next --delta --view agent' -c quit ./target/debug/my_app
 ```
 
-## What the agent sees
+```json
+{"reason":"single_step","line":264,"source_line":"checksum = checksum.wrapping_add(1);","stop":20,"base":12,"changed":{"step_count":"0->1"},"same":["acc","delta","threshold","checksum","phase"],"pins":[{"path":"threshold","value":"250"}]}
+```
 
-Each command answers with one line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol.
+`changed` maps each path to `"<old>-><new>"` (or `{"old", "new", "h"}` for a value with children), `new` and `gone` list variables that entered or left scope, and `same` names the ones that did not change. The first stop in a frame, a thread switch, a restart, a wrong `base`, a missing CFA or `--full` returns full `locals` instead and names the reason in `delta_fallback`. `pin <path>` reports that path on every stop even when unchanged; `unpin <id | path>` removes it and `pins` lists them. The [delta stops](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#delta-stops-and-pinned-expressions-1275) section describes every field.
 
-`continue`, `next`, `step` and `finish` resume the program. With `--json`, each one answers with a `stop` that says why and where the program stopped:
+### Large collections (`query`)
 
-- `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason.
-- `data.location` names the function, file and line.
+`query <path> | <stage> | ...` filters, projects and counts a collection inside the debugger, so a 3,000-entry map costs the answer's lines rather than the map's:
 
-`ferros rpc` does not hold the reply until the stop. A resume command answers `"state":"running"` at once, and the stop follows as an `event/stopped` notification.
+```sh
+ferros launch --json -c 'break src/cache.rs:112' -c continue -c 'query map | len' -c 'query map | where < 0' -c 'query results | where is Err' -c quit ./target/debug/my_app
+```
 
-After `0.1.0-beta.2`, a resume can also bring what you would read next. `continue --show operands,locals,bt:4 --view agent` answers with one compact record:
+The stages are `len`, `keys`, `first n`, `slice a..b`, `map <rel>`, `where <rel> <op> <literal>`, `where <rel> is <Variant>`, `min`, `max` and `variants`; [Inspecting values](/docs/values/#query) explains each. In `ferros rpc` it is the `query` method with `{"query": "map | where < 0"}`, and in `ferros-mcp` the `query` tool.
 
-- `operands`: the values on the stopped line.
-- `frames`: the program's own frames, with the rest counted in `bt_hidden`.
-- the locals, as `{"name", "value", "type", "h"}` rows. `h` (such as `"7.1"`) is a handle that `expand_value` and `print` take while the program stays at that stop.
+For a single known key, `print map["key_1500"]` reads that entry directly (keys can be strings, integers, booleans or chars, and paths can continue past the entry: `print users["ada"].roles[0]`). When you need a value's children, never send a bare `expand_value <handle>`: pass a start and a count (`expand_value <handle> <start> <count>`, in JSON `{"handle": 1, "start": 0, "count": 8}`) so you choose the page size. `count` defaults to 16 and is capped at 4096.
 
-The MCP resume tools add `operands` and `locals` by default and take `show`, `view: "agent"`, `delta`, `base` and `full`. When stepping through a function, pass `--delta --view agent` (MCP `{"delta": true, "view": "agent"}`) so each step reports only `base`, `changed`, `new`, `gone` and `same` — falling back automatically to full `locals` (with `delta_fallback`) on the first stop in a frame, a thread switch, a restart, a base mismatch, a missing CFA, or `--full`. Use `pin <path>` / `unpin <id|path>` / `pins` to keep specific expressions reported on every stop even when unchanged. The [stop bundle](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#stop-bundle-and-agent-view-1272) and [delta stops](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#delta-stops-and-pinned-expressions-1275) sections describe every field.
+### Hangs and async tasks (`tasks --chains`)
+
+`tasks --chains` groups the live Tokio tasks by identical state and await chain, so a hang with hundreds of tasks fits in a few lines and the odd group stands out:
+
+```sh
+ferros launch --json -c 'break my_crate::handler' -c continue -c 'tasks --chains' -c 'bt --async 6' -c quit ./target/debug/my_app
+```
+
+```json
+{"version":1,"kind":"response","id":null,"command":"tasks","type":"async_task_chains","data":{"runtime":"tokio","groups":[{"ids":[1,2,3,4,5],"state":"idle","function":"my_app::worker_inner","at":"src/main.rs:123","root":"my_app::worker_outer"},{"ids":[6],"state":"idle","function":"my_app::await_lost_reply","at":"src/main.rs:139","root":"my_app::stuck_request"}],"stop":3}}
+```
+
+Each group has its task `ids`, `state`, the innermost `.await` in your code (`function` and `at`) and the `root` future. `bt --async <id>` then prints one task's chain. The MCP `tasks` tool groups by default. [Async debugging](/docs/async/) covers tasks, await-aware stepping and their limits.
 
 For more, see the [command reference](/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap) on `--json` and `ferros rpc`, [Error codes](/docs/error-codes/) for each code and the next step in `detail.remedy`, and the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) for every message.
 

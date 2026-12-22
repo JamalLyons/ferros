@@ -9,7 +9,7 @@ Agents: build the program with `cargo build` (debug info is required), then run 
 - [Install and build](https://ferros.jamallyons.com/docs/installation/): Homebrew install, building from source, requirements, a first session
 - [Signing and permissions](https://ferros.jamallyons.com/docs/signing/): the debugger entitlement, the Developer Tools Access prompt, `permission_denied`
 - [Coding agents](https://ferros.jamallyons.com/docs/agents/): the `ferros-mcp` MCP server, how an agent drives Ferros, the ferros-debug skill and an AGENTS.md snippet
-- [ferros-debug agent skill](https://github.com/JamalLyons/ferros/blob/trunk/skills/ferros-debug/SKILL.md): recipes for breakpoints, panics, failing tests, live sessions, attaching, and error codes
+- [ferros-debug agent skill](https://github.com/JamalLyons/ferros/blob/trunk/skills/ferros-debug/SKILL.md): the agent view (`--show`, `--view agent`), panics, invariant breakpoints, `collect` logpoints, `--delta` stepping and `pin`, `query` over collections, `tasks --chains` for hangs, failing tests, live sessions and error codes
 
 ## Machine interfaces
 

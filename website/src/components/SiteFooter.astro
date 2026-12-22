@@ -1,10 +1,11 @@
 ---
 import { siteLinks } from '../data/nav';
-import { repo, x } from '../data/site';
+import { discord, repo, x } from '../data/site';
 import Mark from './Mark.astro';
 
+// Discord is in the header of every page.
 const links = [
-  ...(await siteLinks()),
+  ...(await siteLinks()).filter((l) => l.href !== discord),
   { label: 'Known issues', href: '/docs/known-issues/' },
   { label: 'Roadmap', href: '/docs/roadmap/' },
   { label: 'Contributing', href: `${repo}/blob/trunk/CONTRIBUTING.md` },

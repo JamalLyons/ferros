@@ -313,6 +313,10 @@ h1#_top {
 .sl-markdown-content table:not(:where(.not-content *)) {
   font-size: 0.9rem;
   line-height: 1.55;
+}
+
+/* On the cells: a table narrower than the page would show a longer rule on top. */
+.sl-markdown-content th:not(:where(.not-content *)) {
   border-top: 1px solid var(--rule);
 }
 
@@ -368,6 +372,46 @@ h1#_top {
 @media (max-width: 49.99em) {
   .sl-markdown-content td:not(:first-child):not(:where(.not-content *)) {
     min-width: 11rem;
+  }
+
+  /* Two columns stack: the name, then what it means, so nothing needs sideways scrolling. */
+  .sl-markdown-content table:not(:has(th:nth-child(3))):not(:where(.not-content *)) {
+    :is(thead, tbody, tr:not([hidden]), th, td) {
+      display: block;
+    }
+
+    thead {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+
+    tbody,
+    tbody tr {
+      margin: 0;
+    }
+
+    tbody tr {
+      padding-block: 0.6rem;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    tbody tr:first-child {
+      border-top: 1px solid var(--rule);
+    }
+
+    td:not(:where(.not-content *)) {
+      padding: 0;
+      border: 0;
+    }
+
+    td + td {
+      margin-top: 0.2rem;
+    }
+
+    td code:not(:where(.not-content *)) {
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
   }
 }
 

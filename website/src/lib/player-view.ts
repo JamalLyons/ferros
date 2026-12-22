@@ -63,7 +63,7 @@ export function stackHtml(stop: Stop): string {
   const rows = stop.stack.map((f) =>
     f.hidden
       ? `<li class="hidden-frames">${f.hidden} library frames</li>`
-      : `<li${f.selected ? ' class="selected"' : ''}><span>${escape(f.function!)}</span> <span class="at">${escape(f.at!.replace('src/', ''))}</span></li>`,
+      : `<li${f.selected ? ' class="selected"' : ''}><span>${escape(f.function!).replaceAll('::', '::<wbr>')}</span> <span class="at">${escape(f.at!.replace('src/', ''))}</span></li>`,
   );
   return `<ol>${rows.join('')}</ol>`;
 }

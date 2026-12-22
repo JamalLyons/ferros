@@ -3,19 +3,13 @@
 // (tools/demo/capture/README.md): each button leads where ferros went when the capture
 // pressed it. Without JavaScript this is the first stop, complete and readable.
 import { Code } from 'astro:components';
-import { session, sources, SOURCE_ROWS } from '../lib/player';
+import { codeLines, session, sources } from '../lib/player';
 import { openAtStart, reasonText, stackHtml, variablesHtml } from '../lib/player-view';
 
 const first = session.stops[0];
-// Marks the first stop's line at build time; the script moves the mark.
-const markCurrent = (start: number) => ({
-  line(node: { properties: Record<string, unknown> }, line: number) {
-    if (line === first.line - start + 1) node.properties.class = 'line current';
-  },
-});
 ---
 
-<div class="player" tabindex="-1" role="group" aria-label="Recorded debugging session" style={`--rows:${SOURCE_ROWS}`}>
+<div class="player" tabindex="-1" role="group" aria-label="Recorded debugging session">
   <div class="controls" hidden>
     <button type="button" class="btn primary" data-command="next" aria-keyshortcuts="n">Next <kbd>n</kbd></button>
     <button type="button" class="btn" data-command="step" aria-keyshortcuts="s">Step in <kbd>s</kbd></button>
@@ -26,7 +20,7 @@ const markCurrent = (start: number) => ({
     </span>
   </div>
   <p class="reason">{reasonText(first)}</p>
-  <div class="source">
+  <div class="source code-lines">
     {
       sources.map((s) => (
         <div data-file={s.file} data-start={s.start} hidden={s.file !== first.file} style={`--start:${s.start - 1}`}>
@@ -34,7 +28,7 @@ const markCurrent = (start: number) => ({
             code={s.code}
             lang="rust"
             theme="css-variables"
-            transformers={s.file === first.file ? [markCurrent(s.start)] : []}
+            transformers={[codeLines(s.start, s.file === first.file ? first.line : undefined)]}
           />
         </div>
       ))

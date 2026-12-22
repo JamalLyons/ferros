@@ -62,7 +62,7 @@ The docs are whatever is deployed from `trunk`.
 - **Theme.** `theme.mjs` names one folder of `themes/`. Its `theme.json` fills `src/styles/tokens.css`, and its shader and stills are the hero art. To try the alternate, change that value to `oxide-map`.
 - **Copper** (`--accent`) marks the current stop, the bug, the primary action and focus. Nothing else.
 - **Art.** The still image is the first paint. `src/theme/metal.ts` draws the shader over it, capped at 30 fps and 1.5x resolution, and falls back to the still without WebGL, with reduced motion, or when the machine cannot keep up.
-- **Debugger output is recorded, never typed.** See [`tools/demo/capture`](../tools/demo/capture/README.md). Do not show a feature the current release lacks as if it had it.
+- **Debugger output is recorded, never typed.** See [`tools/demo/capture`](../tools/demo/capture/README.md). Do not show a feature the current release lacks as if it had it. Every release needs new recordings: the last step of [Releasing](../CONTRIBUTING.md#releasing). The build fails while a recording and `src/data/site.ts` name different versions.
 - **Transcripts** in `docs/guide/` use ` ```ferros ` fences, which color prompts, stops and values.
 - **Dark by default.** The docs remember a reader's choice of light. Other pages are dark, with `.pale` sections on the light tokens.
 - **Spaces.** Astro drops a line break before a tag. End the line with `{' '}` when a link or code starts the next one.

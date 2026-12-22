@@ -16,17 +16,23 @@
 
 /* Hero */
 .hero {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  min-height: max(100svh, 38rem);
+}
+
+/* The art and the text over it. The dock below is solid. */
+.stage {
   position: relative;
   display: grid;
   align-items: center;
-  min-height: max(100svh, 38rem);
-  padding-top: var(--bar);
+  padding-block: calc(var(--bar) + 1rem) 1rem;
   isolation: isolate;
 }
 
 /* The art stays at full strength on the right. Behind the text it falls back toward the page
    color, as far as the headline reaches (about 8.3 times its size). */
-.hero::before {
+.stage::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -42,7 +48,7 @@
   pointer-events: none;
 }
 
-.hero > .metal {
+.stage > .metal {
   z-index: -1;
 }
 
@@ -83,12 +89,12 @@
 }
 
 @media (max-width: 60rem) {
-  .hero {
+  .stage {
     align-items: end;
-    padding: 74vw 0 1.25rem;
+    padding: min(74vw, 45svh) 0 1rem;
   }
 
-  .hero::before {
+  .stage::before {
     background:
       linear-gradient(180deg, color-mix(in srgb, var(--bg) 88%, transparent) 1.5rem, transparent 7rem),
       linear-gradient(
@@ -106,6 +112,20 @@
   .hero .lead {
     margin: 0.9rem 0 1.25rem;
     font-size: var(--t3);
+  }
+}
+
+/* Tablets: the headline starts higher up the art, so the page color does too. */
+@media (min-width: 40.01rem) and (max-width: 60rem) {
+  .stage::before {
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--bg) 88%, transparent) 1.5rem, transparent 7rem),
+      linear-gradient(
+        0deg,
+        color-mix(in srgb, var(--bg) 94%, transparent) 0,
+        color-mix(in srgb, var(--bg) 80%, transparent) 22rem,
+        transparent 32rem
+      );
   }
 }
 
@@ -130,6 +150,11 @@ section p {
 
 section code {
   font-size: var(--t2);
+}
+
+/* The dock's link lands on the section, not on the strip above it. */
+.session {
+  scroll-margin-top: -1rem;
 }
 
 .session .wrap {
@@ -183,7 +208,6 @@ kbd {
   border: 1px solid var(--rule);
   border-radius: 8px;
   background: var(--raised);
-  --row: 1.3125rem;
   font-size: var(--t1);
 }
 
@@ -256,46 +280,73 @@ kbd {
   grid-area: source;
   position: relative;
   border-inline-end: 1px solid var(--rule);
-  overflow: auto;
+  overflow: hidden auto;
 }
 
 .source pre {
-  min-width: max-content;
   padding-block: 0.6rem;
+}
+
+/* Side by side, the pane is as tall as its tallest file, so changing file moves nothing. */
+@media (min-width: 60.01rem) {
+  .source {
+    display: grid;
+  }
+
+  .source > div {
+    grid-area: 1 / 1;
+  }
+
+  .source > [hidden] {
+    display: block;
+    visibility: hidden;
+  }
+}
+
+/* Numbered source, in the player and in the hero's dock. A long line wraps two characters past
+   its own indent, so its number shows once and the text still copies as written. */
+.code-lines pre {
   background: none !important;
   line-height: var(--row);
   counter-reset: line var(--start);
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
 }
 
-.source code {
+.code-lines code {
   font-size: var(--t1);
 }
 
-.source .line {
+.code-lines .line {
+  --hang: calc((var(--indent) + 2) * 1ch);
+  position: relative;
   display: inline-block;
-  min-width: 100%;
+  vertical-align: top;
+  width: 100%;
   min-height: var(--row);
-  padding-inline-end: 1rem;
+  padding-inline: calc(var(--number) + 1.25em + var(--hang)) 1rem;
   border-inline-start: 3px solid transparent;
+  text-indent: calc(-1 * var(--hang));
 }
 
-.source .line::before {
+.code-lines .line::before {
   counter-increment: line;
   content: counter(line);
-  display: inline-block;
-  width: 3.25em;
-  margin-inline-end: 1.25em;
+  position: absolute;
+  left: 0;
+  width: var(--number);
   color: var(--dim);
   text-align: end;
+  text-indent: 0;
   user-select: none;
 }
 
-.source .current {
+.code-lines .current {
   border-color: var(--accent-fill);
   background: var(--stop-bg);
 }
 
-.source .current::before {
+.code-lines .current::before {
   color: var(--ink);
   font-weight: 700;
 }
@@ -327,7 +378,7 @@ kbd {
 
 .stack {
   grid-area: stack;
-  height: 8.75rem;
+  height: 9.25rem;
   border-top: 1px solid var(--rule);
 }
 
@@ -363,19 +414,21 @@ kbd {
   padding-inline-start: 1.1rem;
 }
 
-.variables summary,
-.variables .leaf {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* Long values wrap under their own name. */
+.variables :is(summary, .leaf) {
+  --hang: 2rem;
+  padding-inline-start: var(--hang);
+  overflow-wrap: anywhere;
+  text-indent: calc(-1 * var(--hang));
 }
 
 .variables .leaf {
-  padding-inline-start: 1.1rem;
+  --hang: 0.9rem;
+  padding-inline-start: 2rem;
 }
 
 .variables li li.leaf {
-  padding-inline-start: 2.2rem;
+  padding-inline-start: 3.1rem;
 }
 
 .variables summary {
@@ -409,12 +462,14 @@ kbd {
   display: flex;
   justify-content: space-between;
   gap: 1rem;
-  white-space: nowrap;
 }
 
 .stack li span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+
+.stack .at {
+  white-space: nowrap;
 }
 
 .stack .at,
@@ -426,8 +481,10 @@ kbd {
   font-weight: 700;
 }
 
-/* On the player, not `:root`: these must resolve to the light tokens around it. */
-.player {
+/* Not on `:root`: these must resolve to the tokens around each block. */
+:is(.player, .dock) {
+  --row: 1.3125rem;
+  --number: 3.25em;
   --astro-code-foreground: currentColor;
   --astro-code-background: transparent;
   --astro-code-token-constant: var(--code-value);
@@ -716,18 +773,26 @@ figcaption {
 }
 
 .machine pre {
-  overflow-x: auto;
   padding: 1rem 1.15rem;
   border: 1px solid var(--rule);
   border-radius: 8px;
   background: var(--raised);
-  line-height: 1.7;
+  font-size: var(--t1);
+  line-height: 1.9;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .machine pre code {
   font-size: var(--t1);
+}
+
+/* Wrapped JSON stays inside its own indent. */
+.machine .field {
+  display: inline-block;
+  width: 100%;
+  padding-inline-start: 4ch;
+  text-indent: -4ch;
 }
 
 .machine .name {
@@ -898,9 +963,17 @@ figcaption {
     flex: 1 1 100%;
   }
 
+  .player {
+    --number: 2.5em;
+  }
+
   .variables .rows {
     flex: none;
     height: 14rem;
+  }
+
+  .stack {
+    height: 11.75rem;
   }
 
   .output {

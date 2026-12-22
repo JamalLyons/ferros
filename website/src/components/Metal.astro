@@ -137,4 +137,11 @@ const tallWebp = await getImage({ src: stillTall, format: 'webp', quality: 72 })
       bottom: auto;
     }
   }
+
+  /* Tablets are wide for the tall still: lift the opening clear of the headline. */
+  @media (min-width: 40.01rem) and (max-width: 60rem) {
+    .metal-frame {
+      translate: -50% -15%;
+    }
+  }
 </style>

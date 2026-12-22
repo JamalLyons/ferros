@@ -3,6 +3,7 @@ import { Picture, getImage } from 'astro:assets';
 import '../styles/landing.css';
 import tuiNarrow from '../../../docs/guide/images/tui-panic-narrow.webp';
 import tui from '../../../docs/guide/images/tui-panic.webp';
+import Dock from '../components/Dock.astro';
 import Install from '../components/Install.astro';
 import Metal from '../components/Metal.astro';
 import Player from '../components/Player.astro';
@@ -39,19 +40,22 @@ const alsoFails = [
   </script>
 
   <section class="hero">
-    <Metal />
-    <div class="hero-text">
-      <h1>{tagline}</h1>
-      <p class="lead">
-        Stop a running program and read its enums, hash maps and await chains as Rust, not as raw memory.
-      </p>
-      <Install />
-      <a class="docs-link" href="/docs/">Read the docs</a>
-      <p class="status">Beta ({release}). macOS on Apple Silicon only.</p>
+    <div class="stage">
+      <Metal />
+      <div class="hero-text">
+        <h1>{tagline}</h1>
+        <p class="lead">
+          Stop a running program and read its enums, hash maps and await chains as Rust, not as raw memory.
+        </p>
+        <Install />
+        <a class="docs-link" href="/docs/">Read the docs</a>
+        <p class="status">Beta ({release}). macOS on Apple Silicon only.</p>
+      </div>
     </div>
+    <Dock />
   </section>
 
-  <section class="session pale" aria-labelledby="session-h">
+  <section class="session pale" id="session" aria-labelledby="session-h">
     <div class="wrap">
       <header>
         <h2 id="session-h">One of these orders crashes the program</h2>
@@ -109,19 +113,17 @@ const alsoFails = [
           values through it instead of adding prints. <a href="/docs/agents/">Set up an agent</a>
         </p>
         <figure>
-          <pre
-            tabindex="0"
-            aria-label="Tool calls and results"><code><b>continue</b>
+          <pre><code><b>continue</b>
 {'{'}
-  <span class="name">"reason"</span>: <span class="value">"{stopped.reason}"</span>,
-  <span class="name">"detail"</span>: <span class="value">"{stopped.detail}"</span>,
-  <span class="name">"function"</span>: <span class="value">"{stopped.location.function}"</span>,
-  <span class="name">"line"</span>: <span class="value">{stopped.location.line}</span>
+<span class="field">  <span class="name">"reason"</span>: <span class="value">"{stopped.reason}"</span>,</span>
+<span class="field">  <span class="name">"detail"</span>: <span class="value">"{stopped.detail}"</span>,</span>
+<span class="field">  <span class="name">"function"</span>: <span class="value">"{stopped.location.function}"</span>,</span>
+<span class="field">  <span class="name">"line"</span>: <span class="value">{stopped.location.line}</span></span>
 {'}'}
 <b>print</b> {printed.arguments.expression}
 {'{'}
-  <span class="name">"type_name"</span>: <span class="value">"{item.type_name}"</span>,
-  <span class="name">"value"</span>: <span class="value">{JSON.stringify(item.value)}</span>
+<span class="field">  <span class="name">"type_name"</span>: <span class="value">"{item.type_name}"</span>,</span>
+<span class="field">  <span class="name">"value"</span>: <span class="value">{JSON.stringify(item.value)}</span></span>
 {'}'}</code></pre>
           <figcaption>An agent, through MCP. Fields shortened.</figcaption>
         </figure>

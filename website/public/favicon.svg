@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>g { fill: #48515a } @media (prefers-color-scheme: dark) { g { fill: #eef0f1 } }</style>
+  <g>
+    <path d="M25 3C13 4 4 11 4 21L11.5 33.5L18 36L21.5 28L16 25L15 20.5L24 15.5L27 8.5L20.5 13L14.5 14.5ZM17 36.5L7.5 35L.5 41.5L0 50L5 43.5L9 40.5L17 42ZM18.5 45L10.5 46.5L6.5 54L9 61.5L12 54.5L14 51.5L21 50Z"/>
+    <path d="M25 3C13 4 4 11 4 21L11.5 33.5L18 36L21.5 28L16 25L15 20.5L24 15.5L27 8.5L20.5 13L14.5 14.5ZM17 36.5L7.5 35L.5 41.5L0 50L5 43.5L9 40.5L17 42ZM18.5 45L10.5 46.5L6.5 54L9 61.5L12 54.5L14 51.5L21 50Z" transform="matrix(-1 0 0 1 64 0)"/>
+    <path fill-rule="evenodd" d="M32 21a17 17 0 1 0 .01 0ZM32 26.4a11.6 11.6 0 1 1-.01 0Z"/>
+  </g>
+  <circle cx="32" cy="38" r="7.2" fill="none" stroke="#c4672f" stroke-width="4.4"/>
+</svg>

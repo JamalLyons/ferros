@@ -1,0 +1,12 @@
+// Facts every page repeats. The release is the newest published tag; the install command
+// and the recordings in `recordings/` belong to it.
+export const site = 'https://ferros.jamallyons.com';
+export const repo = 'https://github.com/JamalLyons/ferros';
+export const discord = 'https://discord.gg/THJnqmUSuC';
+export const x = 'https://x.com/ferros_rs';
+export const install = 'brew install jamallyons/tap/ferros';
+export const release = '0.1.0-beta.2';
+export const releaseUrl = `${repo}/releases/tag/${release}`;
+export const tagline = 'The debugger that understands Rust';
+// assets/social-preview/social-preview.png, copied to public/. Re-copy after re-rendering it.
+export const shareImage = `${site}/social-preview.png`;

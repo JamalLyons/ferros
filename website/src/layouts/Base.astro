@@ -1,0 +1,67 @@
+---
+// The shell of every page outside the docs: metadata, header, footer.
+import { Font } from 'astro:assets';
+import '../styles/tokens.css';
+import '../styles/chrome.css';
+import SiteFooter from '../components/SiteFooter.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import { shareImage, site } from '../data/site';
+import { BLOG_TITLE } from '../lib/blog';
+import { colors } from '../theme';
+
+interface Props {
+  title: string;
+  description: string;
+  /** Title in link previews; defaults to `title`. */
+  shareTitle?: string;
+  type?: 'website' | 'article';
+  /** Landing only: the header is clear until the page scrolls, so the art reaches the top. */
+  overlay?: boolean;
+}
+const { title, description, shareTitle = title, type = 'website', overlay = false } = Astro.props;
+const canonical = new URL(Astro.url.pathname, site).href;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content={colors.dark.bg} />
+    <meta name="color-scheme" content="dark" />
+    <Font cssVariable="--font-sans" preload />
+    <Font cssVariable="--font-mono" preload />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="canonical" href={canonical} />
+    <link rel="alternate" type="application/rss+xml" title={BLOG_TITLE} href="/blog/rss.xml" />
+    <meta property="og:type" content={type} />
+    <meta property="og:site_name" content="Ferros" />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:title" content={shareTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={shareImage} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta
+      property="og:image:alt"
+      content="The Ferros logo and name beside a screenshot of its terminal UI stopped in a Rust program"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@ferros_rs" />
+    <meta name="twitter:title" content={shareTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={shareImage} />
+    <slot name="head" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class:list={['site-header', { overlay }]}><SiteHeader /></header>
+    <main id="main"><slot /></main>
+    <SiteFooter />
+  </body>
+</html>

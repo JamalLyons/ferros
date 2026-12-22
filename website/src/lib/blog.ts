@@ -2,7 +2,8 @@ import { getCollection, type CollectionEntry } from 'astro:content';
 
 export type BlogPost = CollectionEntry<'blog'>;
 
-export const SITE_URL = 'https://ferros.jamallyons.com';
+export { site as SITE_URL } from '../data/site';
+import { site as SITE_URL } from '../data/site';
 export const BLOG_TITLE = 'Ferros Blog';
 export const BLOG_DESCRIPTION =
   'Deep dives on Mach, DWARF, unwinding, and building a Rust debugger from the syscall up.';
@@ -19,6 +20,11 @@ export async function getBlogPosts(): Promise<BlogPost[]> {
   const showDrafts = includeDrafts();
   const posts = await getCollection('blog', ({ data }) => showDrafts || !data.draft);
   return posts.sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf());
+}
+
+/** True once one non-draft post exists. Drafts never put the blog in the header or footer. */
+export async function hasPublishedPosts(): Promise<boolean> {
+  return (await getCollection('blog', ({ data }) => !data.draft)).length > 0;
 }
 
 export function postPath(id: string): string {

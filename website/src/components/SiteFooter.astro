@@ -1,0 +1,22 @@
+---
+import { siteLinks } from '../data/nav';
+import { repo, x } from '../data/site';
+import Mark from './Mark.astro';
+
+const links = [
+  ...(await siteLinks()),
+  { label: 'Known issues', href: '/docs/known-issues/' },
+  { label: 'Roadmap', href: '/docs/roadmap/' },
+  { label: 'Contributing', href: `${repo}/blob/trunk/CONTRIBUTING.md` },
+  { label: 'X', href: x },
+];
+---
+
+<footer class="foot">
+  <a class="brand" href="/">
+    <Mark />
+    <span translate="no">Ferros</span>
+  </a>
+  <nav aria-label="Footer">{links.map((l) => <a href={l.href}>{l.label}</a>)}</nav>
+  <p>From <i lang="la">ferrum</i>, iron: what rust is made of. Apache-2.0.</p>
+</footer>

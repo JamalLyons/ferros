@@ -1,0 +1,20 @@
+---
+// The small logo: the crab silhouette and the copper ring, redrawn with parts thick enough
+// to survive 20-64 px. Use the detailed `src/assets/ferros-logo.png` at 200 px and up.
+// `public/favicon.svg` is the same drawing with fixed colors; change both together.
+interface Props {
+  size?: number;
+}
+const { size = 28 } = Astro.props;
+const half =
+  'M25 3C13 4 4 11 4 21L11.5 33.5L18 36L21.5 28L16 25L15 20.5L24 15.5L27 8.5L20.5 13L14.5 14.5ZM17 36.5L7.5 35L.5 41.5L0 50L5 43.5L9 40.5L17 42ZM18.5 45L10.5 46.5L6.5 54L9 61.5L12 54.5L14 51.5L21 50Z';
+---
+
+<svg class="mark" viewBox="0 0 64 64" width={size} height={size} aria-hidden="true" focusable="false">
+  <g fill="currentColor">
+    <path d={half}></path>
+    <path d={half} transform="matrix(-1 0 0 1 64 0)"></path>
+    <path fill-rule="evenodd" d="M32 21a17 17 0 1 0 .01 0ZM32 26.4a11.6 11.6 0 1 1-.01 0Z"></path>
+  </g>
+  <circle cx="32" cy="38" r="7.2" fill="none" stroke="var(--accent-fill)" stroke-width="4.4"></circle>
+</svg>

@@ -1,7 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
-import { defineConfig } from 'astro/config';
+import { defineConfig, fontProviders } from 'astro/config';
+import { themeDir, themeTokens } from './theme.mjs';
+
+// The fonts are npm packages; Astro copies the files, writes the `@font-face` rules and adds
+// fallback faces with matching metrics, so text does not move when a font arrives.
+const latin =
+  'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD';
+const fontFile = (name) => `./node_modules/@fontsource-variable/${name}.woff2`;
 
 // One Astro project. `src/pages/index.astro` is the marketing page at `/`.
 // Starlight loads canonical docs directly from `../docs/guide/` (see `src/content.config.ts`),
@@ -10,9 +17,46 @@ import { defineConfig } from 'astro/config';
 export default defineConfig({
   site: 'https://ferros.jamallyons.com',
   trailingSlash: 'always',
+  fonts: [
+    {
+      name: 'Schibsted Grotesk Variable',
+      cssVariable: '--font-sans',
+      provider: fontProviders.local(),
+      fallbacks: ['sans-serif'],
+      options: {
+        variants: [
+          {
+            src: [fontFile('schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal')],
+            weight: '400 900',
+            style: 'normal',
+            unicodeRange: [latin],
+          },
+        ],
+      },
+    },
+    {
+      name: 'Martian Mono Variable',
+      cssVariable: '--font-mono',
+      provider: fontProviders.local(),
+      fallbacks: ['monospace'],
+      options: {
+        variants: [
+          {
+            src: [fontFile('martian-mono/files/martian-mono-latin-wdth-normal')],
+            weight: '100 800',
+            stretch: '75% 112.5%',
+            style: 'normal',
+            unicodeRange: [latin],
+          },
+        ],
+      },
+    },
+  ],
   vite: {
+    plugins: [themeTokens()],
     resolve: {
       alias: [
+        { find: /^@theme\//, replacement: themeDir },
         // MDX files in `../docs/guide/` sit outside `website/`, so Node resolution does not
         // walk into `website/node_modules/`. Point Starlight component imports there explicitly.
         {

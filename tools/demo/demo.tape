@@ -20,7 +20,8 @@ Set Columns 120
 Set Rows 34
 Set FontSize 16
 Set Padding 16
-Set Theme "Catppuccin Mocha"
+# The website's terminal theme; keep it the same as capture/screens/common.tape.
+Set Theme { "name": "bore", "background": "#0e1113", "foreground": "#d5dadd", "cursor": "#eef0f1", "selection": "#353c43", "black": "#1a1e22", "red": "#e69a8d", "green": "#b7cf9c", "yellow": "#d9c08a", "blue": "#92b4d3", "magenta": "#e8844a", "cyan": "#9cc4c4", "white": "#d5dadd", "brightBlack": "#8b959e", "brightRed": "#e69a8d", "brightGreen": "#b7cf9c", "brightYellow": "#d9c08a", "brightBlue": "#92b4d3", "brightMagenta": "#e8844a", "brightCyan": "#9cc4c4", "brightWhite": "#eef0f1" }
 Set TypingSpeed 35ms
 Set WaitTimeout 60s
 

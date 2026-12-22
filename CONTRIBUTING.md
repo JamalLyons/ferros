@@ -526,7 +526,7 @@ macOS is waiting for you to approve a "Developer Tools Access" dialog. In a desk
 These are for diagnostics and for testing the harness's own failure paths:
 
 - `FERROS_TEST_UNSIGNED=1` runs without the debugger entitlement, to exercise the permission-failure path.
-- `FERROS_RUNNER_SKIP=1` runs the Cargo artifact unchanged, with no signature check. `just test` sets it, since unit tests need no entitlement; it saves about 30 ms per test process.
+- `FERROS_RUNNER_SKIP=1` runs the Cargo artifact unchanged, with no signature check. `just test` sets it, since unit tests need no entitlement; it saves about 30 ms per test process. `just test` also replaces the runner script with `/usr/bin/env` (`CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER`), which saves starting a shell per test.
 - `FERROS_TEST_FORCE_FAIL=1` makes the harness fail on purpose while a fixture is running, to check that it cleans up.
 
 ### How the runner caches signatures

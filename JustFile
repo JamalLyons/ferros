@@ -221,8 +221,10 @@ test:
     #!/usr/bin/env sh
     set -eu
     # These tests need no debugger entitlement: skip the runner's signature checks.
+    # `env` replaces the runner script: its shell costs about 5 ms of CPU for each of the ~1,500 tests.
     FERROS_RUNNER_SKIP=1
-    export FERROS_RUNNER_SKIP
+    CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER=/usr/bin/env
+    export FERROS_RUNNER_SKIP CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER
     # A new or changed insta snapshot fails instead of being written; review with `cargo insta review`.
     INSTA_UPDATE=no
     export INSTA_UPDATE
@@ -596,7 +598,8 @@ test-crate CRATE:
     else
         # Non-integration crates need no debugger entitlement: skip the runner's signature checks.
         FERROS_RUNNER_SKIP=1
-        export FERROS_RUNNER_SKIP
+        CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER=/usr/bin/env
+        export FERROS_RUNNER_SKIP CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER
     fi
     INSTA_UPDATE=no
     export INSTA_UPDATE

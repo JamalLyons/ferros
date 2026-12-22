@@ -30,6 +30,10 @@ pub struct Job {
 impl Job {
     pub const MAX_ATTEMPTS: u32 = 4;
 
+    pub fn new(id: u32, class: Class, duration: u64, failures: u32) -> Self {
+        Self { id, class, duration, failures, attempt: 0 }
+    }
+
     /// Slots this job runs with. From the third attempt on a job runs alone
     /// on half its slots, to rule out trouble between its own processes.
     pub fn cost(&self) -> u32 {

@@ -28,7 +28,7 @@ pub fn generate(jobs: u32, seed: u64) -> Vec<Job> {
                 994..=998 => 2,
                 _ => 5,
             };
-            Job { id, class, duration, failures, attempt: 0 }
+            Job::new(id, class, duration, failures)
         })
         .collect()
 }

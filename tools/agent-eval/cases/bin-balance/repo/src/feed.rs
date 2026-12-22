@@ -38,7 +38,7 @@ impl Feed {
                 _ => Zone::Bulk,
             };
             let on_hand = self.next(zone.capacity() as u64) as i64;
-            bins.insert(number, Bin { zone, on_hand, reserved: 0, touched: 0 });
+            bins.insert(number, Bin::new(zone, on_hand));
         }
         bins
     }

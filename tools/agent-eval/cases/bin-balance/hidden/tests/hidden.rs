@@ -6,7 +6,7 @@ use bin_balance::run_shift;
 use bin_balance::stock::Stock;
 
 fn bin(on_hand: i64) -> Bin {
-    Bin { zone: Zone::Ambient, on_hand, reserved: 0, touched: 0 }
+    Bin::new(Zone::Ambient, on_hand)
 }
 
 #[test]

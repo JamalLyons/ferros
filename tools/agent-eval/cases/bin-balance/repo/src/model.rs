@@ -27,6 +27,10 @@ pub struct Bin {
 }
 
 impl Bin {
+    pub fn new(zone: Zone, on_hand: i64) -> Self {
+        Self { zone, on_hand, reserved: 0, touched: 0 }
+    }
+
     pub fn free(&self) -> i64 {
         self.zone.capacity() - self.on_hand
     }

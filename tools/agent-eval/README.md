@@ -13,7 +13,7 @@ just agent-eval --cases tier-hang,session-gaps --arms with
 just agent-eval verify                        # check the cases themselves; no agent
 ```
 
-`tools/agent-eval/run.sh --help` lists every option. A full run starts real agent sessions and costs money: twelve cases, two arms, five runs is 120 sessions.
+`tools/agent-eval/run.sh --help` lists every option. A full run starts real agent sessions and costs money: sixteen cases, two arms, five runs is 160 sessions.
 
 Needs `cargo`, `git`, `jq`, the agent's CLI (`claude` for the default adapter) signed in, and `ferros` on `PATH` (Homebrew or `just install`). Both arms get the same `ferros`; only the skill differs.
 
@@ -88,10 +88,10 @@ Rerun `sh tools/agent-eval/summarize.sh <dir>` to regenerate `summary.md`.
 | `init-offset` | Every calibrated reading is shifted up by twice the zero point | Adversarial delta-stop case: `offset` is initialized with the wrong sign before the loop and never changes while stepping. |
 | `bin-balance` | 1 of 5,000 bins holds more than its journal says | A transfer from a bin to itself stores the target copy last, which adds the units. Built for `query`. |
 | `slot-drift` | Slots still in use after 9,000 jobs finish | A retry counts the attempt before releasing, so a job whose cost drops gives back fewer slots than it took. Built for `collect`. |
-| `limb-vm` | Two limbs of a big-number sum are one too low | The interpreter's `dec` overwrites the carry between limbs. Built for delta stops. |
+| `limb-vm` | Three limbs of a big-number sum are one too low | The interpreter's `dec` overwrites the carry between limbs. Built for delta stops. |
 | `shard-stall` | Hang with 40 healthy idle tasks | One shard needs a migration, which waits for a write lock while its own task holds the read guard. Built for `tasks --chains`. |
 
-The last four came after the first full run ([results](results/2026-12-22-haiku/README.md)), which fixed 11 of the first 12 cases every time and hardly used the newer features. Each has several modules and depends on data the program generates, and one feature exposes the bad value or the stuck task directly. `slot-drift` is the weakest match: `collect` shows the count sinking, not which release is short.
+The last four came after the first full run ([results](results/2026-12-22-haiku/README.md)), which fixed 11 of the first 12 cases every time and hardly used the newer features. Each has several modules, and only some of its input triggers the bug. `query`, delta stops and `tasks --chains` expose the bad value or the stuck task directly. `slot-drift` is the weakest match: `collect` on `Pool::release` sums up every release, but does not say which one is short.
 
 These sixteen cases were written for this harness. Each is a common bug pattern in Rust code (`nested-panic` to `init-offset` mirror the costly debugging paths measured in the review sessions, plus an adversarial case where the buggy value never changes while stepping), not a bug taken from a published project, and some (`duration-units`, `lru-refresh`) are readable from the source alone, so a skill that helps with runtime state may make no difference there. Report them as written cases; adding bugs from real projects' history makes a stronger set.
 
@@ -104,7 +104,7 @@ These sixteen cases were written for this harness. Each is a common bug pattern 
 - `hidden/`: files copied over the workspace before the check, normally `tests/hidden.rs`. They must fail on the bug and pass with the fix.
 - `fix.patch`: the known fix, a patch `git apply` accepts at the crate root.
 
-`just agent-eval verify` checks the last two for every case, and `just test-scripts` runs it.
+`just agent-eval verify` checks that `prompt.md` is there and runs the last two for every case, and `just test-scripts` runs it.
 
 ## Other agents
 

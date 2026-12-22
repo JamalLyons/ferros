@@ -43,12 +43,10 @@ Output: a `launched` event, then one `response` or `error` line per command, wit
 
 Then pick the recipe that fits the question, so you do not stop or print once per item:
 
-| Question | Use |
-| --- | --- |
-| Which entries of a big `Vec` or map are wrong? | `query <path> \| where ...` |
-| When does a value go wrong over many iterations? | a logpoint with `collect`, or `break ... if` on the bad value |
-| Which step changes a variable it should not? | `--delta` on every resume |
-| What is a hang waiting for? | `tasks --chains` (Tokio), or `threads` and `bt --user` |
+- Which entries of a big `Vec` or map are wrong? `query <path> | where <op> <literal>`.
+- When does a value go wrong over many iterations? A logpoint with `collect`, or `break ... if` on the bad value.
+- Which step changes a variable it should not? `--delta` on every resume.
+- What is a hang waiting for? `tasks --chains` (Tokio), or `threads` and `bt --user`.
 
 ## Recipe: find where a panic happens
 
@@ -159,7 +157,7 @@ ferros launch --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 -
 
 ## Recipe: a live session across separate shell calls
 
-`ferros rpc launch` keeps one session open and takes one JSON-RPC 2.0 request per line. To drive it from separate shell calls, feed it from a file in the project, so that two sessions never share one:
+`ferros rpc launch` keeps one session open and takes one JSON-RPC 2.0 request per line. To drive it from separate shell calls, feed it from a file in the project's `target/` (give a second session in the same project its own file names):
 
 ```sh
 : > target/ferros.in

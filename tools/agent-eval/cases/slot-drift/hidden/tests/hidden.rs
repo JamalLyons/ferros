@@ -2,7 +2,7 @@ use slot_drift::job::{Class, Job};
 use slot_drift::{Farm, simulate};
 
 fn job(class: Class, failures: u32) -> Job {
-    Job { id: 1, class, duration: 10, failures, attempt: 0 }
+    Job::new(1, class, 10, failures)
 }
 
 #[test]
@@ -27,7 +27,10 @@ fn every_number_of_failures_returns_every_slot() {
 
 #[test]
 fn late_attempts_still_run_on_half_the_slots() {
-    let costs: Vec<u32> =
-        (0..4).map(|attempt| Job { attempt, ..job(Class::Link, 0) }.cost()).collect();
+    let mut job = job(Class::Link, 0);
+    let costs = [0, 1, 2, 3].map(|attempt| {
+        job.attempt = attempt;
+        job.cost()
+    });
     assert_eq!(costs, [8, 8, 4, 4]);
 }

@@ -73,8 +73,9 @@ pub fn ferros_bin() -> &'static Path
     })
 }
 
-/// Path of the `ferros-mcp` binary, built on the first call. It is not signed: it debugs
-/// nothing itself, and runs [`ferros_bin`] (passed as `FERROS_BIN`) for each session.
+/// Path of the unsigned `ferros-mcp` binary, which runs [`ferros_bin`] for each session.
+/// `FERROS_MCP_BIN` when set, else built on the first call (Cargo replaces the file then,
+/// so a test process starting it at that moment can fail).
 ///
 /// # Panics
 ///
@@ -82,7 +83,7 @@ pub fn ferros_bin() -> &'static Path
 pub fn ferros_mcp_bin() -> &'static Path
 {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
-    BIN.get_or_init(|| build_binary("ferros-mcp"))
+    BIN.get_or_init(|| std::env::var_os("FERROS_MCP_BIN").map_or_else(|| build_binary("ferros-mcp"), PathBuf::from))
 }
 
 /// An empty directory for `XDG_CONFIG_HOME`, so no `ferros` a test starts reads the

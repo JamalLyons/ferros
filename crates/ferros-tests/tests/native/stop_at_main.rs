@@ -65,8 +65,11 @@ fn repl_start_runs_to_main_and_again_after_an_exit()
         assert!(reply.contains(&at_hello_main(&hello)), "{reply:?}");
         assert_eq!(ferros.send("breakpoints"), "no breakpoints\n");
         assert_eq!(ferros.send("start"), "", "an error goes to stderr");
-        let stderr = ferros.stderr();
-        assert!(stderr.contains("error: the program has already started"), "{stderr:?}");
+        assert!(
+            ferros.wait_for_stderr("error: the program has already started", transcript::COMMAND_TIMEOUT),
+            "{:?}",
+            ferros.stderr()
+        );
 
         let reply = ferros.send("continue");
         assert!(reply.contains("process exited with status 0"), "{reply:?}");

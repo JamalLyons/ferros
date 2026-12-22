@@ -1528,13 +1528,20 @@ const BACKOFF_SETTLE: Duration = Duration::from_millis(1300);
 /// passes 500 ms, so the seventh retry waits the full delay.
 const BACKOFF_SETTLED_ATTEMPTS: u32 = 7;
 
-/// The window the backoff test measures, at the 500 ms ceiling.
+/// The delay between attempts once the doublings are spent.
+const BACKOFF_CEILING: Duration = Duration::from_millis(500);
+
+/// The window the backoff test measures, at [`BACKOFF_CEILING`]. A loaded Mac stretches it.
 const BACKOFF_WINDOW: Duration = Duration::from_millis(1000);
 
-/// The most `task_suspend` attempts allowed within [`BACKOFF_WINDOW`]: two delays fit,
-/// plus one for the window's edges. At least one must happen: arrivals must not
-/// postpone the retry either.
-const BACKOFF_WINDOW_ATTEMPTS: u32 = 3;
+/// The most `task_suspend` attempts a correct backoff makes in `took`: one per full
+/// [`BACKOFF_CEILING`], plus one for the window's edges. At least one must happen: arrivals
+/// must not postpone the retry either. Scaled by the time the window really took, since
+/// sleeps overrun under load.
+fn backoff_attempts_allowed(took: Duration) -> u32
+{
+    u32::try_from(took.as_millis() / BACKOFF_CEILING.as_millis()).expect("a short window") + 1
+}
 
 /// Exceptions that arrive while a batch is held behind failing `task_suspend`s do not
 /// cut the backoff short (#198): the next attempt stays due one delay after the last.
@@ -1571,8 +1578,8 @@ fn exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry()
             std::thread::sleep(Duration::from_millis(10));
         }
 
-        let before = faults.exception_suspend_attempts();
         let began = std::time::Instant::now();
+        let before = faults.exception_suspend_attempts();
         let spacing = BACKOFF_WINDOW / u32::try_from(BACKOFF_THREADS).expect("thread count");
         for index in 1..BACKOFF_THREADS {
             diagnostics::send_sigusr1_to_thread(pid, index).expect("SIGUSR1 to a spinning thread");
@@ -1581,7 +1588,7 @@ fn exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry()
         let attempts = faults.exception_suspend_attempts() - before;
         let took = began.elapsed();
         assert!(
-            (1..=BACKOFF_WINDOW_ATTEMPTS).contains(&attempts),
+            (1..=backoff_attempts_allowed(took)).contains(&attempts),
             "{attempts} task_suspend attempts in {took:?} with a 500 ms backoff: arriving exceptions advanced the retry"
         );
         let quiet = d.session_mut().backend_mut().wait(Some(Duration::ZERO));

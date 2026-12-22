@@ -67,12 +67,13 @@ fn step_executes_one_instruction_at_a_time()
 /// Each resume hands the loop a `Continue` while it holds the stop. Before the fix the
 /// loop noticed that only when its 10 ms receive timed out, so every step took at least
 /// 10 ms: a few hundred steps through the unwinder took seconds, and the stepping tests
-/// over a caught panic timed out on a slower CI runner. Two hundred steps in less than a
-/// second leaves a wide margin either way (they take about 2 s at 10 ms each).
+/// over a caught panic timed out on a slower CI runner. A loaded Mac makes some steps slow
+/// but not all of them, so the fastest quarter is what must beat the poll.
 #[test]
 fn back_to_back_steps_do_not_wait_for_the_exception_loop_poll()
 {
-    const RUNS: u32 = 200;
+    const RUNS: usize = 200;
+    const POLL: Duration = Duration::from_millis(10);
     // Asserts a wall-clock window: no other timing or spinner test on this Mac runs meanwhile.
     let _timing = harness::exclusive_timing();
     harness::run(|t| {
@@ -86,13 +87,19 @@ fn back_to_back_steps_do_not_wait_for_the_exception_loop_poll()
             .write_memory(tick, &original)
             .expect("restore the original bytes");
 
-        let started = Instant::now();
+        let mut took = Vec::with_capacity(RUNS);
         for n in 1..=RUNS {
+            let started = Instant::now();
             let event = step(&mut d, thread);
+            took.push(started.elapsed());
             assert_eq!(event, StopEvent::SingleStep { thread }, "step {n} ended with another stop");
         }
-        let elapsed = started.elapsed();
-        assert!(elapsed < Duration::from_secs(1), "{RUNS} instruction steps took {elapsed:?}");
+        took.sort_unstable();
+        let quarter = took[RUNS / 4];
+        assert!(
+            quarter < POLL / 2,
+            "a quarter of {RUNS} instruction steps took {quarter:?} or less: steps wait for the poll"
+        );
     });
 }
 

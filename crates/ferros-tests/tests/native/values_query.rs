@@ -26,6 +26,15 @@ fn stop_at_query(t: &harness::TestContext) -> (harness::Debuggee, Vec<Variable>)
     (d, variables)
 }
 
+/// The default options with time to spare. The default time budget (250 ms) ends a walk of
+/// 3,000 elements early on a loaded Mac; `ferros-core`'s unit tests cover running out of it.
+fn unhurried() -> QueryOptions
+{
+    let mut options = QueryOptions::default();
+    options.budget.max_time = Duration::from_secs(20);
+    options
+}
+
 fn run(d: &mut harness::Debuggee, variables: &[Variable], text: &str, options: QueryOptions) -> QueryOutput
 {
     let query = Query::parse(text).unwrap_or_else(|error| panic!("{text}: {error}"));
@@ -69,7 +78,7 @@ fn a_vec_of_results_is_counted_and_filtered_by_variant()
 {
     harness::run(|t| {
         let (mut d, variables) = stop_at_query(t);
-        let options = QueryOptions::default();
+        let options = unhurried();
 
         let output = run(&mut d, &variables, "results | len", options);
         assert_eq!((count(&output), output.visited, output.total), (3000, 0, Some(3000)));
@@ -116,7 +125,7 @@ fn structs_and_maps_are_projected_compared_and_keyed()
 {
     harness::run(|t| {
         let (mut d, variables) = stop_at_query(t);
-        let options = QueryOptions::default();
+        let options = unhurried();
 
         let output = run(&mut d, &variables, "jobs | where .id > 1 | map .name", options);
         assert_eq!(nodes(&output), vec![("[0]", r#""fetch""#), ("[2]", r#""store""#)]);
@@ -145,7 +154,7 @@ fn budgets_return_a_partial_result_with_a_cursor()
 {
     harness::run(|t| {
         let (mut d, variables) = stop_at_query(t);
-        let mut options = QueryOptions::default();
+        let mut options = unhurried();
         options.budget.max_visited = 1000;
 
         let output = run(&mut d, &variables, "results | where is Err | count", options);
@@ -160,7 +169,7 @@ fn budgets_return_a_partial_result_with_a_cursor()
         assert_eq!(count(&output), 3, "the rest, from the cursor");
         assert_eq!((output.visited, output.budget_exceeded), (2000, None));
 
-        let mut options = QueryOptions::default();
+        let mut options = unhurried();
         options.budget.max_bytes = 1;
         let output = run(&mut d, &variables, "results | variants", options);
         assert_eq!(
@@ -175,7 +184,7 @@ fn corrupt_lengths_and_cyclic_links_end_the_walk()
 {
     harness::run(|t| {
         let (mut d, variables) = stop_at_query(t);
-        let options = QueryOptions::default();
+        let options = unhurried();
         // Variables keep the bytes they were read with: read them again after a write.
         let reread = |d: &mut harness::Debuggee| d.selected_frame_variables().expect("fixture locals");
 

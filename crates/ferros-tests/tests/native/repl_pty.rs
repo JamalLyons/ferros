@@ -677,6 +677,16 @@ fn wait_for_state(pid: u32, letter: char, text: impl Fn() -> String)
     }
 }
 
+/// How many ticks `loop_counter` printed in `text`. A stop inside its `println!` lists the
+/// source line `println!("tick: {counter}")`, which is not a tick.
+fn ticks(text: &str) -> usize
+{
+    text.split("tick: ")
+        .skip(1)
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        .count()
+}
+
 /// Ctrl-Z while `continue` runs stops the program as well as ferros (issue #122).
 ///
 /// The terminal sends `SIGTSTP` only to ferros's foreground group. Ferros interrupts the
@@ -700,10 +710,10 @@ fn ctrl_z_while_the_program_runs_stops_it_then_ferros()
         wait_for_state(pid, 'T', || ferros.text());
 
         // The program does not run while ferros is suspended.
-        let before = ferros.text().matches("tick: ").count();
+        let before = ticks(&ferros.text());
         thread::sleep(Duration::from_millis(300));
         assert_eq!(
-            ferros.text().matches("tick: ").count(),
+            ticks(&ferros.text()),
             before,
             "the program kept running while ferros was suspended:\n{}",
             ferros.text()
@@ -721,7 +731,7 @@ fn ctrl_z_while_the_program_runs_stops_it_then_ferros()
         ferros.expect(PROMPT);
         thread::sleep(Duration::from_millis(100));
         let text = ferros.text();
-        assert_eq!(text.matches("tick: ").count(), before, "fg resumed the program:\n{text}");
+        assert_eq!(ticks(&text), before, "fg resumed the program:\n{text}");
 
         // The session goes on: `continue` runs the program again, Ctrl-C stops it.
         ferros.type_line("continue");

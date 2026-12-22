@@ -1,0 +1,26 @@
+---
+import { Font } from 'astro:assets';
+import Default from '@astrojs/starlight/components/Head.astro';
+
+// The Terminal UI page was split; its old section links still arrive at the first page.
+const moved =
+  Astro.locals.starlightRoute.id === 'docs/tui' &&
+  JSON.stringify({
+    launch: ['pick-a-target-ferros-tui'],
+    screen: ['the-screen', 'panes', 'breakpoint-marks', 'layout-by-terminal-size', 'mouse', 'colors-and-ascii', 'config-file'],
+    output: ['program-output-and-stdin', 'errors-exits-and-suspend'],
+    keys: ['keys', 'run', 'navigate', 'breakpoints', 'search', 'other', 'disassembly', 'pane-keys', 'commands'],
+  });
+---
+
+<Default />
+<Font cssVariable="--font-sans" preload />
+<Font cssVariable="--font-mono" preload />
+{
+  moved && (
+    <script
+      is:inline
+      set:html={`for (const [page, ids] of Object.entries(${moved})) if (ids.includes(location.hash.slice(1))) location.replace('/docs/tui/' + page + '/' + location.hash);`}
+    />
+  )
+}

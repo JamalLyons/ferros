@@ -104,16 +104,16 @@ const tallWebp = await getImage({ src: stillTall, format: 'webp', quality: 72 })
 
   .metal-toggle {
     position: absolute;
-    right: calc(var(--gutter) - 0.5rem);
-    bottom: 0.25rem;
+    right: var(--gutter);
+    bottom: 1rem;
     z-index: 1;
     min-height: 2.75rem;
     padding: 0 0.75rem;
     border: 0;
-    background: none;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
     color: var(--ink);
     font: 500 var(--t1) / 1 var(--sans);
-    text-shadow: 0 0 6px var(--bg), 0 0 2px var(--bg);
     cursor: pointer;
   }
 
@@ -133,7 +133,7 @@ const tallWebp = await getImage({ src: stillTall, format: 'webp', quality: 72 })
 
     .metal-toggle {
       top: var(--bar);
-      right: 0.25rem;
+      right: var(--gutter);
       bottom: auto;
     }
   }

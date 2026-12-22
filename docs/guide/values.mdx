@@ -40,7 +40,7 @@ Every stop, resume, step, and `thread` resets the selection. A stop selects the 
 
 From the [walkthrough](/docs/walkthrough/), in `main`:
 
-```text
+```ferros
 seed: u64 = 40
 point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 } #1
 pair: (u64, &str) = (40, "two") #2
@@ -64,7 +64,7 @@ A value with fields, elements, or a pointee ends in `#<handle>`; see [expand_val
 | `*name` | The value a reference, `Box`, raw pointer, `Rc`, `Arc`, live `Weak`, `Pin`, `Cell`, `RefCell`, or `Cow` points to or holds. |
 | `(path)` | Grouping, as in `(*name).field`. |
 
-```text
+```ferros
 (ferros) print point.x
 point.x: i32 = 3
 (ferros) print numbers[1]
@@ -115,7 +115,7 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 
 `expand_value <handle> [start [count]]` lists a page of the children of the value whose line ended in `#<handle>`, one per line, each with its own `#<handle>` when it has children. `start` defaults to 0 and `count` to 16 (at most 4096); pass `start` and `count` to reach further elements:
 
-```text
+```ferros
 (ferros) expand_value 3 1 2
 [1]: i32 = 20
 [2]: i32 = 30
@@ -124,6 +124,8 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 `locals`, `print`, `globals`, and `expand_value` each hand out new handles. Handles expire when the program resumes or its memory or registers change; an expired one is an error. JSON clients read the same number from `children_handle`.
 
 ## query
+
+`query` was added after `0.1.0-beta.2`; until the next release it needs a build [from source](/docs/installation/#build-from-source).
 
 `query <path> | <stage> | ...` filters, projects and counts a collection in the debugger, so a 3,000-entry map costs the answer's lines rather than the map's. The path is read as `print` reads it, from a local of the selected frame or a static. The stages:
 
@@ -138,7 +140,7 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 | `min`, `max` | the least or greatest integer, bool, char or string element |
 | `variants` | how many elements hold each enum variant |
 
-```text
+```ferros
 (ferros) query m | where is Err
 749: core::result::Result<u32, alloc::string::String> = Err("e749")
 1499: core::result::Result<u32, alloc::string::String> = Err("e1499")

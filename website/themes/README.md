@@ -15,4 +15,4 @@ Each theme has:
 
 Preview the live art from this directory with `python3 -m http.server 8123`, then open `http://localhost:8123/preview.html?theme=bore` or `?theme=oxide-map`.
 
-Both themes use the same token names, so switching means swapping the tokens, the shader and the still images.
+Both themes use the same token names. The site picks one in [`theme.mjs`](../theme.mjs); that value is all a switch changes.

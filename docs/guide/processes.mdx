@@ -53,7 +53,7 @@ On relaunch, after an exit or a `kill`, `file:line` and function breakpoints are
 
 `continue` prints the stop that ended it as one stable first line:
 
-```text
+```ferros
 stopped: breakpoint 1 at 0x100000f2c (thread 8963)
 stopped: step at 0x100000f30 (thread 8963)
 stopped: signal 11 (thread 8963)
@@ -66,7 +66,7 @@ process killed by signal 9
 
 A breakpoint or step stop with source information adds the function, the `file:line`, and the source line after it. A panic stop (with `catch panic`) carries the panic message and the first frame in your code, then that source line. A watchpoint stop adds the value before and after the access:
 
-```text
+```ferros
 stopped: watchpoint 1: counter (thread 8963)
   old = 1
   new = 2
@@ -127,7 +127,7 @@ In every mode, empty lines and lines starting with `#` are skipped. A failing co
 
 ## The program's input and output
 
-In the [terminal UI](/docs/tui/), the default on a terminal, a launched program's stdout and stderr are captured and shown in the Output pane, and its stdin is `/dev/null` unless `--stdin` says otherwise. `--stdin tty` runs it on a pseudo-terminal of its own instead, so it can prompt and read what you type: focus the Output pane, press `Enter` to type to the program, and `Esc` to give the keys back ([Program output and stdin](/docs/tui/#program-output-and-stdin)). `--stdin tty` needs the TUI.
+In the [terminal UI](/docs/tui/), the default on a terminal, a launched program's stdout and stderr are captured and shown in the Output pane, and its stdin is `/dev/null` unless `--stdin` says otherwise. `--stdin tty` runs it on a pseudo-terminal of its own instead, so it can prompt and read what you type: focus the Output pane, press `Enter` to type to the program, and `Esc` to give the keys back ([Program output and stdin](/docs/tui/output/#program-output-and-stdin)). `--stdin tty` needs the TUI.
 
 Outside the TUI, the debuggee shares Ferros's stdout and stderr by default: its output appears between the lines Ferros prints. Its stdin depends on the mode:
 

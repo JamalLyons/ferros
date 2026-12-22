@@ -1,9 +1,9 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
+import { site } from '../data/site';
 
 export type BlogPost = CollectionEntry<'blog'>;
 
-export { site as SITE_URL } from '../data/site';
-import { site as SITE_URL } from '../data/site';
+export const SITE_URL = site;
 export const BLOG_TITLE = 'Ferros Blog';
 export const BLOG_DESCRIPTION =
   'Deep dives on Mach, DWARF, unwinding, and building a Rust debugger from the syscall up.';

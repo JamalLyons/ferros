@@ -5,7 +5,7 @@ description: Inspecting Rust futures, listing Tokio 1.x tasks, await-aware stepp
 
 import { Aside } from '@astrojs/starlight/components';
 
-Ferros understands Rust's compiler-generated async state machines and the Tokio 1.x runtime directly from target memory and DWARF debug information, without executing code in the target process.
+Ferros lists the tasks of a Tokio program, walks the `.await` chain of any one of them, and steps over an `.await` even when the task wakes on another thread. It reads all of this from the stopped program's memory and debug information, and runs no code in it.
 
 You can:
 
@@ -13,6 +13,8 @@ You can:
 - List live Tokio 1.x tasks and walk any parked or running task's logical `.await` call chain.
 - Step across pending `.await` points with `next`, `step`, and `finish`, even across work-stealing OS threads.
 - Inspect async tasks from the REPL, the [terminal UI](/docs/tui/), [editors (`ferros dap`)](/docs/editors/), and scripts or agents (`--json` and `ferros rpc`).
+
+![The Async Tasks view of the Ferros terminal UI. Four Tokio tasks are listed, two running and two idle. Task 5 is selected: Stack shows its await chain, suspended in a semaphore's acquire and then in ship, and Source is on that .await line.](./images/tui-async.webp)
 
 ## Requirements and Tokio support
 
@@ -36,7 +38,7 @@ You can drill into a future with `print` paths such as `print fut.__awaitee.coun
 | Command | What it does |
 | --- | --- |
 | `tasks` | List every live Tokio task with its id, state (`running`, `scheduled`, `idle`, `complete`), polling OS thread (when running), current function / `.await` location, and spawn location (`(spawned at <file>:<line>:<column>)`, when built with `--cfg tokio_unstable`). `*` marks the selected task. |
-| `tasks --chains` | Group the tasks by identical state and await chain, one line per group: task ids, the innermost `.await` in your own code (`file:line`) and the root future. `bt --async <id>` prints a member's chain. |
+| `tasks --chains` | (After `0.1.0-beta.2`.) Group the tasks by identical state and await chain, one line per group: task ids, the innermost `.await` in your own code (`file:line`) and the root future. `bt --async <id>` prints a member's chain. |
 | `task <id>` | Select an async task by id (as listed by `tasks`). `bt`, `frame`, `up`, `down`, `locals`, and `print` then inspect that task's await chain and suspension-point locals. |
 | `task` | Show the currently selected async task and frame (or report that none is selected). |
 | `bt --async [task_id]` | Print the logical async call chain (innermost awaited frame first) without changing the selected task. The frame a thread is polling on its first poll, before it reaches an `.await`, reads `[running]`. Without `task_id`, shows the selected async task or, if none is selected, the task running on the selected OS thread. |
@@ -45,7 +47,7 @@ Selecting an OS thread with `thread <index>` or resuming execution (`continue`, 
 
 ### Example REPL session
 
-```text
+```ferros
 (ferros) tasks
   task 1 idle my_app::parked_leaf at src/main.rs:69
   task 2 idle my_app::parked_leaf at src/main.rs:69
@@ -109,7 +111,7 @@ When debugging a Tokio program in [VS Code, Zed, or Neovim (`nvim-dap`)](/docs/e
 Both interactive JSON-lines (`--json`) and JSON-RPC 2.0 (`ferros rpc`) expose two async commands:
 
 - `tasks` (no arguments): returns an `async_tasks_list` payload containing `runtime` (`"tokio"` or `null`), `tasks` (each with `id`, `state`, `thread_id`, `address`, `future`, and optional `name` and `spawn_location`, which are omitted when unknown), and an optional `diagnostic`.
-- `tasks` with `"args": {"chains": true}` (or `"--chains"`): returns an `async_task_chains` payload containing `runtime`, `groups` (each with `ids`, `state`, and optional `function`, `at` and `root`), and an optional `diagnostic`. The `ferros-mcp` `tasks` tool sends this by default.
+- `tasks` with `"args": {"chains": true}` (or `"--chains"`), after `0.1.0-beta.2`: returns an `async_task_chains` payload containing `runtime`, `groups` (each with `ids`, `state`, and optional `function`, `at` and `root`), and an optional `diagnostic`. The `ferros-mcp` `tasks` tool sends this by default.
 - `async_backtrace`: accepts a task id as a string (`"1"`) or structured params (`{"task_id": 1}`) and returns an `async_backtrace` payload with the task's logical `frames` (function, state, `await_location`, address, and `"polling": true` on the innermost frame of a running task).
 
 See [Command reference](/docs/cli/) for framing details and [Coding agents](/docs/agents/) for agent workflows.

@@ -5,21 +5,27 @@ description: Let a coding agent debug Rust with ferros, with the ferros-mcp serv
 
 A coding agent can run Ferros the same way a script does: `--json` prints one JSON object per line, and `ferros rpc` keeps a session open over JSON-RPC 2.0. An agent only reaches for a tool it knows about, so give it one of these.
 
+![A terminal running ferros launch with --json on the shipyard demo, filtered with jq. It prints two objects: the stop, with reason panic and the message order 1042: quantity must be positive, got -3; and the value of order.items[2], an Item with qty -3.](./images/agent-json.webp)
+
 ## The MCP server
 
-`ferros-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. An MCP client calls its tools: `launch`, `attach`, `break`, `continue`, `step_over`, `step_into`, `step_out`, `wait`, `interrupt`, `backtrace`, `locals`, `print`, `expand_value`, `tasks`, `query` (filter a collection in the debugger), `command` (any other ferros command) and `quit`. A resume tool returns the stop it leads to, so one call answers "where did it stop". Each session runs `ferros rpc` underneath, so the signed `ferros` binary does the debugging and `ferros-mcp` needs no entitlement of its own.
-
-The Homebrew formula installs it beside `ferros` from the first release that includes it; until then, build it from a checkout with `cargo install --locked --path crates/ferros-mcp`. Register it with your client, for example Claude Code:
+`ferros-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. The Homebrew formula installs it beside `ferros`, so after `brew install jamallyons/tap/ferros` you only register it with your client. For Claude Code:
 
 ```sh
 claude mcp add ferros -- /opt/homebrew/bin/ferros-mcp
 ```
 
-or a client configured with `mcpServers` JSON:
+For a client configured with `mcpServers` JSON:
 
 ```json
 {"mcpServers": {"ferros": {"command": "/opt/homebrew/bin/ferros-mcp"}}}
 ```
+
+Its tools follow a debugging session: `launch` or `attach`, `break`, then `continue`, `step_over`, `step_into` and `step_out`, then `backtrace`, `locals` and `print`. `wait` and `interrupt` handle a program that keeps running, `command` runs any other Ferros command, and `quit` ends the session. A resume tool returns the stop it leads to, so one call answers "where did it stop".
+
+Each session runs `ferros rpc` underneath. The signed `ferros` binary does the debugging, and `ferros-mcp` needs no entitlement of its own.
+
+> **Newer than `0.1.0-beta.2`.** The `expand_value`, `tasks` and `query` tools, the `show`, `view` and `full` arguments, and `--show` and `--view agent` on the command line came after the current release. Until the next one they need a build [from source](/docs/installation/#build-from-source). In `0.1.0-beta.2`, reach expanded values and tasks through the `command` tool.
 
 `ferros-mcp` runs the `ferros` next to it, or the one named by `--ferros <path>` or `FERROS_BIN`. Tool results are the same payloads `ferros rpc` returns; a Ferros error sets `isError` and keeps its `code` and `detail.remedy`. The [crate README](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-mcp/README.md) lists every tool's arguments.
 
@@ -53,7 +59,7 @@ Read one map key with `print map["key"]`; never call a bare `expand_value`, alwa
 
 Stop where a panic happens, with that frame's locals:
 ```sh
-ferros launch --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 --view agent' -c quit ./target/debug/my_app
+ferros launch --json -c 'catch panic' -c continue -c locals -c 'bt 12' -c quit ./target/debug/my_app
 ```
 
 An `error` line's `code` says what failed and its `detail.remedy` what to do next; for
@@ -151,7 +157,19 @@ wait "$rpc"
 
 ## What the agent sees
 
-Each command answers with one line. With `--json`, a resume command (`continue`, `next`, `step`, `finish`) answers with a `stop` whose `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and whose `data.location` names the function, file and line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol. In `ferros rpc`, a resume command answers `"state":"running"` at once and the stop follows as an `event/stopped` notification. A resume can also bring what you would read next: `continue --show operands,locals,bt:4 --view agent` answers with one compact record holding the stopped line's values (`operands`), the program's own frames (`frames`, the rest counted in `bt_hidden`) and the locals as `{"name", "value", "type", "h"}` rows, where `h` (such as `"7.1"`) is a handle `expand_value` and `print` take while the program stays at that stop. The MCP resume tools add `operands` and `locals` by default and take `show`, `view: "agent"` and `full`; the [stop bundle section](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#stop-bundle-and-agent-view-1272) describes every field. The [command reference](/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap) describes `--json` and `ferros rpc`, [Error codes](/docs/error-codes/) lists every error code with the next step Ferros puts in `detail.remedy`, and the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) lists every message.
+Each command answers with one line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol.
+
+With `--json`, a resume command (`continue`, `next`, `step`, `finish`) answers with a `stop`. Its `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and its `data.location` names the function, file and line. In `ferros rpc`, a resume command answers `"state":"running"` at once, and the stop follows as an `event/stopped` notification.
+
+After `0.1.0-beta.2`, a resume can also bring what you would read next. `continue --show operands,locals,bt:4 --view agent` answers with one compact record:
+
+- `operands`: the values on the stopped line.
+- `frames`: the program's own frames, with the rest counted in `bt_hidden`.
+- the locals, as `{"name", "value", "type", "h"}` rows. `h` (such as `"7.1"`) is a handle that `expand_value` and `print` take while the program stays at that stop.
+
+The MCP resume tools add `operands` and `locals` by default and take `show`, `view: "agent"` and `full`. The [stop bundle section](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#stop-bundle-and-agent-view-1272) describes every field.
+
+For more, see the [command reference](/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap) on `--json` and `ferros rpc`, [Error codes](/docs/error-codes/) for each code and the next step in `detail.remedy`, and the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) for every message.
 
 ## Docs for agents
 

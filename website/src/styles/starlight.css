@@ -1,80 +1,34 @@
-/*
- * Ferros docs theme. Machined steel with a copper ring: graphite surfaces, hairline steel
- * rules, copper only for links, the current page, and focus. Brand tokens are shared with
- * the landing page (src/styles/landing.css); keep the two in step.
- */
-@import '@fontsource-variable/schibsted-grotesk';
-@import '@fontsource-variable/martian-mono/wdth.css';
-
-/* Brand tokens: dark (default). */
-:root {
-  --ferros-bg: #14171b;
-  --ferros-surface: #1c2026;
-  --ferros-raised: #242a31;
-  --ferros-rule: #353d47;
-  --ferros-ink: #e7eaee;
-  --ferros-dim: #9aa4b0;
-  --ferros-faint: #6b7581;
-  --ferros-copper: #d0773a;
-  --ferros-copper-bright: #ec9a5a;
-  --ferros-copper-deep: #8a4318;
-
-  --ferros-body: #c9d0d8;
-  --ferros-link: var(--ferros-copper-bright);
-  --ferros-code-bg: #181b20;
-  --ferros-code-bar: #1c2026;
-  --ferros-active-bg: rgba(208, 119, 58, 0.1);
-  --ferros-focus: var(--ferros-copper-bright);
-}
-
-/* Brand tokens: light. */
-:root[data-theme='light'] {
-  --ferros-bg: #f3f4f6;
-  --ferros-surface: #ffffff;
-  --ferros-raised: #e9ecf0;
-  --ferros-rule: #d5dae0;
-  --ferros-ink: #15191e;
-  --ferros-dim: #4f5966;
-  --ferros-faint: #7b8591;
-  --ferros-copper: #a4521c;
-  --ferros-copper-bright: #a4521c;
-  --ferros-copper-deep: #7a3a12;
-
-  --ferros-body: #2a3139;
-  --ferros-link: var(--ferros-copper);
-  --ferros-code-bg: #ffffff;
-  --ferros-code-bar: #f7f8fa;
-  --ferros-active-bg: rgba(164, 82, 28, 0.08);
-  --ferros-focus: var(--ferros-copper);
-}
+/* The docs: Starlight mapped onto the shared tokens (tokens.css). */
 
 /* Starlight palette mapped onto the brand tokens. */
 :root {
-  --sl-font: 'Schibsted Grotesk Variable', 'Schibsted Grotesk', system-ui, sans-serif;
-  --sl-font-mono: 'Martian Mono Variable', 'Martian Mono', ui-monospace, monospace;
+  --sl-font: var(--sans);
+  --sl-font-mono: var(--mono);
+  --body: color-mix(in srgb, var(--ink) 88%, var(--dim));
+  --sl-nav-height: var(--bar);
 
-  --sl-color-accent-low: #3a2414;
-  --sl-color-accent: var(--ferros-copper);
-  --sl-color-accent-high: var(--ferros-copper-bright);
+  --sl-color-accent-low: var(--stop-bg);
+  --sl-color-accent: var(--accent-fill);
+  --sl-color-accent-high: var(--accent);
 
-  --sl-color-white: var(--ferros-ink);
-  --sl-color-gray-1: #d6dbe1;
-  --sl-color-gray-2: var(--ferros-body);
-  --sl-color-gray-3: var(--ferros-dim);
-  --sl-color-gray-4: var(--ferros-faint);
-  --sl-color-gray-5: var(--ferros-rule);
-  --sl-color-gray-6: var(--ferros-surface);
-  --sl-color-black: var(--ferros-bg);
+  --sl-color-white: var(--ink);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-2: var(--body);
+  --sl-color-gray-3: var(--dim);
+  --sl-color-gray-4: var(--dim);
+  --sl-color-gray-5: var(--rule);
+  --sl-color-gray-6: var(--surface);
+  --sl-color-black: var(--bg);
 
-  --sl-color-text: var(--ferros-body);
-  --sl-color-text-accent: var(--ferros-link);
-  --sl-color-bg: var(--ferros-bg);
-  --sl-color-bg-nav: var(--ferros-bg);
-  --sl-color-bg-sidebar: var(--ferros-bg);
-  --sl-color-bg-inline-code: var(--ferros-surface);
-  --sl-color-hairline-light: var(--ferros-rule);
-  --sl-color-hairline: var(--ferros-rule);
-  --sl-color-hairline-shade: var(--ferros-rule);
+  --sl-color-text: var(--body);
+  --sl-color-text-accent: var(--accent);
+  --sl-color-bg: var(--bg);
+  --sl-color-bg-nav: var(--bg);
+  --sl-color-bg-sidebar: var(--bg);
+  --sl-color-bg-inline-code: var(--surface);
+  --sl-color-hairline-light: var(--rule);
+  --sl-color-hairline: var(--rule);
+  --sl-color-hairline-shade: var(--rule);
   --sl-color-backdrop-overlay: rgba(10, 12, 15, 0.7);
 
   --sl-text-h1: 2rem;
@@ -91,15 +45,15 @@
 }
 
 :root[data-theme='light'] {
-  --sl-color-accent-low: #f1e2d6;
-  --sl-color-accent-high: var(--ferros-copper-deep);
-  --sl-color-gray-1: #1f252c;
-  --sl-color-gray-6: #e9ecf0;
-  --sl-color-gray-7: #eef0f3;
+  --sl-color-accent-low: var(--stop-bg);
+  --sl-color-accent-high: var(--accent);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-6: var(--surface);
+  --sl-color-gray-7: var(--raised);
   --sl-color-text-invert: #ffffff;
-  --sl-color-bg-nav: var(--ferros-surface);
-  --sl-color-bg-sidebar: var(--ferros-bg);
-  --sl-color-bg-inline-code: var(--ferros-raised);
+  --sl-color-bg-nav: var(--surface);
+  --sl-color-bg-sidebar: var(--bg);
+  --sl-color-bg-inline-code: var(--raised);
   --sl-color-backdrop-overlay: rgba(21, 25, 30, 0.35);
 }
 
@@ -113,55 +67,121 @@
 }
 
 body {
-  background: var(--ferros-bg);
-  color: var(--ferros-body);
+  background: var(--bg);
+  color: var(--body);
   font-feature-settings: 'ss01', 'tnum' 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 ::selection {
-  background: rgba(208, 119, 58, 0.3);
-  color: var(--ferros-ink);
+  background: var(--stop-bg);
+  color: var(--ink);
 }
 
 /* Focus: one visible copper ring everywhere. */
 :focus-visible {
-  outline: 2px solid var(--ferros-focus);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 3px;
 }
 
-/* ---------- Header ---------- */
+/* ---------- Header: the shared bar (header.css) inside Starlight's fixed header. ---------- */
 
-.header {
-  border-bottom: 1px solid var(--ferros-rule);
+header.header {
+  padding: 0;
+  border-bottom-color: var(--rule);
 }
 
-/* Starlight nests a second div.header inside header.header; only the outer one gets the rule. */
-.header .header {
-  border-bottom: 0;
+header.header .bar {
+  padding-inline: var(--sl-nav-pad-x);
 }
 
-.site-title {
-  gap: 0.6rem;
-  color: var(--ferros-ink);
-  font-size: 1.125rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+header.header site-search {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: center;
 }
 
-.site-title img {
-  height: 1.875rem;
-  width: 1.875rem;
-  object-fit: contain;
-  border-radius: 0;
+.theme-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 2.75rem;
+  height: 2.75rem;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: 500 var(--t2) / 1 var(--sans);
+  cursor: pointer;
+}
+
+.theme-button:hover {
+  color: var(--ink);
+}
+
+:root[data-theme='dark'] .theme-button .to-dark,
+:root[data-theme='light'] .theme-button .to-light {
+  display: none;
+}
+
+header.header .theme-button span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.menu-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 0.5rem 1rem;
+  border-top: 1px solid var(--rule);
+}
+
+.menu-foot nav {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.menu-foot nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline-end: 1.25rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+@media (max-width: 71.99em) {
+  header.header .bar-links a {
+    padding-inline: 0.6rem;
+  }
+}
+
+/* Below the sidebar breakpoint the site links live in the menu. */
+@media (max-width: 49.99em) {
+  header.header .bar {
+    padding-inline-end: calc(var(--sl-nav-pad-x) + var(--sl-menu-button-size) + 0.5rem);
+  }
+
+  header.header :is(.bar-links, .theme-button) {
+    display: none;
+  }
+
+  header.header site-search {
+    justify-content: flex-end;
+  }
 }
 
 /* ---------- Sidebar ---------- */
 
 .sidebar-pane {
-  border-inline-end: 1px solid var(--ferros-rule);
+  border-inline-end: 1px solid var(--rule);
 }
 
 #starlight__sidebar .top-level > li + li {
@@ -169,7 +189,7 @@ body {
 }
 
 #starlight__sidebar .large {
-  color: var(--ferros-ink);
+  color: var(--ink);
   font-size: 0.8125rem;
   font-weight: 650;
   letter-spacing: 0.01em;
@@ -181,14 +201,14 @@ body {
 
 #starlight__sidebar ul ul li {
   margin-inline-start: 0.5rem;
-  border-inline-start: 1px solid var(--ferros-rule);
+  border-inline-start: 1px solid var(--rule);
   padding-inline-start: 0;
 }
 
 #starlight__sidebar a {
   position: relative;
   border-radius: 0 4px 4px 0;
-  color: var(--ferros-dim);
+  color: var(--dim);
   font-size: 0.875rem;
   padding: 0.3rem 0.75rem;
   margin-inline-start: -1px;
@@ -197,31 +217,31 @@ body {
 }
 
 #starlight__sidebar a:hover {
-  color: var(--ferros-ink);
+  color: var(--ink);
   background: transparent;
 }
 
 #starlight__sidebar a[aria-current='page'],
 #starlight__sidebar a[aria-current='page']:hover,
 #starlight__sidebar a[aria-current='page']:focus {
-  color: var(--ferros-ink);
+  color: var(--ink);
   font-weight: 600;
-  background: var(--ferros-active-bg);
-  border-inline-start: 2px solid var(--ferros-copper);
+  background: var(--raised);
+  border-inline-start: 2px solid var(--ink);
 }
 
 /* ---------- Content ---------- */
 
 .content-panel {
-  border-top-color: var(--ferros-rule);
+  border-top-color: var(--rule);
 }
 
 .content-panel + .content-panel {
-  border-top: 1px solid var(--ferros-rule);
+  border-top: 1px solid var(--rule);
 }
 
 h1#_top {
-  color: var(--ferros-ink);
+  color: var(--ink);
   font-weight: 650;
   letter-spacing: -0.022em;
   line-height: 1.15;
@@ -232,7 +252,7 @@ h1#_top {
 }
 
 .sl-markdown-content :is(h2, h3, h4, h5):not(:where(.not-content *)) {
-  color: var(--ferros-ink);
+  color: var(--ink);
   font-weight: 620;
   letter-spacing: -0.012em;
 }
@@ -241,9 +261,7 @@ h1#_top {
    space above a heading than below it, and leave at least the 1rem flow gap
    between a heading and the following block. */
 .sl-markdown-content h2:not(:where(.not-content *)) {
-  margin-top: 2.75rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--ferros-rule);
+  margin-top: 3rem;
 }
 
 .sl-markdown-content h3:not(:where(.not-content *)) {
@@ -259,33 +277,31 @@ h1#_top {
 }
 
 .sl-markdown-content strong {
-  color: var(--ferros-ink);
+  color: var(--ink);
   font-weight: 620;
 }
 
-/* Links: copper, underlined with a quiet offset rule. */
+/* Links: ink and an underline. Copper is kept for stops, bugs, actions and focus. */
 .sl-markdown-content a:not(:where(.not-content *)) {
-  color: var(--ferros-link);
+  color: var(--ink);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--ferros-link) 40%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--ink) 45%, transparent);
   text-decoration-thickness: 1px;
-  text-underline-offset: 0.2em;
-  transition: text-decoration-color 120ms ease;
+  text-underline-offset: 0.22em;
 }
 
 .sl-markdown-content a:not(:where(.not-content *)):hover {
-  text-decoration-color: var(--ferros-link);
+  text-decoration-color: currentColor;
 }
 
-/* Inline code. */
+/* Inline code: the mono face carries it. No box, so a sentence with four commands still reads
+   as a sentence. */
 .sl-markdown-content :not(pre) > code:not(:where(.not-content *)) {
-  font-size: 0.82em;
-  font-stretch: 87.5%;
-  padding: 0.12em 0.36em;
-  border: 1px solid var(--ferros-rule);
-  border-radius: 4px;
-  background: var(--sl-color-bg-inline-code);
-  color: var(--ferros-ink);
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 0.86em;
+  font-stretch: 80%;
   overflow-wrap: break-word;
 }
 
@@ -297,11 +313,11 @@ h1#_top {
 .sl-markdown-content table:not(:where(.not-content *)) {
   font-size: 0.9rem;
   line-height: 1.55;
-  border-top: 1px solid var(--ferros-rule);
+  border-top: 1px solid var(--rule);
 }
 
 .sl-markdown-content :is(th, td):not(:where(.not-content *)) {
-  border-bottom: 1px solid var(--ferros-rule);
+  border-bottom: 1px solid var(--rule);
   padding: 0.6rem 0.9rem;
 }
 
@@ -310,7 +326,7 @@ h1#_top {
 }
 
 .sl-markdown-content th:not(:where(.not-content *)) {
-  color: var(--ferros-dim);
+  color: var(--dim);
   font-weight: 600;
   font-size: 0.8125rem;
   background: transparent;
@@ -356,13 +372,13 @@ h1#_top {
 }
 
 .sl-markdown-content hr:not(:where(.not-content *)) {
-  border-top: 1px solid var(--ferros-rule);
+  border-top: 1px solid var(--rule);
 }
 
 /* Code blocks: Martian Mono, slightly condensed so lines fit. */
 .expressive-code pre,
 .expressive-code code {
-  font-stretch: 87.5%;
+  font-stretch: 80%;
 }
 
 .expressive-code {
@@ -381,14 +397,24 @@ h1#_top {
   overflow-x: auto;
 }
 
+/* A block without a title needs no title bar. */
+.expressive-code .frame.is-terminal:not(.has-title) .header {
+  display: none;
+}
+
+.expressive-code .frame.is-terminal:not(.has-title) pre {
+  border-top: var(--ec-brdWd) solid var(--ec-brdCol);
+  border-radius: calc(var(--ec-brdRad) + var(--ec-brdWd));
+}
+
 /* ---------- Asides: flat, a hairline frame and a 2px edge. ---------- */
 
 .starlight-aside {
-  border: 1px solid var(--ferros-rule);
+  border: 1px solid var(--rule);
   border-inline-start: 2px solid var(--sl-color-asides-border);
   border-radius: 0 6px 6px 0;
-  background: var(--ferros-surface);
-  color: var(--ferros-body);
+  background: var(--surface);
+  color: var(--body);
   padding: 0.9rem 1.1rem;
 }
 
@@ -402,13 +428,13 @@ h1#_top {
 }
 
 .starlight-aside--note {
-  --sl-color-asides-border: #7d8996;
-  --sl-color-asides-text-accent: var(--ferros-ink);
+  --sl-color-asides-border: var(--dim);
+  --sl-color-asides-text-accent: var(--ink);
 }
 
 .starlight-aside--tip {
-  --sl-color-asides-border: var(--ferros-copper);
-  --sl-color-asides-text-accent: var(--ferros-copper-bright);
+  --sl-color-asides-border: var(--accent-fill);
+  --sl-color-asides-text-accent: var(--accent);
 }
 
 .starlight-aside--caution {
@@ -442,64 +468,64 @@ h1#_top {
 /* ---------- Cards and link cards ---------- */
 
 .sl-link-card {
-  border: 1px solid var(--ferros-rule);
+  border: 1px solid var(--rule);
   border-radius: 6px;
-  background: var(--ferros-surface);
+  background: var(--surface);
   box-shadow: none;
   transition: border-color 120ms ease;
 }
 
 .sl-link-card:hover {
-  background: var(--ferros-surface);
-  border-color: var(--ferros-copper);
+  background: var(--surface);
+  border-color: var(--accent-fill);
 }
 
 .sl-markdown-content .sl-link-card a {
-  color: var(--ferros-ink);
+  color: var(--ink);
   text-decoration: none;
 }
 
 .sl-link-card .title {
-  color: var(--ferros-ink);
+  color: var(--ink);
   font-weight: 620;
   font-size: 1rem;
 }
 
 .sl-link-card .description {
-  color: var(--ferros-dim);
+  color: var(--dim);
   font-size: 0.875rem;
   line-height: 1.5;
 }
 
 .sl-link-card svg {
-  color: var(--ferros-faint);
+  color: var(--dim);
 }
 
 .sl-link-card:hover svg {
-  color: var(--ferros-copper);
+  color: var(--accent-fill);
 }
 
 /* Steps: steel numerals on a hairline. */
 .sl-steps > li::before {
-  background: var(--ferros-surface);
-  border: 1px solid var(--ferros-rule);
-  color: var(--ferros-ink);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  color: var(--ink);
   font-weight: 600;
   font-size: 0.8125rem;
 }
 
 .sl-steps > li::after {
-  background: var(--ferros-rule);
+  background: var(--rule);
   width: 1px;
 }
 
 /* Tabs. */
 starlight-tabs [role='tablist'] {
-  border-bottom: 1px solid var(--ferros-rule);
+  border-bottom: 1px solid var(--rule);
 }
 
 starlight-tabs [role='tab'] {
-  color: var(--ferros-dim);
+  color: var(--dim);
   font-size: 0.875rem;
   font-weight: 550;
   min-height: 2.75rem;
@@ -507,72 +533,73 @@ starlight-tabs [role='tab'] {
 }
 
 starlight-tabs [role='tab'][aria-selected='true'] {
-  color: var(--ferros-ink);
-  border-color: var(--ferros-copper);
+  color: var(--ink);
+  border-color: var(--accent-fill);
 }
 
 /* File tree. */
 starlight-file-tree {
-  border: 1px solid var(--ferros-rule);
+  border: 1px solid var(--rule);
   border-radius: 6px;
-  background: var(--ferros-surface);
+  background: var(--surface);
 }
 
 starlight-file-tree .highlight {
-  color: var(--ferros-copper-bright);
+  color: var(--accent);
 }
 
 /* ---------- Right rail and footer ---------- */
 
 .right-sidebar {
-  border-inline-start: 1px solid var(--ferros-rule);
+  border-inline-start: 1px solid var(--rule);
 }
 
 starlight-toc h2,
 mobile-starlight-toc .toggle {
-  color: var(--ferros-ink);
+  color: var(--ink);
   font-size: 0.8125rem;
   font-weight: 650;
 }
 
 starlight-toc a {
-  color: var(--ferros-dim);
+  color: var(--dim);
   font-size: 0.8125rem;
 }
 
 starlight-toc a:hover {
-  color: var(--ferros-ink);
+  color: var(--ink);
 }
 
 starlight-toc a[aria-current='true'],
 starlight-toc a[aria-current='true']:hover,
 starlight-toc a[aria-current='true']:focus {
-  color: var(--ferros-copper-bright);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .pagination-links a {
-  border: 1px solid var(--ferros-rule);
+  border: 1px solid var(--rule);
   border-radius: 6px;
   box-shadow: none;
-  background: var(--ferros-bg);
+  background: var(--bg);
 }
 
 .pagination-links a:hover {
-  border-color: var(--ferros-copper);
+  border-color: var(--accent-fill);
 }
 
 .pagination-links .link-title {
-  color: var(--ferros-ink);
+  color: var(--ink);
   font-size: 1.0625rem;
   font-weight: 620;
 }
 
 /* Search trigger and selects. */
 site-search button[data-open-modal] {
-  border: 1px solid var(--ferros-rule);
+  border: 1px solid var(--rule);
   border-radius: 6px;
-  background: var(--ferros-surface);
-  color: var(--ferros-dim);
+  background: var(--surface);
+  color: var(--dim);
 }
 
 /* Phones: the search icon and the menu toggle are one pair of 2.75rem steel squares. */
@@ -591,31 +618,83 @@ site-search button[data-open-modal] {
 
   .sl-menu-button,
   :root[data-theme='light'] .sl-menu-button {
-    border: 1px solid var(--ferros-rule);
+    border: 1px solid var(--rule);
     border-radius: 6px;
-    background: var(--ferros-surface);
-    color: var(--ferros-ink);
+    background: var(--surface);
+    color: var(--ink);
     box-shadow: none;
+    align-items: center;
+    justify-content: center;
   }
 
   .sl-menu-button:has(~ :popover-open),
   :root[data-theme='light'] .sl-menu-button:has(~ :popover-open) {
-    border-color: var(--ferros-copper);
-    background: var(--ferros-raised);
+    border-color: var(--accent-fill);
+    background: var(--raised);
   }
 }
 
 site-search button[data-open-modal]:hover {
-  border-color: var(--ferros-faint);
-  color: var(--ferros-ink);
+  border-color: var(--dim);
+  color: var(--ink);
 }
 
 starlight-theme-select select {
-  color: var(--ferros-dim);
+  color: var(--dim);
 }
 
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
   }
+}
+
+/* Captures of the terminal: full width, and dark in both themes, like a terminal. */
+.sl-markdown-content img:not(:where(.not-content *)) {
+  width: 100%;
+  border-radius: 6px;
+}
+
+:root[data-theme='light'] .sl-markdown-content img:not(:where(.not-content *)) {
+  border: 1px solid var(--rule);
+}
+
+/* Key reference filter (MarkdownContent.astro). */
+key-filter:not([hidden]) {
+  position: sticky;
+  top: calc(var(--sl-nav-height) + var(--sl-mobile-toc-height));
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+  padding-block: 0.75rem;
+  background: var(--bg);
+}
+
+key-filter label {
+  flex: 1 1 16rem;
+  color: var(--ink);
+  font-size: var(--t2);
+  font-weight: 600;
+}
+
+key-filter input {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: 0.35rem;
+  padding: 0 0.85rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 1rem / 1 var(--sans);
+}
+
+key-filter p {
+  min-width: 6rem;
+  margin: 0 0 0.75rem;
+  color: var(--dim);
+  font-size: var(--t2);
 }

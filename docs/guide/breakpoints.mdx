@@ -19,7 +19,7 @@ break *<address>
 
 ### Source line
 
-```text
+```ferros
 (ferros) break main.rs:9
 ```
 
@@ -29,7 +29,7 @@ A short suffix such as `src/lib.rs` also matches the files of your dependencies.
 
 ### Function
 
-```text
+```ferros
 (ferros) break parse
 (ferros) break my_crate::parse
 (ferros) break Counter::bump
@@ -39,7 +39,7 @@ The name is a Rust function path. The breakpoint goes after the function's prolo
 
 ### Address
 
-```text
+```ferros
 (ferros) break *0x100000f2c
 ```
 
@@ -77,7 +77,7 @@ A breakpoint can stop only when a condition holds, or print a message instead of
 
 ### Stop when a value matches
 
-```text
+```ferros
 (ferros) break main.rs:17 if seed == 40
 (ferros) break parse if input.len != 0
 (ferros) break main.rs:20 if name == "bob"
@@ -89,7 +89,7 @@ If the condition cannot be evaluated, for example because the variable was optim
 
 ### Stop after a number of hits
 
-```text
+```ferros
 (ferros) break process_item hits >= 100
 (ferros) break process_item hits == 3
 (ferros) break process_item hits % 10
@@ -99,7 +99,7 @@ These stop on the 100th hit and every hit after it, on the 3rd hit only, and on 
 
 ### Print instead of stopping (logpoints)
 
-```text
+```ferros
 (ferros) break ferros_walkthrough::add_one log value is {value}
 (ferros) continue
 log 1: value is 40
@@ -110,7 +110,7 @@ A logpoint prints its message each time it is hit and keeps going. Each `{path}`
 
 ### Changing a condition later
 
-```text
+```ferros
 (ferros) condition 2 if seed == 40
 (ferros) condition 2 hits >= 5
 (ferros) condition 2 log reached with seed={seed}
@@ -122,7 +122,7 @@ A logpoint prints its message each time it is hit and keeps going. Each `{path}`
 
 ### Stop when the program panics
 
-```text
+```ferros
 (ferros) catch panic
 catch panic: on
 ```
@@ -141,7 +141,7 @@ A watchpoint stops the program when it touches a value instead of when it reache
 
 The stop comes right after the access, with the value before it (when the watchpoint was set, or at its last stop) and after it:
 
-```text
+```ferros
 (ferros) watch counter
 watchpoint 1: counter (8 bytes at 0x16bc20df8, write)
 (ferros) continue
@@ -167,7 +167,7 @@ Limits:
 
 When a thread hits a breakpoint, every thread stops and Ferros prints the stop, then the function, the `file:line`, and the source line when debug information has them:
 
-```text
+```ferros
 stopped: breakpoint 1 at 0x100000f2c (thread 8963)
 ```
 
@@ -195,7 +195,7 @@ When you resume from a breakpoint, Ferros steps the stopped thread over it: it r
 
 `break --hw` sets a hardware execution breakpoint: the CPU's breakpoint registers (`DBGBVR`/`DBGBCR` on arm64) stop the thread before it executes the instruction, and nothing is written into the program's code. Use one where code cannot or should not be patched, such as read-only or shared-cache pages, or code that checksums itself.
 
-```text
+```ferros
 (ferros) break --hw parse
 breakpoint 1 at 0x100000f2c: my_app::parse at src/main.rs:9 (hardware)
 (ferros) break --hw main.rs:17 hits >= 3

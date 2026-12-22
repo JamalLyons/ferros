@@ -1,0 +1,9 @@
+---
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+import { siteLinks } from '../../data/nav';
+---
+
+<div class="menu-foot">
+  <nav aria-label="Site">{(await siteLinks()).map((l) => <a href={l.href}>{l.label}</a>)}</nav>
+  <ThemeSelect />
+</div>

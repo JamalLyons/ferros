@@ -84,6 +84,9 @@ The program starts paused at its entry, before any of its code runs. Then:
 2. Press `c` to continue. The Source pane shows `main.rs` stopped on line 8.
 3. Press `n` to step over line 8, then `s` to step into `add_one`. The Stack pane now
    shows `add_one` above `main`, and Variables shows `value: u64 = 40`.
+
+   ![The terminal UI after step 3: Source is on line 3 inside add_one, Variables shows value 40, and Stack lists add_one above main.](./images/tui-walkthrough.webp)
+
 4. Press `f` to finish `add_one` and return to `main`, then `c` to run to the end. The
    Output pane shows `result: 41`.
 5. Press `q` to quit.
@@ -134,7 +137,7 @@ Here is what happens, command by command:
 
 The output should look like this, with paths shortened and most runtime frames left out:
 
-```text
+```ferros
 launched process 71927
 (ferros) break ferros_walkthrough::main
 breakpoint 1 at 0x10044cc50: ferros_walkthrough::main at .../src/main.rs:8
@@ -230,7 +233,7 @@ prints `result: 41`, in the call from line 17. `locals` lists the arguments and 
 variables of the selected frame, one per line as `<name>: <type> = <value>`. In
 `add_one` there is only one:
 
-```text
+```ferros
 (ferros) locals
 value: u64 = 3
 ```
@@ -239,14 +242,14 @@ value: u64 = 3
 marking the selected frame. `frame` prints the selected frame again, and `frame <n>`
 jumps to frame `n`:
 
-```text
+```ferros
 (ferros) up
 #1 0x0000000104640edc * in ferros_walkthrough::main at .../src/main.rs:17
 ```
 
 Now `locals` shows `main`'s variables, each formatted according to its Rust type:
 
-```text
+```ferros
 seed: u64 = 40
 result: u64 = 41
 point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 } #1
@@ -261,7 +264,7 @@ them a page at a time (see [Inspecting values](/docs/values/#expand_value)).
 
 `print <path>` shows a single value, or a value inside one:
 
-```text
+```ferros
 (ferros) print point.x
 point.x: i32 = 3
 (ferros) print pair.0
@@ -281,7 +284,7 @@ If no local variable has the name you give, `print` looks for a static in the pr
 instead. `globals <filter>` lists every static whose full name contains the filter, with
 its address:
 
-```text
+```ferros
 (ferros) print GREETING
 GREETING (static ferros_walkthrough::GREETING): &str = "hello"
 (ferros) globals ferros_walkthrough
@@ -322,7 +325,7 @@ ferros launch --batch "$FERROS_DEMO/logs.ferros" \
 `continue` runs to the end without stopping. Each hit prints a `log <id>:` line,
 mixed in with the program's own output in the order they happen:
 
-```text
+```ferros
 (ferros) break ferros_walkthrough::add_one log "add_one({value})"
 breakpoint 1 at 0x1006e6d68: ferros_walkthrough::add_one at .../src/main.rs:3 (log "add_one({value})")
 (ferros) continue
@@ -396,7 +399,7 @@ ferros launch --batch "$FERROS_DEMO/panic.ferros" \
 No breakpoint is set. `continue` runs until the panic starts, and the program's own panic
 message is printed just before the stop:
 
-```text
+```ferros
 (ferros) catch panic
 catch panic: on
 (ferros) continue
@@ -505,7 +508,7 @@ ferros launch --batch "$FERROS_PLUGIN/session.ferros" \
 When the program stops at entry, the plugin is not loaded yet, so no loaded image has a
 `plugin.rs`. Instead of failing, the breakpoint is added as pending, with the reason:
 
-```text
+```ferros
 (ferros) break plugin.rs:3
 breakpoint 1 at plugin.rs:3 (pending: no source file matching `plugin.rs` has line information in the loaded images; it may resolve when a library loads)
 (ferros) breakpoints
@@ -517,7 +520,7 @@ When `dlopen` maps the library, Ferros resolves the breakpoint against it withou
 stopping, and `continue` runs on to the breakpoint. `breakpoints` now shows the resolved
 location and the library it is in:
 
-```text
+```ferros
 (ferros) continue
 stopped: breakpoint 1 at 0x1043d48ec (thread 6659)
   plugin_double at .../plugin/src/plugin.rs:3
@@ -555,7 +558,7 @@ ferros launch --batch "$FERROS_DEMO/hits.ferros" \
   "$FERROS_DEMO/target/debug/ferros_walkthrough"
 ```
 
-```text
+```ferros
 (ferros) break ferros_walkthrough::add_one hits == 2
 breakpoint 1 at 0x104e02d68: ferros_walkthrough::add_one at .../src/main.rs:3 (if hits == 2)
 (ferros) continue
@@ -593,7 +596,7 @@ ferros launch --batch "$FERROS_DEMO/value.ferros" \
   "$FERROS_DEMO/target/debug/ferros_walkthrough"
 ```
 
-```text
+```ferros
 (ferros) break ferros_walkthrough::add_one if value == 3
 breakpoint 1 at 0x104bbad68: ferros_walkthrough::add_one at .../src/main.rs:3 (if value == 3)
 (ferros) continue

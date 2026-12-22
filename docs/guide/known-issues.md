@@ -38,7 +38,7 @@ Every item below links to the documentation or GitHub issue that explains it. Qu
 
 ## No MIR or borrow tracking
 
-- **No ownership, lifetime, or MIR awareness yet.** Ferros debugs from DWARF and machine state; understanding Rust's MIR and borrow checker is a long-term goal ([Introduction](/docs/), [Roadmap](/docs/roadmap/)).
+- **No ownership, lifetime, or MIR awareness yet.** Ferros debugs from DWARF and machine state; understanding Rust's MIR and borrow checker is a long-term goal ([Roadmap](/docs/roadmap/)).
 - **`ferros-mir` is an empty placeholder.** The workspace reserves the crate for future compiler-IR integration, with no implementation yet ([Roadmap](/docs/roadmap/)).
 
 ## Async debugging

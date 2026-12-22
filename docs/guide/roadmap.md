@@ -3,7 +3,7 @@ title: Roadmap
 description: Phases shipped and ahead, what automated tests verify today, and the subsystem checklist.
 ---
 
-This page shows where Ferros is today and what comes next. An item is ticked only once an automated test exercises it, so the checklist is a conservative picture of what works.
+This page shows where Ferros is today and what comes next. Planned, not built: Linux and Windows, expressions with operators and calls, MIR debugging, and showing borrows. An item is ticked only once an automated test exercises it, so the checklist is a conservative picture of what works.
 
 ## Phases
 
@@ -21,7 +21,7 @@ Work is planned in phases. Each phase is a GitHub epic, and [#41](https://github
 | TUI 3 ([#864](https://github.com/JamalLyons/ferros/issues/864)) | Disassembly, interactive program stdin, `ferros tui` with a launcher and process picker, hardware watchpoints, and stepping through std into user closures | Done |
 | Perf ([#982](https://github.com/JamalLyons/ferros/issues/982)) | Runtime performance: faster DWARF function and line indexing, image loading, line stepping and value rendering, with no change in behavior | Done |
 | 0.1 beta | `ferros report` diagnostics ([#928](https://github.com/JamalLyons/ferros/issues/928)), `launch --resign` for hardened and system programs ([#1024](https://github.com/JamalLyons/ferros/issues/1024)), the Homebrew tap; `0.1.0-beta.1` released | Done, 2026-12-16 |
-| 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | [Async debugging](/docs/async/): future state machines, Tokio 1.x task discovery, await-aware backtraces and stepping, async tasks in the REPL, JSON/RPC, DAP and TUI | Implemented (sign-off pending) |
+| 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | [Async debugging](/docs/async/): future state machines, Tokio 1.x task discovery, await-aware backtraces and stepping, async tasks in the REPL, JSON/RPC, DAP and TUI | Done, 2026-12-20 |
 
 The first end-to-end test on real projects ([#40](https://github.com/JamalLyons/ferros/issues/40)) is done. The design behind Phase 3 is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
@@ -73,7 +73,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 - [ ] **LLDB/GDB-compatible commands:** Verified: `break`, `condition`, `catch`, `run`, `continue`, `detach`, `step`, `next`, `finish`, `stepi`, `step-filter`, `disassemble`, `backtrace` (`bt --async`), `frame`, `up`, `down`, `locals`, `print`, `globals`, `threads`, `thread`, `tasks`, `task`, `registers`, `memory`, `images`, `watch`.
 - [ ] **Expression evaluation:** `print <path>` reads locals and statics and follows fields, `.0`, enum variant fields, indexes, map keys, and `*`. Not done: `expr`, function calls, operators, and MIR evaluation.
 - [ ] **Configuration & scripting:** One [config file](/docs/configuration/) (`ferros config path|init|check`) holds defaults for each feature. Not done: user-defined aliases, macro commands, and scripting hooks.
-- [ ] **Cargo integration:** `ferros run` / `ferros test` wrappers that build with debug info and launch the resulting binary automatically.
+- [x] **Cargo integration:** `ferros run` and `ferros test` build with Cargo and launch the binary they built (`tests/native/cargo_targets.rs`).
 - [ ] **Remote targets:** `ferros connect <uri>` over `ferros-protocol`, similar to `lldb-server`/`gdbserver`.
 - [ ] **Session transcripts:** Interactive history is saved (`~/.ferros_history` or `$FERROS_HISTORY`); a shareable transcript of command outcomes is not implemented.
 

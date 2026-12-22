@@ -58,13 +58,13 @@ Inside an `async fn`, `async` block, or `async` closure, `next` over an `.await`
 
 `stepi` executes a single instruction of the selected thread with the CPU's hardware single-step and prints:
 
-```text
+```ferros
 stopped: step at <pc> (thread <tid>)
 ```
 
 or another stop, if one happened first.
 
-`disassemble` (`dis`) lists the instructions from the selected frame's pc, `=>` on the next one to run, so you can see where each `stepi` goes; see [Disassembly](/docs/cli/#disassembly). In the [terminal UI](/docs/tui/#disassembly), `i` steps one instruction, and a frame without source (or any frame after `D`) shows its instructions in the Source pane with `▶` on the pc.
+`disassemble` (`dis`) lists the instructions from the selected frame's pc, `=>` on the next one to run, so you can see where each `stepi` goes; see [Disassembly](/docs/cli/#disassembly). In the [terminal UI](/docs/tui/keys/#disassembly), `i` steps one instruction, and a frame without source (or any frame after `D`) shows its instructions in the Source pane with `▶` on the pc.
 
 ## What other threads do while you step
 

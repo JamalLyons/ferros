@@ -46,7 +46,7 @@ Function breakpoints in the recording tape use function names (`price_order`, `a
 
 ## Recording the demo
 
-`demo.tape` is the README GIF and website video as a [VHS](https://github.com/charmbracelet/vhs) 2 tape (`brew install vhs`; it needs only `ffmpeg`). Render it from the workspace root:
+`demo.tape` is the README GIF as a [VHS](https://github.com/charmbracelet/vhs) 2 tape (`brew install vhs`; it needs only `ffmpeg`). Render it from the workspace root:
 
 ```sh
 just demo          # target/demo/demo.gif, demo.webm and demo.txt
@@ -62,10 +62,10 @@ The tape waits on the screen (`Wait+Screen /STOPPED +breakpoint 3 /`), never on 
 
 What it shows: a `file:line` breakpoint on the parallel batch, a logpoint on every order total, a pending breakpoint in the `dlopen`'ed plugin; a step into the `#[inline(always)]` `apply_discount` on one order and a finish back out; the logpoints streaming into Output; the plugin breakpoint resolving and stopping; a conditional breakpoint (`if order.id == 1042`) in a rayon worker; `:expand order.items[2].qty` through `order: &Order`; catch panic; and a clean quit.
 
-The published copies are `assets/demo.gif` (the root README) and `website/public/demo.webm` with its poster `website/public/demo-poster.jpg` (the website landing page). After a re-render, copy them over:
+The published copy is `assets/demo.gif`, in the root README. After a re-render, copy it over:
 
 ```sh
 cp target/demo/demo.gif assets/demo.gif
-cp target/demo/demo.webm website/public/demo.webm
-ffmpeg -y -sseof -6 -i target/demo/demo.webm -frames:v 1 -q:v 3 website/public/demo-poster.jpg
 ```
+
+The website does not use this video. Its player, charts and terminal captures come from [`capture/`](capture/README.md).

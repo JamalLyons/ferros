@@ -33,7 +33,7 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 | `ferros setup` | Sign this ferros binary with the debugger entitlement it needs (macOS) |
 <!-- END GENERATED: cli-subcommands -->
 
-`ferros tui` takes no program or pid: it opens a dialog to type a program to launch (with arguments, working directory, environment and a list of recent launches) or to pick a running process to attach to, then the terminal UI. See [Pick a target](/docs/tui/#pick-a-target-ferros-tui).
+`ferros tui` takes no program or pid: it opens a dialog to type a program to launch (with arguments, working directory, environment and a list of recent launches) or to pick a running process to attach to, then the terminal UI. See [Pick a target](/docs/tui/launch/#pick-a-target-ferros-tui).
 
 `ferros run` and `ferros test` save looking up `target/debug/...` paths in a Cargo project. `ferros run` runs `cargo build` and launches the binary it built; `ferros test [<FILTER>]` runs `cargo test --no-run` and launches the test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows. Cargo's progress and errors print on stderr first. Every `launch` flag works with both, and program arguments go after `--`. A project with several binaries or test binaries is an error that lists the flag picking each one, except that when all the binaries come from one package that sets Cargo's `default-run`, `ferros run` launches that binary, as `cargo run` does:
 
@@ -229,6 +229,8 @@ While the program runs, you can still send `status` and edit breakpoints (`break
 
 ## Session commands
 
+`query`, `tasks --chains`, `backtrace --user` and `collect` on a logpoint were added after `0.1.0-beta.2`.
+
 These are the commands you type at the `(ferros)` prompt or put in a batch file, in the order `help` prints them. [Breakpoints](/docs/breakpoints/), [Stepping](/docs/stepping/) and [Inspecting values](/docs/values/) explain them in more depth.
 
 At an interactive prompt, Tab completes a command name or alias, and Enter on a blank line runs the last `next`, `step`, `finish`, `stepi`, `continue`, `up` or `down` again, with the same arguments. No other command repeats. Batch files and piped stdin skip blank lines.
@@ -283,7 +285,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 
 `disassemble` (`dis`) decodes instructions: at the selected frame's pc with no argument, at an address (`dis 0x100000bf4`), or at a function's entry (`dis my_app::level_b`, any name or path `break` takes). A count after it sets how many (default 16, at most 4096); `dis pc 32` gives a count at the pc. Each instruction is `<address> <symbol+offset>: <mnemonic> <operands>`, `=>` marks the selected frame's pc, and a `file:line` line comes before each run of instructions from one source line. A breakpoint's trap is hidden: the original instruction is shown.
 
-```text
+```ferros
 (ferros) dis pc 4
 src/main.rs:12
 => 0x100000bf4 <my_app::level_b+8>: mov x0, x19
@@ -293,7 +295,7 @@ src/main.rs:13
    0x100000c00 <my_app::level_b+20>: ldp x29, x30, [sp, #16]
 ```
 
-Alternate `stepi` and `dis` to follow code one instruction at a time; the [terminal UI](/docs/tui/#disassembly) shows the same listing in its Source pane, where `i` steps it. With `--json` and `ferros rpc` the reply is a `disassembly` object, and the request can take structured fields (see [JSON-RPC 2.0](#json-rpc-20-ferros-rpc)).
+Alternate `stepi` and `dis` to follow code one instruction at a time; the [terminal UI](/docs/tui/keys/#disassembly) shows the same listing in its Source pane, where `i` steps it. With `--json` and `ferros rpc` the reply is a `disassembly` object, and the request can take structured fields (see [JSON-RPC 2.0](#json-rpc-20-ferros-rpc)).
 
 ## Not available
 

@@ -1,5 +1,5 @@
 ---
-title: Install and build
+title: Install
 description: Install Ferros with Homebrew or build it from source, verify permissions, and run a first session on macOS arm64.
 ---
 
@@ -30,7 +30,7 @@ ferros launch --no-tui -c 'break main' -c continue -c bt -c quit target/debug/he
 
 The output includes:
 
-```text
+```ferros
 (ferros) continue
 stopped: breakpoint 1 at 0x100cc4998 (thread 6403)
   hello::main at .../hello/src/main.rs:2
@@ -126,7 +126,7 @@ Each `--command` runs in order, then the session ends:
 
 The first stop looks like this (your addresses, IDs and paths will differ):
 
-```text
+```ferros
 (ferros) continue
 stopped: breakpoint 1 at 0x1026d8bb0 (thread 3331)
   ferros_fixture_nested_calls::level_a at .../crates/ferros-tests/fixtures/nested_calls.rs:41

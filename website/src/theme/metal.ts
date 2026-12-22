@@ -5,7 +5,7 @@
 // The canvas lies in a frame with the still's aspect ratio that covers the host, the way
 // `object-fit: cover` crops the still. So the shader draws the same composition as the still
 // and starts on the same picture. Only the visible part of the frame is drawn (scissor).
-import { art, shader } from './index';
+import { art, shader } from './shader';
 
 const FRAME_MS = 1000 / 30;
 /** Internal resolution, in device pixels per CSS pixel. A slow machine moves right. */

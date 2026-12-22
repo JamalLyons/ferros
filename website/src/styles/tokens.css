@@ -1,6 +1,7 @@
 /*
  * The one token stylesheet: landing, compare, blog and docs all load it.
- * Colors come from `themes/<theme>/theme.json`; `theme.mjs` fills the two `@theme` lines.
+ * `theme.mjs` fills the two `@theme` lines: colors from `themes/<theme>/theme.json`, and the
+ * `--code-*` roles that color the player, transcripts and code blocks.
  * Every page is dark unless the reader chose light in the docs. `.pale` puts one section of
  * a dark page on the light tokens.
  *
@@ -10,13 +11,11 @@
 :root {
   @theme dark;
 
-  /* Debugger output. The same four roles color the player, transcripts and captures. */
-  --code-bg: #0e1113;
-  --code-type: #92b4d3;
-  --code-value: #b7cf9c;
-  --code-keyword: #c3b1dc;
-  --code-error: #e69a8d;
   --stop-bg: rgb(196 103 47 / 0.2);
+
+  /* Steel of the small logo, top to bottom. */
+  --mark-light: #f4f6f7;
+  --mark-shade: #939ca4;
 
   --sans: var(--font-sans), system-ui, sans-serif;
   --mono: var(--font-mono), ui-monospace, monospace;
@@ -40,11 +39,8 @@
 .pale {
   @theme light;
 
-  --code-bg: #f3f5f5;
-  --code-type: #28567d;
-  --code-value: #3d5a1c;
-  --code-keyword: #5f4384;
-  --code-error: #a02c1c;
   --stop-bg: rgb(196 103 47 / 0.2);
+  --mark-light: #6a747d;
+  --mark-shade: #2c3338;
   color-scheme: light;
 }

@@ -1,161 +1,7 @@
-@import '@fontsource-variable/schibsted-grotesk';
-@import '@fontsource-variable/martian-mono/wdth.css';
-
-/* Ferros blog theme. Shares the machined-steel and copper palette of landing.css and starlight.css. */
-:root {
-  --bg: #14171b;
-  --surface: #1c2026;
-  --raised: #242a31;
-  --rule: #353d47;
-  --ink: #e7eaee;
-  --body: #c9d0d8;
-  --dim: #9aa4b0;
-  --muted: #838d99;
-  --copper: #d0773a;
-  --copper-bright: #ec9a5a;
-  --copper-deep: #8a4318;
-  --sans: 'Schibsted Grotesk Variable', 'Schibsted Grotesk', system-ui, sans-serif;
-  --mono: 'Martian Mono Variable', 'Martian Mono', ui-monospace, monospace;
-  --page: 72rem;
-  --prose: 44rem;
-  --gutter: clamp(1rem, 4vw, 2.5rem);
-  color-scheme: dark;
-}
-
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-
-html {
-  -webkit-text-size-adjust: 100%;
-}
-
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--body);
-  font-family: var(--sans);
-  font-size: 1.0625rem;
-  line-height: 1.7;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background: repeating-linear-gradient(0deg, rgb(255 255 255 / 0.012) 0 1px, transparent 1px 3px);
-  z-index: 0;
-}
-
-body > * {
-  position: relative;
-  z-index: 1;
-}
-
-::selection {
-  background: rgba(208, 119, 58, 0.3);
-  color: var(--ink);
-}
-
-a {
-  color: var(--copper-bright);
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--copper-bright) 40%, transparent);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.2em;
-  transition:
-    color 120ms ease,
-    text-decoration-color 120ms ease;
-}
-
-a:hover {
-  color: var(--ink);
-  text-decoration-color: var(--ink);
-}
-
-:focus-visible {
-  outline: 2px solid var(--copper-bright);
-  outline-offset: 3px;
-  border-radius: 3px;
-}
-
-code,
-pre {
-  font-family: var(--mono);
-}
-
-.skip {
-  position: absolute;
-  left: -999px;
-  top: 0.5rem;
-  background: var(--copper);
-  color: var(--bg);
-  padding: 0.5rem 0.75rem;
-  text-decoration: none;
-  z-index: 10;
-}
-
-.skip:focus {
-  left: 0.5rem;
-}
-
-/* Header */
-.bar {
-  max-width: var(--page);
-  margin: 0 auto;
-  padding: 0.75rem var(--gutter);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  border-bottom: 1px solid var(--rule);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  gap: 0.6rem;
-  color: var(--ink);
-  text-decoration: none;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.bar nav {
-  display: flex;
-  gap: clamp(0.25rem, 2vw, 1.25rem);
-  margin-right: -0.5rem;
-}
-
-.bar nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 0.5rem;
-  color: var(--dim);
-  text-decoration: none;
-  font-size: 0.95rem;
-  white-space: nowrap;
-}
-
-.bar nav a:hover,
-.bar nav a[aria-current='page'] {
-  color: var(--ink);
-}
-
-.bar nav a[aria-current='page'] {
-  box-shadow: inset 0 -2px 0 var(--copper);
-}
-
+/* Blog index and posts. Header, footer and base styles are in chrome.css. */
 /* Main container */
 main {
-  max-width: var(--prose);
+  max-width: 50rem;
   margin: 0 auto;
   padding: clamp(2.5rem, 6vw, 4.5rem) var(--gutter) clamp(4rem, 8vw, 6rem);
 }
@@ -189,7 +35,7 @@ main {
   min-height: 44px;
   font-family: var(--mono);
   font-size: 0.8125rem;
-  font-stretch: 87.5%;
+  font-stretch: 80%;
   padding: 0 0.9rem;
   border: 1px solid var(--rule);
   border-radius: 999px;
@@ -199,7 +45,7 @@ main {
 }
 
 .rss-link:hover {
-  border-color: var(--copper);
+  border-color: var(--accent-fill);
   color: var(--ink);
 }
 
@@ -227,13 +73,13 @@ main {
   align-items: center;
   gap: 0.5rem 0.85rem;
   font-size: 0.85rem;
-  color: var(--muted);
+  color: var(--dim);
 }
 
 .post-meta time {
   font-family: var(--mono);
   font-size: 0.78rem;
-  font-stretch: 87.5%;
+  font-stretch: 80%;
 }
 
 .post-item h2 {
@@ -250,7 +96,7 @@ main {
 }
 
 .post-item h2 a:hover {
-  color: var(--copper-bright);
+  color: var(--accent);
 }
 
 .post-item p {
@@ -268,7 +114,7 @@ main {
 .tag {
   font-family: var(--mono);
   font-size: 0.75rem;
-  font-stretch: 87.5%;
+  font-stretch: 80%;
   padding: 0.12rem 0.5rem;
   border: 1px solid var(--rule);
   border-radius: 4px;
@@ -279,14 +125,12 @@ main {
 .draft-badge {
   font-family: var(--mono);
   font-size: 0.72rem;
-  font-stretch: 87.5%;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-stretch: 80%;
   padding: 0.1rem 0.45rem;
-  border: 1px solid var(--copper);
+  border: 1px solid var(--accent-fill);
   border-radius: 4px;
-  color: var(--copper-bright);
-  background: rgba(208, 119, 58, 0.1);
+  color: var(--accent);
+  background: var(--stop-bg);
 }
 
 /* Empty state */
@@ -294,8 +138,7 @@ main {
   margin-top: 2rem;
   padding: 1.75rem;
   border: 1px solid var(--rule);
-  border-inline-start: 2px solid var(--copper);
-  border-radius: 0 6px 6px 0;
+  border-radius: 6px;
   background: var(--surface);
 }
 
@@ -321,7 +164,7 @@ main {
 }
 
 .back-link:hover {
-  color: var(--copper-bright);
+  color: var(--accent);
 }
 
 .article-head {
@@ -349,9 +192,9 @@ main {
 .draft-banner {
   margin: 0 0 1.5rem;
   padding: 0.8rem 1rem;
-  border: 1px solid var(--copper);
+  border: 1px solid var(--accent-fill);
   border-radius: 6px;
-  background: rgba(208, 119, 58, 0.1);
+  background: var(--stop-bg);
   color: var(--ink);
   font-size: 0.92rem;
 }
@@ -399,15 +242,14 @@ main {
 .prose blockquote {
   margin: 1.5rem 0;
   padding: 0.25rem 0 0.25rem 1.1rem;
-  border-left: 2px solid var(--copper);
+  border-left: 2px solid var(--accent-fill);
   color: var(--dim);
 }
 
 .prose :not(pre) > code {
   font-size: 0.82em;
-  font-stretch: 87.5%;
+  font-stretch: 80%;
   padding: 0.12em 0.36em;
-  border: 1px solid var(--rule);
   border-radius: 4px;
   background: var(--surface);
   color: var(--ink);
@@ -419,11 +261,11 @@ main {
   padding: 0.95rem 1.1rem;
   border: 1px solid var(--rule);
   border-radius: 6px;
-  background: #181b20 !important;
+  background: var(--code-bg) !important;
   overflow-x: auto;
   font-size: 0.83rem;
   line-height: 1.65;
-  font-stretch: 87.5%;
+  font-stretch: 80%;
 }
 
 .prose pre code {
@@ -502,78 +344,4 @@ main {
   justify-content: space-between;
   gap: 1rem;
   font-size: 0.92rem;
-}
-
-/* Footer (matches landing.css) */
-.foot {
-  max-width: var(--page);
-  margin: 0 auto;
-  padding: 3rem var(--gutter) 4rem;
-  border-top: 1px solid var(--rule);
-  display: grid;
-  grid-template-columns: 1.6fr repeat(3, minmax(0, 1fr));
-  gap: 2rem;
-  font-size: 0.92rem;
-}
-
-.foot-brand p {
-  margin: 0.5rem 0 0;
-  color: var(--muted);
-}
-
-.foot nav {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.foot h3 {
-  margin: 0 0 0.5rem;
-  font-size: 0.85rem;
-  font-weight: 620;
-  color: var(--ink);
-}
-
-.foot nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--dim);
-  text-decoration: none;
-}
-
-.foot nav a:hover {
-  color: var(--ink);
-}
-
-@media (max-width: 48em) {
-  .foot {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
-/* Phone header: same pattern as landing.css, nav on its own full-width row. */
-@media (max-width: 640px) {
-  .bar {
-    flex-wrap: wrap;
-    row-gap: 0.25rem;
-  }
-
-  .bar nav {
-    width: 100%;
-    flex-wrap: wrap;
-    gap: 0 0.65rem;
-    margin-left: -0.5rem;
-    margin-right: -0.5rem;
-  }
-
-  .bar nav a {
-    font-size: 0.9rem;
-  }
-}
-
-@media (max-width: 32em) {
-  .foot {
-    grid-template-columns: 1fr;
-  }
 }

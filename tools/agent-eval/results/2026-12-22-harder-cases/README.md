@@ -41,7 +41,7 @@ The counts are requests, whether or not the call succeeded. Over MCP, `tasks` gr
 
 ## Limits
 
-- **In 113 of the 128 runs ferros showed source paths from another run.** ferros caches debug info by UUID, and runs of the same case build binaries with the same UUID (#1369). The other workspace was usually gone, so stops often had no source line. It hit every arm (Haiku 17, 19, 16 and 20 of 20 for `baseline-cli`, `baseline-mcp`, `full-cli` and `full-mcp`; Sonnet 10, 11, 8 and 12 of 12), so it does not clearly favor one, but it changes what turns, output and cost measure. Each agent still built and ran its own program, so the fix rate is not affected. The harness now gives each run its own cache; these numbers were not measured again.
+- **In 113 of the 128 runs ferros showed source paths from another run.** ferros caches debug info by UUID, and runs of the same case build binaries with the same UUID (#1369). The other workspace was usually gone, so stops often had no source line. It hit every arm (Haiku 17, 19, 16 and 20 of 20 for `baseline-cli`, `baseline-mcp`, `full-cli` and `full-mcp`; Sonnet 10, 11, 8 and 12 of 12), so it does not clearly favor one, but it changes what turns, output and cost measure. Each agent still built and ran its own program, so the scoring is not affected. The harness now gives each run its own cache; these numbers were not measured again.
 - Four cases, each written to suit one feature. They show what the features can do where they fit, not how often real bugs look like this.
 - Every prompt asked for ferros ([`prompt-debugger.md`](../../prompt-debugger.md)).
 - `full` differs from `baseline` in everything the epic added, so a saving cannot be credited to one feature.

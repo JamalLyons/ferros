@@ -2,6 +2,8 @@
 //!
 //! Runs each of the six review sessions from epic #1259 through `ferros launch --json -c`,
 //! normalizes volatile paths/addresses/IDs while preserving realistic BPE token lengths,
+//! gives std frames the form they have when std ships no debug info (Homebrew's does not,
+//! rustup's does), so one golden serves both toolchains,
 //! counts tokens per observation with `o200k_base` (`tiktoken-rs`), and compares against
 //! tracked golden files under `crates/ferros-tests/golden/token_budget/`.
 //!
@@ -246,6 +248,30 @@ fn normalize_for_tokens(text: &str) -> String
     out
 }
 
+/// Give the std frames in a response's `data.frames` the form they have in a program whose
+/// std carries no DWARF: no inlined frames, no source location, names from the symbol
+/// table. rustup's std ships debug info and Homebrew's does not, which alone changes a panic
+/// backtrace's size by 80%. A response without std frames is returned unchanged.
+fn normalize_std_frames(line: &str) -> String
+{
+    let mut response: Value = serde_json::from_str(line).expect("response JSON");
+    let Some(frames) = response["data"]["frames"].as_array_mut() else {
+        return line.to_owned();
+    };
+    if !frames.iter().any(|frame| frame["origin"] == "std") {
+        return line.to_owned();
+    }
+    frames.retain(|frame| frame["origin"] != "std" || frame["kind"] != "inlined");
+    for (index, frame) in frames.iter_mut().enumerate() {
+        frame["index"] = json!(index);
+        if frame["origin"] == "std" {
+            frame["location"] = Value::Null;
+            frame["symbol_source"] = json!("symbol_table");
+        }
+    }
+    response.to_string()
+}
+
 /// Whether `actual` differs from `expected` by more than [`MAX_DELTA_PERCENT`]%.
 fn exceeds_threshold(expected: usize, actual: usize) -> bool
 {
@@ -414,7 +440,7 @@ fn benchmark_session(t: &TestContext, session: &str, scenario: &str, steps: &[St
     let mut total_tokens = 0_usize;
     let mut total_bytes = 0_usize;
     for (index, (step, raw_line)) in steps.iter().zip(response_lines).enumerate() {
-        let normalized = normalize_for_tokens(raw_line);
+        let normalized = normalize_for_tokens(&normalize_std_frames(raw_line));
         let tokens = count_tokens(&normalized);
         let bytes = normalized.len();
         total_tokens += tokens;
@@ -629,6 +655,31 @@ fn vec_loop_invariant_agent_view()
         benchmark_session(t, "vec_loop_invariant_agent", "vec-invariant", &steps);
         assert_agent_view_shrinks("vec_loop_invariant_agent", "vec_loop_invariant");
     });
+}
+
+/// A backtrace through a std with debug info (rustup) counts like one through a std without
+/// it (Homebrew); user frames keep their inlined frames and locations.
+#[test]
+fn std_frames_normalize_alike_with_and_without_std_debug_info()
+{
+    let frame = |index: usize, kind: &str, origin: &str, source: &str, location: Value| json!({"index": index, "kind": kind, "origin": origin, "symbol_source": source, "location": location});
+    let at = |line: u32| json!({"file": "lib.rs", "line": line, "column": 0});
+    let reply = |frames: Vec<Value>| json!({"data": {"frames": frames}}).to_string();
+    let with_debug_info = reply(vec![
+        frame(0, "physical", "std", "debug_info", at(882)),
+        frame(1, "inlined", "user", "debug_info", at(53)),
+        frame(2, "physical", "user", "debug_info", at(61)),
+        frame(3, "inlined", "std", "debug_info", at(581)),
+        frame(4, "physical", "std", "debug_info", at(175)),
+    ]);
+    let without = reply(vec![
+        frame(0, "physical", "std", "symbol_table", Value::Null),
+        frame(1, "inlined", "user", "debug_info", at(53)),
+        frame(2, "physical", "user", "debug_info", at(61)),
+        frame(3, "physical", "std", "symbol_table", Value::Null),
+    ]);
+    assert_eq!(normalize_std_frames(&with_debug_info), without);
+    assert_eq!(normalize_std_frames(&without), without);
 }
 
 /// Pure threshold check: drifting by <=10% passes, >10% (either direction) fails until blessed.

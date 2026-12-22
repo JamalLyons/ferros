@@ -134,6 +134,7 @@ loop_counter loop_final -- 3
 loop_counter loop_header
 loop_counter loop_progress
 loop_counter loop_sleep
+loop_counter loop_sleep_check
 loop_counter tick_body
 
 nested_calls after_calls
@@ -295,6 +296,8 @@ values_paths inspect
 values_paths inspect_large_values -- --large-values
 values_paths subtract_overflow -- --overflow
 values_paths value_tree
+
+values_query query
 
 values_shared inspect
 

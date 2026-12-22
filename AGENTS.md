@@ -78,6 +78,7 @@ Tests run under [cargo-nextest](https://nexte.st) (`brew install cargo-nextest`;
 ```sh
 just test                     # unit tests (nextest) and doctests; excludes ferros-tests, no entitlement needed
 just test-integration         # launches real fixture processes with signed runners
+just test-affected            # inner loop: only the tests that paths changed since trunk can affect
 just test-crate ferros-core   # one crate
 just fmt-check
 just lint                     # clippy, warnings denied
@@ -93,7 +94,9 @@ just check                    # the pre-commit checks below; changes no tracked 
 
 Before committing, all must pass: `just fmt-check`, `just check-boundary`, `just public-api`, `just lint`, `just doc-check`, `just test`, `just test-scripts`, `just test-tools` (macOS only), `just test-integration`. `just check` runs those in that order and changes no tracked file, without re-running the `ferros-lints` integration test binaries during `just test` (since `check-boundary` already ran them; standalone `just test` still runs them) and skipping `test-tools` when `tools/ferros-dev` is unchanged since `trunk` (set `FERROS_CHECK_ALL=1` to force `test-tools`). A deliberate change to the public API of ferros-core, ferros-controller, ferros-macos, ferros-protocol or ferros-sdk (`brew install cargo-public-api`) updates that crate's two snapshots with `just public-api bless` in the same commit.
 
-Targeted loop while iterating (the `just` recipes take no filter). A bare filter matches any test whose name contains it; `-E 'test(=<area>::<name>)'` selects one test exactly:
+Inner loop while iterating: `just test-affected [BASE]`. It maps every path changed since the merge base with trunk (uncommitted and untracked ones included) to nextest filtersets, prints them, and runs only those tests. `ferros-core/src/session/`, `ferros-macos`, the harness, Cargo files and any unmapped path run both full suites. Unless the unit suite is full it skips doctests and the `ferros-lints` source checks (`just check-boundary`). Run `just check` before the PR. A new front end or integration area that needs a narrower or wider run gets a row in `scripts/test-affected.sh`.
+
+To run one test or area by hand, use nextest (`just test` and `just test-integration` also take one filterset argument). A bare filter matches any test whose name contains it; `-E 'test(=<area>::<name>)'` selects one test exactly:
 ```sh
 cargo nextest run -p ferros-core session::tests::            # one engine module's unit tests
 cargo nextest run -p ferros-tests --test native stepping::   # one integration area

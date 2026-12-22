@@ -217,9 +217,13 @@ lint-fix:
 # so `cargo test --doc` runs those.
 # When FERROS_CHECK_SKIP_BOUNDARY=1 is set (by `just check`, which already ran
 # `check-boundary`), nextest skips the `ferros-lints` integration test binaries.
-test:
+# FILTER is a nextest filterset (`just test-affected` passes one): only matching tests run,
+# and no doctests; empty runs everything.
+# Run unit tests and doctests (no debugging permission needed)
+test FILTER="":
     #!/usr/bin/env sh
     set -eu
+    filter={{quote(FILTER)}}
     # These tests need no debugger entitlement: skip the runner's signature checks.
     # `env` replaces the runner script: its shell costs about 5 ms of CPU for each of the ~1,500 tests.
     FERROS_RUNNER_SKIP=1
@@ -229,12 +233,16 @@ test:
     INSTA_UPDATE=no
     export INSTA_UPDATE
     set -- --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features
-    if [ "${FERROS_CHECK_SKIP_BOUNDARY:-0}" = "1" ]; then
+    if [ -n "$filter" ]; then
+        # nextest unions repeated -E, so a filter replaces the boundary exclusion below.
+        set -- "$@" --no-tests=warn -E "$filter"
+    elif [ "${FERROS_CHECK_SKIP_BOUNDARY:-0}" = "1" ]; then
         set -- "$@" -E 'not (package(ferros-lints) & kind(test))'
     fi
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running tests..."
         cargo nextest run "$@"
+        [ -z "$filter" ] || exit 0
         cargo test --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --doc
     else
         : "${NEXTEST_PROFILE:=quiet}"
@@ -249,8 +257,18 @@ test:
         fi
         # shellcheck disable=SC2086 # $quiet_flag is empty or one word
         cargo nextest run $quiet_flag "$@"
+        [ -z "$filter" ] || exit 0
         cargo test $doc_quiet_flag --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --doc
     fi
+
+# The inner loop while iterating: maps the paths changed since BASE (default: the merge base
+# with trunk), uncommitted and untracked ones included, to nextest filtersets, prints them and
+# runs only those tests. Shared engine code and any unmapped path run both full suites. The
+# table is in scripts/test-affected.sh; `sh scripts/test-affected.sh --plan` runs nothing.
+# Skips doctests unless the unit suite is full. `just check` stays full: run it before a PR.
+# Run the unit and integration tests that changed paths can affect
+test-affected BASE="":
+    @sh scripts/test-affected.sh {{quote(BASE)}}
 
 # Fuzz one cargo-fuzz target in fuzz/ (dap_frame, rpc_line, dwarf_symbols, dwarf_types,
 # dwarf_locations, unwind_eh_frame, macho_header, macho_symtab, macho_compact_unwind) on nightly until stopped or a crash; extra ARGS go to
@@ -289,10 +307,16 @@ fuzz TARGET *ARGS:
 # On macOS nextest runs under `ferros-dev reap --watch`: a fixture still running when it
 # exits is reported (pid, parent, start time, path), killed, and the recipe exits 86;
 # otherwise it exits with nextest's status. See "Leaked processes" in AGENTS.md.
+# FILTER is a nextest filterset (`just test-affected` passes one); empty runs everything.
 # Run the integration tests (real fixture processes, signed runner)
-test-integration:
+test-integration FILTER="":
     #!/usr/bin/env sh
     set -eu
+    filter={{quote(FILTER)}}
+    set -- -p ferros-tests
+    if [ -n "$filter" ]; then
+        set -- "$@" --no-tests=warn -E "$filter"
+    fi
     target_dir="${CARGO_TARGET_DIR:-target}"
     target_dir="${target_dir%/}"
     mkdir -p -- "$target_dir" && date +%s > "$target_dir/test-integration.start"
@@ -312,7 +336,7 @@ test-integration:
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running integration tests..."
         cargo build -p ferros-fixtures
-        watch cargo nextest run -p ferros-tests
+        watch cargo nextest run "$@"
     else
         : "${NEXTEST_PROFILE:=quiet}"
         export NEXTEST_PROFILE
@@ -326,7 +350,7 @@ test-integration:
         fi
         # shellcheck disable=SC2086 # $cargo_quiet is empty or one word
         cargo build $cargo_quiet -p ferros-fixtures
-        watch cargo nextest run $quiet_flag -p ferros-tests
+        watch cargo nextest run $quiet_flag "$@"
     fi
 
 # Warm target/ in the primary checkout so new worktrees clone compiled dependencies.

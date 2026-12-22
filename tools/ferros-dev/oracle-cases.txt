@@ -70,6 +70,7 @@ async_stepping step_after -- step
 async_stepping steal_before -- work_steal
 async_stepping steal_await -- work_steal
 async_stepping steal_after -- work_steal
+async_stepping steal_caller_await -- work_steal
 async_stepping conc_before -- concurrent
 async_stepping conc_await -- concurrent
 async_stepping conc_after -- concurrent

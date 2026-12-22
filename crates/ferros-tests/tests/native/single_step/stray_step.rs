@@ -1,0 +1,128 @@
+//! Stray steps (#1361): single-step exceptions of a thread no resume asked to step.
+//!
+//! With a watchpoint's debug state in use, XNU can raise a completed step again after the
+//! thread has run on, at any pc. That is rare and needs load, so these tests set the step
+//! bit behind the backend's back: the exception is real, only its cause is forced.
+
+use std::time::{Duration, Instant};
+
+use ferros_core::{ResumeRequest, StopEvent, ThreadAction, ThreadId};
+use ferros_macos::{MacOSBackend, diagnostics};
+use ferros_tests::symbols::function_address;
+use ferros_tests::{fixture, harness};
+
+use super::helpers::*;
+
+/// How long a test watches for a stop that must not come.
+const NO_STOP: Duration = Duration::from_millis(100);
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool)
+{
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    while !done() {
+        assert!(Instant::now() < deadline, "{what} never happened");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The kernel clears the step bit when it raises the exception.
+fn step_was_raised(thread: ThreadId) -> bool
+{
+    !diagnostics::single_step_enabled(thread).expect("MDSCR_EL1.SS")
+}
+
+/// The thread was never asked to step, and runs far from any earlier stop.
+#[test]
+fn stray_step_of_a_continued_thread_is_not_a_stop()
+{
+    harness::run(|t| {
+        let fixture = fixture!("hot_loop");
+        let mut d = t.launch_with_args(&fixture, &["1"]);
+        let thread = backend(&mut d).threads().expect("threads")[0];
+        backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
+        for round in 0..3 {
+            diagnostics::raise_stray_step(thread).expect("raise a stray step");
+            wait_until("the stray step", || {
+                let event = backend(&mut d).wait(Some(Duration::from_millis(5))).expect("wait");
+                assert_eq!(event, None, "round {round}");
+                step_was_raised(thread)
+            });
+            assert_eq!(backend(&mut d).wait(Some(NO_STOP)).expect("wait"), None, "round {round}");
+        }
+        backend(&mut d).interrupt().expect("interrupt");
+        assert_eq!(
+            backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),
+            Some(StopEvent::Interrupted { thread: None })
+        );
+    });
+}
+
+/// An interrupt that finds the stray step's exception pending counts on it as its stop,
+/// so dropping that step must still stop the target.
+#[test]
+fn interrupt_that_meets_a_stray_step_still_stops()
+{
+    harness::run(|t| {
+        let fixture = fixture!("hot_loop");
+        let debugger = MacOSBackend::new().expect("backend");
+        let faults = debugger.reply_fault_injector();
+        let mut d = t.launch_with_backend(&fixture, &["1"], debugger);
+        let thread = backend(&mut d).threads().expect("threads")[0];
+        backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
+        diagnostics::raise_stray_step(thread).expect("raise a stray step");
+        wait_until("the stray step", || faults.has_pending_stop());
+        backend(&mut d).interrupt().expect("interrupt");
+        assert_eq!(
+            backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),
+            Some(StopEvent::Interrupted { thread: None })
+        );
+        assert_eq!(backend(&mut d).wait(Some(Duration::ZERO)).expect("drain"), None);
+        backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
+        assert_eq!(backend(&mut d).wait(Some(NO_STOP)).expect("wait"), None);
+        backend(&mut d).interrupt().expect("interrupt");
+        assert_eq!(
+            backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),
+            Some(StopEvent::Interrupted { thread: None })
+        );
+    });
+}
+
+/// Publication of the requested step is held until another thread's stray step waits on
+/// the exception port, so both are published as one batch, the requested one first.
+#[test]
+fn stray_step_batched_behind_a_requested_step_is_dropped()
+{
+    harness::run(|t| {
+        let fixture = fixture!("threads");
+        let debugger = MacOSBackend::new().expect("backend");
+        let faults = debugger.reply_fault_injector();
+        let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], debugger);
+        let tick = function_address(&mut d, &fixture, "worker_body");
+        let original = plant_trap(&mut d, tick);
+        let (stepped, other) = run_to_both_workers(&mut d, tick);
+        backend(&mut d).write_memory(tick, &original).expect("restore");
+
+        faults.pause_next_stop_publication();
+        backend(&mut d)
+            .resume(&ResumeRequest::continue_all().with_thread(stepped, ThreadAction::Step))
+            .expect("step one worker, continue the rest");
+        wait_until("the requested step", || faults.stop_publication_is_paused());
+        diagnostics::raise_stray_step(other).expect("raise a stray step");
+        wait_until("the stray step", || step_was_raised(other));
+        faults.release_stop_publication();
+
+        assert_eq!(
+            backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("requested step"),
+            Some(StopEvent::SingleStep { thread: stepped })
+        );
+        assert_eq!(backend(&mut d).pending_stops().expect("pending stops"), []);
+        assert_eq!(backend(&mut d).wait(Some(NO_STOP)).expect("drain"), None);
+        backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
+        assert_eq!(backend(&mut d).wait(Some(NO_STOP)).expect("wait"), None);
+        backend(&mut d).interrupt().expect("interrupt");
+        assert_eq!(
+            backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),
+            Some(StopEvent::Interrupted { thread: None })
+        );
+    });
+}

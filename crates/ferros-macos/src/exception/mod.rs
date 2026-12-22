@@ -273,6 +273,8 @@ mod suspend;
 
 pub(crate) use event::{EXC_SOFT_SIGNAL, stop_event_from_exception, thread_state_flavor_for_arch};
 #[cfg(any(test, feature = "test-util"))]
+pub(crate) use fault_injector::set_single_step_while_suspended;
+#[cfg(any(test, feature = "test-util"))]
 pub use fault_injector::{DEFAULT_STOP_PUBLICATION_DEADLINE, DetachReplay, ReplyFaultInjector};
 #[cfg(not(any(test, feature = "test-util")))]
 pub(crate) use fault_injector_noop::ReplyFaultInjector;

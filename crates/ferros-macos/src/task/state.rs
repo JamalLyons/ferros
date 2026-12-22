@@ -97,66 +97,69 @@ impl MacOSBackend
         event
     }
 
-    /// Whether `event` is a completed step raised again: a [`StopEvent::SingleStep`] of a
-    /// thread the running resume did not ask to step, at the pc where the stop `wait`
-    /// returned last was that same thread's completed step.
+    /// Whether `event` is a stray step: a [`StopEvent::SingleStep`] of a thread the last
+    /// resume did not ask to step.
     ///
-    /// While a hardware watchpoint is set, XNU can raise a thread's completed
-    /// single-step exception a second time when the next resume lets it run, before it
-    /// executes an instruction, although the step bit was cleared when the step was
-    /// delivered (#1009: a step over a breakpoint, then a continue, stopped as a step).
-    /// Such a stop answers no request: `wait` resumes past it.
-    pub(super) fn is_repeated_step(&self, event: &StopEvent) -> bool
+    /// While a hardware watchpoint or breakpoint is set, XNU can raise a thread's
+    /// completed single-step exception again after the next resume, although the step bit
+    /// was cleared when the step was delivered. Usually the thread has not executed an
+    /// instruction since (#1009: a step over a breakpoint, then a continue, stopped as a
+    /// step), but it can also have run on and trap anywhere later, as when it wakes from a
+    /// sleep (#1361). So the request decides, not the pc. Such a stop answers no request:
+    /// `wait` resumes past it.
+    ///
+    /// The request, not `stepping_threads`: that list is emptied when the first stop of a
+    /// batch is delivered, and a requested step can be a later one of that batch.
+    pub(super) fn is_stray_step(&self, event: &StopEvent) -> bool
     {
         let StopEvent::SingleStep { thread } = event else {
             return false;
         };
-        let Some((port, pc)) = self.last_step else {
-            return false;
-        };
-        u64::from(port) == thread.raw()
-            && !self.stepping_threads.contains(&port)
-            && read_registers_for_port(self.architecture, port).is_ok_and(|registers| registers.pc.value() == pc)
+        self.last_resume
+            .as_ref()
+            .is_some_and(|request| request.action_for(*thread) != ThreadAction::Step)
     }
 
-    /// Start the last resume's request again after a repeated step was delivered, without
-    /// its signals (that resume delivered them), `pause` after the repeated exception.
+    /// Queue the `Interrupted` that a stray step leaves owing: `interrupt` found that
+    /// step's exception pending and counted on it as the stop. Another stop already queued
+    /// answers the interrupt instead.
+    pub(super) fn queue_owed_interrupt(&mut self)
+    {
+        if let Some(rx) = self.events_rx.as_ref() {
+            self.peeked.extend(rx.try_iter());
+        }
+        let answered = self
+            .peeked
+            .iter()
+            .any(|event| event.as_ref().is_ok_and(|event| !self.is_stray_step(event)));
+        if !answered {
+            self.peeked.push_back(Ok(StopEvent::Interrupted { thread: None }));
+        }
+    }
+
+    /// Start the last resume's request again after a stray step was delivered, without
+    /// its signals (that resume delivered them), `pause` after its exception.
     /// Returns whether the target runs again, or a stop that came meanwhile is queued for
-    /// `wait`; on any other failure the repeated step is reported as it is.
+    /// `wait`; on any other failure the stray step is reported as it is.
     ///
     /// Resumed at once, the thread takes the same exception again, often several times in
     /// a row; after a pause of a millisecond it ran on every time (#1009), so the pause
     /// starts there and doubles with each repeat.
-    pub(super) fn resume_past_repeated_step(&mut self, pause: Duration) -> bool
+    pub(super) fn resume_past_stray_step(&mut self, pause: Duration) -> bool
     {
         let Some(mut request) = self.last_resume.clone() else {
             return false;
         };
         request.signals.clear();
-        tracing::debug!(pid = %self.pid, ?pause, "resuming past a repeated single-step exception");
+        tracing::debug!(pid = %self.pid, ?pause, "resuming past a stray single-step exception");
         thread::sleep(pause);
         match Backend::resume(self, &request) {
             Ok(()) | Err(BackendError::StopPending) => true,
             Err(error) => {
-                tracing::warn!("could not resume past a repeated single-step exception: {error}");
+                tracing::warn!("could not resume past a stray single-step exception: {error}");
                 false
             }
         }
-    }
-
-    /// Remember where a completed step that `wait` returns left its thread (see
-    /// `is_repeated_step`); any other stop forgets it.
-    pub(super) fn note_step(&mut self, event: &StopEvent)
-    {
-        self.last_step = match event {
-            // `deliver` made the backend *Stopped*, so this read is the stop's cached one.
-            StopEvent::SingleStep { thread } => thread_act_t::try_from(thread.raw()).ok().and_then(|port| {
-                self.cached_registers(*thread, port)
-                    .ok()
-                    .map(|registers| (port, registers.pc.value()))
-            }),
-            _ => None,
-        };
     }
 
     /// Publish a batch the exception loop holds behind a failed `task_suspend` (#191),

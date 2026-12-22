@@ -14,3 +14,4 @@ mod helpers;
 mod new_thread_hold;
 mod real_step;
 mod register_cache;
+mod stray_step;

@@ -708,6 +708,25 @@ pub fn single_step_enabled(thread: ferros_core::ThreadId) -> Result<bool>
 }
 
 #[cfg(any(test, feature = "test-util"))]
+/// Set MDSCR_EL1.SS of a running tracee thread behind the backend's back, so the kernel
+/// raises a real single-step exception no resume asked for. The kernel clears the bit
+/// when it raises the exception (see [`single_step_enabled`]). Tests only.
+///
+/// # Errors
+/// `InvalidArgument` if the name is no thread port or its debug state cannot be written.
+#[doc(hidden)]
+pub fn raise_stray_step(thread: ferros_core::ThreadId) -> Result<()>
+{
+    if crate::exception::set_single_step_while_suspended(thread_port(thread)?, true) {
+        Ok(())
+    } else {
+        Err(DebuggerError::InvalidArgument(format!(
+            "cannot set the single-step bit of thread {thread}"
+        )))
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
 /// Read THREAD_BASIC_INFO's per-thread suspend count, excluding task suspensions.
 /// The debugger must still own the supplied thread port. Tests only.
 ///

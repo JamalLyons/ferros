@@ -10,4 +10,4 @@ cd "$script_dir/.."
 FERROS_RUNNER_SKIP=1
 export FERROS_RUNNER_SKIP
 
-exec "${CARGO:-cargo}" test -p ferros-lints --test platform_boundary --test core_layers --test docs_invariants -- --nocapture
+exec sh scripts/permits.sh "${CARGO:-cargo}" test -p ferros-lints --test platform_boundary --test core_layers --test docs_invariants -- --nocapture

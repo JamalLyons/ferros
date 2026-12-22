@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use ferros_core::StopEvent;
 use ferros_core::values::FormatOptions;
+use ferros_tests::fixture::fixture_rustc_at_least;
 use ferros_tests::{fixture, harness, transcript};
 
 #[test]
@@ -135,53 +136,18 @@ fn print_follows_fields_of_the_active_enum_variant()
 }
 
 /// `vd.head` of the fixture's `VecDeque`. Rust 1.97 wraps the index in a newtype.
-#[cfg(fixture_rustc_at_least = "1.97")]
-const VEC_DEQUE_HEAD: &str =
-    "alloc::collections::vec_deque::index::WrappedIndex = alloc::collections::vec_deque::index::WrappedIndex(2)";
-#[cfg(not(fixture_rustc_at_least = "1.97"))]
-const VEC_DEQUE_HEAD: &str = "usize = 2";
+fn vec_deque_head() -> &'static str
+{
+    if fixture_rustc_at_least(97) {
+        "alloc::collections::vec_deque::index::WrappedIndex = alloc::collections::vec_deque::index::WrappedIndex(2)"
+    } else {
+        "usize = 2"
+    }
+}
 
 #[test]
 fn print_follows_smart_pointers_and_indexes_more_containers()
 {
-    const SAMPLES: &[(&str, &str)] = &[
-        (
-            "*rc",
-            r#"ferros_fixture_values_paths::Named = ferros_fixture_values_paths::Named { name: "shared", id: 9 }"#,
-        ),
-        ("rc.name", r#"alloc::string::String = "shared""#),
-        ("rc.id", "u16 = 9"),
-        ("arc[1]", "u32 = 200"),
-        ("*pinned", "i64 = -88"),
-        ("cell.x", "i32 = 21"),
-        (
-            "*cell",
-            "ferros_fixture_values_paths::Inner = ferros_fixture_values_paths::Inner { x: 21, y: 22 }",
-        ),
-        ("cell_struct.x", "i32 = 31"),
-        ("cell_struct.y", "i32 = 32"),
-        ("(*weak).id", "u16 = 9"),
-        // The buffer wraps: head 2 of capacity 4, so logical [3, 4, 5, 6] is stored [5, 6, 3, 4].
-        ("vd.head", VEC_DEQUE_HEAD),
-        (
-            "vd",
-            "alloc::collections::vec_deque::VecDeque<u32, alloc::alloc::Global> = [3, 4, 5, 6] (len: 4, capacity: 4)",
-        ),
-        ("vd[0]", "u32 = 3"),
-        ("vd[1]", "u32 = 4"),
-        ("vd[3]", "u32 = 6"),
-        ("(*raw_slice)[1]", "u16 = 20"),
-        ("(**rc_raw).x", "i32 = 5"),
-        ("(**rc_raw_slice)[1]", "u16 = 20"),
-        ("text[0]", "u8 = 104"),
-        ("*cow_borrowed", r#"&str = "cow""#),
-        ("cow_borrowed[1]", "u8 = 111"),
-        ("cow_owned[1]", "u8 = 8"),
-        ("v[0x1]", "u32 = 20"),
-        ("v[0b11]", "u32 = 40"),
-        ("v[0o2]", "u32 = 30"),
-        ("v[0_0]", "u32 = 10"),
-    ];
     const FAILURES: &[(&str, &str)] = &[
         ("*dangling", "cannot evaluate '*dangling': `*dangling`: dangling Weak"),
         ("*empty_weak", "cannot evaluate '*empty_weak': `*empty_weak`: dangling Weak"),
@@ -219,7 +185,45 @@ fn print_follows_smart_pointers_and_indexes_more_containers()
         ),
         ("v[0x]", "invalid path 'v[0x]': invalid index `0x` at column 3"),
     ];
-    print_paths("inspect", SAMPLES, FAILURES);
+    let samples = vec![
+        (
+            "*rc",
+            r#"ferros_fixture_values_paths::Named = ferros_fixture_values_paths::Named { name: "shared", id: 9 }"#,
+        ),
+        ("rc.name", r#"alloc::string::String = "shared""#),
+        ("rc.id", "u16 = 9"),
+        ("arc[1]", "u32 = 200"),
+        ("*pinned", "i64 = -88"),
+        ("cell.x", "i32 = 21"),
+        (
+            "*cell",
+            "ferros_fixture_values_paths::Inner = ferros_fixture_values_paths::Inner { x: 21, y: 22 }",
+        ),
+        ("cell_struct.x", "i32 = 31"),
+        ("cell_struct.y", "i32 = 32"),
+        ("(*weak).id", "u16 = 9"),
+        // The buffer wraps: head 2 of capacity 4, so logical [3, 4, 5, 6] is stored [5, 6, 3, 4].
+        ("vd.head", vec_deque_head()),
+        (
+            "vd",
+            "alloc::collections::vec_deque::VecDeque<u32, alloc::alloc::Global> = [3, 4, 5, 6] (len: 4, capacity: 4)",
+        ),
+        ("vd[0]", "u32 = 3"),
+        ("vd[1]", "u32 = 4"),
+        ("vd[3]", "u32 = 6"),
+        ("(*raw_slice)[1]", "u16 = 20"),
+        ("(**rc_raw).x", "i32 = 5"),
+        ("(**rc_raw_slice)[1]", "u16 = 20"),
+        ("text[0]", "u8 = 104"),
+        ("*cow_borrowed", r#"&str = "cow""#),
+        ("cow_borrowed[1]", "u8 = 111"),
+        ("cow_owned[1]", "u8 = 8"),
+        ("v[0x1]", "u32 = 20"),
+        ("v[0b11]", "u32 = 40"),
+        ("v[0o2]", "u32 = 30"),
+        ("v[0_0]", "u32 = 10"),
+    ];
+    print_paths("inspect", samples, FAILURES);
 }
 
 #[test]
@@ -369,7 +373,7 @@ fn source_line_operands_at_a_subtract_overflow_panic()
 /// `<path>: <expected>`; the failures print exactly the expected errors, in order.
 fn print_paths(
     marker: &'static str,
-    samples: &'static [(&'static str, &'static str)],
+    samples: impl AsRef<[(&'static str, &'static str)]> + Send + 'static,
     failures: &'static [(&'static str, &'static str)],
 )
 {
@@ -377,6 +381,7 @@ fn print_paths(
     harness::run(move |t| {
         let fixture = fixture!("values_paths");
         let break_at = format!("break values_paths.rs:{}", fixture.marker_line(marker));
+        let samples = samples.as_ref();
         let prints: Vec<_> = samples
             .iter()
             .chain(failures)

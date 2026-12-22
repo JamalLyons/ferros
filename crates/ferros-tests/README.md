@@ -258,7 +258,7 @@ in its own directory, so the table does not list it).
   `values_dyn`, `values_enums`, `values_ffi_strings`, `values_maps`, `values_misc`,
   `values_newtypes`, `values_paths`, `values_query`, `values_shared`, `values_statics`, `values_std`,
   `values_sync` and `values_types`. `just test-values` builds them with another toolchain
-  (`FERROS_FIXTURE_TOOLCHAIN`; see "Debuggee toolchains"). `values_packed` is built by
+  (`scripts/value-fixtures.sh`; see "Debuggee toolchains"). `values_packed` is built by
   `build.rs` with `-Csplit-debuginfo=packed` and several codegen units (#415), always with
   the pinned toolchain.
 
@@ -276,14 +276,14 @@ just dwarfdump values_basic --name=main      # one DIE
 Linked binaries keep only a debug map to their object files, so the script dumps the DWARF inside the `.dSYM` next to the binary; without one it warns and dumps the binary.
 It reads the target and build directories from `cargo metadata` (with `jq`) and also finds `values_packed`, `inlined_calls`, `shared_lib` and `dlopen_lib`, which `build.rs` writes into the build-script output directory (the newest copy wins).
 `shared_lib` and `dlopen_lib` dump the fixture binary and its library together.
-`--toolchain TC` (or `FERROS_FIXTURE_TOOLCHAIN=TC`) dumps the value fixture that build built with rustup toolchain `TC`, chosen by the rustc release in its DWARF:
+`--toolchain TC` (or `FERROS_FIXTURE_TOOLCHAIN=TC`) dumps the value fixture `scripts/value-fixtures.sh` built with rustup toolchain `TC`, chosen by the rustc release in its DWARF:
 
 ```sh
-FERROS_FIXTURE_TOOLCHAIN=1.92 cargo nextest run -p ferros-tests --no-run
+sh scripts/value-fixtures.sh 1.92
 just dwarfdump --toolchain 1.92 values_basic --debug-line
 ```
 
-An unbuilt fixture exits non-zero naming the `cargo nextest run -p ferros-tests --no-run` that builds it.
+An unbuilt fixture exits non-zero naming the command that builds it.
 
 ## Marker Convention
 
@@ -424,19 +424,28 @@ stable (1.100.1 at the time of writing). CI tests it in the `values-toolchains` 
 | `stable` | newest stable | upper bound |
 | `older` | `fixture_older` (1.91) | below the window; runs only `values_release` |
 
-Each recipe installs its toolchain with rustup (`--profile minimal`) and runs
-`FERROS_FIXTURE_TOOLCHAIN=<toolchain> cargo nextest run -p ferros-tests --test native <filter>`.
+Each recipe installs its toolchain with rustup (`--profile minimal`) and runs:
+
+```sh
+FERROS_FIXTURE_TOOLCHAIN_DIR=$(sh scripts/value-fixtures.sh <toolchain>) &&
+    export FERROS_FIXTURE_TOOLCHAIN_DIR &&
+    cargo nextest run -p ferros-tests --test native <filter>
+```
+
 The filter is `values_release::` for `older` and `values` for the other entries.
 You can also pass a rustup toolchain name such as `just test-values 1.95`. Fixtures
 require Rust 1.85 or newer.
 
-With `FERROS_FIXTURE_TOOLCHAIN` set, `build.rs` compiles each `fixtures/values_*.rs` Cargo binary
-with that toolchain's `rustc`, using the flags Cargo uses for the fixtures, and `fixture!`
-returns those builds. Each test binary records its own fixture build directory, which
-is kept until `cargo clean`. The debugger, the test binaries, the other fixtures and the
-packed-DWARF fixture `values_packed` keep the pinned toolchain. Tests whose expected text
-depends on the debuggee's std branch on `#[cfg(fixture_rustc_at_least = "1.N")]`;
-`ferros_tests::fixture::fixture_rustc()` returns the release.
+`scripts/value-fixtures.sh` compiles each `fixtures/values_*.rs` Cargo binary with that
+toolchain's `rustc`, using the flags Cargo uses for the fixtures, into
+`target/fixture-toolchains/<release>-<hash>/`, and prints that directory. The hash covers the
+compiler and every input, so an unchanged build is reused; each is kept until `cargo clean`.
+Tests read `FERROS_FIXTURE_TOOLCHAIN_DIR` at run time, and `fixture!` then returns those
+builds: switching toolchains recompiles no test binary. The debugger, the test binaries, the
+other fixtures and the packed-DWARF fixture `values_packed` keep the pinned toolchain. Tests
+whose expected text depends on the debuggee's std branch at run time on
+`ferros_tests::fixture::fixture_rustc_at_least(N)` (Rust 1.N or newer); `fixture_rustc()`
+returns the release.
 
 Older than the window, a std value prints its raw fields, then one note such as
 `<Rust 1.91.1 std layout: pretty-printing needs 1.92.0 or newer>`; fields inside it are

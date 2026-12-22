@@ -400,9 +400,12 @@ test-values WHICH="pinned":
             export FERROS_BIN
         fi
     fi
-    # Keep Cargo's shared target cache. Each test binary embeds its own fixture build path.
-    FERROS_FIXTURE_TOOLCHAIN="$toolchain"
-    export FERROS_FIXTURE_TOOLCHAIN
+    # Tests read this directory at run time, so switching toolchains recompiles no test
+    # binary (#1308). Off macOS every value area is empty and no fixture is built.
+    if [ "$(uname -s)" = Darwin ]; then
+        FERROS_FIXTURE_TOOLCHAIN_DIR=$(sh scripts/value-fixtures.sh "$toolchain")
+        export FERROS_FIXTURE_TOOLCHAIN_DIR
+    fi
     cargo build --quiet -p ferros-fixtures
     watch cargo nextest run -p ferros-tests --test native "$filter"
 

@@ -86,8 +86,8 @@ check "no target is a usage error" '[ "$rc" = 2 ]'
 # --toolchain: pick the keyed build whose DWARF names the toolchain's rustc release.
 pinned=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$script_dir/../../rust-toolchain.toml")
 if release=$(rustup run "$pinned" rustc -V 2>/dev/null | sed -n 's/^rustc \([^ ]* ([^)]*)\).*/\1/p') && [ -n "$release" ]; then
-    other=$out_old/fixture-toolchain/1111/ferros-fixture-values_basic
-    match=$out_old/fixture-toolchain/2222/ferros-fixture-values_basic
+    other=$CARGO_TARGET_DIR/fixture-toolchains/1.0.0-1111/ferros-fixture-values_basic
+    match=$CARGO_TARGET_DIR/fixture-toolchains/$pinned-2222/ferros-fixture-values_basic
     binary "$other" "" "clang LLVM (rustc version 1.0.0 (000000000 2015-05-15))"
     binary "$match" "" "clang LLVM (rustc version $release)"
     touch "$other"
@@ -101,7 +101,7 @@ if release=$(rustup run "$pinned" rustc -V 2>/dev/null | sed -n 's/^rustc \([^ ]
 
     rm -rf "$match" "$match.dSYM"
     run --toolchain "$pinned" values_basic
-    check "--toolchain without a matching build" '[ "$rc" = 1 ] && case $out in *"FERROS_FIXTURE_TOOLCHAIN=$pinned cargo nextest run"*) true ;; *) false ;; esac'
+    check "--toolchain without a matching build" '[ "$rc" = 1 ] && case $out in *"sh scripts/value-fixtures.sh $pinned"*) true ;; *) false ;; esac'
 else
     echo "dwarfdump tests: toolchain $pinned not installed; skipping --toolchain cases" >&2
 fi

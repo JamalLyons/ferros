@@ -24,17 +24,21 @@ final class JobserverTests: XCTestCase {
         XCTAssertEqual(size.update(agents: 4, now: 4), 7)
         XCTAssertEqual(size.update(agents: 1, now: 5), 7)
         XCTAssertEqual(size.update(agents: 1, now: 5 + Jobserver.growAfter), 9)
-        XCTAssertEqual(size.update(agents: 6, now: 9), 5)
+        XCTAssertEqual(size.update(agents: 0, now: 8.5), 9, "between two commands of the only one")
+        XCTAssertEqual(size.update(agents: 1, now: 9), 9)
+        XCTAssertEqual(size.update(agents: 0, now: 10), 9)
+        XCTAssertEqual(size.update(agents: 0, now: 10 + Jobserver.growAfter), 7)
+        XCTAssertEqual(size.update(agents: 6, now: 14), 5)
     }
 
-    func testExportKeepsAnInheritedJobserver() {
-        func export(_ env: [String: String] = [:], fifo: String = "/c/fifo") -> String? { Jobserver.export(fifo: fifo, environment: env) }
+    func testExportKeepsAnInheritedJobserver() throws {
+        func export(_ env: [String: String] = [:], fifo: String = "/c/fifo") throws -> String? { try Jobserver.export(fifo: fifo, environment: env) }
         let flags = "export CARGO_MAKEFLAGS='-j --jobserver-auth=fifo:/c/fifo'"
-        XCTAssertEqual(export(), flags)
-        XCTAssertNil(export(["MAKEFLAGS": "-j --jobserver-auth=3,4"]))
-        XCTAssertEqual(export(["MAKEFLAGS": "-k"]), flags)
-        XCTAssertNil(export(fifo: "/a b/fifo"), "cargo splits the variable at spaces")
-        XCTAssertEqual(export(fifo: "/a'b/fifo"), #"export CARGO_MAKEFLAGS='-j --jobserver-auth=fifo:/a'\''b/fifo'"#)
+        XCTAssertEqual(try export(), flags)
+        XCTAssertNil(try export(["MAKEFLAGS": "-j --jobserver-auth=3,4"]))
+        XCTAssertEqual(try export(["MAKEFLAGS": "-k"]), flags)
+        XCTAssertThrowsError(try export(fifo: "/a b/fifo"), "cargo splits the variable at spaces")
+        XCTAssertEqual(try export(fifo: "/a'b/fifo"), #"export CARGO_MAKEFLAGS='-j --jobserver-auth=fifo:/a'\''b/fifo'"#)
     }
 
     // MARK: - Ledger
@@ -182,6 +186,32 @@ final class JobserverTests: XCTestCase {
         kill(build.processIdentifier, SIGKILL)
         build.waitUntilExit()
         eventually("all tokens are back") { free() == full }
+    }
+
+    func testTokensOfTheOnlyBuildComeBackWhenItIsKilled() throws {
+        let full = Jobserver.tokens(cores: cores, agents: 1)
+        try XCTSkipIf(full < 3)
+        let build = Process()
+        build.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        build.arguments = ["-e", "until (-p $ARGV[0]) { select(undef, undef, undef, 0.05) } sleep 4; "
+            + "open(F, '+<', $ARGV[0]) or die; sysread(F, $b, 1) for 1..3; sleep 60", pool.fifo]
+        try build.run()
+        _ = try ensure(build, "/w1")
+        eventually("tokens for 1 agent") { free() == full }
+        eventually("the build has 3 tokens") { free() == full - 3 }
+        kill(build.processIdentifier, SIGKILL)
+        build.waitUntilExit()
+        eventually("all tokens are back before the pool changes its size", timeout: Jobserver.growAfter - 1) { free() == full }
+        eventually("the idle size") { free() == Jobserver.tokens(cores: cores, agents: Jobserver.crowd) }
+    }
+
+    func testAgentsLeavesFilesItDoesNotKnow() throws {
+        try FileManager.default.createDirectory(atPath: pool.clients, withIntermediateDirectories: true)
+        let unknown = pool.clients + "/.dat.nosync1234.abc", dead = pool.clients + "/1-1"
+        for file in [unknown, dead] { XCTAssertTrue(FileManager.default.createFile(atPath: file, contents: nil)) }
+        XCTAssertEqual(pool.agents(), [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unknown), "a client may be writing it")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dead))
     }
 
     func testAKilledHolderIsReplacedAndTheFIFOStaysWhileAClientLives() throws {

@@ -47,13 +47,15 @@ private var stopRequested: sig_atomic_t = 0
 enum Jobserver {
     /// How often the holder looks for joined and departed agents.
     static let tick = 0.25
-    /// Ticks between two audits. Finding who has the FIFO open takes about 35 ms of CPU.
+    /// Ticks between two audits while agents build. Finding who has the FIFO open takes about
+    /// 35 ms of CPU. Without agents every tick audits: once the next build runs, its processes
+    /// could hold the tokens that a killed one lost.
     static let auditEvery = 8
     /// The holder exits after this many seconds without a client.
     static let idleExit = 600.0
     /// Agents to expect while there are none: several often start at the same moment.
     static let crowd = 4
-    /// Seconds the pool stays small after agents left. One that runs several commands in a
+    /// Seconds the pool keeps its size after agents left. One that runs several commands in a
     /// row is gone for a moment between them.
     static let growAfter = 3.0
     /// Seconds `ensure` waits for a holder to come up.
@@ -84,11 +86,12 @@ enum Jobserver {
         max(1, min(cores - 1, cores + 1 - agents))
     }
 
-    /// The pool's size over time: shrinks at once, grows after `growAfter` seconds.
+    /// The pool's size over time: shrinks at once when agents join, and changes `growAfter`
+    /// seconds after they leave.
     struct Size: Equatable {
         let cores: Int
         private(set) var tokens: Int
-        private var growing: Double?
+        private var leaving: Double?
 
         init(cores: Int) {
             self.cores = cores
@@ -98,25 +101,27 @@ enum Jobserver {
         /// The size with `agents` active at `now`, in seconds on any clock.
         mutating func update(agents: Int, now: Double) -> Int {
             let wanted = Jobserver.tokens(cores: cores, agents: agents > 0 ? agents : crowd)
-            if wanted > tokens {
-                let since = growing ?? now
-                growing = since
+            if wanted > tokens || agents == 0 {
+                let since = leaving ?? now
+                leaving = since
                 guard now - since >= growAfter else { return tokens }
             }
             tokens = wanted
-            growing = nil
+            leaving = nil
             return tokens
         }
     }
 
-    /// The `export` line for the shell, given its environment; nil when it gets none.
+    /// The `export` line for the shell; nil when its environment has a jobserver already.
     ///
     /// Nextest's thread count is left alone: most integration tests wait rather than compute, so
     /// 3 threads each for four agents took 119 s where the default takes 77 s (#1311).
-    static func export(fifo: String, environment env: [String: String]) -> String? {
+    static func export(fifo: String, environment env: [String: String]) throws -> String? {
         let inherited = ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"].contains { env[$0]?.contains("--jobserver-") == true }
-        // Cargo splits the variable at whitespace, so such a path cannot be passed.
-        guard !inherited, !fifo.contains(where: \.isWhitespace) else { return nil }
+        guard !inherited else { return nil }
+        guard !fifo.contains(where: \.isWhitespace) else {
+            throw Failure(message: "cargo cannot use a jobserver path with a space: \(fifo)")
+        }
         return "export CARGO_MAKEFLAGS=" + shellQuoted("-j --jobserver-auth=fifo:\(fifo)")
     }
 
@@ -240,7 +245,9 @@ enum Jobserver {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: clients)) ?? [] {
                 let parts = name.split(separator: "-")
                 let file = "\(clients)/\(name)"
-                guard parts.count == 2, let pid = pid_t(parts[0]), let start = UInt64(parts[1]), startTime(pid) == start else {
+                // Not a client's file: `createFile` writes under another name first.
+                guard parts.count == 2, let pid = pid_t(parts[0]), let start = UInt64(parts[1]) else { continue }
+                guard startTime(pid) == start else {
                     unlink(file)
                     continue
                 }
@@ -347,7 +354,10 @@ enum Jobserver {
         while pool.fifoIdentity() == identity {
             let agents = pool.agents().count
             if stopRequested != 0 {
-                if agents == 0 { unlink(pool.fifo) }
+                if agents == 0, let guardLock = try lock(pool.ensureLock, wait: false) {
+                    defer { close(guardLock) }
+                    if pool.agents().isEmpty { unlink(pool.fifo) }
+                }
                 return
             }
             if agents > 0 {
@@ -360,7 +370,7 @@ enum Jobserver {
                     return
                 }
             }
-            if agents > 0, ticks % auditEvery == 0 { audit(gauge, pool.fifo, &ledger) }
+            if agents == 0 || ticks % auditEvery == 0 { audit(gauge, pool.fifo, &ledger) }
             ticks += 1
             resize(fd, &ledger, to: size.update(agents: agents, now: Date().timeIntervalSince1970), wait: tick)
         }
@@ -450,7 +460,7 @@ enum Jobserver {
             case .ensure(let client, let worktree):
                 guard let pool = Pool(environment: env) else { throw Failure(message: "no cache directory: HOME is not set") }
                 try ensure(pool, client: client, worktree: Reap.canonical(worktree))
-                if let line = export(fifo: pool.fifo, environment: env) { print(line) }
+                if let line = try export(fifo: pool.fifo, environment: env) { print(line) }
             case .status:
                 guard let pool = Pool(environment: env) else { throw Failure(message: "no cache directory: HOME is not set") }
                 printStatus(pool)

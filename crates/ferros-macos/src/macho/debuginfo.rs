@@ -1,8 +1,11 @@
 //! Discovery of a Mach-O image's DWARF: embedded in the image, in an adjacent `.dSYM`
 //! bundle, in a cache keyed by UUID and debug map, or linked from the image's debug map by `dsymutil`.
 
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +16,7 @@ use ferros_core::error::{DebuggerError, Result};
 use object::read::macho::{FatArch, MachHeader, MachOFatFile32, MachOFatFile64, MachOFile, Nlist};
 use object::{Object, ObjectSection, macho};
 
+use super::object_record::ObjectRecord;
 use crate::hash::Fnv1a;
 
 /// Locations and limits [`MachOFormat`](super::MachOFormat) uses when looking for
@@ -85,7 +89,8 @@ pub(crate) fn has_debug_map(file: &object::File<'_>) -> bool
 /// The linker leaves all of this out of `LC_UUID`, so builds of the same code in two
 /// directories can share a UUID while their DWARF names different source files (#1369).
 /// Rust builds record a time of 0, so this does not separate two builds in one directory
-/// whose edit moved lines without changing the code or the object files' names (#1371).
+/// whose edit moved lines without changing the code or the object files' names. The
+/// entry's [`ObjectRecord`] does (#1371).
 fn debug_map_hash(file: &object::File<'_>) -> Option<u64>
 {
     fn hash<'data, Mach: MachHeader>(file: &MachOFile<'data, Mach>) -> u64
@@ -117,6 +122,35 @@ fn debug_map_hash(file: &object::File<'_>) -> Option<u64>
         object::File::MachO32(file) => Some(hash(file)),
         object::File::MachO64(file) => Some(hash(file)),
         _ => None,
+    }
+}
+
+/// The files the debug map says hold the image's DWARF, each once, in map order: object
+/// files, and for an `archive(member)` entry the archive.
+fn debug_map_objects(file: &object::File<'_>) -> Vec<PathBuf>
+{
+    fn collect<'data, Mach: MachHeader>(file: &MachOFile<'data, Mach>) -> Vec<PathBuf>
+    {
+        let symbols = file.macho_symbol_table();
+        let mut seen = HashSet::new();
+        symbols
+            .iter()
+            .filter(|entry| entry.stab() == Some(macho::N_OSO))
+            .filter_map(|entry| entry.name(file.endian(), symbols.strings()).ok())
+            .map(|name| {
+                name.strip_suffix(b")")
+                    .and_then(|name| Some(&name[..name.iter().rposition(|&byte| byte == b'(')?]))
+                    .unwrap_or(name)
+            })
+            .filter(|name| seen.insert(*name))
+            .map(|name| PathBuf::from(OsStr::from_bytes(name)))
+            .collect()
+    }
+
+    match file {
+        object::File::MachO32(file) => collect(file),
+        object::File::MachO64(file) => collect(file),
+        _ => Vec::new(),
     }
 }
 
@@ -210,6 +244,8 @@ pub(crate) struct CompanionSearch
 {
     uuid: [u8; 16],
     architecture: object::Architecture,
+    /// The debug map's object files, whose state decides whether a cache entry is current.
+    objects: Vec<PathBuf>,
     pub(crate) cache_path: PathBuf,
 }
 
@@ -234,8 +270,32 @@ impl CompanionSearch
         Ok(Some(Self {
             uuid,
             architecture,
+            objects: debug_map_objects(file),
             cache_path,
         }))
+    }
+}
+
+/// What the cache holds for a [`CompanionSearch`].
+enum CacheEntry
+{
+    Current(Vec<u8>),
+    /// Generated from object files that have since been rebuilt, or by a ferros that did
+    /// not record them.
+    Outdated,
+    Missing,
+}
+
+fn cache_entry(path: &Path, search: &CompanionSearch, objects: &ObjectRecord) -> CacheEntry
+{
+    let Ok(mut bytes) = fs::read(&search.cache_path) else {
+        return CacheEntry::Missing;
+    };
+    let recorded = ObjectRecord::split_from(&mut bytes).unwrap_or_default();
+    match companion_from_bytes(bytes, search.uuid, search.architecture) {
+        None => CacheEntry::Missing,
+        Some(_) if !recorded.allows(objects, path) => CacheEntry::Outdated,
+        Some(bytes) => CacheEntry::Current(bytes),
     }
 }
 
@@ -251,6 +311,7 @@ pub(crate) fn discover_companion(
     let CompanionSearch {
         uuid,
         architecture,
+        ref objects,
         ref cache_path,
     } = *search;
 
@@ -263,16 +324,21 @@ pub(crate) fn discover_companion(
         }
     }
 
-    if let Some(bytes) = companion(cache_path, uuid, architecture) {
-        return Ok(bytes);
-    }
+    // Read before dsymutil runs: an object file rebuilt meanwhile then differs from the
+    // record, and the next lookup generates the entry again.
+    let objects = ObjectRecord::read(objects);
+    let missing = match cache_entry(path, search, &objects) {
+        CacheEntry::Current(bytes) => return Ok(bytes),
+        CacheEntry::Outdated => "the cached DWARF does not match the current object files",
+        CacheEntry::Missing => "no matching dSYM or cached DWARF",
+    };
     if !has_map() {
         return Err(no_debug_info(path, "executable slice has no debug map for dsymutil"));
     }
     let tool = options
         .dsymutil
         .as_ref()
-        .ok_or_else(|| no_debug_info(path, "no matching dSYM or cached DWARF; dsymutil generation is disabled"))?;
+        .ok_or_else(|| no_debug_info(path, format!("{missing}; dsymutil generation is disabled")))?;
     fs::create_dir_all(&options.cache_directory)
         .map_err(|error| no_debug_info(path, format!("cannot create debug cache: {error}")))?;
     let workspace = Workspace::create(&options.cache_directory)
@@ -325,8 +391,13 @@ pub(crate) fn discover_companion(
     })?;
     // The temporary file is on the same filesystem. Readers see either the previous
     // entry or a fully generated and validated file, including concurrent generation.
-    if let Err(error) = fs::rename(&output, cache_path)
-        && companion(cache_path, uuid, architecture).is_none()
+    let published = File::options()
+        .append(true)
+        .open(&output)
+        .and_then(|mut file| file.write_all(&objects.to_bytes()))
+        .and_then(|()| fs::rename(&output, cache_path));
+    if let Err(error) = published
+        && !matches!(cache_entry(path, search, &objects), CacheEntry::Current(_))
     {
         return Err(no_debug_info(path, format!("cannot publish debug cache: {error}")));
     }
@@ -628,6 +699,24 @@ mod tests
                 Err(DebuggerError::NoDebugInfo { .. })
             ));
         }
+    }
+
+    /// An archive member is looked up as its archive; parentheses elsewhere are the path's.
+    #[test]
+    fn debug_map_objects_are_files_on_disk()
+    {
+        for (name, expected) in [
+            ("/out/main.o", "/out/main.o"),
+            ("/out/lib(1).rlib(core.o)", "/out/lib(1).rlib"),
+            ("/out(1)/main.o", "/out(1)/main.o"),
+            ("/out/odd)", "/out/odd)"),
+        ] {
+            let bytes = image_with_named_symbol(macho::N_OSO.0, name, 0);
+            let file = object::File::parse(bytes.as_slice()).unwrap();
+            assert_eq!(debug_map_objects(&file), [PathBuf::from(expected)]);
+        }
+        let bytes = image_with_named_symbol(macho::N_SO.0, "/src/main.rs", 0);
+        assert!(debug_map_objects(&object::File::parse(bytes.as_slice()).unwrap()).is_empty());
     }
 
     /// Only object-file and library stabs establish a debug map (#174).

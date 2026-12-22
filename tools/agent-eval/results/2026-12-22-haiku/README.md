@@ -52,6 +52,7 @@ These differences have no intervals; treat the small ones as noise.
 
 - **The new commands were hardly used.** Of the 120 `full` runs, 2 asked for `query`, 1 for `collect`, 2 for a delta and 9 for tasks by chain. The `full` arms measure having those features and their documentation, not using them. In `full-cli`, 19 of 60 runs asked for the bundle, against 59 of 60 in `delta-cli`. The likely cause is the `full` skill, not the model: it said that `0.1.0-beta.2` and older reject `--show` and `--view`, and the `full` build reports `0.1.0-beta.2`. Only that stage's skill had the text. It has since been corrected (#1366).
 - **Every prompt asked for ferros** ([`prompt-debugger.md`](../../prompt-debugger.md)). In a three-case pilot with the normal prompt, Haiku fixed all three without calling ferros. The numbers say what a debugging session costs, not whether an agent reaches for the debugger or whether the debugger helps.
+- **ferros probably often showed another run's source paths.** Runs of one case shared a debug-info cache, which mixes them up (#1369). It was found in the [next run](../2026-12-22-harder-cases/README.md), in 113 of 128 transcripts. This run used the same setup, but its transcripts are gone, so it was not counted here. It does not affect how fixes were scored, but it may have affected turns, output, cost and what the agent found, so some of the 25 failures too.
 - **One model.** Haiku 5.5 only.
 - **Cost is a list price.** The API was reached through a custom base URL, so it is not a bill.
 

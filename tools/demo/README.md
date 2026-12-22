@@ -72,7 +72,7 @@ cp target/demo/demo.gif assets/demo.gif
 
 ```sh
 ffmpeg -y -ss 15.2 -i target/demo/demo.webm -t 19.8 -an \
-  -vf "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x1e1e2e,format=yuv420p" \
+  -vf "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x0e1113,format=yuv420p" \
   -c:v libx264 -crf 18 -preset slow -movflags +faststart assets/demo-clip.mp4
 ```
 

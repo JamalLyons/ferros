@@ -440,7 +440,10 @@ require Rust 1.85 or newer.
 The CI jobs compile only the value fixtures. `integration-macos` packs its test binary, the
 other fixtures and signed `ferros` with `just values-bundle`, and `just test-values` unpacks
 that file over `target/` when `FERROS_VALUES_BUNDLE` names it. The test binary holds absolute
-paths, so a bundle works only in a checkout at the path it was built in.
+paths, so a bundle works only in a checkout at the path it was built in. Unpacked fixtures get
+the current time, so the "older than its source" check accepts them in a fresh checkout;
+`just test-values` compares the fixture sources with the checksums in the bundle instead, and
+fails when they differ.
 
 `scripts/value-fixtures.sh` compiles each `fixtures/values_*.rs` Cargo binary with that
 toolchain's `rustc`, using the flags Cargo uses for the fixtures, into

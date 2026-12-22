@@ -50,7 +50,9 @@ for arg; do
     out=\$arg
 done
 echo "$release \$*" >>"\$STUBS/log"
+sleep "\${STUB_SLEEP:-0}"
 case \$source in *"\${STUB_FAIL:-nothing}"*) echo "cannot compile \$source"; exit 1 ;; esac
+mkdir -p "\$(dirname "\$out")"
 cp "\$source" "\$out"
 STUB
 done
@@ -111,6 +113,21 @@ run 1.92
 unset STUB_FAIL
 check "a failed build prints the compiler output and no directory" '[ "$rc" = 1 ] && [ -z "$out" ] && case $err in *"cannot compile"*"failed to build: values_basic") true ;; *) false ;; esac'
 check "a failed build leaves nothing behind" '[ "$(ls -A "$root")" = "$before" ]'
+
+# Terminated while the fixtures compile (the first log line is the dispatch2 stand-in).
+: >"$work/bin/log"
+STUB_SLEEP=1 sh "$work/ws/scripts/value-fixtures.sh" 1.92 >/dev/null 2>&1 &
+pid=$!
+tries=0
+until [ "$(grep -c . "$work/bin/log")" -ge 3 ] || [ "$tries" -ge 100 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+done
+kill -TERM "$pid"
+rc=0
+wait "$pid" || rc=$?
+sleep 1.5 # a compiler that outlived the script would have written its output by now
+check "an interrupted build leaves nothing behind" '[ "$rc" = 143 ] && [ "$(ls -A "$root")" = "$before" ]'
 
 run 1.84
 check "a toolchain without edition 2024 is refused" '[ "$rc" = 1 ] && case $err in *"1.85 or newer"*) true ;; *) false ;; esac'

@@ -40,7 +40,7 @@ impl ToolchainBuild
     /// than a run that silently tests the pinned toolchain.
     fn select(directory: Option<PathBuf>, toolchain: Option<String>) -> Result<Option<Self>, String>
     {
-        let Some(directory) = directory.filter(|directory| !directory.as_os_str().is_empty()) else {
+        let Some(directory) = directory else {
             return match toolchain.filter(|toolchain| !toolchain.is_empty()) {
                 Some(toolchain) => Err(format!(
                     "{TOOLCHAIN_VAR}={toolchain} does not select the value fixtures; run `just test-values {toolchain}`, \
@@ -49,6 +49,10 @@ impl ToolchainBuild
                 None => Ok(None),
             };
         };
+        // `export VAR=$(script)` hides the script's failure and leaves the variable empty.
+        if directory.as_os_str().is_empty() {
+            return Err(format!("{DIR_VAR} is set but empty: did scripts/value-fixtures.sh fail?"));
+        }
         let stamp = directory.join(RELEASE_FILE);
         let release = fs::read_to_string(&stamp).map_err(|err| {
             format!(
@@ -211,7 +215,9 @@ mod tests
     fn a_selection_without_a_finished_build_is_an_error()
     {
         assert_eq!(ToolchainBuild::select(None, None), Ok(None));
-        assert_eq!(ToolchainBuild::select(Some(PathBuf::new()), Some(String::new())), Ok(None));
+        assert_eq!(ToolchainBuild::select(None, Some(String::new())), Ok(None));
+        let empty = ToolchainBuild::select(Some(PathBuf::new()), None).unwrap_err();
+        assert!(empty.contains("set but empty"), "{empty}");
         let name_only = ToolchainBuild::select(None, Some("1.92".to_owned())).unwrap_err();
         assert!(name_only.contains("just test-values 1.92"), "{name_only}");
 

@@ -61,7 +61,8 @@ root=${CARGO_TARGET_DIR:-target}/fixture-toolchains
 mkdir -p "$root"
 root=$(CDPATH='' cd -- "$root" && pwd -P)
 building=$(mktemp -d "$root/.building.XXXXXXXX")
-trap 'rm -rf "$building"' EXIT
+# Compilers still running after a signal would write into the directory while it is removed.
+trap 'wait; rm -rf "$building"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 

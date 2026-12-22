@@ -427,8 +427,9 @@ stable (1.100.1 at the time of writing). CI tests it in the `values-toolchains` 
 Each recipe installs its toolchain with rustup (`--profile minimal`) and runs:
 
 ```sh
-export FERROS_FIXTURE_TOOLCHAIN_DIR=$(sh scripts/value-fixtures.sh <toolchain>)
-cargo nextest run -p ferros-tests --test native <filter>
+FERROS_FIXTURE_TOOLCHAIN_DIR=$(sh scripts/value-fixtures.sh <toolchain>) &&
+    export FERROS_FIXTURE_TOOLCHAIN_DIR &&
+    cargo nextest run -p ferros-tests --test native <filter>
 ```
 
 The filter is `values_release::` for `older` and `values` for the other entries.

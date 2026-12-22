@@ -17,7 +17,7 @@ Ferros is a Rust debugger for macOS on Apple Silicon. Every command below runs n
 2. `ferros --version` must print a version. If it is missing, install it with `brew install jamallyons/tap/ferros` (ask the user before installing).
 3. Build the program with debug info: `cargo build` (the dev profile has it). A release build needs `[profile.release] debug = true`.
 
-The recipes use the agent view, `--delta`, `pin`, `query`, `tasks --chains` and logpoint `collect`, which came after `0.1.0-beta.2`. If `continue --show ...` fails with `'continue' takes no arguments`, this ferros predates them: see [Older ferros](#older-ferros).
+The recipes use the agent view, `--delta`, `pin`, `query`, `tasks --chains`, `bt --user` and logpoint `collect`, which came after `0.1.0-beta.2`. If `continue --show ...` fails with `'continue' takes no arguments`, this ferros predates them: see [Older ferros](#older-ferros).
 
 ## Read a stop in one call: `--show` and `--view agent`
 
@@ -90,7 +90,7 @@ ferros launch --json -c 'break src/main.rs:262' -c 'continue --delta --view agen
 {"reason":"single_step","line":264,"source_line":"checksum = checksum.wrapping_add(1);","stop":20,"base":12,"changed":{"step_count":"0->1"},"same":["acc","delta","threshold","checksum","phase"],"pins":[{"path":"threshold","value":"250"}]}
 ```
 
-- `changed` maps each path to `"<old>-><new>"` (a struct field shows as `var.field`); `new` and `gone` list variables that entered or left scope; `same` names the ones that did not change, so a value that should have changed and did not is visible. `line` replaces `at` while the file is the same.
+- `changed` maps each path to `"<old>-><new>"`, or to `{"old", "new", "h"}` for a value with children (a struct field shows as `var.field`); `new` and `gone` list variables that entered or left scope; `same` names the ones that did not change, so a value that should have changed and did not is visible. `line` replaces `at` while the file is the same.
 - The first stop in a frame has no base: it returns full `locals` with `"delta_fallback":"first_stop"`. Other fallbacks (`thread_switched`, `restarted`, `base_mismatch`, `missing_cfa`, `explicit_full`) also return full `locals` and name the reason. `--full` forces full output once.
 - `pin <path>` reports that path on every stop, in `pins`, even when unchanged; `unpin <id | path>` removes it and `pins` lists them. A pin out of scope reads `<unavailable: not in scope>`.
 
@@ -170,11 +170,12 @@ To inspect a process that is already running, use `ferros attach --json -c 'bt -
 
 ## Older ferros
 
-`ferros 0.1.0-beta.2` and older reject `--show`, `--view`, `--delta`, `pin`, `query`, `tasks --chains` and `collect`. With them:
+`ferros 0.1.0-beta.2` and older reject `--show`, `--view`, `--delta`, `pin`, `query`, `tasks --chains`, `bt --user` and `collect`. With them:
 
 - Replace `continue --show ... --view agent` with `-c continue -c locals -c 'bt 12'`.
 - Replace `query` with `print map["key"]` for a known key, or page with `expand_value <handle> <start> <count>` using the `children_handle` from `print` or `locals`.
 - Replace `tasks --chains` with `tasks`, then `bt --async <id>` per task.
+- Replace `bt --user` with `bt 12`.
 - Replace `collect` with a conditional breakpoint (`if`) that stops on the hit you care about.
 
 Suggest `brew upgrade jamallyons/tap/ferros` to the user once a newer release exists.

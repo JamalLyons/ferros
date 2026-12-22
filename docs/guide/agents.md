@@ -164,7 +164,7 @@ ferros launch --json -c 'break src/main.rs:262' -c 'continue --delta --view agen
 {"reason":"single_step","line":264,"source_line":"checksum = checksum.wrapping_add(1);","stop":20,"base":12,"changed":{"step_count":"0->1"},"same":["acc","delta","threshold","checksum","phase"],"pins":[{"path":"threshold","value":"250"}]}
 ```
 
-`changed` maps each path to `"<old>-><new>"`, `new` and `gone` list variables that entered or left scope, and `same` names the ones that did not change. The first stop in a frame, a thread switch, a restart, a wrong `base`, a missing CFA or `--full` returns full `locals` instead and names the reason in `delta_fallback`. `pin <path>` reports that path on every stop even when unchanged; `unpin <id | path>` removes it and `pins` lists them. The [delta stops](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#delta-stops-and-pinned-expressions-1275) section describes every field.
+`changed` maps each path to `"<old>-><new>"` (or `{"old", "new", "h"}` for a value with children), `new` and `gone` list variables that entered or left scope, and `same` names the ones that did not change. The first stop in a frame, a thread switch, a restart, a wrong `base`, a missing CFA or `--full` returns full `locals` instead and names the reason in `delta_fallback`. `pin <path>` reports that path on every stop even when unchanged; `unpin <id | path>` removes it and `pins` lists them. The [delta stops](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#delta-stops-and-pinned-expressions-1275) section describes every field.
 
 ### Large collections (`query`)
 

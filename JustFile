@@ -283,6 +283,8 @@ fuzz TARGET *ARGS:
 # re-signed when the binary or ferros.entitlements changed) and passes it as FERROS_BIN,
 # so the tests that drive the CLI do not each run cargo and codesign
 # (`ferros_tests::transcript::ferros_bin`). A FERROS_BIN already set is used as is.
+# `ferros-mcp` is built once too and passed as FERROS_MCP_BIN: tests that each ran cargo for
+# it replaced the file while another test was starting it.
 # The start time (epoch seconds) goes to target/test-integration.start for `just log-capture`.
 # On macOS nextest runs under `ferros-dev reap --watch`: a fixture still running when it
 # exits is reported (pid, parent, start time, path), killed, and the recipe exits 86;
@@ -301,6 +303,11 @@ test-integration:
     if [ "$(uname -s)" = Darwin ] && [ -z "${FERROS_BIN:-}" ]; then
         FERROS_BIN=$(sh tools/ferros-dev/run.sh signed-ferros)
         export FERROS_BIN
+    fi
+    if [ -z "${FERROS_MCP_BIN:-}" ]; then
+        cargo build --quiet -p ferros-mcp
+        FERROS_MCP_BIN="$(CDPATH='' cd -- "$target_dir" && pwd -P)/debug/ferros-mcp"
+        export FERROS_MCP_BIN
     fi
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running integration tests..."

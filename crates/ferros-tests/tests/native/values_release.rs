@@ -26,9 +26,9 @@ const SAMPLES: &[(&str, &str)] = &[
     ("exclusive", "42 (mutably borrowed)"),
 ];
 
-// Also runs in a saved test binary after a different fixture toolchain has been built.
+// The release `fixture_rustc` reports at run time is the one that built what `fixture!` returns.
 #[test]
-fn value_fixture_debug_info_matches_the_compiler_selected_at_build_time()
+fn value_fixture_debug_info_matches_the_selected_compiler()
 {
     let fixture = fixture!("values_shared");
     let mut cache = SymbolCache::new(MachOFormat::shared());
@@ -48,7 +48,7 @@ fn value_fixture_debug_info_matches_the_compiler_selected_at_build_time()
 #[test]
 fn std_values_follow_the_debuggee_release()
 {
-    let release = RustRelease::parse(fixture_rustc()).expect("build.rs exports the fixture release");
+    let release = RustRelease::parse(fixture_rustc()).expect("a fixture release");
     let _ = transcript::ferros_bin();
     harness::run(move |t| {
         let fixture = fixture!("values_shared");

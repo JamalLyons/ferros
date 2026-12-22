@@ -10,20 +10,25 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use ferros_core::{Address, BreakpointLocation, StopEvent};
+use ferros_tests::fixture::fixture_rustc_at_least;
 use ferros_tests::{fixture, harness, transcript};
 
 const PREFIX: &str = "ferros_fixture_values_statics::";
-#[cfg(fixture_rustc_at_least = "1.96")]
-const COUNTER_TYPE: &str = "core::sync::atomic::Atomic<u64>";
-#[cfg(not(fixture_rustc_at_least = "1.96"))]
-const COUNTER_TYPE: &str = "core::sync::atomic::AtomicU64";
+/// The type of the fixture's `COUNTER`.
+fn counter_type() -> &'static str
+{
+    if fixture_rustc_at_least(96) {
+        "core::sync::atomic::Atomic<u64>"
+    } else {
+        "core::sync::atomic::AtomicU64"
+    }
+}
 // The atomic printer (#409) shows the stored value.
 const COUNTER_VALUE: &str = "42";
 
 /// The `static X` in each impl's `fn f`, by the name `globals` lists and `print` accepts,
 /// in `globals` order, with its value.
-#[cfg(fixture_rustc_at_least = "1.97")]
-const IMPL_STATICS: &[(&str, &str)] = &[
+const IMPL_STATICS_V0: &[(&str, &str)] = &[
     ("<alloc::vec::Vec<_> as ferros_fixture_values_statics::Unit>::f::X", "400"),
     ("<ferros_fixture_values_statics::Feet>::f::X", "200"),
     (
@@ -35,50 +40,61 @@ const IMPL_STATICS: &[(&str, &str)] = &[
 
 /// Before Rust 1.97 the fixture's symbols use legacy mangling, so each `X` keeps its
 /// namespace name (see `values/statics.rs` in ferros-core).
-#[cfg(not(fixture_rustc_at_least = "1.97"))]
-const IMPL_STATICS: &[(&str, &str)] = &[
+const IMPL_STATICS_LEGACY: &[(&str, &str)] = &[
     ("ferros_fixture_values_statics::{impl#0}::f::X", "100"),
     ("ferros_fixture_values_statics::{impl#1}::f::X", "200"),
     ("ferros_fixture_values_statics::{impl#2}::f::X", "300"),
     ("ferros_fixture_values_statics::{impl#3}::f::X", "400"),
 ];
 
-/// v0 names (`<...>`) sort before [`STATICS`]; legacy names (`...::{impl#N}`) after.
-const IMPL_FIRST: bool = cfg!(fixture_rustc_at_least = "1.97");
-
-/// The index of row `row` of [`STATICS`] in the `globals` listing.
-const fn static_row(row: usize) -> usize
+/// v0 names (`<...>`) sort before [`fixture_statics`]; legacy names (`...::{impl#N}`) after.
+fn impls_first() -> bool
 {
-    if IMPL_FIRST { IMPL_STATICS.len() + row } else { row }
+    fixture_rustc_at_least(97)
 }
 
-/// Rows for [`IMPL_STATICS`] and for [`STATICS`], in `globals` order.
+/// The impl statics under the names the fixture's symbols give them.
+fn impl_statics() -> &'static [(&'static str, &'static str)]
+{
+    if impls_first() { IMPL_STATICS_V0 } else { IMPL_STATICS_LEGACY }
+}
+
+/// The index of row `row` of [`fixture_statics`] in the `globals` listing.
+fn static_row(row: usize) -> usize
+{
+    if impls_first() { impl_statics().len() + row } else { row }
+}
+
+/// Rows for [`impl_statics`] and for [`fixture_statics`], in `globals` order.
 fn in_globals_order(impls: impl Iterator<Item = String>, others: impl Iterator<Item = String>) -> Vec<String>
 {
-    if IMPL_FIRST {
+    if impls_first() {
         impls.chain(others).collect()
     } else {
         others.chain(impls).collect()
     }
 }
 
-/// The rows of [`STATICS`] holding the two `blocks::S`.
+/// The rows of [`fixture_statics`] holding the two `blocks::S`.
 const BLOCK_ROWS: std::ops::Range<usize> = 3..5;
 
 /// The fixture's other statics in `globals` order (by name, then address), with their
 /// types and values, named without [`PREFIX`]. The two `blocks::S` are separate rows,
 /// listed by address; rustc decides which block's is lower (1.92 swaps them), so the
 /// test compares those two rows in value order.
-const STATICS: &[(&str, &str, &str)] = &[
-    ("COUNTER", COUNTER_TYPE, COUNTER_VALUE),
-    ("NAME", "&str", r#""ferris""#),
-    ("TABLE", "[u32; 4]", "[1, 2, 3, 4]"),
-    ("blocks::S", "u32", "11"),
-    ("blocks::S", "u32", "22"),
-    ("calls::CALLS", "u8", "7"),
-    ("config::LIMIT", "u16", "512"),
-    ("stack::depth", "i32", "-1"),
-];
+fn fixture_statics() -> Vec<(&'static str, &'static str, &'static str)>
+{
+    vec![
+        ("COUNTER", counter_type(), COUNTER_VALUE),
+        ("NAME", "&str", r#""ferris""#),
+        ("TABLE", "[u32; 4]", "[1, 2, 3, 4]"),
+        ("blocks::S", "u32", "11"),
+        ("blocks::S", "u32", "22"),
+        ("calls::CALLS", "u8", "7"),
+        ("config::LIMIT", "u16", "512"),
+        ("stack::depth", "i32", "-1"),
+    ]
+}
 
 #[test]
 fn print_and_globals_read_statics_at_the_loaded_address()
@@ -120,8 +136,8 @@ fn print_and_globals_read_statics_at_the_loaded_address()
         let globals = command_output(&run.stdout, "globals values_statics");
         let listed: Vec<_> = globals.lines().map(|line| line.rsplit_once(" @ ")).collect();
         let expected = in_globals_order(
-            IMPL_STATICS.iter().map(|(name, value)| format!("{name}: u32 = {value}")),
-            STATICS.iter().map(|(name, ty, value)| {
+            impl_statics().iter().map(|(name, value)| format!("{name}: u32 = {value}")),
+            fixture_statics().iter().map(|(name, ty, value)| {
                 // Built in pieces: one `format!` with every argument trips `large_stack_arrays`.
                 let mut line = format!("{PREFIX}{name}");
                 write!(line, ": {ty} = {value}").expect("format a static");
@@ -162,7 +178,7 @@ fn print_and_globals_read_statics_at_the_loaded_address()
 
         for &(path, name, value) in PRINTS {
             let value = if value.is_empty() {
-                format!("{COUNTER_TYPE} = {COUNTER_VALUE}")
+                format!("{} = {COUNTER_VALUE}", counter_type())
             } else {
                 value.to_owned()
             };
@@ -205,7 +221,7 @@ fn impl_statics_are_named_after_their_impl()
     harness::run(|t| {
         let fixture = fixture!("values_statics");
         let break_at = format!("break values_statics.rs:{}", fixture.marker_line("inspect"));
-        let prints: Vec<_> = IMPL_STATICS.iter().map(|(name, _)| format!("print {name}")).collect();
+        let prints: Vec<_> = impl_statics().iter().map(|(name, _)| format!("print {name}")).collect();
         let mut commands = vec![break_at.as_str(), "continue", "globals ::f::X"];
         commands.extend(prints.iter().map(String::as_str));
         commands.extend(["print f::X", "quit"]);
@@ -216,20 +232,20 @@ fn impl_statics_are_named_after_their_impl()
         let listed: Vec<_> = globals.lines().filter_map(|line| line.rsplit_once(" @ ")).collect();
         assert_eq!(
             listed.iter().map(|&(row, _)| row).collect::<Vec<_>>(),
-            IMPL_STATICS
+            impl_statics()
                 .iter()
                 .map(|(name, value)| format!("{name}: u32 = {value}"))
                 .collect::<Vec<_>>(),
             "{context}"
         );
-        for &(name, value) in IMPL_STATICS {
+        for &(name, value) in impl_statics() {
             let rendered = command_output(&run.stdout, &format!("print {name}"));
             assert_eq!(rendered, format!("{name} (static {name}): u32 = {value}\n"), "{context}");
         }
         let mut ambiguous = "error: Invalid argument: 'f::X' is ambiguous: it names ".to_owned();
         for (row, &(_, address)) in listed.iter().enumerate() {
             let separator = if row == 0 { "" } else { ", " };
-            write!(ambiguous, "{separator}{} @ {address}", IMPL_STATICS[row].0).expect("format a candidate");
+            write!(ambiguous, "{separator}{} @ {address}", impl_statics()[row].0).expect("format a candidate");
         }
         assert_eq!(run.stderr.lines().collect::<Vec<_>>(), [ambiguous.as_str()], "{context}");
     });
@@ -253,8 +269,8 @@ fn statics_follow_the_image_slide()
         let statics = d.statics(Some(PREFIX)).expect("statics");
         let names: Vec<_> = statics.iter().map(|found| found.variable.name.as_str()).collect();
         let expected = in_globals_order(
-            IMPL_STATICS.iter().map(|(name, _)| (*name).to_owned()),
-            STATICS.iter().map(|(name, ..)| format!("{PREFIX}{name}")),
+            impl_statics().iter().map(|(name, _)| (*name).to_owned()),
+            fixture_statics().iter().map(|(name, ..)| format!("{PREFIX}{name}")),
         );
         assert_eq!(names, expected);
         let images = d.images().expect("images");

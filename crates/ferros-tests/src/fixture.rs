@@ -4,8 +4,13 @@ use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
+use std::time::SystemTime;
 
 use ferros_core::BreakpointLocation;
+
+#[cfg(target_os = "macos")]
+use crate::toolchain_dir;
 
 /// Error returned when locating a marker comment in fixture source code fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,14 +129,13 @@ impl Fixture
     ///
     /// Panics when the copy cannot be made, for example when the fixture stays missing.
     ///
-    /// When the value fixtures were built with `FERROS_FIXTURE_TOOLCHAIN` (see
-    /// [`fixture_rustc`]), the test binary embeds a private build directory that later
-    /// builds leave intact. A `values_*` fixture uses that path directly.
+    /// With `FERROS_FIXTURE_TOOLCHAIN_DIR` set (see [`fixture_rustc`]), a `values_*` fixture is
+    /// the one in that directory, used in place: no Cargo command touches it.
     #[must_use]
     pub fn stable(name: &'static str, path: &'static str, root: &'static str) -> Self
     {
         #[cfg(target_os = "macos")]
-        let path = toolchain_build(name).unwrap_or_else(|| {
+        let path = toolchain_dir::value_fixture(name).unwrap_or_else(|| {
             let built = Path::new(path);
             verify_fixture_fresh(name, built).unwrap_or_else(|err| panic!("{err}"));
             crate::staging::staged(built, Path::new(root))
@@ -312,32 +316,32 @@ impl Fixture
 /// The release of the `rustc` that built the value fixtures (`values_*`), for example
 /// `"1.92.0"`.
 ///
-/// That is the pinned toolchain unless `FERROS_FIXTURE_TOOLCHAIN` named another one when
-/// this crate was built (see "Debuggee toolchains" in the crate README). A test whose
-/// expected output depends on the debuggee's std can branch on the
-/// `fixture_rustc_at_least = "1.N"` cfg instead, which `build.rs` sets for every release up
-/// to this one.
+/// That is the pinned toolchain unless `FERROS_FIXTURE_TOOLCHAIN_DIR` names a directory
+/// `scripts/value-fixtures.sh` built with another one, as `just test-values` does (see
+/// "Debuggee toolchains" in the crate README). Read at run time, once per process, so
+/// switching toolchains recompiles nothing.
+///
+/// # Panics
+///
+/// Panics when the release cannot be read.
+#[cfg(target_os = "macos")]
 #[must_use]
-pub const fn fixture_rustc() -> &'static str
+pub fn fixture_rustc() -> &'static str
 {
-    env!("FERROS_FIXTURE_RUSTC")
+    toolchain_dir::rustc_release()
 }
 
-/// The build of value fixture `name` made with `FERROS_FIXTURE_TOOLCHAIN`, if there is one.
+/// Whether Rust 1.`minor` or newer built the value fixtures (see [`fixture_rustc`]), for a
+/// test whose expected output depends on the debuggee's std.
+///
+/// # Panics
+///
+/// As for [`fixture_rustc`].
 #[cfg(target_os = "macos")]
-fn toolchain_build(name: &str) -> Option<PathBuf>
+#[must_use]
+pub fn fixture_rustc_at_least(minor: u32) -> bool
 {
-    let directory = option_env!("FERROS_FIXTURE_TOOLCHAIN_DIR")?;
-    // `values_packed` tests the pinned rustc's unit layout (`PINNED_FIXTURES` in build.rs).
-    if !name.starts_with("values_") || name == "values_packed" {
-        return None;
-    }
-    let path = Path::new(directory).join(format!("ferros-fixture-{name}"));
-    assert!(
-        path.is_file(),
-        "fixture {name} has no build in {directory}; build.rs compiles every fixtures/values_*.rs there"
-    );
-    Some(path)
+    toolchain_dir::release_at_least(fixture_rustc(), minor)
 }
 
 /// Checks that `built` exists and is at least as new as every source file of fixture
@@ -375,20 +379,26 @@ fn verify_fixture_fresh(name: &str, built: &Path) -> Result<(), String>
         }
     };
 
-    for source in fixture_sources_for_freshness(name) {
-        let Ok(source_mtime) = fs::metadata(&source).and_then(|meta| meta.modified()) else {
-            continue;
-        };
-        if built_mtime < source_mtime {
-            return Err(format!(
-                "fixture '{name}' at {} is older than its source {}; rebuild fixtures with: cargo build -p ferros-fixtures \
-                 (or run via `just test-integration`)",
-                built.display(),
-                source.display()
-            ));
-        }
+    if let Some(source) = source_newer_than(name, built_mtime) {
+        return Err(format!(
+            "fixture '{name}' at {} is older than its source {}; rebuild fixtures with: cargo build -p ferros-fixtures (or \
+             run via `just test-integration`)",
+            built.display(),
+            source.display()
+        ));
     }
     Ok(())
+}
+
+/// A source file of fixture `name` modified after `built`, if there is one.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn source_newer_than(name: &str, built: SystemTime) -> Option<PathBuf>
+{
+    fixture_sources_for_freshness(name).into_iter().find(|source| {
+        fs::metadata(source)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|modified| built < modified)
+    })
 }
 
 /// Source files whose edits require rebuilding fixture `name`.

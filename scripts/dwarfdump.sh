@@ -15,8 +15,9 @@
 #   `<build>/debug/build/ferros-tests*/…/out/ferros-fixture-<name>`. A fixture that ships a
 #   library (`out/<name>/lib*.dylib`, as `shared_lib`, `dlopen_lib` and `async_dylib` do) dumps the binary
 #   and that library together; `lib<name>` dumps the library alone.
-# - With `--toolchain TC` (or FERROS_FIXTURE_TOOLCHAIN=TC), the value fixtures build.rs
-#   compiled with that rustup toolchain: `out/fixture-toolchain/<key>/ferros-fixture-<name>`,
+# - With `--toolchain TC` (or FERROS_FIXTURE_TOOLCHAIN=TC), the value fixtures
+#   scripts/value-fixtures.sh compiled with that rustup toolchain:
+#   `<target>/fixture-toolchains/<key>/ferros-fixture-<name>`,
 #   picked by the rustc release recorded in their DWARF.
 # When several build directories hold a match, the newest wins.
 #
@@ -47,7 +48,7 @@ shift
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cd -- "$script_dir/.."
 
-build_hint="build it with: ${toolchain:+FERROS_FIXTURE_TOOLCHAIN=$toolchain }cargo build -p ferros-fixtures && ${toolchain:+FERROS_FIXTURE_TOOLCHAIN=$toolchain }cargo nextest run -p ferros-tests --no-run"
+build_hint="build it with: cargo build -p ferros-fixtures && cargo nextest run -p ferros-tests --no-run"
 
 # newest_of PATH...: the most recently modified existing file among PATHs, or nothing.
 newest_of() {
@@ -154,17 +155,15 @@ if [ -n "$toolchain" ]; then
         echo "dwarfdump: rustup toolchain '$toolchain' is not installed (rustup toolchain install $toolchain --profile minimal)" >&2
         exit 1
     fi
-    for out in $out_globs; do
-        for candidate in "$out"/fixture-toolchain/*/"$exe"; do
-            [ -f "$candidate" ] || continue
-            [ "$(producer_release "$(dwarf_of "$candidate" 2>/dev/null)")" = "$want" ] || continue
-            if [ -z "$bin" ] || [ "$candidate" -nt "$bin" ]; then
-                bin=$candidate
-            fi
-        done
+    for candidate in "$target_dir"/fixture-toolchains/*/"$exe"; do
+        [ -f "$candidate" ] || continue
+        [ "$(producer_release "$(dwarf_of "$candidate" 2>/dev/null)")" = "$want" ] || continue
+        if [ -z "$bin" ] || [ "$candidate" -nt "$bin" ]; then
+            bin=$candidate
+        fi
     done
     if [ -z "$bin" ]; then
-        echo "dwarfdump: fixture '$name' has no build with rustc $want (toolchain $toolchain) under $build_dir/debug/build/ferros-tests*/out/fixture-toolchain; $build_hint" >&2
+        echo "dwarfdump: fixture '$name' has no build with rustc $want (toolchain $toolchain) under $target_dir/fixture-toolchains; build it with: sh scripts/value-fixtures.sh $toolchain" >&2
         exit 1
     fi
 else

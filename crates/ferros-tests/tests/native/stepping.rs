@@ -634,15 +634,15 @@ fn ten_next_commands_follow_loop_lines_in_order()
         }
         let markers = vec![
             "loop_progress",
+            "loop_sleep_check",
             "loop_sleep",
             "loop_header",
             "loop_call",
             "loop_progress",
+            "loop_sleep_check",
             "loop_sleep",
             "loop_header",
             "loop_call",
-            "loop_progress",
-            "loop_sleep",
         ];
         let expected: Vec<_> = markers.iter().map(|marker| fixture.marker_line(marker)).collect();
         assert_eq!(visited, expected);

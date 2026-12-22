@@ -42,7 +42,7 @@ fn main()
         if progress { // BREAK: loop_progress
             println!("tick: {counter}");
         }
-        if !no_sleep {
+        if !no_sleep { // BREAK: loop_sleep_check
             std::thread::sleep(std::time::Duration::from_millis(10)); // BREAK: loop_sleep
         }
     }

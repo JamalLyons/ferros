@@ -493,9 +493,9 @@ In Claude Code, the `LSP` tool (rust-analyzer) answers semantic questions about 
 **rust-analyzer's own target directory.** Claude Code starts rust-analyzer from the repo-local plugin `.claude/skills/ferros-rust-analyzer`, and `.claude/settings.json` turns the two marketplace `rust-analyzer-lsp` plugins off here, because only one server can own `.rs` files. The plugin's `.lsp.json` sets two options:
 
 - `cargo.targetDir: true` puts rust-analyzer's Cargo output in `target/rust-analyzer`, so it never holds the build lock of `target/debug` while you build.
-- `checkOnSave: false` skips `cargo check --workspace` at startup and after every edit. rust-analyzer still reports the errors it finds itself; the compiler's come from your own build.
+- `checkOnSave: false` skips the full workspace `cargo check` at startup and after every edit. Build scripts and proc macros are still built at startup, in `target/rust-analyzer`. rust-analyzer still reports the errors it finds itself; the compiler's come from your own build.
 
-A checked-in `rust-analyzer.toml` cannot replace the plugin: rust-analyzer 1.100.0 ignores `cargo.targetDir` there and still runs its startup check in `target/debug`. The plugin loads once you have trusted the repository in Claude Code, and only in sessions started at the repository root; `claude plugin list` shows it as `ferros-rust-analyzer@skills-dir`. Other editors keep their own settings; set the same two options there if your editor blocks your builds.
+A checked-in `rust-analyzer.toml` cannot replace the plugin: rust-analyzer 1.100.0 ignores `cargo.targetDir` there and still runs its startup check in `target/debug`. The plugin loads once you have trusted the repository in Claude Code, and only in sessions whose working directory is the repository root; `claude plugin list` shows it as `ferros-rust-analyzer@skills-dir`. Other editors keep their own settings; set the same two options there if your editor blocks your builds.
 
 <a id="agent-skills"></a>
 ## Agent skills

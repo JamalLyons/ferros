@@ -637,6 +637,15 @@ bench *ARGS:
     cargo nextest run --cargo-quiet -p ferros-tests --no-run
     exec sh tools/ferros-dev/run.sh bench "$@"
 
+# What N agents running the test loop at once cost: temporary worktrees of HEAD each touch a
+# crate and run `just test` and `just test-integration` together, and are removed afterwards
+# (also after Ctrl-C). Not a CI gate; run it on an idle machine. `ferros-dev bench-agents`;
+# usage: just bench-agents --worktrees N [--runs R] [--touch CRATE] [--out FILE]
+# Benchmark the test loop in N worktrees at once (wall, CPU, load, swap, failures)
+[positional-arguments]
+bench-agents *ARGS:
+    @sh tools/ferros-dev/run.sh bench-agents "$@"
+
 # divan microbenchmarks of ferros-core hot paths (DWARF load and index builds, line
 # lookup, stack unwinding, value formatting) over the checked-in sample image
 # crates/ferros-core/benches/data/sample.mock; launches no process. Extra ARGS go to

@@ -375,8 +375,12 @@ enum Bench {
 
     /// Median (mean of the middle two for an even count), minimum and maximum.
     static func stats(_ values: [UInt64]) -> Stats {
+        stats(doubles: values.map { Double($0) })
+    }
+
+    static func stats(doubles values: [Double]) -> Stats {
         guard !values.isEmpty else { return Stats(median: 0, min: 0, max: 0) }
-        let sorted = values.sorted().map { Double($0) }
+        let sorted = values.sorted()
         let mid = sorted.count / 2
         let median = sorted.count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
         return Stats(median: median, min: sorted.first!, max: sorted.last!)

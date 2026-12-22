@@ -80,11 +80,12 @@ pub(crate) fn has_debug_map(file: &object::File<'_>) -> bool
 }
 
 /// A hash of the debug map: which sources and object files the image was linked from, and
-/// when those object files were written. `None` without a debug map.
+/// the modification times it records for them. `None` without a debug map.
 ///
 /// The linker leaves all of this out of `LC_UUID`, so builds of the same code in two
-/// directories can share a UUID while their DWARF names different source files. So can
-/// two builds in one directory whose edit moved lines without changing the code (#1369).
+/// directories can share a UUID while their DWARF names different source files (#1369).
+/// Rust builds record a time of 0, so this does not separate two builds in one directory
+/// whose edit moved lines without changing the code or the object files' names (#1371).
 fn debug_map_hash(file: &object::File<'_>) -> Option<u64>
 {
     fn hash<'data, Mach: MachHeader>(file: &MachOFile<'data, Mach>) -> u64
@@ -102,7 +103,7 @@ fn debug_map_hash(file: &object::File<'_>) -> Option<u64>
             // Length first, so the name's end is unambiguous.
             hash.write(&(name.len() as u64).to_le_bytes());
             hash.write(name);
-            // The object file's modification time in an `N_OSO`.
+            // The object file's modification time in an `N_OSO`, 0 in Rust builds.
             let value: u64 = entry.n_value(endian).into();
             hash.write(&value.to_le_bytes());
         }
@@ -604,7 +605,7 @@ mod tests
     }
 
     /// Images with one UUID share a cache entry only when their debug maps name the same
-    /// object files, written at the same time (#1369).
+    /// object files with the same recorded times (#1369).
     #[test]
     fn cache_entry_belongs_to_one_debug_map()
     {

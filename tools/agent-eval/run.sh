@@ -458,8 +458,8 @@ run_one() {
             cp -- "$skill/SKILL.md" "$ws/$d/skills/ferros-debug/"
         done
     fi
-    # ferros caches debug info by UUID, and two runs of one case build binaries
-    # with the same UUID, so a shared cache names another run's sources (#1369).
+    # Every run starts with an empty debug-info cache, so no run reads what another
+    # run of the same case left there.
     cache="$work/$c-$arm-$n/cache"
     mkdir -p -- "$cache"
     mcp_config=""

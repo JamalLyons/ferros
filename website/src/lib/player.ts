@@ -1,6 +1,9 @@
 // The recorded shipyard session, for the build. What the browser needs is in player-view.ts.
-import recording from '../data/recordings/shipyard.json';
+import shipyard from '../data/recordings/shipyard.json';
+import { fromRelease } from '../data/site';
 import type { Session, Stop } from './player-view';
+
+const recording = fromRelease(shipyard);
 
 /** Lines of source on screen. Every stop fits without scrolling. */
 export const SOURCE_ROWS = 22;

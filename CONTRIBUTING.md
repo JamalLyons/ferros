@@ -196,6 +196,11 @@ Ferros releases are tagged by the maintainer from `trunk`. All crates share one 
 4. Tag the merge commit with the bare version and push the tag.
 5. Publish the GitHub release with the changelog section as its notes: `just changelog notes <version> > notes.md`, then `gh release create <version> --title "$(just changelog title <version>)" --notes-file notes.md` (add `--prerelease` for a pre-release). `notes` points repository-relative links at the tag. Publishing posts the notes to Discord (`.github/workflows/discord-release.yml`).
 6. Publishing also runs `.github/workflows/homebrew-tap.yml`, which copies `packaging/homebrew/ferros.rb` into the tap and writes the tag's `url`, `sha256` and commit (the `FERROS_GIT_COMMIT` that `ferros report` prints) into the tap's `Formula/ferros.rb`. Nothing in this repository needs updating: the workflow is the only writer of release values, and a later formula-only change on `trunk` re-syncs the tap while keeping its current release `url`, `sha256` and commit. Re-run it for a tag with `gh workflow run homebrew-tap.yml -f tag=<version>`. Check that `ferros report` from `brew install jamallyons/tap/ferros` names the tag's commit, not `commit unknown`.
+7. Bring the website up to the release, in a pull request of its own once step 6 is done. The site shows sessions recorded from the released Homebrew build, so this cannot happen earlier, and a release is not finished without it:
+   1. Set `release` in `website/src/data/site.ts` to the new version.
+   2. Run `brew upgrade ferros`, then record every session and capture again: [`tools/demo/capture/README.md`](./tools/demo/capture/README.md#record-again). `pnpm build` in `website/` fails while a recording belongs to another version.
+   3. Find what the docs still call unreleased with `rg -F '<previous version>' docs/guide website/src/data`. Remove each "newer than" or "after" note for a feature this release contains, and update the pages that name the current release.
+   4. Run `pnpm check` and `pnpm build` in `website/`, then look at the new captures and their alt text before merging.
 
 Questions, bug reports and feature ideas go in [GitHub Issues](https://github.com/JamalLyons/ferros/issues). Please follow the [Rust Code of Conduct](https://www.rust-lang.org/policies/code-of-conduct).
 

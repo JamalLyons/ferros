@@ -59,8 +59,10 @@ Read one map key with `print map["key"]`; never call a bare `expand_value`, alwa
 
 Stop where a panic happens, with that frame's locals:
 ```sh
-ferros launch --json -c 'catch panic' -c continue -c locals -c 'bt 12' -c quit ./target/debug/my_app
+ferros launch --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 --view agent' -c quit ./target/debug/my_app
 ```
+If that is rejected with `'continue' takes no arguments`, this ferros predates `--show`: use
+`-c continue -c locals -c 'bt 12'` instead.
 
 An `error` line's `code` says what failed and its `detail.remedy` what to do next; for
 `permission_denied`, run `ferros report` and follow its `fix:` lines. Never use sudo. Docs: https://ferros.jamallyons.com/docs/agents/

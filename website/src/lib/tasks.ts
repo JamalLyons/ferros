@@ -1,6 +1,9 @@
 // The recorded `dispatch` run as chart geometry and as text. One unit is one stop across and
 // one lane down; tasks that wait share a lane, each on its own line.
-import recording from '../data/recordings/dispatch.json';
+import dispatch from '../data/recordings/dispatch.json';
+import { fromRelease } from '../data/site';
+
+const recording = fromRelease(dispatch);
 
 interface Frame {
   function: string;

@@ -7,8 +7,8 @@ import Install from '../components/Install.astro';
 import Metal from '../components/Metal.astro';
 import Player from '../components/Player.astro';
 import Tasks from '../components/Tasks.astro';
-import agent from '../data/recordings/agent.json';
-import { discord, release, releaseUrl, tagline } from '../data/site';
+import agentRecording from '../data/recordings/agent.json';
+import { discord, fromRelease, release, releaseUrl, tagline } from '../data/site';
 import { integrationTests, unitTests } from '../data/tests';
 import Base from '../layouts/Base.astro';
 import { stillWide } from '../theme';
@@ -19,6 +19,7 @@ const description =
 // The still again, cropped and quiet, behind the async and install sections.
 const texture = await getImage({ src: stillWide, format: 'webp', quality: 60, width: 1440 });
 
+const agent = fromRelease(agentRecording);
 const stopped = agent.calls.find((c) => c.tool === 'continue')!.result.stopped!;
 const printed = agent.calls.find((c) => c.tool === 'print')!;
 const item = printed.result.data!.variable!;

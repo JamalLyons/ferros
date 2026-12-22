@@ -13,7 +13,7 @@ For each executable or library, Ferros tries these sources in order and uses the
 
 1. **DWARF embedded in the executable.**
 2. **An adjacent `<executable>.dSYM` bundle** whose UUID and architecture match the executable.
-3. **Ferros's own cache**, keyed by UUID and architecture. Entries are validated before use.
+3. **Ferros's own cache**, keyed by UUID, architecture and the executable's debug map (the object files it was linked from and when they were written). Two builds of the same code in different directories can have the same UUID; each still gets its own entry, with its own source paths. Entries are validated before use.
 4. **Running `dsymutil`** on the executable's debug map, then saving the result in the cache. Each run has a 30-second deadline, and the output is validated before it is cached.
 
 The cache lives in `$XDG_CACHE_HOME/ferros/debuginfo`, or `$HOME/.cache/ferros/debuginfo` when `XDG_CACHE_HOME` is unset, falling back to the system temporary directory. Deleting it is safe: Ferros regenerates what it needs. The first session after a build may pause briefly while `dsymutil` runs; later sessions reuse the cached copy.

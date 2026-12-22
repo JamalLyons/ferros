@@ -16,7 +16,7 @@
 //!   `__PAGEZERO`) and its [`SliceIdentity`] (CPU type, subtype and `LC_UUID`), which picks
 //!   the slice of a universal file to read (#169, #175).
 //! - **Image files** ([`image`], [`debuginfo`]): DWARF from the image, its `.dSYM`, a
-//!   UUID-keyed cache or `dsymutil` ([`DebugInfoOptions`]); `__eh_frame`,
+//!   cache keyed by UUID and debug map, or `dsymutil` ([`DebugInfoOptions`]); `__eh_frame`,
 //!   `__eh_frame_hdr`, and `__unwind_info` (Apple compact unwind, `compact_unwind`) as
 //!   the engine's unwind hints.
 //!

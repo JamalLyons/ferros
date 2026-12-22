@@ -1,5 +1,5 @@
 //! Discovery of a Mach-O image's DWARF: embedded in the image, in an adjacent `.dSYM`
-//! bundle, in a UUID-keyed cache, or linked from the image's debug map by `dsymutil`.
+//! bundle, in a cache keyed by UUID and debug map, or linked from the image's debug map by `dsymutil`.
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -10,8 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ferros_core::error::{DebuggerError, Result};
-use object::read::macho::{FatArch, MachOFatFile32, MachOFatFile64, Nlist};
+use object::read::macho::{FatArch, MachHeader, MachOFatFile32, MachOFatFile64, MachOFile, Nlist};
 use object::{Object, ObjectSection, macho};
+
+use crate::hash::Fnv1a;
 
 /// Locations and limits [`MachOFormat`](super::MachOFormat) uses when looking for
 /// companion debug information.
@@ -21,7 +23,7 @@ use object::{Object, ObjectSection, macho};
 #[derive(Clone, Debug)]
 pub struct DebugInfoOptions
 {
-    /// Directory containing UUID- and architecture-keyed DWARF files.
+    /// Directory containing DWARF files keyed by UUID, architecture and debug map.
     pub cache_directory: PathBuf,
     /// Tool to link a debug map when no valid companion is present.
     pub dsymutil: Option<PathBuf>,
@@ -74,6 +76,46 @@ pub(crate) fn has_debug_map(file: &object::File<'_>) -> bool
         object::File::MachO32(file) => file.macho_symbol_table().iter().any(is_debug_map_entry),
         object::File::MachO64(file) => file.macho_symbol_table().iter().any(is_debug_map_entry),
         _ => false,
+    }
+}
+
+/// A hash of the debug map: which sources and object files the image was linked from, and
+/// when those object files were written. `None` without a debug map.
+///
+/// The linker leaves all of this out of `LC_UUID`, so builds of the same code in two
+/// directories can share a UUID while their DWARF names different source files. So can
+/// two builds in one directory whose edit moved lines without changing the code (#1369).
+fn debug_map_hash(file: &object::File<'_>) -> Option<u64>
+{
+    fn hash<'data, Mach: MachHeader>(file: &MachOFile<'data, Mach>) -> u64
+    {
+        let endian = file.endian();
+        let symbols = file.macho_symbol_table();
+        let mut hash = Fnv1a::default();
+        for entry in symbols.iter() {
+            let Some(stab @ (macho::N_SO | macho::N_OSO | N_LIB)) = entry.stab() else {
+                continue;
+            };
+            // An unreadable name hashes as empty: the entry still counts.
+            let name = entry.name(endian, symbols.strings()).unwrap_or_default();
+            hash.write(&[stab.0]);
+            // Length first, so the name's end is unambiguous.
+            hash.write(&(name.len() as u64).to_le_bytes());
+            hash.write(name);
+            // The object file's modification time in an `N_OSO`.
+            let value: u64 = entry.n_value(endian).into();
+            hash.write(&value.to_le_bytes());
+        }
+        hash.finish()
+    }
+
+    if !has_debug_map(file) {
+        return None;
+    }
+    match file {
+        object::File::MachO32(file) => Some(hash(file)),
+        object::File::MachO64(file) => Some(hash(file)),
+        _ => None,
     }
 }
 
@@ -184,7 +226,10 @@ impl CompanionSearch
             .ok_or_else(|| no_debug_info(path, "executable has no Mach-O UUID for companion lookup"))?;
         let architecture = file.architecture();
         let uuid_key: String = uuid.iter().map(|byte| format!("{byte:02x}")).collect();
-        let cache_path = options.cache_directory.join(format!("{uuid_key}-{architecture:?}.dwarf"));
+        let map_key = debug_map_hash(file).map_or_else(String::new, |hash| format!("-{hash:016x}"));
+        let cache_path = options
+            .cache_directory
+            .join(format!("{uuid_key}-{architecture:?}{map_key}.dwarf"));
         Ok(Some(Self {
             uuid,
             architecture,
@@ -288,7 +333,7 @@ pub(crate) fn discover_companion(
 }
 
 /// Inputs known before opening the image: the image and its adjacent DWARF directory
-/// and members. The search adds the UUID cache entry after it has the slice identity.
+/// and members. The search adds the cache entry after it has the slice identity.
 /// The cache directory itself changes even when a tool workspace is created and removed
 /// without publishing an entry.
 pub(crate) fn load_inputs(path: &Path) -> Vec<PathBuf>
@@ -383,11 +428,16 @@ mod tests
 
     fn image_with_symbol(n_type: u8) -> Vec<u8>
     {
+        image_with_named_symbol(n_type, "fixture.o", 0)
+    }
+
+    fn image_with_named_symbol(n_type: u8, name: &str, value: u64) -> Vec<u8>
+    {
         let mut bytes = image([1; 16], false);
         let command_size = 24;
         let symbols_offset = u32::try_from(bytes.len()).unwrap() + command_size;
         let strings_offset = symbols_offset + 16;
-        let strings = b"\0fixture.o\0";
+        let strings = format!("\0{name}\0");
         bytes[16..20].copy_from_slice(&2_u32.to_le_bytes()); // Command count.
         bytes[20..24].copy_from_slice(&(2 * command_size).to_le_bytes());
         for field in [
@@ -402,8 +452,8 @@ mod tests
         }
         bytes.extend_from_slice(&1_u32.to_le_bytes()); // Symbol name offset.
         bytes.extend_from_slice(&[n_type, 0, 0, 0]); // Type, section, description.
-        bytes.extend_from_slice(&0_u64.to_le_bytes()); // Symbol value.
-        bytes.extend_from_slice(strings);
+        bytes.extend_from_slice(&value.to_le_bytes()); // Symbol value.
+        bytes.extend_from_slice(strings.as_bytes());
         bytes
     }
 
@@ -551,6 +601,32 @@ mod tests
             discover(&workspace.0.join("program"), &image([1; 16], false), &options).unwrap(),
             matching
         );
+    }
+
+    /// Images with one UUID share a cache entry only when their debug maps name the same
+    /// object files, written at the same time (#1369).
+    #[test]
+    fn cache_entry_belongs_to_one_debug_map()
+    {
+        let workspace = Workspace::create(&std::env::temp_dir()).unwrap();
+        let options = options(&workspace.0);
+        fs::create_dir_all(&options.cache_directory).unwrap();
+        let program = workspace.0.join("program");
+        let built = |name, modified| image_with_named_symbol(macho::N_OSO.0, name, modified);
+        let first = built("/one/main.o", 1);
+        let search = CompanionSearch::for_executable(&program, &object::File::parse(&*first).unwrap(), &options)
+            .unwrap()
+            .unwrap();
+        let matching = image([1; 16], true);
+        fs::write(search.cache_path, &matching).unwrap();
+
+        assert_eq!(discover(&program, &first, &options).unwrap(), matching);
+        for other in [built("/two/main.o", 1), built("/one/main.o", 2), image([1; 16], false)] {
+            assert!(matches!(
+                discover(&program, &other, &options),
+                Err(DebuggerError::NoDebugInfo { .. })
+            ));
+        }
     }
 
     /// Only object-file and library stabs establish a debug map (#174).

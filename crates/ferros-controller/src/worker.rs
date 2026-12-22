@@ -31,6 +31,7 @@ use ferros_core::session::{
 use ferros_core::values::FormatOptions;
 
 use super::events::EventSender;
+use super::observe::Observer;
 use super::stdio::{OutputStream, Readers};
 use super::{
     ControllerEvent, ControllerOptions, Message, ReadRequest, Released, Request, Response, ResumeMode, Status,
@@ -96,6 +97,8 @@ pub(super) struct Worker
     /// The last launch's stdin, when the platform connected it to a terminal; dropped once
     /// that program ended, was detached, or another start began.
     input: Option<Box<dyn std::io::Write + Send>>,
+    /// Cross-stop frame snapshot cache, delta diffing, and pinned expressions (ADR 0004).
+    observer: Observer,
     /// Test-only seam: force spawning the reader thread for this stream to fail.
     #[cfg(any(test, feature = "test-util"))]
     fail_reader_spawn: Option<OutputStream>,
@@ -145,6 +148,7 @@ impl Worker
             held_streams: Vec::new(),
             handoff: None,
             input: None,
+            observer: Observer::new(),
             #[cfg(any(test, feature = "test-util"))]
             fail_reader_spawn,
         }
@@ -366,6 +370,7 @@ impl Worker
         self.resume_mode = None;
         self.finish_run_to();
         let event = if event.is_terminal() {
+            self.observer.on_process_end();
             self.drain_output();
             ControllerEvent::Exited(event)
         } else {
@@ -522,6 +527,15 @@ impl Worker
             Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref(), format).map(Response::Values),
             Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path, format).map(Response::Evaluation),
             Request::SourceOperands(text) => inspect::operands(&mut self.session, &text, format).map(Response::Values),
+            Request::ObserveDelta { base, full, source_file } => self
+                .observer
+                .observe_delta(&mut self.session, format, base, full, source_file)
+                .map(|obs| Response::Delta(Box::new(obs))),
+            Request::AddPin(path) => Ok(Response::Pin(self.observer.add_pin(path))),
+            Request::RemovePin(id) => self.observer.remove_pin_by_id(id).map(Response::Pin),
+            Request::RemovePinByPath(path) => self.observer.remove_pin_by_path(&path).map(Response::Pin),
+            Request::Pins => Ok(Response::Pins(self.observer.pins())),
+            Request::EvaluatePins => Ok(Response::PinnedValues(self.observer.evaluate_pins(&mut self.session, format))),
             Request::StopDetails(event) => Ok(Response::StopDetails(self.stop_details(&event))),
             read @ (Request::StackTrace { .. }
             | Request::ThreadRegisters(_)
@@ -575,10 +589,19 @@ impl Worker
     fn serve_target(&mut self, request: Request) -> Result<Response>
     {
         match request {
-            Request::WriteMemory { address, data } => self.session.write_memory(address, &data).map(|()| Response::Done),
-            Request::WriteRegisters(registers) => self.session.write_registers(&registers).map(|()| Response::Done),
+            Request::WriteMemory { address, data } => self.session.write_memory(address, &data).map(|()| {
+                self.observer.mark_mutated();
+                Response::Done
+            }),
+            Request::WriteRegisters(registers) => self.session.write_registers(&registers).map(|()| {
+                self.observer.mark_mutated();
+                Response::Done
+            }),
             Request::WriteThreadRegisters { thread, registers } => {
-                self.session.write_registers_for(thread, &registers).map(|()| Response::Done)
+                self.session.write_registers_for(thread, &registers).map(|()| {
+                    self.observer.mark_mutated();
+                    Response::Done
+                })
             }
             Request::MemoryRegions => self.session.memory_regions().map(Response::MemoryRegions),
             Request::SetSchedulerLocking(on) => {
@@ -766,6 +789,7 @@ impl Worker
         self.target = Some(target);
         self.running = false;
         self.clear_run();
+        self.observer.on_start();
         Ok(Response::Started(pid))
     }
 
@@ -918,6 +942,7 @@ impl Worker
         self.session.detach_with(mode)?;
         self.running = false;
         self.clear_run();
+        self.observer.on_process_end();
         self.abandon_output();
         Ok(Response::Done)
     }
@@ -928,6 +953,7 @@ impl Worker
         let _ = self.publish_logs();
         self.running = false;
         self.clear_run();
+        self.observer.on_process_end();
         self.drain_output();
         let _ = self.publish.send(ControllerEvent::Exited(event.clone()));
         Ok(event)
@@ -948,6 +974,7 @@ impl Worker
                 self.session.detach()?;
                 self.running = false;
                 self.clear_run();
+                self.observer.on_process_end();
                 self.abandon_output();
                 Ok(Some(Released::Detached(pid)))
             }
@@ -1029,6 +1056,8 @@ fn renders_values(request: &Request) -> bool
             | Request::Globals(_)
             | Request::Evaluate(_)
             | Request::SourceOperands(_)
+            | Request::ObserveDelta { .. }
+            | Request::EvaluatePins
             | Request::FrameNodes { .. }
             | Request::StaticNodes { .. }
             | Request::EvaluateNode { .. }

@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::agent::AgentStop;
 use crate::frame::Frame;
 use crate::hex::HexAddress;
-use crate::payloads::HiddenFrames;
+use crate::payloads::{DeltaFallback, HiddenFrames, PinnedValue, StopDelta};
 use crate::variable::Variable;
 use crate::watchpoint::WatchpointHit;
 
@@ -187,6 +187,18 @@ pub struct StopBundle
     /// The selected frame's arguments and locals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locals: Option<Vec<Variable>>,
+    /// Delta of the selected frame's locals against a cached base stop (`--delta`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta: Option<StopDelta>,
+    /// Why `--delta` returned full `locals` instead of a `delta`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_fallback: Option<DeltaFallback>,
+    /// Evaluated pinned expressions (`pin <path>`), always reported when pins are active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<Vec<PinnedValue>>,
+    /// Internal hint: whether the delta stop's source file matches the `base` stop's file.
+    #[serde(skip)]
+    pub delta_same_file: bool,
 }
 
 impl StopBundle
@@ -195,7 +207,13 @@ impl StopBundle
     #[must_use]
     pub fn is_empty(&self) -> bool
     {
-        *self == Self::default()
+        self.operands.is_none()
+            && self.frames.is_none()
+            && self.bt_hidden.is_none()
+            && self.locals.is_none()
+            && self.delta.is_none()
+            && self.delta_fallback.is_none()
+            && self.pins.is_none()
     }
 }
 

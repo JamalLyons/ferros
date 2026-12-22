@@ -248,6 +248,7 @@ mod handle;
 mod inspect;
 #[cfg(any(test, feature = "test-util"))]
 pub mod mock;
+mod observe;
 mod stdio;
 mod types;
 mod worker;
@@ -275,6 +276,10 @@ pub use self::events::OUTPUT_EVENT_OVERHEAD;
 use self::handle::Message;
 pub use self::handle::{Controller, Interrupter, Requester};
 pub use self::inspect::{Evaluation, NodeEvaluation, RenderedValue, StopDetails, ValueOrigin};
+pub use self::observe::{
+    DEFAULT_DELTA_CACHE_CAPACITY, DeltaChange, DeltaFallback, DeltaObservation, DeltaOutcome, MAX_DIFF_FIELDS, Pin, PinId,
+    PinnedValue, StopDelta,
+};
 pub use self::stdio::{OUTPUT_DRAIN_TIMEOUT, Output, OutputStream};
 #[cfg(any(test, feature = "test-util"))]
 pub use self::types::SessionTask;

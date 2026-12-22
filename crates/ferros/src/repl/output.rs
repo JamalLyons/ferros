@@ -153,6 +153,16 @@ impl Text<'_>
             ResponseData::AsyncTasksList(list) => async_tasks(&mut text, list, async_ctx),
             ResponseData::AsyncTaskChains(chains) => async_task_chains(&mut text, chains),
             ResponseData::AsyncBacktrace(bt) => async_backtrace(&mut text, command, args, bt, async_ctx),
+            ResponseData::Pin(pin) => line(&mut text, format_args!("pin {}: {}", pin.id, pin.path)),
+            ResponseData::PinDeleted(deleted) => line(&mut text, format_args!("unpinned {}: {}", deleted.id, deleted.path)),
+            ResponseData::PinsList(list) => {
+                if list.pins.is_empty() {
+                    text.push_str("no pins\n");
+                }
+                for pin in &list.pins {
+                    line(&mut text, format_args!("{} {}", pin.id, pin.path));
+                }
+            }
             // `ResponseData` is `#[non_exhaustive]`; a payload this build cannot render
             // prints nothing.
             _ => {}
@@ -998,8 +1008,43 @@ fn stop_bundle(text: &mut String, stop: &Stop)
             line(text, format_args!("  {}", hidden_frames(&hidden)));
         }
     }
+    if let Some(reason) = bundle.delta_fallback {
+        line(text, format_args!("delta: full ({reason})"));
+    }
+    if let Some(delta) = &bundle.delta {
+        line(text, format_args!("delta (base #{}):", delta.base));
+        for change in &delta.changed {
+            let _ = write!(text, "  {}: {} -> {}", change.path, change.old, change.new);
+            if let Some(handle) = change.children_handle {
+                let _ = write!(text, " #{handle}");
+            }
+            text.push('\n');
+        }
+        for variable in &delta.new {
+            text.push_str("  new ");
+            variable_line(text, &variable.name, variable);
+        }
+        if !delta.gone.is_empty() {
+            line(text, format_args!("  gone: {}", delta.gone.join(", ")));
+        }
+        if !delta.same.is_empty() {
+            line(text, format_args!("  same: {}", delta.same.join(", ")));
+        }
+    }
     if let Some(locals) = &bundle.locals {
         values(text, "locals", locals);
+    }
+    if let Some(pins) = &bundle.pins
+        && !pins.is_empty()
+    {
+        line(text, format_args!("pins:"));
+        for pin in pins {
+            let _ = write!(text, "  {} = {}", pin.path, pin.value);
+            if let Some(handle) = pin.children_handle {
+                let _ = write!(text, " #{handle}");
+            }
+            text.push('\n');
+        }
     }
 }
 

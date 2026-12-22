@@ -199,7 +199,7 @@ impl ReplCommand for Continue
 
     fn help(&self) -> &'static str
     {
-        "continue [--show <items>] [--view agent] [--full] (alias: c)\n\nResume every thread and wait for the next \
+        "continue [--show <items>] [--delta] [--base <n>] [--view agent] [--full] (alias: c)\n\nResume every thread and wait for the next \
          stop, which is printed as one of:\n  \
          stopped: breakpoint <id> at <address> (thread <tid>), then '<function> at <file>:<line>' and the \
          source line when known\n  stopped: signal <number> (thread <tid>)\n  \
@@ -209,10 +209,12 @@ impl ReplCommand for Continue
          <items> adds to the stop, as one record, any of: 'operands' (the stopped line's variables and paths with \
          their values), 'locals' (the selected frame's arguments and locals), 'bt' or 'bt:<n>' (at most n, default 8, \
          of the program's own frames, the rest counted by origin), comma-separated: 'continue --show \
-         operands,locals,bt:4'. --view agent answers JSON with the compact agent record: no null fields, \
-         'at' as file:line, short type names, locals named on the line first, desugared locals listed in \
-         'hidden', and stop-qualified handles ('h': '7.1') that expand_value and print take; --full keeps \
-         addresses, scopes, the pc and the thread in it."
+         operands,locals,bt:4'. --delta reports only what changed since the cached base stop for this frame \
+         ('base', 'changed', 'new', 'gone', 'same'), falling back to full locals on first stop, thread switch, \
+         restart, base mismatch (--base <n>), missing CFA or --full. --view agent answers JSON with the compact \
+         agent record: no null fields, 'at' as file:line, short type names, locals named on the line first, \
+         desugared locals listed in 'hidden', and stop-qualified handles ('h': '7.1') that expand_value and print \
+         take; --full keeps addresses, scopes, the pc and the thread in it and forces full locals in delta mode."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult

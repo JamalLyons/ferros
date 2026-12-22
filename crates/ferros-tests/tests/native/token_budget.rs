@@ -408,6 +408,13 @@ where
 /// measure `o200k_base` tokens per command response, and assert against the session golden.
 fn benchmark_session(t: &TestContext, session: &str, scenario: &str, steps: &[Step])
 {
+    let _ = benchmark_session_with_data_tokens(t, session, scenario, steps);
+}
+
+/// Like [`benchmark_session`], also returning the `o200k_base` token count of each
+/// response's normalized `data` payload (excluding the outer contract-v1 envelope).
+fn benchmark_session_with_data_tokens(t: &TestContext, session: &str, scenario: &str, steps: &[Step]) -> Vec<usize>
+{
     let fixture = fixture!("token_budget");
     let tag = t.tag();
     let commands: Vec<&str> = steps.iter().map(|step| step.command.as_str()).collect();
@@ -437,12 +444,15 @@ fn benchmark_session(t: &TestContext, session: &str, scenario: &str, steps: &[St
     );
 
     let mut observations = Vec::with_capacity(steps.len());
+    let mut data_tokens = Vec::with_capacity(steps.len());
     let mut total_tokens = 0_usize;
     let mut total_bytes = 0_usize;
     for (index, (step, raw_line)) in steps.iter().zip(response_lines).enumerate() {
         let normalized = normalize_for_tokens(&normalize_std_frames(raw_line));
         let tokens = count_tokens(&normalized);
         let bytes = normalized.len();
+        let parsed: Value = serde_json::from_str(&normalized).expect("normalized response JSON");
+        data_tokens.push(count_tokens(&parsed["data"].to_string()));
         total_tokens += tokens;
         total_bytes += bytes;
         observations.push(Observation {
@@ -463,6 +473,7 @@ fn benchmark_session(t: &TestContext, session: &str, scenario: &str, steps: &[St
     if let Err(message) = check_budget_file(&path, &budget, golden::is_bless()) {
         panic!("{message}");
     }
+    data_tokens
 }
 
 /// Session 1: nested panic with `catch panic`, `continue`, `backtrace`, and `locals`.
@@ -601,13 +612,69 @@ fn twenty_line_step()
     });
 }
 
+/// Maximum average `data` payload tokens per delta step (#1275 target: ~52 tokens/step).
+const DELTA_STEP_MAX_DATA_TOKENS: usize = 55;
+
+/// Minimum shrink factor for the 20 stepping `data` payloads (excluding the fixed 23-token
+/// contract-v1 JSON-lines outer envelope) in delta mode (#1275).
+const DELTA_STEP_DATA_MIN_SHRINK: usize = 8;
+
+/// Session 6 in delta mode (#1275): stepping 20 lines with `--delta --view agent`
+/// reports only the changed variable on each step and lists the rest in `same`.
+///
+/// Checks the blessed `--json` golden (`twenty_line_step_delta.json`, >5x smaller than
+/// `twenty_line_step` even including all 22 contract-v1 envelopes) and verifies that the
+/// 20 stepping stop payloads (`data`) average at most 55 tokens and shrink by at least 8x
+/// compared to the v1 `next` + `locals` payloads.
+#[test]
+fn twenty_line_step_delta()
+{
+    run(|t| {
+        let fixture = fixture!("token_budget");
+        let mut steps = vec![
+            Step::break_at(&fixture, "step_start"),
+            Step::literal("continue --delta --view agent"),
+        ];
+        for _ in 0..20 {
+            steps.push(Step::literal("next --delta --view agent"));
+        }
+        let delta_data_tokens = benchmark_session_with_data_tokens(t, "twenty_line_step_delta", "twenty-line-step", &steps);
+        assert_session_shrinks("twenty_line_step_delta", "twenty_line_step", AGENT_VIEW_MIN_SHRINK);
+
+        // Compare the 20 stepping turns' `data` payloads against v1 `next` + `locals`.
+        let step_data_sum: usize = delta_data_tokens[2..].iter().sum();
+        let avg_step_data = step_data_sum / 20;
+        assert!(
+            avg_step_data <= DELTA_STEP_MAX_DATA_TOKENS,
+            "average delta step data payload is {avg_step_data} tokens (limit {DELTA_STEP_MAX_DATA_TOKENS})"
+        );
+        // Each v1 stepping turn is two responses (`next` + `locals`); subtract the exact
+        // outer envelope tokens so `data` payloads are compared on equal footing.
+        let next_env = count_tokens(r#"{"version":1,"kind":"response","id":null,"command":"next","type":"stop","data":{}}"#)
+            .saturating_sub(1);
+        let locals_env =
+            count_tokens(r#"{"version":1,"kind":"response","id":null,"command":"locals","type":"locals","data":{}}"#)
+                .saturating_sub(1);
+        let v1_path = golden::golden_path("token_budget/twenty_line_step.json");
+        let v1_text = std::fs::read_to_string(&v1_path).expect("read twenty_line_step.json");
+        let v1 = SessionBudget::from_json(&serde_json::from_str(&v1_text).expect("parse")).expect("budget");
+        let v1_step_total: usize = v1.observations[2..].iter().map(|obs| obs.tokens).sum();
+        let v1_step_data = v1_step_total.saturating_sub(20 * (next_env + locals_env));
+        let actual = format!("{step_data_sum} tokens (avg {avg_step_data}/step)");
+        let baseline = format!("{v1_step_data} tokens");
+        assert!(
+            step_data_sum * DELTA_STEP_DATA_MIN_SHRINK <= v1_step_data,
+            "delta stepping data {actual} is not {DELTA_STEP_DATA_MIN_SHRINK}x smaller than v1 stepping data {baseline}"
+        );
+    });
+}
+
 /// The agent-view stop bundle (#1272) must make a session at least this many times
 /// smaller than its v1 golden.
 const AGENT_VIEW_MIN_SHRINK: usize = 5;
 
-/// Assert the blessed agent-view session `agent` is at least
-/// [`AGENT_VIEW_MIN_SHRINK`] times smaller than the v1 session `v1`.
-fn assert_agent_view_shrinks(agent: &str, v1: &str)
+/// Assert the blessed session `compact` is at least `min_shrink` times smaller than `v1`.
+fn assert_session_shrinks(compact: &str, v1: &str, min_shrink: usize)
 {
     let total = |session: &str| {
         let path = golden::golden_path(&format!("token_budget/{session}.json"));
@@ -615,13 +682,20 @@ fn assert_agent_view_shrinks(agent: &str, v1: &str)
         let value: Value = serde_json::from_str(&text).expect("golden JSON");
         SessionBudget::from_json(&value).expect("golden budget").total_tokens
     };
-    let (agent_total, v1_total) = (total(agent), total(v1));
-    let shown = format!("'{agent}' ({agent_total} tokens)");
+    let (compact_total, v1_total) = (total(compact), total(v1));
+    let shown = format!("'{compact}' ({compact_total} tokens)");
     let baseline = format!("'{v1}' ({v1_total} tokens)");
     assert!(
-        agent_total * AGENT_VIEW_MIN_SHRINK <= v1_total,
-        "agent view session {shown} is not {AGENT_VIEW_MIN_SHRINK}x smaller than {baseline}"
+        compact_total * min_shrink <= v1_total,
+        "session {shown} is not {min_shrink}x smaller than {baseline}"
     );
+}
+
+/// Assert the blessed agent-view session `agent` is at least
+/// [`AGENT_VIEW_MIN_SHRINK`] times smaller than the v1 session `v1`.
+fn assert_agent_view_shrinks(agent: &str, v1: &str)
+{
+    assert_session_shrinks(agent, v1, AGENT_VIEW_MIN_SHRINK);
 }
 
 /// Session 1 in the agent view: one `continue` brings the operands, user frames and

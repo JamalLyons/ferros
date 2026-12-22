@@ -274,6 +274,7 @@ registry! {
     step: [Next, Step, Finish, StepInstruction, StepFilter],
     breakpoints: [Break, Condition, Delete, Enable, Disable, Breakpoints],
     watchpoints: [Watch, Unwatch, Watchpoints],
+    pins: [Pin, Unpin, Pins],
     catch: [Catch],
     inspect: [Registers, Memory],
     disassemble: [Disassemble],

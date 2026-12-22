@@ -1403,3 +1403,255 @@ fn step_filter_rejects_an_unknown_level()
         assert_eq!(harness::tagged_pids(tag.as_str()), Vec::<u32>::new());
     });
 }
+
+/// Parse every JSON-lines response (`kind == "response"`) from batch `--json` output.
+fn batch_json_responses(stdout: &str) -> Vec<serde_json::Value>
+{
+    stdout
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap_or_else(|e| panic!("bad JSON {line}: {e}")))
+        .filter(|msg| msg["kind"] == "response")
+        .collect()
+}
+
+/// Unchanged locals in `run_twenty_line_step` after the first `acc += delta;` step.
+const STEP_UNCHANGED: &[&str] = &["step_count", "delta", "threshold", "checksum", "phase"];
+
+/// Issue #1275: stepping a loop with `--delta` reports only the changed variable on each
+/// step, keeps every unchanged variable (including a never-changing value) visible in
+/// `same`, and `--full` returns full locals and refreshes the baseline.
+#[test]
+fn delta_stepping_reports_only_changed_and_keeps_unchanged_in_same_and_full()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("token_budget");
+        let tag = t.tag();
+        let line = fixture.marker_line("step_start");
+        let bp = format!("break token_budget/main.rs:{line}");
+        let commands = vec![
+            bp.as_str(),
+            "continue --delta",
+            "next --delta",
+            "next --delta",
+            "next --delta --full",
+            "next --delta",
+            "quit",
+        ];
+        let out = transcript::launch_batch_with(&tag, &fixture, &["--json"], &["twenty-line-step"], &commands, None);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stderr, "", "{out:?}");
+
+        let responses = batch_json_responses(&out.stdout);
+        assert_eq!(responses.len(), 7, "{responses:#?}");
+
+        // 1. First stop in frame: full locals with `delta_fallback: "first_stop"`.
+        let first = &responses[1]["data"];
+        assert_eq!(first["delta_fallback"], "first_stop", "{first}");
+        assert!(first.get("delta").is_none(), "{first}");
+        let first_stop = first["stop"].as_u64().expect("first stop generation");
+        let first_locals = first["locals"].as_array().expect("first locals");
+        assert!(first_locals.iter().any(|v| v["name"] == "acc" && v["value"] == "10"));
+        assert!(first_locals.iter().any(|v| v["name"] == "threshold" && v["value"] == "250"));
+
+        // 2. Step over `acc += delta;`: only `acc` changed, rest (including never-changing `threshold` and `phase`) in `same`.
+        let second = &responses[2]["data"];
+        assert!(second.get("delta_fallback").is_none(), "{second}");
+        assert!(second.get("locals").is_none(), "{second}");
+        let delta = &second["delta"];
+        assert_eq!(delta["base"], first_stop, "{delta}");
+        assert_eq!(
+            delta["changed"],
+            serde_json::json!([{"path": "acc", "old": "10", "new": "13"}]),
+            "{delta}"
+        );
+        let same: Vec<&str> = delta["same"]
+            .as_array()
+            .expect("same array")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        for &unchanged in STEP_UNCHANGED {
+            assert!(same.contains(&unchanged), "missing {unchanged} in same: {same:?}");
+        }
+        assert!(!same.contains(&"acc"), "{same:?}");
+        let second_stop = second["stop"].as_u64().expect("second stop generation");
+
+        // 3. Step over `step_count += 1;`: only `step_count` changed, `acc` and `threshold` in `same`.
+        let third = &responses[3]["data"];
+        assert_eq!(third["delta"]["base"], second_stop, "{third}");
+        assert_eq!(
+            third["delta"]["changed"],
+            serde_json::json!([{"path": "step_count", "old": "0", "new": "1"}]),
+            "{third}"
+        );
+        let same3: Vec<&str> = third["delta"]["same"]
+            .as_array()
+            .expect("same")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert!(same3.contains(&"acc"), "{same3:?}");
+        assert!(same3.contains(&"threshold"), "{same3:?}");
+
+        // 4. `--full` escape hatch: returns full locals (`explicit_full`), showing unchanged `threshold` value explicitly.
+        let full = &responses[4]["data"];
+        assert_eq!(full["delta_fallback"], "explicit_full", "{full}");
+        assert!(full.get("delta").is_none(), "{full}");
+        let full_locals = full["locals"].as_array().expect("full locals");
+        assert!(full_locals.iter().any(|v| v["name"] == "threshold" && v["value"] == "250"));
+        assert!(
+            full_locals
+                .iter()
+                .any(|v| v["name"] == "phase" && v["value"] == "\"accumulate\"")
+        );
+        let full_stop = full["stop"].as_u64().expect("full stop generation");
+
+        // 5. Next `--delta` after `--full` diffs against the refreshed baseline.
+        let after_full = &responses[5]["data"];
+        assert_eq!(after_full["delta"]["base"], full_stop, "{after_full}");
+        assert_eq!(
+            after_full["delta"]["changed"],
+            serde_json::json!([{"path": "delta", "old": "3", "new": "5"}]),
+            "{after_full}"
+        );
+    });
+}
+
+/// Issue #1275: base mismatch, stepping into a new frame, and switching threads all fall
+/// back to full locals with the ADR 0004 fallback reason; returning to a still-cached
+/// caller frame resumes delta reporting.
+#[test]
+fn delta_fallbacks_on_base_mismatch_new_frame_and_thread_switch()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let tag = t.tag();
+
+        // Base mismatch + recovery on `token_budget`.
+        let budget = fixture!("token_budget");
+        let line = budget.marker_line("step_start");
+        let bp = format!("break token_budget/main.rs:{line}");
+        let commands = vec![
+            bp.as_str(),
+            "continue --delta",
+            "next --delta --base 99999",
+            "next --delta",
+            "quit",
+        ];
+        let out = transcript::launch_batch_with(&tag, &budget, &["--json"], &["twenty-line-step"], &commands, None);
+        assert!(out.status.success(), "{out:?}");
+        let responses = batch_json_responses(&out.stdout);
+        assert_eq!(responses[1]["data"]["delta_fallback"], "first_stop");
+        let mismatch = &responses[2]["data"];
+        assert_eq!(mismatch["delta_fallback"], "base_mismatch", "{mismatch}");
+        assert!(mismatch["locals"].is_array(), "{mismatch}");
+        let mismatch_stop = mismatch["stop"].as_u64().expect("mismatch stop");
+        let recovered = &responses[3]["data"];
+        assert_eq!(recovered["delta"]["base"], mismatch_stop, "{recovered}");
+
+        // First stop in a new frame (`step --delta` into `level_a`), then `finish --delta` back to caller.
+        let nested = fixture!("nested_calls");
+        let call_a = format!("break nested_calls.rs:{}", nested.marker_line("call_a"));
+        let commands = vec![
+            call_a.as_str(),
+            "continue --delta",
+            "step --delta",
+            "next --delta",
+            "finish --delta",
+            "quit",
+        ];
+        let out = transcript::launch_batch_with(&tag, &nested, &["--json"], &[], &commands, None);
+        assert!(out.status.success(), "{out:?}");
+        let responses = batch_json_responses(&out.stdout);
+        assert_eq!(responses[1]["data"]["delta_fallback"], "first_stop");
+        // Entered `level_a`: new FrameKey -> `first_stop` with full locals.
+        let entered = &responses[2]["data"];
+        assert_eq!(entered["delta_fallback"], "first_stop", "{entered}");
+        assert!(entered["locals"].is_array(), "{entered}");
+        // Stepped inside `level_a`: delta against `level_a`'s first stop.
+        let in_a = &responses[3]["data"];
+        assert_eq!(in_a["delta"]["base"], entered["stop"], "{in_a}");
+        // Finished back to `main` (compact-unwind frame record after `bl`): CFA is
+        // unverified, so ADR 0004 safely falls back with `missing_cfa` instead of guessing.
+        let returned = &responses[4]["data"];
+        assert_eq!(returned["delta_fallback"], "missing_cfa", "{returned}");
+        assert!(returned["locals"].is_array(), "{returned}");
+
+        // Thread switch on `threads` fixture: two worker threads hit `worker_body`.
+        let threads = fixture!("threads");
+        let wb = format!("break threads.rs:{}", threads.marker_line("worker_body"));
+        let commands = vec![wb.as_str(), "continue --delta", "continue --delta", "quit"];
+        let out = transcript::launch_batch_with(&tag, &threads, &["--json"], &[], &commands, None);
+        assert!(out.status.success(), "{out:?}");
+        let responses = batch_json_responses(&out.stdout);
+        assert_eq!(responses[1]["data"]["delta_fallback"], "first_stop");
+        let switched = &responses[2]["data"];
+        assert_eq!(switched["delta_fallback"], "thread_switched", "{switched}");
+        assert!(switched["locals"].is_array(), "{switched}");
+    });
+}
+
+/// Issue #1275: `pin`, `pins`, and `unpin` report pinned expressions on every stop (even
+/// when unchanged in `--delta` mode) and stop reporting them once unpinned.
+#[test]
+fn pins_report_on_every_stop_and_support_unpin()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("token_budget");
+        let tag = t.tag();
+        let line = fixture.marker_line("step_start");
+        let bp = format!("break token_budget/main.rs:{line}");
+        let commands = vec![
+            bp.as_str(),
+            "pin acc",
+            "pin threshold",
+            "pins",
+            "continue --delta",
+            "next --delta",
+            "unpin 1",
+            "unpin threshold",
+            "pins",
+            "next --delta",
+            "quit",
+        ];
+        let out = transcript::launch_batch_with(&tag, &fixture, &["--json"], &["twenty-line-step"], &commands, None);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stderr, "", "{out:?}");
+        let responses = batch_json_responses(&out.stdout);
+        assert_eq!(responses.len(), 11, "{responses:#?}");
+
+        assert_eq!(responses[1]["type"], "pin");
+        assert_eq!(responses[1]["data"], serde_json::json!({"id": 1, "path": "acc"}));
+        assert_eq!(responses[2]["data"], serde_json::json!({"id": 2, "path": "threshold"}));
+        assert_eq!(
+            responses[3]["data"]["pins"],
+            serde_json::json!([{"id": 1, "path": "acc"}, {"id": 2, "path": "threshold"}])
+        );
+
+        // First stop reports both pins.
+        let pins1 = responses[4]["data"]["pins"].as_array().expect("pins on stop 1");
+        assert_eq!(pins1[0]["path"], "acc");
+        assert_eq!(pins1[0]["value"], "10");
+        assert_eq!(pins1[1]["path"], "threshold");
+        assert_eq!(pins1[1]["value"], "250");
+
+        // Second stop (delta) reports updated `acc` AND unchanged `threshold`.
+        let pins2 = responses[5]["data"]["pins"].as_array().expect("pins on stop 2");
+        assert_eq!(pins2[0]["path"], "acc");
+        assert_eq!(pins2[0]["value"], "13");
+        assert_eq!(pins2[1]["path"], "threshold");
+        assert_eq!(pins2[1]["value"], "250");
+
+        // Unpin by id and by path.
+        assert_eq!(responses[6]["type"], "pin_deleted");
+        assert_eq!(responses[6]["data"]["id"], 1);
+        assert_eq!(responses[7]["type"], "pin_deleted");
+        assert_eq!(responses[7]["data"]["path"], "threshold");
+        assert_eq!(responses[8]["data"]["pins"], serde_json::json!([]));
+
+        // Subsequent stop has no `pins` field.
+        assert!(responses[9]["data"].get("pins").is_none(), "{}", responses[9]);
+    });
+}

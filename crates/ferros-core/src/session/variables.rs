@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use super::Session;
 use crate::error::{DebuggerError, Result};
-use crate::symbols::BinaryImage;
-use crate::types::{Address, ThreadId};
+use crate::symbols::{BinaryImage, ImageId};
+use crate::types::{Address, FrameKind, FrameRegisters, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue, ValueFormatter, format_raw};
 use crate::values::location::{Unavailable, ValueLocation};
 use crate::values::operands::{self, MAX_OPERANDS, SourceOperand};
@@ -16,8 +16,124 @@ use crate::values::scope::{Variable, frame_variables};
 use crate::values::tree;
 use crate::values::types::{DieOffset, TypeId};
 
+/// Format-neutral scope identity of one logical stack frame, for cross-stop frame
+/// matching (ADR 0004).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum FrameScopeId
+{
+    /// Frame backed by DWARF debug information: its image, scope DIE offset
+    /// (`DW_TAG_subprogram` for physical frames, `DW_TAG_inlined_subroutine` for inlined
+    /// frames), and inline depth (`0` for physical, `depth + 1` for inlined).
+    Dwarf
+    {
+        /// The image whose debug information contains the scope DIE.
+        image_id: ImageId,
+        /// Section-relative `.debug_info` offset of the scope DIE.
+        scope_die_offset: u64,
+        /// `0` for physical frames, `depth + 1` for inlined frames.
+        inline_depth: u8,
+    },
+    /// Frame without DWARF debug information, identified by its symbol name and loaded
+    /// image (when known).
+    Symbol
+    {
+        /// The loaded image containing the frame's code, when known.
+        image_id: Option<ImageId>,
+        /// Raw symbol name when non-empty, else display name.
+        symbol: String,
+    },
+}
+
+/// Stable cross-stop identity of one logical stack frame: thread, Canonical Frame Address,
+/// and scope (ADR 0004). Separate from [`FrameId`](crate::types::FrameId), which hashes
+/// `pc` and `sp` and changes on every step.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FrameKey
+{
+    /// Owning thread.
+    pub thread: ThreadId,
+    /// Physical frame's Canonical Frame Address (`FrameRegisters::cfa()`).
+    pub cfa: Address,
+    /// Logical frame's scope (DWARF subprogram/inlined DIE or symbol name).
+    pub scope: FrameScopeId,
+}
+
 impl Session
 {
+    /// Stable cross-stop identity of the selected logical frame, or `None` when the frame
+    /// has no Canonical Frame Address (`FrameRegisters::cfa()`) or has neither DWARF debug
+    /// information nor a symbol name (ADR 0004).
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::selected_stack_frame`].
+    pub fn selected_frame_key(&mut self) -> Result<Option<FrameKey>>
+    {
+        self.require_stopped()?;
+        let thread = self.selected_or_error()?;
+        self.frame_key_for(thread, self.selected_frame())
+    }
+
+    /// Stable cross-stop identity of logical frame `index` of `thread`, or `None` when the
+    /// frame has no Canonical Frame Address (`FrameRegisters::cfa()`) or has neither DWARF
+    /// debug information nor a symbol name (ADR 0004).
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::stack_trace_for`], or [`DebuggerError::FrameNotFound`] when `index`
+    /// is past the end of the stack.
+    pub fn frame_key_for(&mut self, thread: ThreadId, index: usize) -> Result<Option<FrameKey>>
+    {
+        let trace = self.stack_trace_with_registers_for(thread, index.saturating_add(1))?;
+        let frame = trace.frames().get(index).ok_or_else(|| DebuggerError::FrameNotFound {
+            index,
+            count: trace.frames().len(),
+        })?;
+        let Some(cfa) = trace.frame_registers(index).and_then(FrameRegisters::cfa) else {
+            return Ok(None);
+        };
+        let pc = trace.lookup_address(index).expect("a stack frame has a lookup address");
+        let image = self.symbols.image_for_address(pc);
+        if let Some(image) = &image
+            && image.has_debug_info()
+            && let Some(file_pc) = image.file_address(pc)
+            && let Ok(Some(frames)) = image.dwarf_frames(file_pc)
+            && let Some(scope_die_offset) = frames.scope_debug_info_offset(frame.kind)
+        {
+            let inline_depth = match frame.kind {
+                FrameKind::Physical => 0,
+                FrameKind::Inlined { depth, .. } => depth.saturating_add(1),
+            };
+            return Ok(Some(FrameKey {
+                thread: frame.thread,
+                cfa,
+                scope: FrameScopeId::Dwarf {
+                    image_id: image.id(),
+                    scope_die_offset,
+                    inline_depth,
+                },
+            }));
+        }
+        let Some(symbol) = &frame.symbol else {
+            return Ok(None);
+        };
+        let name = if !symbol.raw().is_empty() {
+            symbol.raw().to_owned()
+        } else {
+            symbol.display_name().to_owned()
+        };
+        if name.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(FrameKey {
+            thread: frame.thread,
+            cfa,
+            scope: FrameScopeId::Symbol {
+                image_id: image.as_ref().map(|image| image.id()),
+                symbol: name,
+            },
+        }))
+    }
     /// Read the parameters and locals in scope for the selected logical frame.
     ///
     /// Frame selection includes inline frames. A caller's scopes and location lists

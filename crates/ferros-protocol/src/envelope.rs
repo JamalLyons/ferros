@@ -16,8 +16,9 @@ use crate::disassembly::Disassembly;
 use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
-    FrameSelected, Globals, Help, ImagesList, Locals, Log, LogReport, Memory, Output, OutputDropped, Print, QueryResult,
-    Quit, RegisterSet, Started, Status, StepFilter, ThreadSelected, ThreadsList, ValueChildrenPage,
+    FrameSelected, Globals, Help, ImagesList, Locals, Log, LogReport, Memory, Output, OutputDropped, Pin, PinDeleted,
+    PinsList, Print, QueryResult, Quit, RegisterSet, Started, Status, StepFilter, ThreadSelected, ThreadsList,
+    ValueChildrenPage,
 };
 use crate::stop::Stop;
 use crate::watchpoint::{Watchpoint, WatchpointDeleted, WatchpointsList};
@@ -227,6 +228,12 @@ pub enum ResponseData
     AsyncTaskChains(AsyncTaskChains),
     /// A task's logical async call chain (added after v1 shipped).
     AsyncBacktrace(AsyncBacktrace),
+    /// A pinned expression was added (added after v1 shipped).
+    Pin(Pin),
+    /// A pinned expression was removed (added after v1 shipped).
+    PinDeleted(PinDeleted),
+    /// Every active pinned expression (added after v1 shipped).
+    PinsList(PinsList),
 }
 
 /// The answer to one command.

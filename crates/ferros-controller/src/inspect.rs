@@ -110,7 +110,7 @@ impl RenderedValue
 
     /// `variable` rendered once through [`Session::variable_node`], or through
     /// [`Session::format_variable`] with no children when no node can be built.
-    fn variable(session: &mut Session, variable: Variable, origin: ValueOrigin, format: FormatOptions) -> Self
+    pub(super) fn variable(session: &mut Session, variable: Variable, origin: ValueOrigin, format: FormatOptions) -> Self
     {
         match session.variable_node(&variable, format) {
             Ok(node) => Self::from_node(variable.name, node, origin),
@@ -126,7 +126,7 @@ impl RenderedValue
 impl ValueOrigin
 {
     /// The origin of `variable`, an argument or local of the selected frame.
-    fn frame(variable: &Variable) -> Self
+    pub(super) fn frame(variable: &Variable) -> Self
     {
         let address = match variable.value.location {
             Some(ValueLocation::Memory(address)) => Some(address),

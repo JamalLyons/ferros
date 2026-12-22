@@ -404,18 +404,27 @@ impl Tools
 /// What a resume tool's stop brings along when the call names no `show`.
 const DEFAULT_SHOW: &[&str] = &["operands", "locals"];
 
-/// The rpc params of a resume tool call: `show` (default [`DEFAULT_SHOW`]; `[]` for none),
-/// and `view` and `full` when given.
+/// Resume tool arguments forwarded verbatim to `ferros rpc`.
+const RESUME_FORWARD_KEYS: &[&str] = &["view", "full", "delta", "base"];
+
+/// The rpc params of a resume tool call: `show` (default [`DEFAULT_SHOW`] unless
+/// `delta: true` is set; `[]` for none), and `view`, `full`, `delta` and `base` when given.
 fn resume_params(arguments: &Map<String, Value>) -> Result<Value, String>
 {
     let mut params = Map::new();
-    let show = match arguments.get("show").filter(|show| !show.is_null()) {
-        None => json!(DEFAULT_SHOW),
-        Some(show) if show.as_array().is_some_and(|items| items.iter().all(Value::is_string)) => show.clone(),
+    let delta = arguments.get("delta").and_then(Value::as_bool).unwrap_or(false)
+        || arguments.get("base").is_some_and(|value| !value.is_null());
+    match arguments.get("show").filter(|show| !show.is_null()) {
+        None if delta => {}
+        None => {
+            params.insert("show".to_owned(), json!(DEFAULT_SHOW));
+        }
+        Some(show) if show.as_array().is_some_and(|items| items.iter().all(Value::is_string)) => {
+            params.insert("show".to_owned(), show.clone());
+        }
         Some(_) => return Err("`show` must be an array of strings such as [\"operands\", \"locals\", \"bt:4\"]".to_owned()),
-    };
-    params.insert("show".to_owned(), show);
-    for key in ["view", "full"] {
+    }
+    for &key in RESUME_FORWARD_KEYS {
         if let Some(value) = arguments.get(key).filter(|value| !value.is_null()) {
             params.insert(key.to_owned(), value.clone());
         }
@@ -465,7 +474,16 @@ pub fn list() -> Value
                         "enum": ["v1", "agent"],
                         "description": "`agent` returns a compact stop: no null fields, short types, locals named on the line first, and handles `h` such as \"7.1\" for `expand_value` and `print`. Default `v1`.",
                     },
-                    "full": {"type": "boolean", "description": "In the agent view, keep addresses, scopes, the pc and the thread."},
+                    "delta": {
+                        "type": "boolean",
+                        "description": "Report only what changed since the cached base stop for this frame (`base`, `changed`, `new`, `gone`, `same`), falling back to full locals on first stop, thread switch, restart, base mismatch, missing CFA or `full: true`.",
+                    },
+                    "base": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Expected base stop generation for a delta; a mismatch returns full locals with `delta_fallback: \"base_mismatch\"`.",
+                    },
+                    "full": {"type": "boolean", "description": "In the agent view, keep addresses, scopes, the pc and the thread; with `delta: true`, force full locals (`explicit_full`) and refresh the cached snapshot."},
                 },
             },
         })
@@ -618,7 +636,7 @@ pub fn list() -> Value
         (
             "command",
             json!({
-                "description": "Run any other ferros command (for example `breakpoints`, `delete 1`, `frame 2`, `threads`, `catch panic`, `memory`, `disassemble`) with its arguments in CLI syntax. Resume commands answer `state: running` at once; call `wait` for the stop.",
+                "description": "Run any other ferros command (for example `pin acc`, `unpin 1`, `pins`, `breakpoints`, `delete 1`, `frame 2`, `threads`, `catch panic`, `memory`, `disassemble`) with its arguments in CLI syntax. Resume commands answer `state: running` at once; call `wait` for the stop.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

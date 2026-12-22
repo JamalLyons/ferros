@@ -40,8 +40,8 @@ Each session runs `ferros rpc` underneath. The signed `ferros` binary does the d
 > **Newer than `0.1.0-beta.2`.** These came after the current release. Until the next one they need a build [from source](/docs/installation/#build-from-source):
 >
 > - the `expand_value`, `tasks` and `query` tools;
-> - the `show`, `view` and `full` arguments;
-> - `--show` and `--view agent` on the command line.
+> - the `show`, `view`, `delta`, `base` and `full` arguments;
+> - `--show`, `--delta`, `--base`, `--view agent` and `pin`/`unpin`/`pins` on the command line.
 >
 > In `0.1.0-beta.2`, reach expanded values and tasks through the `command` tool.
 
@@ -202,7 +202,7 @@ After `0.1.0-beta.2`, a resume can also bring what you would read next. `continu
 - `frames`: the program's own frames, with the rest counted in `bt_hidden`.
 - the locals, as `{"name", "value", "type", "h"}` rows. `h` (such as `"7.1"`) is a handle that `expand_value` and `print` take while the program stays at that stop.
 
-The MCP resume tools add `operands` and `locals` by default and take `show`, `view: "agent"` and `full`. The [stop bundle section](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#stop-bundle-and-agent-view-1272) describes every field.
+The MCP resume tools add `operands` and `locals` by default and take `show`, `view: "agent"`, `delta`, `base` and `full`. When stepping through a function, pass `--delta --view agent` (MCP `{"delta": true, "view": "agent"}`) so each step reports only `base`, `changed`, `new`, `gone` and `same` — falling back automatically to full `locals` (with `delta_fallback`) on the first stop in a frame, a thread switch, a restart, a base mismatch, a missing CFA, or `--full`. Use `pin <path>` / `unpin <id|path>` / `pins` to keep specific expressions reported on every stop even when unchanged. The [stop bundle](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#stop-bundle-and-agent-view-1272) and [delta stops](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#delta-stops-and-pinned-expressions-1275) sections describe every field.
 
 For more, see the [command reference](/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap) on `--json` and `ferros rpc`, [Error codes](/docs/error-codes/) for each code and the next step in `detail.remedy`, and the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) for every message.
 

@@ -17,5 +17,7 @@ export function fromRelease<T extends { ferros: string }>(recording: T): T {
 }
 export const releaseUrl = `${repo}/releases/tag/${release}`;
 export const tagline = 'The debugger that understands Rust';
-// assets/social-preview/social-preview.png, copied to public/. Re-copy after re-rendering it.
-export const shareImage = `${site}/social-preview.png`;
+// assets/social-preview/social-preview.png, copied to public/. Re-copy after re-rendering it, and
+// change `v`: Discord, X and others cache a preview image by its URL.
+export const shareImage = `${site}/social-preview.png?v=bore`;
+export const shareImageAlt = `${tagline}: the Ferros logo and headline over etched steel folds around a glowing copper ring`;

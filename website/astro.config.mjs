@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
 import { defineConfig, fontProviders } from 'astro/config';
+import { shareImage, shareImageAlt } from './src/data/site.ts';
 import { codeTheme, themeDir, themeTokens, transcriptLanguage } from './theme.mjs';
 
 // The fonts are npm packages; Astro copies the files, writes the `@font-face` rules and adds
@@ -210,14 +211,15 @@ export default defineConfig({
         },
         {
           tag: 'meta',
-          attrs: { property: 'og:image', content: 'https://ferros.jamallyons.com/social-preview.png' },
+          attrs: { property: 'og:image', content: shareImage },
         },
         { tag: 'meta', attrs: { property: 'og:image:width', content: '1280' } },
         { tag: 'meta', attrs: { property: 'og:image:height', content: '640' } },
+        { tag: 'meta', attrs: { property: 'og:image:alt', content: shareImageAlt } },
         { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
         {
           tag: 'meta',
-          attrs: { name: 'twitter:image', content: 'https://ferros.jamallyons.com/social-preview.png' },
+          attrs: { name: 'twitter:image', content: shareImage },
         },
       ],
     }),

@@ -135,6 +135,11 @@ check_one() {
             ;;
     esac
     check_header "$1" "pr closes part-of" || return 1
+    n=$(field "$1" pr | sed 's/[[:space:]]//g')
+    if [ -n "$n" ] && is_issue_of "$1" "$n"; then
+        echo "$1: 'pr: $n' is also listed as an issue; a number is one or the other" >&2
+        return 1
+    fi
     text=$(body "$1")
     if ! printf '%s\n' "$text" | grep -q '[^[:space:]]'; then
         echo "$1: empty" >&2
@@ -199,7 +204,9 @@ cmd_require() {
 }
 
 # pr_of FILE: the PR number from the header, else the PR that merged the commit
-# adding FILE (a "Merge pull request #N" merge or a squash subject ending "(#N)").
+# adding FILE (a "Merge pull request #N" merge or a squash subject ending "(#N)"). Nothing
+# when git shows none: never an issue number that a commit subject names, since GitHub
+# numbers issues and PRs in one sequence and the header says which are issues.
 pr_of() {
     n=$(field "$1" pr)
     if [ -n "$n" ]; then
@@ -210,9 +217,20 @@ pr_of() {
     rel=${1#"$root"/}
     c=$(git -C "$root" log --diff-filter=A --format=%H -1 -- "$rel" 2>/dev/null || true)
     [ -n "$c" ] || return 0
-    subject=$(git -C "$root" log --first-parent --merges --ancestry-path --format=%s "$c..HEAD" 2>/dev/null | tail -n 1)
-    [ -n "$subject" ] || subject=$(git -C "$root" log -1 --format=%s "$c")
-    printf '%s\n' "$subject" | sed -n -e 's/^Merge pull request #\([0-9][0-9]*\).*/\1/p' -e 's/.*(#\([0-9][0-9]*\))$/\1/p' | head -n 1
+    # The oldest merge on HEAD's first-parent line that contains the commit. `git log` cannot
+    # answer it in one call: --first-parent stops --ancestry-path from following the branch.
+    mainline=$(git -C "$root" rev-list --first-parent --merges "$c..HEAD" 2>/dev/null || true)
+    merge=""
+    [ -z "$mainline" ] || merge=$(git -C "$root" rev-list --topo-order --merges --ancestry-path "$c..HEAD" \
+        | grep -Fx -e "$mainline" | tail -n 1 || true)
+    subject=$(git -C "$root" log -1 --format=%s "${merge:-$c}")
+    n=$(printf '%s\n' "$subject" | sed -n -e 's/^Merge pull request #\([0-9][0-9]*\).*/\1/p' -e 's/.*(#\([0-9][0-9]*\))$/\1/p' | head -n 1)
+    is_issue_of "$1" "$n" || echo "$n"
+}
+
+# is_issue_of FILE N: whether FILE's header lists N as an issue.
+is_issue_of() {
+    printf '%s,%s\n' "$(field "$1" closes)" "$(field "$1" part-of)" | tr ',' '\n' | sed 's/[[:space:]]//g' | grep -Fxq -e "$2"
 }
 
 # links KIND LIST: "closes [#1](...), [#2](...)" for a comma-separated LIST.
@@ -361,6 +379,9 @@ cmd_release() {
     section=$(mktemp "${TMPDIR:-/tmp}/changelog-section.XXXXXX")
     trap 'rm -f -- "$tmp" "$section"' EXIT
     render_section "$dir" "$version" "$date" "$prev" >"$section"
+    for f in $(fragments "$dir"); do
+        [ -n "$(pr_of "$f")" ] || echo "changelog: no pull request found for ${f#"$root"/}; its entry has no PR link (add 'pr: N' to its header to set one)" >&2
+    done
     # Keep [Unreleased] and its text; insert the new section before the next "## [" heading.
     # Rewrite the [Unreleased] link and add the new version's link after it.
     awk -v version="$version" -v prev="$prev" -v url="$repo_url" -v section="$section" '

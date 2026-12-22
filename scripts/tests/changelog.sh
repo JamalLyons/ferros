@@ -113,7 +113,9 @@ cl require "$base" HEAD >/dev/null || fail "require missed an added fragment"
 new_repo prs
 git switch -q -c feature
 frag a.added.md 'closes: 7' -- 'Merged feature.'
-git add -A && git commit -qm 'feat: a'
+# The subject names the issue, and the branch goes on after the fragment's commit.
+git add -A && git commit -qm 'feat: a (#7)'
+git commit -q --allow-empty -m 'test: more for a (#7)'
 git switch -q trunk
 git merge -q --no-ff -m 'Merge pull request #42 from someone/feature' feature
 frag b.fixed.md 'part-of: 8, 9' -- 'Squashed fix.'
@@ -150,6 +152,20 @@ The biggest change.
 got=$(cl preview | sed '1s/ - [0-9-]* - / - DATE - /')
 [ "$got" = "$expected" ] || fail "preview output:
 $got"
+
+# 3b. An issue number is never linked as the PR: not from a commit subject that names the
+# issue (here with no merge to find), nor from a header listing it as both. release says so.
+new_repo issue_as_pr
+frag 7.added.md 'closes: 7' -- 'Direct commit.'
+git add -A && git commit -qm 'feat: direct (#7)'
+release_file T 'S.'
+cl preview | grep -qxF -e "- Direct commit (closes [#7]($U/issues/7))." || fail "issue linked as a PR:
+$(cl preview)"
+frag 8.added.md 'pr: 8' 'part-of: 6, 8' -- 'Both.'
+if cl check 2>/dev/null; then fail "check accepted a number as both PR and issue"; fi
+rm -f changelog.d/8.added.md
+cl release 0.2.0 --date 2026-02-02 2>"$work/warn" >/dev/null
+grep -q 'no pull request found for changelog.d/7.added.md' "$work/warn" || fail "release did not name the entry without a PR"
 
 # 4. Continuation lines are indented; an uncommitted fragment gets no PR.
 new_repo layout

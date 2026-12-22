@@ -17,14 +17,41 @@ just agent-eval verify                        # check the cases themselves; no a
 
 Needs `cargo`, `git`, `jq`, the agent's CLI (`claude` for the default adapter) signed in, and `ferros` on `PATH` (Homebrew or `just install`). Both arms get the same `ferros`; only the skill differs.
 
+### Stage arms
+
+The other arms compare ferros versions instead of the skill. `<stage>-cli` puts that stage's `ferros` first on `PATH` and its skill in the workspace; `<stage>-mcp` gives the agent that stage's `ferros-mcp` tools and no skill, and the `ferros` in its shell only says to use the tools.
+
+| Stage | What it has | Compared with |
+|---|---|---|
+| `baseline` | Trunk before epic #1259 | |
+| `ids` | The bug fixes (#1260-#1264) and stop ids | `baseline` |
+| `bundle` | The stop bundle, line operands and agent view | `baseline` |
+| `delta` | The bundle, delta stops and `pin` | `baseline` |
+| `full` | Everything: `query`, `tasks --chains`, `collect` and the refreshed skill | `baseline` |
+| `bundle-no-operands` | Ablation: `bundle` that never sends operands | `bundle` |
+| `delta-masked` | Ablation: `delta` with all but the latest 3 ferros results masked from the agent's context | `delta` |
+
+```sh
+sh tools/agent-eval/run.sh build-stages       # builds each stage's commit into target/agent-eval-stages/
+just agent-eval --debugger-prompt --runs 5 --jobs 6 --arms baseline-cli,full-cli,baseline-mcp,full-mcp
+```
+
+`stages/<stage>/` holds `stage.conf` (commit, optional patch, masking, hidden MCP tools, the arm it is compared with) and the `SKILL.md` its CLI arm gets. `baseline` and `ids` share the skill from before the epic; the skills of the stages between them and `full` are the current skill cut down to what the stage has. `delta` landed after `query`, so its build has the later features; its skill does not name them and `query` and `tasks` are left out of its MCP tools, but `collect` stays visible in the MCP `break` tool.
+
+`--debugger-prompt` adds [`prompt-debugger.md`](prompt-debugger.md), which tells the agent to diagnose with ferros, to every arm. Without it agents fix most of these small cases from the source and never start ferros, so arms that differ only in ferros cannot be told apart. With it the numbers say what a debugging session costs, not whether an agent chooses the debugger.
+
+Masking runs the agent behind [`agents/mask-proxy.py`](agents/mask-proxy.py), a loopback proxy that rewrites old ferros results in each request. It changes the cached prefix, so a masked arm can cost more with a smaller context.
+
+Committed runs are in [`results/`](results/).
+
 ## What a run writes
 
 `target/agent-eval/<UTC time>/` (or `--out DIR`):
 
 | File | What it holds |
 |---|---|
-| `meta.json` | Start time, agent and version, model, effort, `ferros --version` and path, ferros commit and whether the tree was dirty, the skill's sha256, host, runs, timeout. |
-| `results.jsonl` | One row per run: `case`, `arm`, `run`, `fixed`, `timed_out`, `exit_status`, `wall_s`, `diff_lines`, `turns`, `tool_calls`, `ferros_calls`, `skill_loaded`, `skills_visible`, `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`, `max_context`, `ferros_obs_bytes`, `ferros_obs_tokens`, `mcp_result_format`, `cost_usd`, `agent_duration_ms`, `result`, `is_error`, `valid`. |
+| `meta.json` | Start time, agent and version, model, effort, `ferros --version` and path, ferros commit and whether the tree was dirty, the skill's sha256, host, runs, timeout, jobs, whether `--debugger-prompt` was on, whether the API base URL was custom, each stage's commit and binary hash, and each `--resume`. |
+| `results.jsonl` | One row per run: `case`, `arm`, `run`, `fixed`, `timed_out`, `exit_status`, `wall_s`, `diff_lines`, `turns`, `tool_calls`, `ferros_calls`, `skill_loaded`, `skills_visible`, `mcp_visible`, `features`, `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`, `max_context`, `ferros_obs_bytes`, `ferros_obs_tokens`, `mcp_result_format`, `cost_usd`, `agent_duration_ms`, `result`, `is_error`, `valid`. |
 | `summary.md` | Tables by arm and by case, computed by `summarize.sh` from `results.jsonl` and `meta.json` only. |
 | `runs/<case>/<arm>/<n>/` | `prompt.md` as sent, `transcript.jsonl` (the agent's full stream), `agent.stderr`, `diff.patch` (the agent's edits), `check.log` (the hidden tests' output), `result.json`. `--keep` also keeps the workspace. |
 
@@ -33,13 +60,14 @@ Rerun `sh tools/agent-eval/summarize.sh <dir>` to regenerate `summary.md`.
 ## How a run works
 
 1. The case's `repo/` is copied to a fresh temporary git repository. In the `with` arm, `skills/ferros-debug` is copied into its `.claude/skills/` and `.agents/skills/`.
-2. The agent runs in that directory on the case's `prompt.md` plus [`prompt-footer.md`](prompt-footer.md), the same text in both arms, with permissions bypassed and a timeout (`--timeout`, default 1200 s). Nothing in the prompt mentions ferros.
+2. The agent runs in that directory on the case's `prompt.md` plus [`prompt-footer.md`](prompt-footer.md), the same text in both arms, with permissions bypassed and a timeout (`--timeout`, default 1200 s). Nothing in the prompt mentions ferros unless you pass `--debugger-prompt`.
 3. After it stops, the harness records the diff, copies the case's `hidden/` tests in, and runs `cargo test`. `fixed` is true when every test passes, including the crate's own.
-4. Runs alternate arm order (`with` first on odd runs, `without` first on even ones).
+4. `--jobs N` runs N agents at a time, which makes `wall_s` depend on load. Runs alternate arm order (`with` first on odd runs, `without` first on even ones). The queue spreads the cases, so agents running at the same time rarely work on the same one. On macOS each agent runs under `sandbox-exec` and can signal only its own run's processes: agents do run `pkill -f ferros`, which would otherwise kill the other runs and any debugger you have open. The sandbox also blocks setuid programs such as `ps`.
+5. `--resume` with the same arguments and `--out` continues a run that stopped; it skips every run that has a row in `results.jsonl` and records itself under `resumed` in `meta.json`.
 
-**Isolation.** The Claude Code adapter ([`agents/claude.sh`](agents/claude.sh)) loads project settings only (`--setting-sources project`, `--strict-mcp-config`), so skills in `~/.claude/skills`, user `CLAUDE.md` and user MCP servers stay out of both arms. Built-in skills still load, in both arms alike. Each run checks the agent's own init record: a `without` run that saw `ferros-debug`, a `with` run that did not, or a run with no init record is `valid: false`, and the summary counts it but leaves it out of every rate and median.
+**Isolation.** The Claude Code adapter ([`agents/claude.sh`](agents/claude.sh)) loads project settings only (`--setting-sources project`, `--strict-mcp-config`), so skills in `~/.claude/skills`, user `CLAUDE.md` and user MCP servers stay out of both arms. Built-in skills still load, in both arms alike. Each run checks the agent's own init record: a `without` run that saw `ferros-debug`, a `with` run that did not, an MCP arm without its server, a run that ended in an API error, or a run with no init record is `valid: false`, and the summary counts it but leaves it out of every rate and median.
 
-**Metrics.** `turns`, `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`, `cost_usd` and `agent_duration_ms` come from the agent's `result` record. `max_context` is the largest per-turn input size (`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`) across `assistant` turns. `tool_calls` counts every tool call, `ferros_calls` counts Bash commands that run `ferros` and `mcp__ferros__*` tool calls, `ferros_obs_bytes` sums the UTF-8 byte length of `tool_result` blocks answering those ferros calls, `ferros_obs_tokens` estimates tokens from `ferros_obs_bytes` at 4 bytes per token (`ceil(bytes / 4)`), `mcp_result_format` records whether MCP tool results reached context as `text`, `structuredContent`, `both` or `none`, and `skill_loaded` records whether the agent opened the skill. `wall_s` is measured by the harness around the agent.
+**Metrics.** `turns`, `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`, `cost_usd` and `agent_duration_ms` come from the agent's `result` record. `max_context` is the largest per-turn input size (`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`) across `assistant` turns. `tool_calls` counts every tool call, `ferros_calls` counts Bash commands that run `ferros` and `mcp__ferros__*` tool calls, `ferros_obs_bytes` sums the UTF-8 byte length of `tool_result` blocks answering those ferros calls, `ferros_obs_tokens` estimates tokens from `ferros_obs_bytes` at 4 bytes per token (`ceil(bytes / 4)`), `mcp_result_format` records whether MCP tool results reached context as `text`, `structuredContent`, `both` or `none`, `skill_loaded` records whether the agent opened the skill, and `features` lists the epic #1259 features its ferros calls asked for (an MCP resume brings the bundle even when not asked). `wall_s` is measured by the harness around the agent.
 
 ## Cases
 

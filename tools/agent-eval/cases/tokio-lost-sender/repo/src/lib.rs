@@ -9,10 +9,8 @@ pub async fn run_pipeline(jobs: Vec<u64>, idle_workers: usize) -> u64 {
     let shutdown = Arc::new(Notify::new());
     let mut background = Vec::with_capacity(idle_workers);
     for _ in 0..idle_workers {
-        let signal = Arc::clone(&shutdown);
-        background.push(tokio::spawn(async move {
-            signal.notified().await;
-        }));
+        let stopped = Arc::clone(&shutdown).notified_owned();
+        background.push(tokio::spawn(async move { stopped.await }));
     }
 
     let (result_tx, mut result_rx) = mpsc::channel::<u64>(32);

@@ -8,7 +8,10 @@
 #   claude.sh metrics TRANSCRIPT          print one JSON object of metrics
 #
 # Environment: EVAL_MODEL (default sonnet), EVAL_EFFORT (optional),
-# CLAUDE_BIN (default claude). Only project settings load
+# CLAUDE_BIN (default claude), EVAL_MCP_CONFIG (an MCP config file to load),
+# EVAL_HIDE_MCP_TOOLS (ferros MCP tools to leave out, comma-separated),
+# EVAL_MASK_KEEP (keep only this many of the latest ferros results in context,
+# through mask-proxy.py). Only project settings load
 # (--setting-sources project), so skills in ~/.claude/skills and user
 # CLAUDE.md files stay out of both arms; the workspace's .claude/skills is
 # the only skill source the arms differ in.
@@ -16,6 +19,7 @@
 set -eu
 
 bin=${CLAUDE_BIN:-claude}
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 
 case ${1:-} in
 version)
@@ -33,6 +37,19 @@ run)
         --dangerously-skip-permissions
     if [ -n "${EVAL_EFFORT:-}" ]; then
         set -- "$@" --effort "$EVAL_EFFORT"
+    fi
+    if [ -n "${EVAL_MCP_CONFIG:-}" ]; then
+        set -- "$@" --mcp-config "$EVAL_MCP_CONFIG"
+    fi
+    if [ -n "${EVAL_HIDE_MCP_TOOLS:-}" ]; then
+        set -- "$@" --disallowedTools \
+            "$(printf '%s' "$EVAL_HIDE_MCP_TOOLS" | sed 's/[^,]*/mcp__ferros__&/g')"
+    fi
+    # A run started from inside another Claude Code session must not inherit
+    # that session's effort.
+    unset CLAUDE_EFFORT
+    if [ -n "${EVAL_MASK_KEEP:-}" ]; then
+        exec python3 "$here/mask-proxy.py" --keep "$EVAL_MASK_KEEP" -- "$bin" "$@" </dev/null
     fi
     exec "$bin" "$@" </dev/null
     ;;
@@ -98,6 +115,18 @@ metrics)
               elif $has_text then "text"
               else "none"
               end;
+        # What the agent asked ferros for, whether or not the call succeeded.
+        def ferros_request:
+            if .name == "Bash" then (.input.command // "")
+            else (.name | ltrimstr("mcp__ferros__")) + " " + (.input | tojson) end;
+        def features:
+            [.[] | ferros_request] | join("\n")
+            | [ (if test("--show|\"show\":\\s*\\[|--view[ =]agent|\"view\":\\s*\"agent\"") then "bundle" else empty end),
+                (if test("--delta|\"delta\":\\s*true") then "delta" else empty end),
+                (if test("(^|[^a-z_])pin [a-z*(]|\"command\":\\s*\"pin\"|\"method\":\\s*\"pin\"") then "pin" else empty end),
+                (if test("(^|[^a-z_])query [a-z*(]|(^|\n)query \\{|\"method\":\\s*\"query\"") then "query" else empty end),
+                (if test("(^|[^a-z_])tasks --chains|(^|\n)tasks \\{|\"chains\":\\s*true") then "tasks" else empty end),
+                (if test("log [^\n]* collect|\"collect\":\\s*true") then "collect" else empty end) ];
         def combine_mcp_kinds:
             map(select(. != "none")) | unique
             | if length == 0 then "none"
@@ -119,11 +148,14 @@ metrics)
            | if length == 0 then null else max end) as $max_context
         | {
             skills_visible: (if $init == null then null else (($init.skills // []) | index("ferros-debug") != null) end),
+            mcp_visible: (if $init == null then null else
+                any(($init.mcp_servers // [])[]; .name == "ferros" and .status != "failed") end),
             model: $init.model,
             agent_version: $init.claude_code_version,
             turns: $result.num_turns,
             tool_calls: ($tools | length),
             ferros_calls: ($tools | map(select(is_ferros_tool)) | length),
+            features: ($tools | map(select(is_ferros_tool)) | features),
             skill_loaded: ($tools | map(select(.name == "Skill" and ((.input.skill // "") | test("ferros-debug")))) | length > 0),
             input_tokens: (if $result.usage == null then null else ($result.usage.input_tokens // 0) end),
             cache_creation_input_tokens: (if $result.usage == null then null else ($result.usage.cache_creation_input_tokens // 0) end),

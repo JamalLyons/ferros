@@ -1,0 +1,122 @@
+{
+  "started": "2026-12-22T08:29:52Z",
+  "ferros_commit": "348a2e049a10fbfa7dcbd2db525971ec6f9ea92b",
+  "ferros_tree_dirty": false,
+  "skill_sha256": "7ee69693117c20a822d78f720f918154303859c82c79e555491ad980d1647f6b",
+  "agent": "claude",
+  "agent_version": "2.1.354 (Claude Code)",
+  "model": "haiku",
+  "effort": "",
+  "ferros_path": "/opt/homebrew/bin/ferros",
+  "ferros_version": "ferros 0.1.0-beta.2",
+  "host": "Darwin arm64",
+  "runs": 5,
+  "timeout_s": 1200,
+  "jobs": 6,
+  "debugger_prompt": true,
+  "api_base": "custom",
+  "stages": {
+    "baseline": {
+      "commit": "79ed04d6c10cdec16f6610b1baa729dc603d19eb",
+      "patch": "",
+      "mask": "",
+      "hide_mcp_tools": "",
+      "against": "",
+      "ferros_sha256": "898fbba72d2e57a013a73ad8bc873631021bf4848c3ad64e6afc789016fc6f32",
+      "skill_sha256": "f8d4c7aff7befdbde7ba925bbc6783c79726de2db39cd6643be20b0cb0dfe8b4"
+    },
+    "ids": {
+      "commit": "0ed28abfda17b0840e196076aa5f9fc6547ff4e6",
+      "patch": "",
+      "mask": "",
+      "hide_mcp_tools": "",
+      "against": "baseline",
+      "ferros_sha256": "ba77ffda2cfe8e556297f14ee2ef3588a2c7cf8acb1b37ef36aeb35b3d5ea175",
+      "skill_sha256": "f8d4c7aff7befdbde7ba925bbc6783c79726de2db39cd6643be20b0cb0dfe8b4"
+    },
+    "bundle": {
+      "commit": "8e2237798a3b3860f554394067a21a6f32b1472f",
+      "patch": "",
+      "mask": "",
+      "hide_mcp_tools": "",
+      "against": "baseline",
+      "ferros_sha256": "8ffa70a8e7fec15949828576dbf9d2cadfcc4db020b3c0be1d0d708d94d57f58",
+      "skill_sha256": "b5b93106853b37c2d0ccae6763fa053101fdd42553930f4bfebd03e1e682c8af"
+    },
+    "bundle-no-operands": {
+      "commit": "8e2237798a3b3860f554394067a21a6f32b1472f",
+      "patch": "no-operands.patch",
+      "mask": "",
+      "hide_mcp_tools": "",
+      "against": "bundle",
+      "ferros_sha256": "f081dc7ca3f29ada2fdc903afd2e40052d2d5c08b9e6e4fba007b18bffe10cc8",
+      "skill_sha256": "220b091bad433839a061f145f41e18e0779807a111f2c805e13b16b4c8893823"
+    },
+    "delta": {
+      "commit": "2022fe4a114413ec0f0891dbf19f9dc31717c522",
+      "patch": "",
+      "mask": "",
+      "hide_mcp_tools": "query,tasks",
+      "against": "baseline",
+      "ferros_sha256": "86aa1c470f5b98caa9798793a2604105994811cc5bfd0dd8e3f4325ef1130036",
+      "skill_sha256": "1e8a32c1571c25ad822857830896c9a7d503ce70ec15899d3ce354da8c589823"
+    },
+    "delta-masked": {
+      "commit": "2022fe4a114413ec0f0891dbf19f9dc31717c522",
+      "patch": "",
+      "mask": "3",
+      "hide_mcp_tools": "query,tasks",
+      "against": "delta",
+      "ferros_sha256": "86aa1c470f5b98caa9798793a2604105994811cc5bfd0dd8e3f4325ef1130036",
+      "skill_sha256": "1e8a32c1571c25ad822857830896c9a7d503ce70ec15899d3ce354da8c589823"
+    },
+    "full": {
+      "commit": "2022fe4a114413ec0f0891dbf19f9dc31717c522",
+      "patch": "",
+      "mask": "",
+      "hide_mcp_tools": "",
+      "against": "baseline",
+      "ferros_sha256": "86aa1c470f5b98caa9798793a2604105994811cc5bfd0dd8e3f4325ef1130036",
+      "skill_sha256": "7ee69693117c20a822d78f720f918154303859c82c79e555491ad980d1647f6b"
+    }
+  },
+  "cases": [
+    "duration-units",
+    "generic-option-chain",
+    "init-offset",
+    "lru-refresh",
+    "map-err-entry",
+    "nested-panic",
+    "session-gaps",
+    "step-accumulator",
+    "tier-hang",
+    "tokio-lost-sender",
+    "vec-invariant",
+    "window-mean"
+  ],
+  "arms": [
+    "baseline-cli",
+    "baseline-mcp",
+    "ids-cli",
+    "ids-mcp",
+    "bundle-cli",
+    "bundle-mcp",
+    "bundle-no-operands-cli",
+    "bundle-no-operands-mcp",
+    "delta-cli",
+    "delta-mcp",
+    "delta-masked-cli",
+    "delta-masked-mcp",
+    "full-cli",
+    "full-mcp"
+  ],
+  "resumed": [
+    {
+      "started": "2026-12-22T09:11:32Z",
+      "ferros_commit": "d96f91529b709be0c7fe29846f1f8893670a7214",
+      "ferros_tree_dirty": false,
+      "jobs": 6,
+      "rows_kept": 185
+    }
+  ]
+}

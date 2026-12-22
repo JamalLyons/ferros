@@ -37,6 +37,32 @@ jq -r -s --slurpfile meta "$meta" '
     def token_row($label):
         (map(select(.valid))) as $v
         | "| \($label) | \($v | length) | \($v | map(.input_tokens // empty) | median | num) | \($v | map(.cache_creation_input_tokens // empty) | median | num) | \($v | map(.cache_read_input_tokens // empty) | median | num) | \($v | map(.output_tokens // empty) | median | num) | \($v | map(.max_context // empty) | median | num) | \($v | map(.ferros_obs_bytes // empty) | median | num) | \($v | map(.ferros_obs_tokens // empty) | median | num) | \($v | mcp_formats) |";
+    # 95% Newcombe interval for the difference of two proportions, in points.
+    def wilson($x; $n): 1.959964 as $z | ($x / $n) as $p
+        | (($p + $z * $z / (2 * $n)) / (1 + $z * $z / $n)) as $mid
+        | ($z * (($p * (1 - $p) / $n + $z * $z / (4 * $n * $n)) | sqrt) / (1 + $z * $z / $n)) as $half
+        | {p: $p, lo: ($mid - $half), hi: ($mid + $half)};
+    def points: (. * 1000 | round) / 10;
+    def change($a; $b): if $a == null or $b == null or $b == 0 then "-"
+        else ((($a / $b - 1) * 100) | round) as $d | (if $d > 0 then "+" else "" end) + ($d | tostring) + "%" end;
+    def mean: if length == 0 then null else add / length end;
+    def compare_row($label; $ref; $a; $b):
+        if ($a | length) == 0 or ($b | length) == 0 then "| \($label) | \($ref) | - | - | no valid runs | - | - | - | - | - |"
+        else
+            wilson($a | map(select(.fixed)) | length; $a | length) as $pa
+            | wilson($b | map(select(.fixed)) | length; $b | length) as $pb
+            | (($pa.p - $pb.p) | points) as $diff
+            | ($pa.p - $pb.p - ((($pa.p - $pa.lo) * ($pa.p - $pa.lo) + ($pb.hi - $pb.p) * ($pb.hi - $pb.p)) | sqrt) | points) as $lo
+            | ($pa.p - $pb.p + ((($pa.hi - $pa.p) * ($pa.hi - $pa.p) + ($pb.p - $pb.lo) * ($pb.p - $pb.lo)) | sqrt) | points) as $hi
+            | (if $diff < -5 then "REGRESSION" elif $lo >= -5 then "non-inferior" else "within 5, not proven" end) as $verdict
+            | def col(f): change($a | map(f // empty) | mean; $b | map(f // empty) | mean);
+              "| \($label) | \($ref) | \($diff) | \($lo) to \($hi) | \($verdict) | \(col(.turns)) | \(col(.tool_calls)) | \(col(.ferros_obs_tokens)) | \(col(.max_context)) | \(col(.cost_usd)) |"
+        end;
+    def feature_row($label):
+        map(select(.valid)) as $v
+        | "| \($label) | \($v | length) | \($v | map(select((.ferros_calls // 0) > 0)) | length) | "
+          + (["bundle", "delta", "pin", "query", "tasks", "collect"]
+             | map(. as $f | $v | map(select((.features // []) | index($f))) | length | tostring) | join(" | ")) + " |";
     $meta[0] as $m
     | . as $all
     | ($m.arms) as $arms
@@ -49,6 +75,9 @@ jq -r -s --slurpfile meta "$meta" '
         "- Agent: \($m.agent) \($m.agent_version), model `\(if $m.model == "" then "default" else $m.model end)`\(if $m.effort != "" then ", effort `\($m.effort)`" else "" end)",
         "- Ferros: `\($m.ferros_version)` at `\($m.ferros_path)`; harness commit `\($m.ferros_commit)`\(if $m.ferros_tree_dirty then " (uncommitted changes)" else "" end)",
         "- Skill: `skills/ferros-debug/SKILL.md` sha256 `\($m.skill_sha256)`",
+        (if $m.debugger_prompt then "- Prompt: every arm also got `prompt-debugger.md`, which asks for a diagnosis with ferros. These numbers say what a debugging session costs, not whether an agent reaches for the debugger." else empty end),
+        (if $m.api_base == "custom" then "- API: through a custom `ANTHROPIC_BASE_URL`; cost is the list price Claude Code reports, not a bill" else empty end),
+        (($m.stages // {}) | to_entries[] | "- Stage `\(.key)`: ferros at `\(.value.commit[0:12])`\(if .value.patch != "" then " with `\(.value.patch)`" else "" end)\(if .value.mask != "" then ", all but the latest \(.value.mask) ferros results masked" else "" end)"),
         "- Host: \($m.host); \($m.runs) run(s) per case and arm; agent timeout \($m.timeout_s) s",
         "",
         "Fixed: the hidden tests pass after the run. Time: wall-clock seconds for the agent. Turns, tool calls, tokens, context and observation sizes: medians from the agent transcript. Ferros calls: median Bash `ferros` commands and `mcp__ferros__*` tool calls. Ferros obs (tok): estimated at 4 bytes per token. MCP result: how MCP tool results reached context (`text`, `structuredContent`, `both`, or `none`). Skill loaded: runs that opened the skill. Invalid runs are excluded from every column but their own.",
@@ -65,6 +94,32 @@ jq -r -s --slurpfile meta "$meta" '
         "|---|---|---|---|---|---|---|---|---|---|",
         ($arms[] as $a | $all | map(select(.arm == $a)) | token_row($a)),
         "",
+        ([ $arms[] as $a
+           | ($a | capture("^(?<stage>.*)-(?<iface>cli|mcp)$") // null) as $s
+           | select($s != null)
+           | ($m.stages[$s.stage].against // "") as $against
+           | select($against != "")
+           | "\($against)-\($s.iface)" as $ref
+           | select($arms | index($ref))
+           | {stage: $s.stage, against: $against, arm: $a, ref: $ref} ] as $pairs
+         | [ $pairs[] | . as $p
+             | compare_row($p.arm; $p.ref; ($all | map(select(.arm == $p.arm and .valid))); ($all | map(select(.arm == $p.ref and .valid)))) ]
+           + [ $pairs | group_by(.stage)[] | select(length == 2) | (map(.arm)) as $as | (map(.ref)) as $refs
+             | compare_row("\(.[0].stage) (CLI + MCP)"; .[0].against;
+                 ($all | map(select(.valid and (.arm as $x | $as | index($x)))));
+                 ($all | map(select(.valid and (.arm as $x | $refs | index($x)))))) ]
+         | if length == 0 then empty else
+             "## Against the reference arm", "",
+             "Fix rate: difference in percentage points with a 95% Newcombe interval (runs treated as independent). `REGRESSION`: more than 5 points lower. `non-inferior`: the whole interval is above -5. Otherwise the rate is within 5 points but this many runs cannot rule out a larger loss. Rows marked CLI + MCP pool both interfaces. The other columns compare means.", "",
+             "| Arm | Reference | Fix rate (points) | 95% interval | Verdict | Turns | Tool calls | Ferros obs (tok) | Max context | Cost |",
+             "|---|---|---|---|---|---|---|---|---|---|",
+             .[], "" end),
+        (if ($m.stages // {}) == {} then empty else
+            "## Features used", "",
+            "Valid runs whose ferros calls asked for each feature at least once.", "",
+            "| Arm | Valid runs | Ferros | Bundle / agent view | Delta | Pin | Query | Tasks by chain | Collect |",
+            "|---|---|---|---|---|---|---|---|---|",
+            ($arms[] as $a | $all | map(select(.arm == $a)) | feature_row($a)), "" end),
         "## By case",
         "",
         "| Case / arm | Valid runs | Fixed | Time (s) | Turns | Tool calls | Ferros calls | Skill loaded | Timed out | Invalid | Cost |",

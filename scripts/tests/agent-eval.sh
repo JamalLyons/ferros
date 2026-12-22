@@ -2,7 +2,7 @@
 # Tests for tools/agent-eval: every case's hidden check fails on the bug and
 # passes with its fix, and a full run with a fake agent writes the results,
 # transcripts and summary the harness promises. No network, no real agent.
-# Needs cargo, git and jq. Usage: just test-scripts
+# Needs cargo, git, jq and python3. Usage: just test-scripts
 
 set -eu
 
@@ -10,7 +10,18 @@ script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 repo_root=$(CDPATH='' cd -- "$script_dir/../.." && pwd -P)
 eval_dir="$repo_root/tools/agent-eval"
 work=$(mktemp -d "${TMPDIR:-/tmp}/agent-eval-test.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT INT TERM
+# A failure under set -e has no message of its own: show the last log written.
+finish() {
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        last=$(ls -t "$work"/*.log 2>/dev/null | head -n 1)
+        [ -z "$last" ] || { echo "agent-eval: exit $rc; end of $last:"; tail -n 20 "$last"; } >&2
+    fi
+    rm -rf -- "$work"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() {
     echo "FAIL: $*" >&2
@@ -185,6 +196,168 @@ FAKE_NO_INIT=1 EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" --agent "$fake" --case
     { cat "$work/no-init.log" >&2; fail "run.sh with an agent that writes no init record"; }
 jq -e -s 'length == 2 and all((.valid | not) and .skills_visible == null)' "$out3/results.jsonl" >/dev/null ||
     { cat "$out3/results.jsonl" >&2; fail "run without init record not marked invalid"; }
+
+# Stage arms: the CLI arm gets the stage's skill and ferros; the MCP arm gets no
+# skill, an MCP config naming the stage's binaries, and a ferros on PATH that
+# only refuses. A run that ends in an API error is invalid. Jobs run in parallel.
+bins="$work/stage-bins"
+for s in baseline delta delta-masked; do
+    mkdir -p "$bins/$s"
+    printf '#!/bin/sh\necho "ferros stage %s"\n' "$s" >"$bins/$s/ferros"
+    printf '#!/bin/sh\n' >"$bins/$s/ferros-mcp"
+    chmod +x "$bins/$s/ferros" "$bins/$s/ferros-mcp"
+    echo 0000000000000000 >"$bins/$s/commit"
+done
+stage_fake="$work/stage-agent.sh"
+cat >"$stage_fake" <<'FAKE'
+#!/usr/bin/env sh
+set -eu
+case $1 in
+version) echo "stage-agent 1.0" ;;
+run)
+    cd -- "$2"
+    [ -z "${FAKE_KILL:-}" ] || kill "$FAKE_KILL" 2>/dev/null || true
+    grep -q 'ferros debugger' "$3" || { echo "prompt is missing the debugger text" >&2; exit 1; }
+    skills='[]' servers='[]' error=false
+    if [ -n "${EVAL_MCP_CONFIG:-}" ]; then
+        [ ! -e .claude/skills/ferros-debug ] || exit 1
+        server=$(jq -r '.mcpServers.ferros.command' "$EVAL_MCP_CONFIG")
+        [ -x "$server" ] || exit 1
+        servers='[{"name":"ferros","status":"connected"}]'
+        ferros --version >/dev/null 2>&1 && exit 1
+        case $server in */baseline/*) error=true ;; esac
+        seen="mcp hide=${EVAL_HIDE_MCP_TOOLS:-} keep=${EVAL_MASK_KEEP:-}"
+    else
+        skills='["ferros-debug"]'
+        seen="cli $(ferros --version) keep=${EVAL_MASK_KEEP:-} delta=$(grep -c -- '--delta' .claude/skills/ferros-debug/SKILL.md || true)"
+    fi
+    echo "$seen" >&2
+    jq -nc --argjson skills "$skills" --argjson servers "$servers" \
+        '{type: "system", subtype: "init", skills: $skills, mcp_servers: $servers, model: "fake"}'
+    echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ferros launch --json -c '"'"'continue --delta --view agent'"'"' -c '"'"'pin acc'"'"' ./x"}},{"type":"tool_use","id":"t2","name":"mcp__ferros__query","input":{"query":"m | len"}}]}}'
+    git apply -- "$EVAL_CASE_DIR/fix.patch"
+    printf '{"type":"result","subtype":"success","is_error":%s,"num_turns":3,"total_cost_usd":0.25}\n' "$error"
+    ;;
+metrics) exec sh "$EVAL_ADAPTERS/claude.sh" metrics "$2" ;;
+esac
+FAKE
+chmod +x "$stage_fake"
+out4="$work/out-stages"
+EVAL_STAGE_BINS="$bins" EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" --agent "$stage_fake" --cases window-mean \
+    --arms baseline-cli,baseline-mcp,delta-cli,delta-mcp,delta-masked-cli --jobs 3 --debugger-prompt \
+    --out "$out4" >"$work/stages.log" 2>&1 || { cat "$work/stages.log" >&2; fail "run.sh with stage arms"; }
+jq -e -s 'length == 5 and (map(select(.valid | not) | .arm) == ["baseline-mcp"])
+    and all(.features == ["bundle", "delta", "pin", "query"])' "$out4/results.jsonl" >/dev/null ||
+    { cat "$out4/results.jsonl" >&2; fail "stage arm rows"; }
+seen() { cat "$out4/runs/window-mean/$1/1/agent.stderr"; }
+[ "$(seen baseline-cli)" = "cli ferros stage baseline keep= delta=0" ] || fail "baseline-cli saw: $(seen baseline-cli)"
+[ "$(seen delta-mcp)" = "mcp hide=query,tasks keep=" ] || fail "delta-mcp saw: $(seen delta-mcp)"
+case "$(seen delta-masked-cli)" in
+"cli ferros stage delta-masked keep=3 delta="[1-9]*) ;;
+*) fail "delta-masked-cli saw: $(seen delta-masked-cli)" ;;
+esac
+grep -q '^| delta-cli | baseline-cli | 0 | .* | within 5, not proven |' "$out4/summary.md" ||
+    { cat "$out4/summary.md" >&2; fail "summary comparison row"; }
+grep -q '^| delta-mcp | baseline-mcp | - | - | no valid runs |' "$out4/summary.md" || fail "summary comparison without a valid reference"
+if EVAL_STAGE_BINS="$work/none" sh "$eval_dir/run.sh" --agent "$stage_fake" --arms full-cli >/dev/null 2>&1; then
+    fail "run.sh accepted a stage that is not built"
+fi
+
+# --resume runs only what has no row, and an agent cannot signal a process
+# outside its own run.
+sed '/"arm":"delta-cli"/d' "$out4/results.jsonl" >"$work/partial.jsonl"
+cp -- "$work/partial.jsonl" "$out4/results.jsonl"
+resume_stages() {
+    EVAL_STAGE_BINS="$bins" EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" --agent "$stage_fake" --cases window-mean \
+        --arms baseline-cli,baseline-mcp,delta-cli,delta-mcp,delta-masked-cli --jobs 2 --out "$out4" --resume "$@"
+}
+if resume_stages >/dev/null 2>&1; then fail "--resume accepted a run without its --debugger-prompt"; fi
+sleep 600 &
+bystander=$!
+FAKE_KILL=$bystander resume_stages --debugger-prompt >"$work/resume.log" 2>&1 ||
+    { kill "$bystander" 2>/dev/null || true; cat "$work/resume.log" >&2; fail "run.sh --resume"; }
+alive=1
+kill "$bystander" 2>/dev/null || alive=0
+[ "$(uname -s)" != Darwin ] || [ "$alive" -eq 1 ] || fail "an agent killed a process outside its run"
+[ "$(grep '^agent-eval: run ' "$work/resume.log")" = "agent-eval: run 1/1 window-mean (delta-cli)" ] ||
+    { cat "$work/resume.log" >&2; fail "--resume ran something else than the missing run"; }
+jq -e -s 'length == 5 and (map(.arm) | unique | length == 5)' "$out4/results.jsonl" >/dev/null || fail "rows after --resume"
+jq -e '.resumed | length == 1 and .[0].rows_kept == 4' "$out4/meta.json" >/dev/null || fail "meta.json after --resume"
+
+# Verdicts: 60/60 against 60/60 is too few runs to prove non-inferiority, 50/60 is a regression.
+verdicts="$work/verdicts"
+mkdir -p "$verdicts"
+jq '.arms = ["baseline-cli", "delta-cli", "full-cli"] | .stages.full = (.stages.delta | .against = "baseline")' \
+    "$out4/meta.json" >"$verdicts/meta.json"
+jq -nc 'range(60) as $i | {arm: "baseline-cli", fixed: true}, {arm: "delta-cli", fixed: true}, {arm: "full-cli", fixed: ($i < 50)}
+    | . + {case: "window-mean", valid: true, wall_s: 1, turns: 10, cost_usd: 1}' >"$verdicts/results.jsonl"
+sh "$eval_dir/summarize.sh" "$verdicts" >"$verdicts/summary.md"
+grep -q '^| delta-cli | baseline-cli | 0 | -6 to 6 | within 5, not proven | 0% ' "$verdicts/summary.md" ||
+    { grep '^| delta-cli' "$verdicts/summary.md" >&2; fail "60/60 verdict"; }
+grep -q '^| full-cli | baseline-cli | -16.7 | .* | REGRESSION |' "$verdicts/summary.md" || fail "50/60 verdict"
+# Pooling both interfaces gives 120 runs a side, enough to show non-inferiority.
+jq '.arms = ["baseline-cli", "baseline-mcp", "delta-cli", "delta-mcp"]' "$out4/meta.json" >"$verdicts/meta.json"
+jq -nc 'range(60) | {arm: ("baseline-cli", "baseline-mcp", "delta-cli", "delta-mcp"), fixed: true,
+    case: "window-mean", valid: true, wall_s: 1, turns: 10, cost_usd: 1}' >"$verdicts/results.jsonl"
+sh "$eval_dir/summarize.sh" "$verdicts" >"$verdicts/summary.md"
+grep -q '^| delta (CLI + MCP) | baseline | 0 | -3.1 to 3.1 | non-inferior |' "$verdicts/summary.md" ||
+    { grep '^| delta' "$verdicts/summary.md" >&2; fail "pooled verdict"; }
+
+# mask-proxy.py: all but the latest N ferros results are masked, others are kept.
+python3 - "$eval_dir/agents/mask-proxy.py" <<'PY' || fail "mask-proxy.py"
+import http.server, importlib.util, json, os, subprocess, sys, threading
+
+path = sys.argv[1]
+sys.dont_write_bytecode = True
+received = []
+
+
+class Upstream(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        received.append((self.path, json.loads(self.rfile.read(int(self.headers["content-length"])))))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def use(i, name, **given):
+    return {"role": "assistant", "content": [{"type": "tool_use", "id": i, "name": name, "input": given}]}
+
+
+def result(i):
+    return {"role": "user", "content": [{"type": "tool_result", "tool_use_id": i, "content": f"out {i}"}]}
+
+
+body = {"messages": [
+    {"role": "user", "content": "go"},
+    use("a", "Bash", command="ferros launch x"), result("a"),
+    use("b", "Bash", command="cargo test"), result("b"),
+    use("c", "mcp__ferros__locals"), result("c"),
+    use("d", "mcp__ferros__print"), result("d"),
+]}
+client = (
+    "import os, sys, urllib.request as u;"
+    "sys.stdout.write(u.urlopen(u.Request(os.environ['ANTHROPIC_BASE_URL'] + '/v1/messages?beta=true',"
+    " data=sys.stdin.buffer.read())).read().decode())"
+)
+env = dict(os.environ, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}/up", no_proxy="*")
+run = subprocess.run([sys.executable, path, "--keep", "1", "--", sys.executable, "-c", client],
+                     input=json.dumps(body).encode(), env=env, capture_output=True, timeout=30)
+assert run.returncode == 0 and run.stdout == b"ok", run
+[(sent_path, sent)] = received
+assert sent_path == "/up/v1/messages?beta=true", sent_path
+got = {m["content"][0]["tool_use_id"]: m["content"][0]["content"]
+       for m in sent["messages"] if m["content"][0] != "g" and m["content"][0].get("type") == "tool_result"}
+assert got["b"] == "out b" and got["d"] == "out d", got
+assert all(got[i].startswith("[old ferros output removed") for i in "ac"), got
+PY
 
 # Refuses to overwrite results.
 if sh "$eval_dir/run.sh" --agent "$fake" --cases window-mean --out "$out" >/dev/null 2>&1; then

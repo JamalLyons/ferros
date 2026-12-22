@@ -8,45 +8,33 @@ import XCTest
 final class JobserverTests: XCTestCase {
     // MARK: - Sizes
 
-    func testTokensKeepOneAgentAtFullSpeedAndManyWithinTwoOfTheCores() {
+    func testTokensKeepOneAgentAtFullSpeedAndManyWithinOneOfTheCores() {
         XCTAssertEqual(Jobserver.tokens(cores: 10, agents: 0), 9)
-        XCTAssertEqual((1...8).map { $0 + Jobserver.tokens(cores: 10, agents: $0) }, [10, 11, 12, 12, 12, 12, 12, 12])
+        XCTAssertEqual((1...8).map { $0 + Jobserver.tokens(cores: 10, agents: $0) }, [10, 11, 11, 11, 11, 11, 11, 11])
         XCTAssertEqual(Jobserver.tokens(cores: 10, agents: 50), 1)
         XCTAssertEqual(Jobserver.tokens(cores: 1, agents: 1), 1)
     }
 
     func testSizeShrinksAtOnceAndGrowsLate() {
         var size = Jobserver.Size(cores: 10)
-        XCTAssertEqual(size.update(agents: 0, now: 0), 8, "room for four that start together")
-        XCTAssertEqual(size.update(agents: 1, now: 1), 8)
-        XCTAssertEqual(size.update(agents: 4, now: 2), 8)
-        XCTAssertEqual(size.update(agents: 3, now: 3), 8, "one is between two commands")
-        XCTAssertEqual(size.update(agents: 4, now: 4), 8)
-        XCTAssertEqual(size.update(agents: 1, now: 5), 8)
+        XCTAssertEqual(size.update(agents: 0, now: 0), 7, "room for four that start together")
+        XCTAssertEqual(size.update(agents: 1, now: 1), 7)
+        XCTAssertEqual(size.update(agents: 4, now: 2), 7)
+        XCTAssertEqual(size.update(agents: 3, now: 3), 7, "one is between two commands")
+        XCTAssertEqual(size.update(agents: 4, now: 4), 7)
+        XCTAssertEqual(size.update(agents: 1, now: 5), 7)
         XCTAssertEqual(size.update(agents: 1, now: 5 + Jobserver.growAfter), 9)
-        XCTAssertEqual(size.update(agents: 6, now: 9), 6)
+        XCTAssertEqual(size.update(agents: 6, now: 9), 5)
     }
 
-    func testTestThreads() {
-        XCTAssertNil(Jobserver.testThreads(cores: 10, agents: 1))
-        XCTAssertEqual(Jobserver.testThreads(cores: 10, agents: 2), 5)
-        XCTAssertEqual(Jobserver.testThreads(cores: 10, agents: 3), 3)
-        XCTAssertEqual(Jobserver.testThreads(cores: 10, agents: 8), 3)
-        XCTAssertEqual(Jobserver.testThreads(cores: 2, agents: 2), 2)
-    }
-
-    func testExportsKeepWhatTheCallerSet() {
-        func exports(_ agents: Int, _ env: [String: String] = [:], fifo: String = "/c/fifo") -> [String] {
-            Jobserver.exports(fifo: fifo, cores: 10, agents: agents, environment: env)
-        }
+    func testExportKeepsAnInheritedJobserver() {
+        func export(_ env: [String: String] = [:], fifo: String = "/c/fifo") -> String? { Jobserver.export(fifo: fifo, environment: env) }
         let flags = "export CARGO_MAKEFLAGS='-j --jobserver-auth=fifo:/c/fifo'"
-        XCTAssertEqual(exports(1), [flags])
-        XCTAssertEqual(exports(2), [flags, "export NEXTEST_TEST_THREADS=5"])
-        XCTAssertEqual(exports(2, ["NEXTEST_TEST_THREADS": "8"]), [flags])
-        XCTAssertEqual(exports(1, ["MAKEFLAGS": "-j --jobserver-auth=3,4"]), [])
-        XCTAssertEqual(exports(1, ["MAKEFLAGS": "-k"]), [flags])
-        XCTAssertEqual(exports(1, fifo: "/a b/fifo"), [], "cargo splits the variable at spaces")
-        XCTAssertEqual(exports(1, fifo: "/a'b/fifo"), [#"export CARGO_MAKEFLAGS='-j --jobserver-auth=fifo:/a'\''b/fifo'"#])
+        XCTAssertEqual(export(), flags)
+        XCTAssertNil(export(["MAKEFLAGS": "-j --jobserver-auth=3,4"]))
+        XCTAssertEqual(export(["MAKEFLAGS": "-k"]), flags)
+        XCTAssertNil(export(fifo: "/a b/fifo"), "cargo splits the variable at spaces")
+        XCTAssertEqual(export(fifo: "/a'b/fifo"), #"export CARGO_MAKEFLAGS='-j --jobserver-auth=fifo:/a'\''b/fifo'"#)
     }
 
     // MARK: - Ledger
@@ -137,7 +125,7 @@ final class JobserverTests: XCTestCase {
 
     private func ensure(_ client: Process, _ worktree: String) throws -> String {
         let bin = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("ferros-dev").path
-        let out = FerrosDevKit.run("/usr/bin/env", ["-u", "CARGO_MAKEFLAGS", "-u", "MAKEFLAGS", "-u", "MFLAGS", "-u", "NEXTEST_TEST_THREADS",
+        let out = FerrosDevKit.run("/usr/bin/env", ["-u", "CARGO_MAKEFLAGS", "-u", "MAKEFLAGS", "-u", "MFLAGS",
                                                     "FERROS_DEV_CACHE=\(cache)", bin, "jobserver", "ensure",
                                                     "--client", "\(client.processIdentifier)", "--worktree", worktree], timeout: 30)
         guard out.ok else { throw Failure(message: out.stderr) }
@@ -168,12 +156,12 @@ final class JobserverTests: XCTestCase {
         eventually("tokens for 1 agent") { free() == Jobserver.tokens(cores: cores, agents: 1) }
 
         // A second command in the same worktree is the same agent.
-        XCTAssertFalse(try ensure(try client(), "/w1").contains("NEXTEST_TEST_THREADS"))
+        _ = try ensure(try client(), "/w1")
+        eventually("tokens for 1 agent") { free() == Jobserver.tokens(cores: cores, agents: 1) }
         var others: [Process] = []
         for i in 2...4 {
             others.append(try client())
-            let threads = try XCTUnwrap(Jobserver.testThreads(cores: cores, agents: i))
-            XCTAssertTrue(try ensure(others.last!, "/w\(i)").contains("NEXTEST_TEST_THREADS=\(threads)\n"))
+            _ = try ensure(others.last!, "/w\(i)")
         }
         XCTAssertEqual(Self.holders(pool), holder, "one holder for all")
         eventually("tokens for 4 agents") { free() == Jobserver.tokens(cores: cores, agents: 4) }

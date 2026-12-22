@@ -307,11 +307,11 @@ Contributors and agents often work in several git worktrees at once. [Worktrunk]
 <a id="compile-permits"></a>
 ### Compile permits
 
-On macOS, the `just` recipes that build or test run cargo through `scripts/permits.sh`, so all your worktrees share one pool of compile permits instead of each starting a rustc per core. One active worktree gets every core; more of them together run at most two more rustc processes than there are cores. While other worktrees are active, nextest also runs fewer tests at once: the cores divided by the active worktrees, but at least 3.
+On macOS, the `just` recipes that build or test run cargo through `scripts/permits.sh`, so all your worktrees share one pool of compile permits instead of each starting a rustc per core. One active worktree gets every core; more of them together run about one more rustc process than there are cores. The pool does not limit how many tests nextest runs at once.
 
 There is nothing to set up. The first recipe starts a small background process, the holder, which exits after ten minutes without use. `tools/ferros-dev/run.sh jobserver status` shows it, the free permits and the active worktrees.
 
-- A `NEXTEST_TEST_THREADS` or make jobserver you set yourself is kept.
+- A make jobserver you set yourself is kept.
 - `FERROS_PERMITS=0 just <recipe>` runs without the pool. CI (any environment with `CI` set) and Linux never use it.
 - To give another command its share, run `sh scripts/permits.sh cargo build ...`. Plain `cargo` commands and `just warm-seed` stay outside the pool.
 - If the pool cannot be set up, the command runs without it and says so. Killing the holder does not fail a running build, and the next recipe starts a new one.

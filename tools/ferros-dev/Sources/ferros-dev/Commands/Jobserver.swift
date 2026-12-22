@@ -67,9 +67,8 @@ enum Jobserver {
         <command...>` runs a command with it, as the `just` recipes do.
 
         ensure   starts the background holder of the pool unless it runs, counts process <pid>
-                 as a build in <dir> until it exits, and prints shell `export` lines:
-                 CARGO_MAKEFLAGS, unless a jobserver is already inherited, and
-                 NEXTEST_TEST_THREADS, unless set, when other worktrees are active too
+                 as a build in <dir> until it exits, and prints a shell `export` line for
+                 CARGO_MAKEFLAGS, or nothing when a jobserver is already inherited
         status   prints the holder's pid, the free permits and the active worktrees
 
         The holder exits after \(Int(idleExit / 60)) minutes without a client, or on SIGTERM.
@@ -80,9 +79,9 @@ enum Jobserver {
     // MARK: - Sizes (pure)
 
     /// Tokens in the pool with `agents` active. With each agent's own job that makes at most
-    /// `cores` rustc for one agent, as without the pool, and `cores + 2` for more.
+    /// `cores` rustc for one agent, as without the pool, and `cores + 1` for more.
     static func tokens(cores: Int, agents: Int) -> Int {
-        max(1, min(cores - 1, cores + 2 - agents))
+        max(1, min(cores - 1, cores + 1 - agents))
     }
 
     /// The pool's size over time: shrinks at once, grows after `growAfter` seconds.
@@ -110,23 +109,15 @@ enum Jobserver {
         }
     }
 
-    /// Test threads for each of `agents` nextest runs; nil leaves nextest's default, one per core.
-    static func testThreads(cores: Int, agents: Int) -> Int? {
-        agents > 1 ? min(cores, max(3, cores / agents)) : nil
-    }
-
-    /// The `export` lines for the shell, given its environment.
-    static func exports(fifo: String, cores: Int, agents: Int, environment env: [String: String]) -> [String] {
-        var lines: [String] = []
+    /// The `export` line for the shell, given its environment; nil when it gets none.
+    ///
+    /// Nextest's thread count is left alone: most integration tests wait rather than compute, so
+    /// 3 threads each for four agents took 119 s where the default takes 77 s (#1311).
+    static func export(fifo: String, environment env: [String: String]) -> String? {
         let inherited = ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"].contains { env[$0]?.contains("--jobserver-") == true }
         // Cargo splits the variable at whitespace, so such a path cannot be passed.
-        if !inherited, !fifo.contains(where: \.isWhitespace) {
-            lines.append("export CARGO_MAKEFLAGS=" + shellQuoted("-j --jobserver-auth=fifo:\(fifo)"))
-        }
-        if env["NEXTEST_TEST_THREADS", default: ""].isEmpty, let n = testThreads(cores: cores, agents: agents) {
-            lines.append("export NEXTEST_TEST_THREADS=\(n)")
-        }
-        return lines
+        guard !inherited, !fifo.contains(where: \.isWhitespace) else { return nil }
+        return "export CARGO_MAKEFLAGS=" + shellQuoted("-j --jobserver-auth=fifo:\(fifo)")
     }
 
     static func shellQuoted(_ s: String) -> String {
@@ -290,10 +281,9 @@ enum Jobserver {
 
     // MARK: - ensure
 
-    /// Registers `client` and starts the holder unless one runs. Returns the number of active
-    /// agents, this one included.
+    /// Registers `client` and starts the holder unless one runs.
     static func ensure(_ pool: Pool, client: pid_t, worktree: String,
-                       start: (Pool) throws -> Void = startHolder) throws -> Int {
+                       start: (Pool) throws -> Void = startHolder) throws {
         do {
             try FileManager.default.createDirectory(atPath: pool.clients, withIntermediateDirectories: true)
         } catch { throw Failure(message: error.localizedDescription) }
@@ -317,7 +307,6 @@ enum Jobserver {
             guard Date() < deadline else { throw Failure(message: "the holder did not start") }
             usleep(5_000)
         }
-        return pool.agents().count
     }
 
     private static func startHolder(_ pool: Pool) throws {
@@ -460,8 +449,8 @@ enum Jobserver {
             switch try parse(args) {
             case .ensure(let client, let worktree):
                 guard let pool = Pool(environment: env) else { throw Failure(message: "no cache directory: HOME is not set") }
-                let agents = try ensure(pool, client: client, worktree: Reap.canonical(worktree))
-                for line in exports(fifo: pool.fifo, cores: cores, agents: agents, environment: env) { print(line) }
+                try ensure(pool, client: client, worktree: Reap.canonical(worktree))
+                if let line = export(fifo: pool.fifo, environment: env) { print(line) }
             case .status:
                 guard let pool = Pool(environment: env) else { throw Failure(message: "no cache directory: HOME is not set") }
                 printStatus(pool)

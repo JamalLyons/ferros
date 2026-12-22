@@ -1,7 +1,6 @@
 #!/bin/sh
-# Runs a command that compiles or runs tests with a share of the machine: its cargo takes
-# compile permits from one pool that all worktrees on this Mac share, and nextest runs fewer
-# tests at once while other worktrees are active (`ferros-dev jobserver`; CONTRIBUTING.md,
+# Runs a command that compiles with a share of the machine: its cargo takes compile permits
+# from one pool that all worktrees on this Mac share (`ferros-dev jobserver`; CONTRIBUTING.md,
 # "Compile permits"). The command replaces this shell, so its pid and exit status are its own.
 #
 # Runs the command unchanged off macOS, in CI, with FERROS_PERMITS=0, and when the pool cannot

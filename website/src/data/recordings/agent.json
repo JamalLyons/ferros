@@ -1,5 +1,5 @@
 {
- "ferros": "0.1.0-beta.2",
+ "ferros": "0.1.0-beta.3",
  "program": "tools/demo (shipyard)",
  "command": "ferros-mcp",
  "calls": [
@@ -23,13 +23,49 @@
     "program_output": "standard: 8 orders, subtotal $376.44\ntax:      $31.05  grand total: $407.49\n\nthread '<unnamed>' panicked at src/pricing.rs:49:9:\norder 1042: quantity must be positive, got -3\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n",
     "stopped": {
      "detail": "order 1042: quantity must be positive, got -3",
+     "locals": [
+      {
+       "available": true,
+       "has_children": true,
+       "name": "order",
+       "scope": "argument",
+       "type_name": "&shipyard::pricing::Order",
+       "value": "shipyard::pricing::Order { id: 1042, customer: Wholesale { tier: 1 }, items: [shipyard::pricing::Item { sku: \"BOLT-M6\", qty: 4, unit: 120 }, shipyard::pricing::Item { sku: \"NUT-M6\", qty: 4, unit: 80 }, shipyard::pricing::Item { sku: \"VALVE-BR\", qty: -3, unit: 3200 }] (len: 3, capacity: 4), notes: Some(\"backorder correction\") }"
+      },
+      {
+       "available": true,
+       "has_children": true,
+       "name": "prices",
+       "scope": "argument",
+       "type_name": "&std::collections::hash::map::HashMap<alloc::string::String, i64, std::hash::random::RandomState, alloc::alloc::Global>",
+       "value": "{\"BOLT-M6\": 120, \"WASHER-10\": 50, \"VALVE-BR\": 3200, \"GASKET-4\": 640, \"NUT-M6\": 80, \"CABLE-2M\": 1450}"
+      },
+      {
+       "available": true,
+       "has_children": false,
+       "name": "subtotal",
+       "scope": "local",
+       "type_name": "i64",
+       "value": "800"
+      },
+      {
+       "available": true,
+       "has_children": true,
+       "name": "item",
+       "scope": "local",
+       "type_name": "&shipyard::pricing::Item",
+       "value": "shipyard::pricing::Item { sku: \"VALVE-BR\", qty: -3, unit: 3200 }"
+      }
+     ],
      "location": {
       "file": "src/pricing.rs",
       "function": "shipyard::pricing::price_order",
       "line": 49
      },
+     "operands": [],
      "reason": "panic",
      "source_line": "        assert!(",
+     "stop": 3,
      "terminal": false
     }
    }
@@ -43,11 +79,11 @@
     "data": {
      "is_static": false,
      "path": "order.items[2]",
+     "stop": 3,
      "variable": {
       "available": true,
       "has_children": true,
       "name": "order.items[2]",
-      "scope": "argument",
       "type_name": "shipyard::pricing::Item",
       "value": "shipyard::pricing::Item { sku: \"VALVE-BR\", qty: -3, unit: 3200 }"
      }

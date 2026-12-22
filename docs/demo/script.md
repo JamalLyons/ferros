@@ -19,7 +19,7 @@ Run all of it on the demo machine, on the account you will present from, no earl
 - [ ] A clean macOS account on Apple Silicon (no rustup, no old ferros, no `~/.ferros`). macOS version: `sw_vers -productVersion`.
 - [ ] Homebrew installed (`brew --version`). It installs the Xcode command-line tools, which provide `git`, `codesign` and the linker.
 - [ ] `brew install jamallyons/tap/ferros`. Answer `y` to Homebrew's trust prompt. This also installs Homebrew's `rust`, which builds tokei below. It builds from source: about 6 minutes on a 6-core machine.
-- [ ] `ferros --version` prints `ferros 0.1.0-beta.1` (or the release you are demoing).
+- [ ] `ferros --version` prints `ferros 0.1.0-beta.3` (or the release you are demoing).
 - [ ] `ferros report`: every line under `checks:` says `pass`. If `developer tools` fails, run the fix it prints (`sudo DevToolsSecurity -enable`) and run `ferros report` again.
 
 ### Target

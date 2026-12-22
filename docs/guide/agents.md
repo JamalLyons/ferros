@@ -39,14 +39,6 @@ A resume tool returns the stop it leads to, with the stopped line's values and t
 
 Each session runs `ferros rpc` underneath. The signed `ferros` binary does the debugging, and `ferros-mcp` needs no entitlement of its own.
 
-> **Newer than `0.1.0-beta.2`.** These came after the current release. Until the next one they need a build [from source](/docs/installation/#build-from-source):
->
-> - the `expand_value`, `tasks` and `query` tools, and `collect` and `where` on `break`;
-> - the `show`, `view`, `delta`, `base` and `full` arguments;
-> - on the command line: `--show`, `--view agent`, `--delta`, `--base`, `--full`, `pin`/`unpin`/`pins`, `query`, `tasks --chains`, `bt --user` and `collect` on a logpoint.
->
-> In `0.1.0-beta.2`, reach expanded values and tasks through the `command` tool.
-
 The server runs the `ferros` next to it, or the one on your `PATH` if there is none. To use another one, pass `--ferros <path>` or set `FERROS_BIN`.
 
 Tool results are the same payloads `ferros rpc` returns. When Ferros reports an error, the result sets `isError` and keeps the error's `code` and `detail.remedy`. The [crate README](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-mcp/README.md) lists every tool's arguments.

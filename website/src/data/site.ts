@@ -5,7 +5,7 @@ export const repo = 'https://github.com/JamalLyons/ferros';
 export const discord = 'https://discord.gg/THJnqmUSuC';
 export const x = 'https://x.com/ferros_rs';
 export const install = 'brew install jamallyons/tap/ferros';
-export const release = '0.1.0-beta.2';
+export const release = '0.1.0-beta.3';
 // Recordings carry the version that made them. Stops a release bump that forgot to record again.
 export function fromRelease<T extends { ferros: string }>(recording: T): T {
   if (recording.ferros !== release) {

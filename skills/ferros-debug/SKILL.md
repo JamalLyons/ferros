@@ -17,7 +17,7 @@ Ferros is a Rust debugger for macOS on Apple Silicon. Every command below runs n
 2. `ferros --version` must print a version. If it is missing, install it with `brew install jamallyons/tap/ferros` (ask the user before installing).
 3. Build the program with debug info: `cargo build` (the dev profile has it). A release build needs `[profile.release] debug = true`.
 
-Use the recipes as written, whatever version ferros reports: a build from source has every feature below and still says `0.1.0-beta.2`. Only if `continue --show ...` fails with `'continue' takes no arguments` is this ferros too old for them: see [Older ferros](#older-ferros).
+The recipes need `0.1.0-beta.3` or newer. If `continue --show ...` fails with `'continue' takes no arguments`, this ferros is older: ask the user to run `brew upgrade jamallyons/tap/ferros`.
 
 ## Read a stop in one call: `--show` and `--view agent`
 
@@ -175,18 +175,6 @@ tail -n 5 target/ferros.out
 
 To inspect a process that is already running, use `ferros attach --json -c 'bt --user' -c quit <pid>`; `quit` detaches and leaves it running.
 
-## Older ferros
-
-The released `ferros 0.1.0-beta.2` and older reject `--show`, `--view`, `--delta`, `pin`, `query`, `tasks --chains`, `bt --user` and `collect`. With them:
-
-- Replace `continue --show ... --view agent` with `-c continue -c locals -c 'bt 12'`.
-- Replace `query` with `print map["key"]` for a known key, or page with `expand_value <handle> <start> <count>` using the `children_handle` from `print` or `locals`.
-- Replace `tasks --chains` with `tasks`, then `bt --async <id>` per task.
-- Replace `bt --user` with `bt 12`.
-- Replace `collect` with a conditional breakpoint (`if`) that stops on the hit you care about.
-
-Suggest `brew upgrade jamallyons/tap/ferros` to the user once a newer release exists.
-
 ## Errors
 
 An error line has `error.code` (stable), `error.message` (says what went wrong) and, for common codes, `error.detail.remedy` (the next step in plain words). In `ferros rpc` the same code and detail are in `error.data.code` and `error.data.detail`. Every code is listed at https://ferros.jamallyons.com/docs/error-codes/.
@@ -196,7 +184,7 @@ An error line has `error.code` (stable), `error.message` (says what went wrong) 
 | `permission_denied` | macOS refused debugger access. Run `ferros report` and apply its `fix:` lines. A Homebrew install is already signed; a binary built from source needs `just sign-debugger <path>` in the ferros repo. Never use `sudo`. |
 | `not_found` | The program or pid does not exist. Check the path (relative to the current directory) and that `cargo build` ran. |
 | `source_lookup` | The file or line has no code. Use a line inside a function body, or break on the function name. |
-| `invalid_argument` | A bad command argument, or `print` named a variable not in the selected frame. Run `locals` to see the names, or `frame <n>` first. On `continue --show`, see [Older ferros](#older-ferros). |
+| `invalid_argument` | A bad command argument, or `print` named a variable not in the selected frame. Run `locals` to see the names, or `frame <n>` first. |
 | `no_debug_info` | The binary has no debug info. Rebuild with the dev profile or `debug = true`. |
 | `not_stopped` | The command needs a stopped program. Send `interrupt` or wait for `event/stopped`. |
 | `not_attached` | The program already exited (look for an `exited` stop). Launch it again. |

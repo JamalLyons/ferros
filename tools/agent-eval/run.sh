@@ -7,7 +7,7 @@
 # Usage:
 #   run.sh [--runs N] [--cases a,b] [--arms with,without] [--agent NAME|PATH]
 #          [--model M] [--effort E] [--timeout SECS] [--out DIR] [--keep]
-#          [--jobs N] [--debugger-prompt]
+#          [--jobs N] [--debugger-prompt] [--resume]
 #   run.sh verify [--cases a,b]   each case's hidden check fails on the bug
 #                                 and passes with its fix.patch; no agent
 #   run.sh list                   print the case names
@@ -16,6 +16,8 @@
 # Besides with and without, an arm can be <stage>-cli or <stage>-mcp for a
 # stage in stages/ (README, "Stage arms"). --jobs runs N agents at a time.
 # --debugger-prompt adds prompt-debugger.md to every prompt, in every arm.
+# --resume continues the run in --out: it skips each run that has a row in
+# results.jsonl. Give it the arguments the run started with.
 #
 # Defaults: one run, every case, both arms, the claude adapter with its
 # default model (sonnet), a 1200 s agent timeout, output in
@@ -251,6 +253,7 @@ out=""
 keep=0
 jobs=1
 debugger_prompt=0
+resume=0
 while [ $# -gt 0 ]; do
     case $1 in
     --runs) runs=$2; shift 2 ;;
@@ -264,7 +267,8 @@ while [ $# -gt 0 ]; do
     --keep) keep=1; shift ;;
     --jobs) jobs=$2; shift 2 ;;
     --debugger-prompt) debugger_prompt=1; shift ;;
-    -h | --help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --resume) resume=1; shift ;;
+    -h | --help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument $1 (run.sh --help)" ;;
     esac
 done
@@ -295,7 +299,11 @@ esac
 command -v jq >/dev/null || die "jq not found"
 
 out=${out:-"$repo/target/agent-eval/$(date -u +%Y%m%dT%H%M%SZ)"}
-[ ! -e "$out/results.jsonl" ] || die "$out already holds results; pass another --out"
+if [ "$resume" -eq 1 ]; then
+    [ -s "$out/results.jsonl" ] && [ -s "$out/meta.json" ] || die "$out has no run to resume"
+else
+    [ ! -e "$out/results.jsonl" ] || die "$out already holds results; pass another --out or --resume"
+fi
 mkdir -p -- "$out/runs"
 out=$(CDPATH='' cd -- "$out" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/agent-eval.XXXXXX")
@@ -353,13 +361,36 @@ jq -n \
       host: $host, runs: $runs, timeout_s: $timeout_s, jobs: $jobs,
       debugger_prompt: ($debugger_prompt == 1), api_base: $api_base, stages: $stages,
       cases: ($cases | split("\n") | map(select(. != ""))),
-      arms: ($arms | split("\n") | map(select(. != "")))}' >"$out/meta.json"
+      arms: ($arms | split("\n") | map(select(. != "")))}' >"$work/meta.json"
+if [ "$resume" -eq 1 ]; then
+    # What decides a result must match; the harness commit and the number of
+    # jobs may differ, so each resume is recorded.
+    same='{skill_sha256, agent, agent_version, model, effort, runs, timeout_s, debugger_prompt, api_base, stages, cases, arms}'
+    [ "$(jq -cS "$same" "$out/meta.json")" = "$(jq -cS "$same" "$work/meta.json")" ] ||
+        die "--resume: the arguments, agent, skill or stages differ from $out/meta.json"
+    jq --slurpfile now "$work/meta.json" --argjson kept "$(wc -l <"$out/results.jsonl")" \
+        '.resumed = (.resumed // []) + [$now[0] | {started, ferros_commit, ferros_tree_dirty, jobs, rows_kept: $kept}]' \
+        "$out/meta.json" >"$work/meta.merged"
+    cp -- "$work/meta.merged" "$out/meta.json"
+else
+    cp -- "$work/meta.json" "$out/meta.json"
+fi
 echo "agent-eval: writing to $out"
 
 # The ferros on PATH in the MCP arms.
 mkdir -p -- "$work/no-ferros"
 printf '#!/bin/sh\necho "ferros: use the ferros MCP tools instead" >&2\nexit 127\n' >"$work/no-ferros/ferros"
 chmod +x "$work/no-ferros/ferros"
+
+# An agent may run `pkill -f ferros`, which would match the other workers, their
+# agents and any debugger the user has open. The sandbox lets it signal only
+# processes of its own run.
+cat >"$work/isolate" <<'EOF'
+#!/bin/sh
+[ "$(uname -s)" = Darwin ] || exec "$@"
+exec sandbox-exec -p '(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))' "$@"
+EOF
+chmod +x "$work/isolate"
 
 # run_one CASE ARM N: one agent run, its check, and its row in results.jsonl.
 run_one() {
@@ -416,7 +447,7 @@ run_one() {
     EVAL_CASE_DIR="$cases_dir/$c" EVAL_MCP_CONFIG="$mcp_config" EVAL_MASK_KEEP="$mask" \
         EVAL_HIDE_MCP_TOOLS="$hidden_tools" \
         PATH="$run_path" timeout "$timeout_s" \
-        "$adapter" run "$ws" "$dir/prompt.md" >"$dir/transcript.jsonl" 2>"$dir/agent.stderr" || status=$?
+        "$work/isolate" "$adapter" run "$ws" "$dir/prompt.md" >"$dir/transcript.jsonl" 2>"$dir/agent.stderr" || status=$?
     end=$(date +%s)
 
     git -C "$ws" add -A
@@ -453,6 +484,9 @@ run_one() {
     rm -rf -- "${work:?}/$c-$arm-$n" || true
 }
 
+# Neighbours in the queue are different cases, so agents running at the same
+# time rarely see each other's processes under the same name. Each block of
+# the queue holds every case once and shifts which arm each case gets.
 n=1
 while [ "$n" -le "$runs" ]; do
     # Alternate arm order between runs so neither arm always goes first.
@@ -460,13 +494,21 @@ while [ "$n" -le "$runs" ]; do
     if [ $((n % 2)) -eq 0 ]; then
         order=$(printf '%s\n' $arms | sed -n '1!G;h;$p')
     fi
-    for c in $cases; do
-        for arm in $order; do
-            echo "$c $arm $n" >>"$work/queue"
-        done
-    done
+    printf '%s\n' $order | awk -v cases="$(printf '%s ' $cases)" -v n="$n" '
+        { arm[NR - 1] = $1 }
+        END {
+            count = split(cases, c, " ")
+            for (k = 0; k < NR; k++)
+                for (i = 1; i <= count; i++) print c[i], arm[(k + i - 1) % NR], n
+        }' >>"$work/queue.all"
     n=$((n + 1))
 done
+if [ "$resume" -eq 1 ]; then
+    jq -r '"\(.case) \(.arm) \(.run)"' "$out/results.jsonl" >"$work/done"
+    grep -vxFf "$work/done" "$work/queue.all" >"$work/queue" || true
+else
+    cp -- "$work/queue.all" "$work/queue"
+fi
 
 # Each worker walks the queue and takes every run no other worker has claimed.
 worker() {

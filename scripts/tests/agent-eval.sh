@@ -205,6 +205,7 @@ case $1 in
 version) echo "stage-agent 1.0" ;;
 run)
     cd -- "$2"
+    [ -z "${FAKE_KILL:-}" ] || kill "$FAKE_KILL" 2>/dev/null || true
     grep -q 'ferros debugger' "$3" || { echo "prompt is missing the debugger text" >&2; exit 1; }
     skills='[]' servers='[]' error=false
     if [ -n "${EVAL_MCP_CONFIG:-}" ]; then
@@ -250,6 +251,27 @@ grep -q '^| delta-mcp | baseline-mcp | - | - | no valid runs |' "$out4/summary.m
 if EVAL_STAGE_BINS="$work/none" sh "$eval_dir/run.sh" --agent "$stage_fake" --arms full-cli >/dev/null 2>&1; then
     fail "run.sh accepted a stage that is not built"
 fi
+
+# --resume runs only what has no row, and an agent cannot signal a process
+# outside its own run.
+sed '/"arm":"delta-cli"/d' "$out4/results.jsonl" >"$work/partial.jsonl"
+cp -- "$work/partial.jsonl" "$out4/results.jsonl"
+resume_stages() {
+    EVAL_STAGE_BINS="$bins" EVAL_TEST_TIMEOUT=10 sh "$eval_dir/run.sh" --agent "$stage_fake" --cases window-mean \
+        --arms baseline-cli,baseline-mcp,delta-cli,delta-mcp,delta-masked-cli --jobs 2 --out "$out4" --resume "$@"
+}
+if resume_stages >/dev/null 2>&1; then fail "--resume accepted a run without its --debugger-prompt"; fi
+sleep 600 &
+bystander=$!
+FAKE_KILL=$bystander resume_stages --debugger-prompt >"$work/resume.log" 2>&1 ||
+    { kill "$bystander" 2>/dev/null; cat "$work/resume.log" >&2; fail "run.sh --resume"; }
+alive=1
+kill "$bystander" 2>/dev/null || alive=0
+[ "$(uname -s)" != Darwin ] || [ "$alive" -eq 1 ] || fail "an agent killed a process outside its run"
+[ "$(grep '^agent-eval: run ' "$work/resume.log")" = "agent-eval: run 1/1 window-mean (delta-cli)" ] ||
+    { cat "$work/resume.log" >&2; fail "--resume ran something else than the missing run"; }
+jq -e -s 'length == 5 and (map(.arm) | unique | length == 5)' "$out4/results.jsonl" >/dev/null || fail "rows after --resume"
+jq -e '.resumed | length == 1 and .[0].rows_kept == 4' "$out4/meta.json" >/dev/null || fail "meta.json after --resume"
 
 # Verdicts: 60/60 against 60/60 is too few runs to prove non-inferiority, 50/60 is a regression.
 verdicts="$work/verdicts"

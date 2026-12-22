@@ -101,10 +101,16 @@ jq -r -s --slurpfile meta "$meta" '
            | select($against != "")
            | "\($against)-\($s.iface)" as $ref
            | select($arms | index($ref))
-           | compare_row($a; $ref; ($all | map(select(.arm == $a and .valid))); ($all | map(select(.arm == $ref and .valid)))) ]
+           | {stage: $s.stage, against: $against, arm: $a, ref: $ref} ] as $pairs
+         | [ $pairs[] | . as $p
+             | compare_row($p.arm; $p.ref; ($all | map(select(.arm == $p.arm and .valid))); ($all | map(select(.arm == $p.ref and .valid)))) ]
+           + [ $pairs | group_by(.stage)[] | select(length == 2) | (map(.arm)) as $as | (map(.ref)) as $refs
+             | compare_row("\(.[0].stage) (CLI + MCP)"; .[0].against;
+                 ($all | map(select(.valid and (.arm as $x | $as | index($x)))));
+                 ($all | map(select(.valid and (.arm as $x | $refs | index($x)))))) ]
          | if length == 0 then empty else
              "## Against the reference arm", "",
-             "Fix rate: difference in percentage points with a 95% Newcombe interval (runs treated as independent). `REGRESSION`: more than 5 points lower. `non-inferior`: the whole interval is above -5. Otherwise the rate is within 5 points but this many runs cannot rule out a larger loss. The other columns compare means.", "",
+             "Fix rate: difference in percentage points with a 95% Newcombe interval (runs treated as independent). `REGRESSION`: more than 5 points lower. `non-inferior`: the whole interval is above -5. Otherwise the rate is within 5 points but this many runs cannot rule out a larger loss. Rows marked CLI + MCP pool both interfaces. The other columns compare means.", "",
              "| Arm | Reference | Fix rate (points) | 95% interval | Verdict | Turns | Tool calls | Ferros obs (tok) | Max context | Cost |",
              "|---|---|---|---|---|---|---|---|---|---|",
              .[], "" end),

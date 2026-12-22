@@ -17,6 +17,9 @@ finish() {
         last=$(ls -t "$work"/*.log 2>/dev/null | head -n 1)
         [ -z "$last" ] || { echo "agent-eval: exit $rc; end of $last:"; tail -n 20 "$last"; } >&2
     fi
+    for pid in ${bystander:-} $(cat "$work/leftover" 2>/dev/null || true); do
+        kill "$pid" 2>/dev/null || true
+    done
     rm -rf -- "$work"
 }
 trap finish EXIT
@@ -55,6 +58,26 @@ should_verify() {
     fi
     return 1
 }
+
+# Stopping leftovers never reaches past one run's workspace: with kill stubbed
+# out, any path that is not below the work directory matches no process, and a
+# workspace the agent deleted matches none either.
+(
+    mkdir -p "$work/real"; work_real=$(cd "$work/real" && pwd -P)
+    eval "$(sed -n '/^stop_leftovers() {$/,/^}$/p' "$eval_dir/run.sh")"
+    kill() { echo "$*" >>"$work/kills"; }
+    for dir in "" / "$work_real" "$work_real/" "$work" "$work_real/deleted"; do
+        stop_leftovers "$dir" 2>/dev/null
+    done
+    [ ! -e "$work/kills" ] || fail "stop_leftovers would kill $(wc -l <"$work/kills") processes outside a workspace"
+    mkdir "$work_real/ws"
+    (cd "$work_real/ws" && exec sleep 600 >/dev/null 2>&1) &
+    pid=$!
+    sleep 1
+    stop_leftovers "$(cd "$work_real/ws" && pwd -P)" 2>/dev/null
+    command kill "$pid" 2>/dev/null || true
+    [ "$(cat "$work/kills" 2>/dev/null)" = "-KILL $pid" ] || fail "stop_leftovers missed the process in the workspace"
+)
 
 # Each case: the bug fails its hidden tests, the fix passes them.
 if should_verify; then
@@ -216,6 +239,10 @@ case $1 in
 version) echo "stage-agent 1.0" ;;
 run)
     cd -- "$2"
+    if [ -n "${FAKE_LEFTOVER:-}" ]; then
+        nohup sleep 600 >/dev/null 2>&1 &
+        echo $! >"$FAKE_LEFTOVER"
+    fi
     [ -z "${FAKE_KILL:-}" ] || kill "$FAKE_KILL" 2>/dev/null || true
     grep -q 'ferros debugger' "$3" || { echo "prompt is missing the debugger text" >&2; exit 1; }
     skills='[]' servers='[]' error=false
@@ -272,10 +299,11 @@ resume_stages() {
         --arms baseline-cli,baseline-mcp,delta-cli,delta-mcp,delta-masked-cli --jobs 2 --out "$out4" --resume "$@"
 }
 if resume_stages >/dev/null 2>&1; then fail "--resume accepted a run without its --debugger-prompt"; fi
-sleep 600 &
+sleep 600 >/dev/null 2>&1 &
 bystander=$!
-FAKE_KILL=$bystander resume_stages --debugger-prompt >"$work/resume.log" 2>&1 ||
+FAKE_KILL=$bystander FAKE_LEFTOVER="$work/leftover" resume_stages --debugger-prompt >"$work/resume.log" 2>&1 ||
     { kill "$bystander" 2>/dev/null || true; cat "$work/resume.log" >&2; fail "run.sh --resume"; }
+if kill "$(cat "$work/leftover")" 2>/dev/null; then fail "a process the agent left behind is still running"; fi
 alive=1
 kill "$bystander" 2>/dev/null || alive=0
 [ "$(uname -s)" != Darwin ] || [ "$alive" -eq 1 ] || fail "an agent killed a process outside its run"

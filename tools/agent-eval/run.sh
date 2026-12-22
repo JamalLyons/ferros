@@ -83,6 +83,10 @@ check_cases() {
 
 verify_case() {
     c=$1
+    if [ ! -s "$cases_dir/$c/prompt.md" ]; then
+        echo "FAIL $c: prompt.md is missing or empty" >&2
+        return 1
+    fi
     ws="$work/$c/bug"
     mkdir -p -- "$ws"
     cp -R -- "$cases_dir/$c/repo/." "$ws/"
@@ -307,6 +311,7 @@ fi
 mkdir -p -- "$out/runs"
 out=$(CDPATH='' cd -- "$out" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/agent-eval.XXXXXX")
+work_real=$(CDPATH='' cd -- "$work" && pwd -P)
 worker_pids=""
 cleanup_run() {
     for pid in $worker_pids; do
@@ -392,6 +397,29 @@ exec sandbox-exec -p '(version 1)(allow default)(deny signal)(allow signal (targ
 EOF
 chmod +x "$work/isolate"
 
+# stop_leftovers DIR: kill what the agent left running in its workspace, such
+# as a debugger in the background or a program that hangs. DIR is the resolved
+# path from before the agent ran, which may have deleted it since; anything not
+# below this run's work directory is refused, because an empty DIR would match
+# every process.
+stop_leftovers() {
+    case $1 in
+    "$work_real"/?*) ;;
+    *) echo "agent-eval: not stopping processes under '$1'" >&2; return 0 ;;
+    esac
+    if [ -d /proc/self ]; then
+        for p in /proc/[0-9]*; do
+            echo "${p#/proc/} $(readlink "$p/cwd" 2>/dev/null || true)"
+        done
+    else
+        lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null |
+            awk '/^p/ { pid = substr($0, 2) } /^n/ { print pid, substr($0, 2) }'
+    fi | dir=$1 awk '
+        { path = substr($0, index($0, " ") + 1) "/" }
+        index(path, ENVIRON["dir"] "/") == 1 { print $1 }' |
+        while read -r pid; do kill -KILL "$pid" 2>/dev/null || true; done
+}
+
 # run_one CASE ARM N: one agent run, its check, and its row in results.jsonl.
 run_one() {
     c=$1 arm=$2 n=$3
@@ -399,6 +427,7 @@ run_one() {
     mkdir -p -- "$dir"
     ws="$work/$c-$arm-$n/$(sed -n 's/^name = "\(.*\)"/\1/p' "$cases_dir/$c/repo/Cargo.toml" | head -n 1)"
     copy_case "$c" "$ws"
+    ws_real=$(CDPATH='' cd -- "$ws" && pwd -P)
 
     # What the arm adds: a skill, a ferros on PATH, or an MCP server.
     skill="" stage="" interface=cli mask="" run_path=$PATH
@@ -449,6 +478,7 @@ run_one() {
         PATH="$run_path" timeout "$timeout_s" \
         "$work/isolate" "$adapter" run "$ws" "$dir/prompt.md" >"$dir/transcript.jsonl" 2>"$dir/agent.stderr" || status=$?
     end=$(date +%s)
+    stop_leftovers "$ws_real" || true
 
     git -C "$ws" add -A
     git -C "$ws" diff --cached HEAD >"$dir/diff.patch"
@@ -479,8 +509,8 @@ run_one() {
         rm -rf -- "$ws/target"
         cp -R -- "$ws/." "$dir/workspace/"
     fi
-    # A process the agent left behind may still be writing here; the exit trap
-    # removes what is left.
+    # A process that left the workspace may still be writing here; the exit
+    # trap removes what is left.
     rm -rf -- "${work:?}/$c-$arm-$n" || true
 }
 

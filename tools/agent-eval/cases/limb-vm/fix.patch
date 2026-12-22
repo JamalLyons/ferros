@@ -1,0 +1,14 @@
+--- a/src/machine.rs
++++ b/src/machine.rs
+@@ -48,7 +48,10 @@
+                 i = i.wrapping_add(1);
+                 flags.zero = i == 0;
+             }
+-            Op::Dec => (n, flags) = alu::sub(n, 1),
++            Op::Dec => {
++                n = n.wrapping_sub(1);
++                flags.zero = n == 0;
++            }
+             Op::Jnz(target) => {
+                 if !flags.zero {
+                     pc = target;

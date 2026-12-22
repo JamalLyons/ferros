@@ -220,6 +220,7 @@ mod file_identity;
 pub mod guards;
 #[cfg(not(feature = "test-util"))]
 pub(crate) mod guards;
+mod hash;
 #[cfg(feature = "test-util")]
 pub mod images;
 #[cfg(not(feature = "test-util"))]

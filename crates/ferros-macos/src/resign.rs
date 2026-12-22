@@ -46,6 +46,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
+use crate::hash::Fnv1a;
 use crate::macho::MH_MAGIC_64;
 
 /// Entitlement that lets a debugger take a process's task port even under the Hardened
@@ -578,29 +579,7 @@ fn cache_key(executable: &Path, metadata: &fs::Metadata) -> String
     hash.write(&metadata.size().to_le_bytes());
     hash.write(&metadata.mtime().to_le_bytes());
     hash.write(&metadata.mtime_nsec().to_le_bytes());
-    format!("{:016x}", hash.0)
-}
-
-/// 64-bit FNV-1a (<http://www.isthe.com/chongo/tech/comp/fnv/>): a fixed, documented hash.
-struct Fnv1a(u64);
-
-impl Default for Fnv1a
-{
-    fn default() -> Self
-    {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-}
-
-impl Fnv1a
-{
-    fn write(&mut self, bytes: &[u8])
-    {
-        for &byte in bytes {
-            self.0 ^= u64::from(byte);
-            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
+    format!("{:016x}", hash.finish())
 }
 
 /// A new, empty `.staging-*` directory in `cache_directory`.
@@ -745,20 +724,6 @@ mod tests
         // A second call reuses the published entry.
         assert_eq!(resigned_copy(&program, &cache).expect("reuse"), copy);
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// The published FNV-1a 64 test vectors: the key is the same in every build.
-    #[test]
-    fn fnv1a_matches_its_reference_values()
-    {
-        let digest = |bytes: &[u8]| {
-            let mut hash = Fnv1a::default();
-            hash.write(bytes);
-            hash.0
-        };
-        assert_eq!(digest(b""), 0xcbf2_9ce4_8422_2325);
-        assert_eq!(digest(b"a"), 0xaf63_dc4c_8601_ec8c);
-        assert_eq!(digest(b"foobar"), 0x8594_4171_f739_67e8);
     }
 
     #[test]

@@ -236,15 +236,31 @@ fn cache_retries_debug_info_after_an_in_place_uuid_cache_repair()
         t.remove_on_cleanup(scratch.0.clone());
         let executable = scratch.0.join("program");
         fs::copy(fixture.path(), &executable).expect("copy executable without companion");
-        let bytes = fs::read(&executable).expect("read executable");
-        let file = object::File::parse(&*bytes).expect("parse executable");
-        let uuid = file.mach_uuid().expect("read UUID").expect("executable UUID");
-        let key = BuildId::from(uuid);
+        // A stand-in dsymutil publishes the fixture's DWARF, so the test need not know how
+        // entries are named. ferros runs it as `--flat --out <output> <executable>`.
+        let tool = scratch.0.join("copying-dsymutil");
+        let member = dwarf_member(&fixture);
+        fs::write(&tool, format!("#!/bin/sh\nexec /bin/cp '{}' \"$3\"\n", member.display())).expect("write fake tool");
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).expect("make fake tool executable");
         let options = scratch.options();
+        let mut generating = SymbolCache::new(
+            MachOFormat::with_debug_info_options(DebugInfoOptions {
+                dsymutil: Some(tool),
+                ..options.clone()
+            })
+            .into_shared(),
+        );
+        generating
+            .load_image(descriptor(&executable, 0x2_0000_0000))
+            .expect("publish a cache entry");
         let directory = options.cache_directory.clone();
-        fs::create_dir(&directory).expect("create cache directory");
-        let entry = directory.join(format!("{key}-{:?}.dwarf", file.architecture()));
-        fs::write(&entry, b"corrupt DWARF").expect("install corrupt cache entry");
+        let entry = fs::read_dir(&directory)
+            .expect("cache directory")
+            .next()
+            .expect("published entry")
+            .expect("cache entry")
+            .path();
+        fs::write(&entry, b"corrupt DWARF").expect("corrupt the cache entry in place");
         let modified = fs::metadata(&directory)
             .and_then(|metadata| metadata.modified())
             .expect("cache directory mtime");
@@ -293,39 +309,104 @@ fn cache_runs_a_failing_dsymutil_once_for_unchanged_inputs()
     });
 }
 
+/// Build `source` as the only binary of a plain Cargo package in `directory`; returns the
+/// executable, which has a debug map and no dSYM.
+///
+/// The standalone package has no profile override and inherits no workspace profile. Its
+/// object files stay in `directory` for `dsymutil` to read.
+fn build_unpacked(directory: &Path, source: &Path) -> PathBuf
+{
+    fs::write(
+        directory.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"ferros-fixture-hello\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[[bin]]\nname = \
+             \"ferros-fixture-hello\"\npath = {:?}\n",
+            source.to_str().expect("source path")
+        ),
+    )
+    .expect("write default package");
+    let output = Command::new(env!("CARGO"))
+        .current_dir(directory)
+        .args(["build", "--offline", "--message-format=json"])
+        .env("CARGO_TARGET_DIR", directory.join("cargo-output"))
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("CARGO_PROFILE_DEV_SPLIT_DEBUGINFO")
+        .env_remove("CARGO_PROFILE_DEV_DEBUG")
+        .output()
+        .expect("plain cargo build");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+        .expect("Cargo executable artifact")
+}
+
+/// Two builds of the same code in different directories with one UUID and one cache: each
+/// names its own source file, on the first load and from the cache (#1369).
+#[test]
+fn builds_sharing_a_uuid_keep_their_own_source_paths()
+{
+    harness::run_with_timeout(Duration::from_secs(90), |t| {
+        let scratch = Scratch::new();
+        t.remove_on_cleanup(scratch.0.clone());
+        let builds = ["one", "two"].map(|name| {
+            let directory = scratch.0.join(name);
+            fs::create_dir(&directory).expect("create checkout");
+            let source = directory.join("hello.rs");
+            fs::copy(fixture!("hello").source_path(), &source).expect("copy source");
+            (build_unpacked(&directory, &source), source)
+        });
+        // The linker usually gives both builds one UUID, but not always: make it certain.
+        let [first, second] = [&builds[0].0, &builds[1].0].map(|path| fs::read(path).expect("read executable"));
+        let uuid = |bytes: &[u8]| {
+            let file = object::File::parse(bytes).expect("parse executable");
+            file.mach_uuid().expect("read LC_UUID").expect("has LC_UUID")
+        };
+        let (shared, replaced) = (uuid(&first), uuid(&second));
+        let at = second
+            .windows(16)
+            .position(|window| window == replaced)
+            .expect("LC_UUID bytes");
+        let mut second = second;
+        second[at..at + 16].copy_from_slice(&shared);
+        assert_eq!(uuid(&second), shared);
+        fs::write(&builds[1].0, second).expect("write shared UUID");
+
+        for dsymutil in [Some(PathBuf::from("/usr/bin/dsymutil")), None] {
+            for (executable, source) in &builds {
+                let options = DebugInfoOptions {
+                    dsymutil: dsymutil.clone(),
+                    ..scratch.options()
+                };
+                let mut cache = SymbolCache::new(MachOFormat::with_debug_info_options(options).into_shared());
+                let image = cache
+                    .load_image(descriptor(executable, 0x3_0000_0000))
+                    .expect("generated or cached DWARF");
+                let (start, _) = symbol(executable, "ferros_fixture_hello::main");
+                let location = image
+                    .runtime_address(start)
+                    .and_then(|runtime| image.symbolicate(runtime))
+                    .and_then(|result| result.frames.last().and_then(|frame| frame.location.clone()))
+                    .expect("source location of main");
+                assert_eq!(
+                    fs::canonicalize(&location.file).expect("reported source exists"),
+                    fs::canonicalize(source).expect("own source"),
+                    "with dsymutil {dsymutil:?}"
+                );
+            }
+        }
+    });
+}
+
 #[test]
 fn default_cargo_build_uses_dsymutil_then_reuses_validated_cache()
 {
     harness::run_with_timeout(Duration::from_secs(90), |_| {
         let fixture = fixture!("hello");
         let scratch = Scratch::new();
-        // This standalone package has no profile override and inherits no workspace
-        // profile. Keep its object files alive for the entire dsymutil lookup.
-        fs::write(
-            scratch.0.join("Cargo.toml"),
-            format!(
-                "[package]\nname = \"ferros-fixture-hello\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[[bin]]\nname = \
-                 \"ferros-fixture-hello\"\npath = {:?}\n",
-                fixture.source_path().to_str().expect("source path")
-            ),
-        )
-        .expect("write default package");
-        let output = Command::new(env!("CARGO"))
-            .current_dir(&scratch.0)
-            .args(["build", "--offline", "--message-format=json"])
-            .env("CARGO_TARGET_DIR", scratch.0.join("cargo-output"))
-            .env_remove("RUSTFLAGS")
-            .env_remove("CARGO_ENCODED_RUSTFLAGS")
-            .env_remove("CARGO_PROFILE_DEV_SPLIT_DEBUGINFO")
-            .env_remove("CARGO_PROFILE_DEV_DEBUG")
-            .output()
-            .expect("plain cargo build");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let executable = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-            .find_map(|message| message["executable"].as_str().map(PathBuf::from))
-            .expect("Cargo executable artifact");
+        let executable = build_unpacked(&scratch.0, &fixture.source_path());
         let bytes = fs::read(&executable).expect("read unpacked executable");
         let file = object::File::parse(&*bytes).expect("parse unpacked executable");
         assert!(file.section_by_name("__debug_info").is_none_or(|section| section.size() == 0));

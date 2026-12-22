@@ -18,7 +18,7 @@ Open first: `src/lib.rs` (`new_session` pairs `MachOFormat` with `MacOSBackend`;
 - `guards.rs`: RAII guards. `terminal.rs`: job control for the CLI.
 - `resign.rs`: `resigned_copy`, a copy of a hardened or platform program ad-hoc signed with only `get-task-allow` (`ferros launch --resign`).
 - `setup.rs`: `sign_current_exe`, which re-signs the running `ferros` with the embedded debugger entitlements (`ferros setup`).
-- `ffi.rs`, `constants.rs`, `types.rs`, `error.rs`, `diagnostics.rs`, `entitlement.rs`, `file_identity.rs`: bindings and support. `entitlement.rs` checks whether this process holds `com.apple.security.cs.debugger`.
+- `ffi.rs`, `constants.rs`, `types.rs`, `error.rs`, `diagnostics.rs`, `entitlement.rs`, `file_identity.rs`, `hash.rs`: bindings and support. `entitlement.rs` checks whether this process holds `com.apple.security.cs.debugger`.
 
 ## Loop
 Unit tests: `just test-crate ferros-macos`. Behaviour is proven by `crates/ferros-tests/tests/native/` (`cargo nextest run -p ferros-tests --test native <area>::`). macOS only; a Linux checkout cannot build or test this crate.

@@ -1,0 +1,49 @@
+{
+  "name": "Oxide map",
+  "status": "alternate, not used by the site",
+  "idea": "Corrosion flattened into cut layers, like a relief map. Flat and graphic: steel at one edge, rust between, graphite under the text.",
+  "dark": {
+    "bg": "#232629",
+    "surface": "#2f3337",
+    "raised": "#383f45",
+    "rule": "#535b63",
+    "ink": "#eef0f1",
+    "dim": "#a3acb4",
+    "accent": "#f0a267",
+    "accentFill": "#ac5d2b"
+  },
+  "light": {
+    "bg": "#b2b5b5",
+    "surface": "#dcdfdf",
+    "raised": "#ebeded",
+    "rule": "#a9aeb0",
+    "ink": "#15181b",
+    "dim": "#3d454c",
+    "accent": "#74300f",
+    "accentFill": "#ac5d2b"
+  },
+  "layers": [
+    "#232629",
+    "#2f3337",
+    "#412923",
+    "#623020",
+    "#884120",
+    "#ac5d2b",
+    "#c18852",
+    "#b2b5b5"
+  ],
+  "type": {
+    "sans": "Schibsted Grotesk Variable",
+    "mono": "Martian Mono Variable"
+  },
+  "art": {
+    "shader": "metal.frag",
+    "startTime": 8,
+    "timeScale": 1,
+    "pointer": "bends the metal near it",
+    "references": [
+      "desktop.png",
+      "phone.png"
+    ]
+  }
+}

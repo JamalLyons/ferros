@@ -20,6 +20,7 @@
 #   sh scripts/changelog.sh check [DIR]          validate every fragment
 #   sh scripts/changelog.sh require BASE HEAD    fail unless BASE..HEAD adds a fragment
 #   sh scripts/changelog.sh preview [DIR]        print the pending release section
+#   sh scripts/changelog.sh verify               compare each entry's PR with GitHub's (needs gh)
 #   sh scripts/changelog.sh release VERSION [--date YYYY-MM-DD] [--repo-root DIR]
 #                                                write that section into CHANGELOG.md, delete fragments
 #   sh scripts/changelog.sh notes VERSION [FILE] print one version's section (release body)
@@ -38,7 +39,7 @@ repo_url="https://github.com/JamalLyons/ferros"
 types="added changed deprecated removed fixed security internal"
 
 usage() {
-    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 64
 }
 
@@ -217,12 +218,16 @@ pr_of() {
     rel=${1#"$root"/}
     c=$(git -C "$root" log --diff-filter=A --format=%H -1 -- "$rel" 2>/dev/null || true)
     [ -n "$c" ] || return 0
-    # The oldest merge on HEAD's first-parent line that contains the commit. `git log` cannot
-    # answer it in one call: --first-parent stops --ancestry-path from following the branch.
-    mainline=$(git -C "$root" rev-list --first-parent --merges "$c..HEAD" 2>/dev/null || true)
+    # A commit on HEAD's first-parent line landed by itself (a squash, or a direct commit): its
+    # own subject counts, not a later merge. Any other came with the oldest merge on that line
+    # that contains it. `git log` cannot answer that in one call: --first-parent stops
+    # --ancestry-path from following the branch.
     merge=""
-    [ -z "$mainline" ] || merge=$(git -C "$root" rev-list --topo-order --merges --ancestry-path "$c..HEAD" \
-        | grep -Fx -e "$mainline" | tail -n 1 || true)
+    if ! git -C "$root" rev-list --first-parent HEAD | grep -Fxq -e "$c"; then
+        mainline=$(git -C "$root" rev-list --first-parent --merges "$c..HEAD" 2>/dev/null || true)
+        [ -z "$mainline" ] || merge=$(git -C "$root" rev-list --topo-order --merges --ancestry-path "$c..HEAD" \
+            | grep -Fx -e "$mainline" | tail -n 1 || true)
+    fi
     subject=$(git -C "$root" log -1 --format=%s "${merge:-$c}")
     n=$(printf '%s\n' "$subject" | sed -n -e 's/^Merge pull request #\([0-9][0-9]*\).*/\1/p' -e 's/.*(#\([0-9][0-9]*\))$/\1/p' | head -n 1)
     is_issue_of "$1" "$n" || echo "$n"
@@ -340,6 +345,33 @@ cmd_preview() {
     render_section "$dir" NEXT "$(date +%Y-%m-%d)" "$prev"
 }
 
+# verify: fail unless the PR each entry will link is the merged one GitHub has for the commit
+# that added its fragment. Run it before `release`, which deletes the fragments. An entry with
+# a `pr:` header is the author's choice and is not compared.
+cmd_verify() {
+    [ $# -eq 0 ] || usage
+    command -v gh >/dev/null 2>&1 || { echo "changelog: verify needs the GitHub CLI (brew install gh)" >&2; exit 1; }
+    dir="$root/changelog.d"
+    validate_all "$dir"
+    bad=0 count=0
+    for f in $(fragments "$dir"); do
+        [ -z "$(field "$f" pr)" ] || continue
+        rel=${f#"$root"/}
+        count=$((count + 1))
+        c=$(git -C "$root" log --diff-filter=A --format=%H -1 -- "$rel")
+        [ -n "$c" ] || { echo "changelog: $rel is not committed" >&2; bad=1; continue; }
+        known=$(gh api "repos/${repo_url#https://github.com/}/commits/$c/pulls" --jq '.[] | select(.merged_at != null) | .number') \
+            || { echo "changelog: cannot ask GitHub about $rel ($c)" >&2; bad=1; continue; }
+        n=$(pr_of "$f")
+        if [ -z "$n" ] || ! printf '%s\n' "$known" | grep -Fxq -e "$n"; then
+            echo "changelog: $rel links PR '${n:-none}', GitHub has '$(echo $known)'; fix it with a 'pr:' header" >&2
+            bad=1
+        fi
+    done
+    [ "$bad" -eq 0 ] || exit 1
+    echo "changelog: $count entries link the PR GitHub has for them"
+}
+
 cmd_release() {
     [ $# -ge 1 ] || usage
     version=$1
@@ -449,6 +481,7 @@ case $sub in
     check) cmd_check "$@" ;;
     require) cmd_require "$@" ;;
     preview) cmd_preview "$@" ;;
+    verify) cmd_verify "$@" ;;
     release) cmd_release "$@" ;;
     notes) cmd_notes "$@" ;;
     title) cmd_title "$@" ;;

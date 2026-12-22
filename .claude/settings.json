@@ -80,6 +80,8 @@
     ]
   },
   "enabledPlugins": {
-    "rust-analyzer-lsp@anthropic-plugin-directory": true
+    "ferros-rust-analyzer@skills-dir": true,
+    "rust-analyzer-lsp@anthropic-plugin-directory": false,
+    "rust-analyzer-lsp@claude-plugins-official": false
   }
 }

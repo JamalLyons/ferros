@@ -419,15 +419,15 @@ test-values WHICH="pinned":
     rustup toolchain install "$toolchain" --profile minimal --no-self-update
     echo "Value areas ($filter) with a separate fixture build for rustup toolchain $toolchain..."
     if [ -n "${FERROS_VALUES_BUNDLE:-}" ]; then
-        # `-m` below gives the files the time they are unpacked, not built: a fresh checkout gives
-        # every source a new time, and `fixture!` rejects a fixture older than its source
-        # (#1373). That hides stale fixtures from it, so compare the sources' contents first.
+        # A fresh checkout gives every source a new time, so all unpacked fixtures look stale to
+        # `fixture!` (#1373). Compare the sources' contents instead, then turn its age check off.
         if ! tar -xOf "$FERROS_VALUES_BUNDLE" target/values-bundle/fixture-sources.sha256 \
             | shasum -a 256 --check --quiet; then
             echo "test-values: $FERROS_VALUES_BUNDLE was built from other fixture sources; run just values-bundle" >&2
             exit 1
         fi
-        tar -xmf "$FERROS_VALUES_BUNDLE"
+        export FERROS_FIXTURE_SOURCES_VERIFIED=1
+        tar -xf "$FERROS_VALUES_BUNDLE"
         FERROS_BIN="$PWD/target/debug/ferros-signed"
         FERROS_MCP_BIN="$PWD/target/debug/ferros-mcp"
         export FERROS_BIN FERROS_MCP_BIN

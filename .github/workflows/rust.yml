@@ -191,6 +191,9 @@ jobs:
   integration-macos:
     runs-on: macos-15
     timeout-minutes: 15
+    # Empty unless the values bundle was uploaded; values-toolchains runs only when it is set.
+    outputs:
+      values-bundle: ${{ steps.values-bundle.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v5
     - uses: Swatinem/rust-cache@v2.9.3
@@ -224,6 +227,7 @@ jobs:
     - name: Pack the build for the values jobs
       run: just values-bundle
     - name: Upload the values bundle
+      id: values-bundle
       uses: actions/upload-artifact@v4
       with:
         name: values-bundle
@@ -323,10 +327,12 @@ jobs:
   # rust-toolchain.toml. See "Debuggee toolchains" in crates/ferros-tests/README.md.
   # Everything else comes from integration-macos (`just values-bundle`), so there is no cargo
   # build here and no cargo cache to restore. Both jobs must check out at the same path: keep
-  # the same `runs-on`. `!cancelled()` runs these jobs when an integration test failed.
+  # the same `runs-on`. `!cancelled()` runs these jobs when an integration test failed; the
+  # output skips them when integration-macos uploaded no bundle (it failed to build, or never
+  # got a runner).
   values-toolchains:
     needs: integration-macos
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.integration-macos.outputs.values-bundle != '' }}
     runs-on: macos-15
     timeout-minutes: 20
     strategy:

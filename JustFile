@@ -419,6 +419,14 @@ test-values WHICH="pinned":
     rustup toolchain install "$toolchain" --profile minimal --no-self-update
     echo "Value areas ($filter) with a separate fixture build for rustup toolchain $toolchain..."
     if [ -n "${FERROS_VALUES_BUNDLE:-}" ]; then
+        # A fresh checkout gives every source a new time, so all unpacked fixtures look stale to
+        # `fixture!` (#1373). Compare the sources' contents instead, then turn its age check off.
+        if ! tar -xOf "$FERROS_VALUES_BUNDLE" target/values-bundle/fixture-sources.sha256 \
+            | shasum -a 256 --check --quiet; then
+            echo "test-values: $FERROS_VALUES_BUNDLE was built from other fixture sources; run just values-bundle" >&2
+            exit 1
+        fi
+        export FERROS_FIXTURE_SOURCES_VERIFIED=1
         tar -xf "$FERROS_VALUES_BUNDLE"
         FERROS_BIN="$PWD/target/debug/ferros-signed"
         FERROS_MCP_BIN="$PWD/target/debug/ferros-mcp"
@@ -447,9 +455,10 @@ test-values WHICH="pinned":
     watch cargo nextest run -p ferros-tests --test native "$filter"
 
 # Writes target/values-bundle.tar.gz: the `native` test binary (a nextest archive), the
-# pinned-toolchain fixtures with their dSYMs, signed `ferros` and `ferros-mcp`. The test binary
-# holds absolute paths, so the bundle works only in a checkout at this same path, as on CI's
-# runners. Builds what `test-integration` builds, so running both compiles nothing twice.
+# pinned-toolchain fixtures with their dSYMs and their sources' checksums, signed `ferros` and
+# `ferros-mcp`. The test binary holds absolute paths, so the bundle works only in a checkout at
+# this same path, as on CI's runners. Builds what `test-integration` builds, so running both
+# compiles nothing twice.
 # Build and pack everything `test-values` needs (macOS; see FERROS_VALUES_BUNDLE there)
 values-bundle:
     #!/usr/bin/env sh
@@ -462,10 +471,13 @@ values-bundle:
     cargo build --quiet -p ferros-mcp
     cargo build --quiet -p ferros-fixtures
     mkdir -p target/values-bundle
+    git ls-files -z crates/ferros-tests/fixtures | xargs -0 shasum -a 256 \
+        >target/values-bundle/fixture-sources.sha256
     cargo nextest archive -p ferros-tests --test native --archive-file target/values-bundle/native.tar.zst
     # The nextest archive has the fixtures build.rs makes but not their dSYMs, and none of the
     # ferros-fixtures package. `-L`: Cargo's dSYMs next to the fixtures are symlinks.
     COPYFILE_DISABLE=1 tar -czLf target/values-bundle.tar.gz target/values-bundle/native.tar.zst \
+        target/values-bundle/fixture-sources.sha256 \
         target/debug/ferros-signed target/debug/ferros-mcp target/debug/ferros-fixture-* \
         target/debug/build/ferros-tests/*/out/*.dSYM
 

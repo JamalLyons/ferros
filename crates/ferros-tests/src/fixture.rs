@@ -137,7 +137,8 @@ impl Fixture
         #[cfg(target_os = "macos")]
         let path = toolchain_dir::value_fixture(name).unwrap_or_else(|| {
             let built = Path::new(path);
-            verify_fixture_fresh(name, built).unwrap_or_else(|err| panic!("{err}"));
+            let check_age = std::env::var_os(SOURCES_VERIFIED).is_none();
+            verify_fixture_fresh(name, built, check_age).unwrap_or_else(|err| panic!("{err}"));
             crate::staging::staged(built, Path::new(root))
         });
         #[cfg(not(target_os = "macos"))]
@@ -344,15 +345,21 @@ pub fn fixture_rustc_at_least(minor: u32) -> bool
     toolchain_dir::release_at_least(fixture_rustc(), minor)
 }
 
-/// Checks that `built` exists and is at least as new as every source file of fixture
-/// `name` under `crates/ferros-tests/fixtures`.
+/// Set by `just test-values` once it has compared the fixture sources with the checksums in
+/// an unpacked `just values-bundle` file. In a fresh checkout those sources are newer than the
+/// fixtures built from them (issue #1373), so [`Fixture::stable`] then skips the age check.
+#[cfg(target_os = "macos")]
+const SOURCES_VERIFIED: &str = "FERROS_FIXTURE_SOURCES_VERIFIED";
+
+/// Checks that `built` exists and, with `check_age`, that it is at least as new as every
+/// source file of fixture `name` under `crates/ferros-tests/fixtures`.
 ///
 /// Fixtures live in the separate `ferros-fixtures` package, so running `cargo nextest run
 /// -p ferros-tests` alone will not build or rebuild them. Failing loudly here catches a
 /// missing or stale binary immediately instead of testing stale DWARF or spinning in
 /// staging.
 #[cfg(any(target_os = "macos", test))]
-fn verify_fixture_fresh(name: &str, built: &Path) -> Result<(), String>
+fn verify_fixture_fresh(name: &str, built: &Path, check_age: bool) -> Result<(), String>
 {
     use std::io::ErrorKind;
     use std::time::{Duration, Instant};
@@ -379,7 +386,7 @@ fn verify_fixture_fresh(name: &str, built: &Path) -> Result<(), String>
         }
     };
 
-    if let Some(source) = source_newer_than(name, built_mtime) {
+    if check_age && let Some(source) = source_newer_than(name, built_mtime) {
         return Err(format!(
             "fixture '{name}' at {} is older than its source {}; rebuild fixtures with: cargo build -p ferros-fixtures (or \
              run via `just test-integration`)",
@@ -533,7 +540,8 @@ mod tests
     {
         let missing = std::env::temp_dir().join("ferros-nonexistent-fixture-binary-1306");
         let _ = fs::remove_file(&missing);
-        let err = verify_fixture_fresh("hello", &missing).expect_err("missing fixture must fail");
+        let err = verify_fixture_fresh("hello", &missing, true).expect_err("missing fixture must fail");
+        assert!(verify_fixture_fresh("hello", &missing, false).is_err());
         assert!(err.contains("is missing"), "{err}");
         assert!(err.contains("cargo build -p ferros-fixtures"), "{err}");
     }
@@ -550,7 +558,8 @@ mod tests
         file.set_modified(std::time::SystemTime::UNIX_EPOCH).expect("set old mtime");
         drop(file);
 
-        let err = verify_fixture_fresh("hello", &binary).expect_err("stale fixture must fail");
+        let err = verify_fixture_fresh("hello", &binary, true).expect_err("stale fixture must fail");
+        assert_eq!(verify_fixture_fresh("hello", &binary, false), Ok(()));
         assert!(err.contains("is older than its source"), "{err}");
         assert!(err.contains("cargo build -p ferros-fixtures"), "{err}");
         let _ = fs::remove_dir_all(&dir);

@@ -530,21 +530,25 @@ fn json_logpoint_events()
     });
 }
 
-/// Issue #1279: a `collect` logpoint over a 5,000-iteration loop emits zero per-hit
-/// `log` events and one `log_report` at exit with `hits: 5000`, capped series, and the
-/// matching `where` sample.
+/// Issue #1279: a `collect` logpoint over a 500-iteration loop emits zero per-hit `log`
+/// events and one `log_report` at exit with `hits: 500`, capped series, and the matching
+/// `where` sample.
+///
+/// Each hit is two real stops, so 5,000 of them outlast [`transcript::COMMAND_TIMEOUT`] on a
+/// loaded Mac. Every cap a report has is 32 entries; `ferros-core`'s unit tests of
+/// `LogCollector` cover 5,000 hits, past the plain log queue's limit.
 #[test]
-fn logpoint_collect_5000_iterations_yields_one_report_with_where_sample()
+fn logpoint_collect_500_iterations_yields_one_report_with_where_sample()
 {
     run_with_cli(|t| {
         let fixture = fixture!("loop_counter");
         let line = fixture.marker_line("loop_progress");
-        let cmd = format!("break loop_counter.rs:{line} log {{counter}} {{progress}} collect where counter == 3142");
+        let cmd = format!("break loop_counter.rs:{line} log {{counter}} {{progress}} collect where counter == 314");
         let run = transcript::launch_batch_with(
             &t.tag(),
             &fixture,
             &["--json"],
-            &["5000", "--no-sleep"],
+            &["500", "--no-sleep"],
             &[&cmd, "continue"],
             None,
         );
@@ -567,13 +571,13 @@ fn logpoint_collect_5000_iterations_yields_one_report_with_where_sample()
         assert_eq!(reports.len(), 1, "expected exactly one log_report:\n{}", run.stdout);
         let data = &reports[0]["data"];
         assert_eq!(data["breakpoint_id"], 1, "{data}");
-        assert_eq!(data["hits"], 5000, "{data}");
+        assert_eq!(data["hits"], 500, "{data}");
 
         let series = data["series"].as_array().expect("series array");
         assert_eq!(series.len(), 2, "{data}");
         assert_eq!(series[0]["path"], "counter");
         assert_eq!(series[0]["first"], "1");
-        assert_eq!(series[0]["last"], "5000");
+        assert_eq!(series[0]["last"], "500");
         assert_eq!(series[0]["distinct"], 32);
         assert_eq!(series[0]["distinct_capped"], true);
         assert!(
@@ -589,15 +593,15 @@ fn logpoint_collect_5000_iterations_yields_one_report_with_where_sample()
         assert!(series[1].get("distinct_capped").is_none());
         assert_eq!(
             series[1]["runs"],
-            serde_json::json!([{"value": "false", "count": 5000}]),
+            serde_json::json!([{"value": "false", "count": 500}]),
             "{}",
             series[1]
         );
 
         let samples = data["samples"].as_array().expect("samples array");
         assert_eq!(samples.len(), 1, "{data}");
-        assert_eq!(samples[0]["hit"], 3142, "{data}");
-        assert_eq!(samples[0]["text"], "3142 false", "{data}");
+        assert_eq!(samples[0]["hit"], 314, "{data}");
+        assert_eq!(samples[0]["text"], "314 false", "{data}");
         assert!(data.get("samples_dropped").is_none(), "{data}");
     });
 }

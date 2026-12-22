@@ -3,16 +3,16 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{io, thread};
 
-use super::super::Settings;
 use super::super::glyphs::Glyphs;
 use super::super::input::InputThread;
 use super::super::msg::Msg;
 use super::super::signals::Signal;
 use super::super::terminal::Tui;
 use super::super::theme::Theme;
+use super::super::{FrameClock, Settings};
 use super::recent::RecentStore;
 use super::{Choice, LauncherAction, LauncherState, StartError};
 use crate::platform::{self, ProcessEntry};
@@ -151,6 +151,10 @@ impl Loop<'_>
 {
     /// Handle input and start results until a target starts (with its start line,
     /// per-start notices, and whether it has program input) or the user quits.
+    ///
+    /// Redraws are at most one per [`FRAME`](super::super::FRAME): a key after a pause is
+    /// drawn at once, and a burst (a paste, fast typing) becomes a few frames instead of one
+    /// per key.
     fn run<P>(
         &mut self,
         rx: &mpsc::Receiver<Msg>,
@@ -162,13 +166,13 @@ impl Loop<'_>
     {
         let state = &mut *self.state;
         let tui = &mut *self.tui;
-        let mut dirty = true;
+        let mut clock = FrameClock::default();
         // Whether the running start's launch came from the Launch tab's fields.
         let mut record = false;
         loop {
-            if dirty {
+            if clock.wait(Instant::now()).is_some_and(|wait| wait.is_zero()) {
                 tui.terminal().draw(|frame| state.draw(frame))?;
-                dirty = false;
+                clock.drawn(Instant::now());
             }
             if state.is_starting() {
                 match done.try_recv() {
@@ -188,7 +192,7 @@ impl Loop<'_>
                             Err(_) if quit => return Ok(None),
                             Err(error) => state.set_start_error(error),
                         }
-                        dirty = true;
+                        clock.dirty();
                         continue;
                     }
                     Err(mpsc::TryRecvError::Empty) => {}
@@ -197,21 +201,24 @@ impl Loop<'_>
                     }
                 }
             }
-            let msg = if state.is_starting() {
-                match rx.recv_timeout(SPINNER_TICK) {
+            // Until the next frame when one is owed, else until the spinner's next step.
+            let frame = clock.wait(Instant::now());
+            let msg = match frame.or_else(|| state.is_starting().then_some(SPINNER_TICK)) {
+                Some(wait) => match rx.recv_timeout(wait) {
                     Ok(msg) => msg,
                     Err(RecvTimeoutError::Timeout) => {
-                        state.tick_starting();
-                        dirty = true;
+                        if frame.is_none() {
+                            state.tick_starting();
+                            clock.dirty();
+                        }
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => return Ok(None),
-                }
-            } else {
-                let Ok(msg) = rx.recv() else {
-                    return Ok(None);
-                };
-                msg
+                },
+                None => match rx.recv() {
+                    Ok(msg) => msg,
+                    Err(_) => return Ok(None),
+                },
             };
             let action = match msg {
                 Msg::Input(event) => state.handle_event(event),
@@ -223,10 +230,10 @@ impl Loop<'_>
             };
             match action {
                 LauncherAction::None => {}
-                LauncherAction::Redraw => dirty = true,
+                LauncherAction::Redraw => clock.dirty(),
                 LauncherAction::Clear => {
                     tui.clear()?;
-                    dirty = true;
+                    clock.urgent();
                 }
                 LauncherAction::Suspend => {
                     self.input.stop();
@@ -235,14 +242,14 @@ impl Loop<'_>
                     if let Err(error) = suspended {
                         state.set_error(format!("cannot suspend: {error}"));
                     }
-                    dirty = true;
+                    clock.dirty();
                 }
                 LauncherAction::RefreshProcesses => {
                     match list_processes() {
                         Ok(processes) => state.set_processes(processes),
                         Err(error) => state.set_error(format!("cannot list processes: {error}")),
                     }
-                    dirty = true;
+                    clock.dirty();
                 }
                 LauncherAction::Submit(choice) => {
                     // A re-signed launch from the Attach tab (`Ctrl-O`) is not a recent launch.
@@ -252,11 +259,11 @@ impl Loop<'_>
                     if self.jobs.send(choice).is_err() {
                         return Err(io::Error::other("the launcher's start worker stopped"));
                     }
-                    dirty = true;
+                    clock.dirty();
                 }
                 LauncherAction::Quit if state.is_starting() => {
                     state.defer_quit();
-                    dirty = true;
+                    clock.dirty();
                 }
                 LauncherAction::Quit => return Ok(None),
             }

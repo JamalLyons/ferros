@@ -392,6 +392,22 @@ exec sandbox-exec -p '(version 1)(allow default)(deny signal)(allow signal (targ
 EOF
 chmod +x "$work/isolate"
 
+# stop_leftovers DIR: kill what the agent left running in its workspace, such
+# as a debugger in the background or a program that hangs.
+stop_leftovers() {
+    if [ -d /proc/self ]; then
+        for p in /proc/[0-9]*; do
+            echo "${p#/proc/} $(readlink "$p/cwd" 2>/dev/null || true)"
+        done
+    else
+        lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null |
+            awk '/^p/ { pid = substr($0, 2) } /^n/ { print pid, substr($0, 2) }'
+    fi | dir=$(CDPATH='' cd -- "$1" && pwd -P) awk '
+        { path = substr($0, index($0, " ") + 1) "/" }
+        index(path, ENVIRON["dir"] "/") == 1 { print $1 }' |
+        while read -r pid; do kill -KILL "$pid" 2>/dev/null || true; done
+}
+
 # run_one CASE ARM N: one agent run, its check, and its row in results.jsonl.
 run_one() {
     c=$1 arm=$2 n=$3
@@ -449,6 +465,7 @@ run_one() {
         PATH="$run_path" timeout "$timeout_s" \
         "$work/isolate" "$adapter" run "$ws" "$dir/prompt.md" >"$dir/transcript.jsonl" 2>"$dir/agent.stderr" || status=$?
     end=$(date +%s)
+    stop_leftovers "$ws" || true
 
     git -C "$ws" add -A
     git -C "$ws" diff --cached HEAD >"$dir/diff.patch"
@@ -479,8 +496,8 @@ run_one() {
         rm -rf -- "$ws/target"
         cp -R -- "$ws/." "$dir/workspace/"
     fi
-    # A process the agent left behind may still be writing here; the exit trap
-    # removes what is left.
+    # A process that left the workspace may still be writing here; the exit
+    # trap removes what is left.
     rm -rf -- "${work:?}/$c-$arm-$n" || true
 }
 

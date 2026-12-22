@@ -1,0 +1,12 @@
+--- a/src/farm.rs
++++ b/src/farm.rs
+@@ -72,8 +72,8 @@
+ 
+     /// Queues the next attempt of a failed job at the front, or gives up.
+     fn retry(&mut self, mut job: Job, report: &mut Report) {
+-        job.attempt += 1;
+         self.pool.release(job.cost());
++        job.attempt += 1;
+         if job.attempt < Job::MAX_ATTEMPTS {
+             self.waiting.push_front(job);
+         } else {

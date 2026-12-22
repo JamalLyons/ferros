@@ -216,6 +216,10 @@ case $1 in
 version) echo "stage-agent 1.0" ;;
 run)
     cd -- "$2"
+    if [ -n "${FAKE_LEFTOVER:-}" ]; then
+        nohup sleep 600 >/dev/null 2>&1 &
+        echo $! >"$FAKE_LEFTOVER"
+    fi
     [ -z "${FAKE_KILL:-}" ] || kill "$FAKE_KILL" 2>/dev/null || true
     grep -q 'ferros debugger' "$3" || { echo "prompt is missing the debugger text" >&2; exit 1; }
     skills='[]' servers='[]' error=false
@@ -274,8 +278,9 @@ resume_stages() {
 if resume_stages >/dev/null 2>&1; then fail "--resume accepted a run without its --debugger-prompt"; fi
 sleep 600 &
 bystander=$!
-FAKE_KILL=$bystander resume_stages --debugger-prompt >"$work/resume.log" 2>&1 ||
+FAKE_KILL=$bystander FAKE_LEFTOVER="$work/leftover" resume_stages --debugger-prompt >"$work/resume.log" 2>&1 ||
     { kill "$bystander" 2>/dev/null || true; cat "$work/resume.log" >&2; fail "run.sh --resume"; }
+if kill "$(cat "$work/leftover")" 2>/dev/null; then fail "a process the agent left behind is still running"; fi
 alive=1
 kill "$bystander" 2>/dev/null || alive=0
 [ "$(uname -s)" != Darwin ] || [ "$alive" -eq 1 ] || fail "an agent killed a process outside its run"

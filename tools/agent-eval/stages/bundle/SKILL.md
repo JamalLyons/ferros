@@ -77,18 +77,18 @@ ferros launch --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 -
 `ferros rpc launch` keeps one session open and takes one JSON-RPC 2.0 request per line. To drive it from separate shell calls, feed it from a file:
 
 ```sh
-: > /tmp/ferros.in
-nohup sh -c 'tail -f /tmp/ferros.in | ferros rpc launch ./target/debug/my_app > /tmp/ferros.out 2>&1' >/dev/null 2>&1 &
-echo '{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:42"}}' >> /tmp/ferros.in
-echo '{"jsonrpc":"2.0","id":2,"method":"continue","params":{"show":["operands","locals","bt:8"],"view":"agent"}}' >> /tmp/ferros.in
-tail -n 5 /tmp/ferros.out
+: > target/ferros.in
+nohup sh -c 'tail -f target/ferros.in | ferros rpc launch ./target/debug/my_app > target/ferros.out 2>&1' >/dev/null 2>&1 &
+echo '{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:42"}}' >> target/ferros.in
+echo '{"jsonrpc":"2.0","id":2,"method":"continue","params":{"show":["operands","locals","bt:8"],"view":"agent"}}' >> target/ferros.in
+tail -n 5 target/ferros.out
 ```
 
 - `continue`, `next`, `step` and `finish` answer at once with `"state":"running"`; the stop arrives later as an `event/stopped` (or `event/exited`) line, carrying the `show` parts in the agent view.
 - Resume params: `"show": ["operands", "locals", "bt:8"]`, `"view": "agent"`, `"full": true`.
 - For a hang, `continue`, wait, then send `{"jsonrpc":"2.0","id":3,"method":"interrupt"}`: its response is the stop. Then `tasks`, `threads` and `bt --user`.
 - `params` takes `args`, the text you would type after the command, or structured fields (`{"file":"src/main.rs","line":42}`, `{"path":"config.items"}`).
-- End it with `{"jsonrpc":"2.0","id":99,"method":"quit"}` and then `echo >> /tmp/ferros.in`, which lets `tail` exit.
+- End it with `{"jsonrpc":"2.0","id":99,"method":"quit"}` and then `echo >> target/ferros.in`, which lets `tail` exit.
 
 To inspect a process that is already running, use `ferros attach --json -c 'bt --user' -c quit <pid>`; `quit` detaches and leaves it running.
 

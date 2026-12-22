@@ -72,17 +72,17 @@ ferros launch --json -c 'break my_crate::handler' -c continue -c tasks -c 'bt --
 `ferros rpc launch` keeps one session open and takes one JSON-RPC 2.0 request per line. To drive it from separate shell calls, feed it from a file:
 
 ```sh
-: > /tmp/ferros.in
-nohup sh -c 'tail -f /tmp/ferros.in | ferros rpc launch ./target/debug/my_app > /tmp/ferros.out 2>&1' >/dev/null 2>&1 &
-echo '{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:42"}}' >> /tmp/ferros.in
-echo '{"jsonrpc":"2.0","id":2,"method":"continue"}' >> /tmp/ferros.in
-cat /tmp/ferros.out
+: > target/ferros.in
+nohup sh -c 'tail -f target/ferros.in | ferros rpc launch ./target/debug/my_app > target/ferros.out 2>&1' >/dev/null 2>&1 &
+echo '{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:42"}}' >> target/ferros.in
+echo '{"jsonrpc":"2.0","id":2,"method":"continue"}' >> target/ferros.in
+cat target/ferros.out
 ```
 
 - `continue`, `next`, `step` and `finish` answer at once with `"state":"running"`; the stop arrives later as an `event/stopped` (or `event/exited`) line.
 - For a hang, `continue`, wait, then send `{"jsonrpc":"2.0","id":3,"method":"interrupt"}`: its response is the stop. Then `threads` and `bt`.
 - `params` takes `args`, the text you would type after the command, or structured fields (`{"file":"src/main.rs","line":42}`, `{"path":"config.items"}`).
-- End it with `{"jsonrpc":"2.0","id":99,"method":"quit"}` and then `echo >> /tmp/ferros.in`, which lets `tail` exit.
+- End it with `{"jsonrpc":"2.0","id":99,"method":"quit"}` and then `echo >> target/ferros.in`, which lets `tail` exit.
 
 To inspect a process that is already running, use `ferros attach --json -c 'bt' -c quit <pid>`; `quit` detaches and leaves it running.
 

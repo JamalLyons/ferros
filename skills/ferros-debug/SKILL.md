@@ -17,7 +17,7 @@ Ferros is a Rust debugger for macOS on Apple Silicon. Every command below runs n
 2. `ferros --version` must print a version. If it is missing, install it with `brew install jamallyons/tap/ferros` (ask the user before installing).
 3. Build the program with debug info: `cargo build` (the dev profile has it). A release build needs `[profile.release] debug = true`.
 
-The recipes use the agent view, `--delta`, `pin`, `query`, `tasks --chains`, `bt --user` and logpoint `collect`, which came after `0.1.0-beta.2`. If `continue --show ...` fails with `'continue' takes no arguments`, this ferros predates them: see [Older ferros](#older-ferros).
+Use the recipes as written, whatever version ferros reports: a build from source has every feature below and still says `0.1.0-beta.2`. Only if `continue --show ...` fails with `'continue' takes no arguments` is this ferros too old for them: see [Older ferros](#older-ferros).
 
 ## Read a stop in one call: `--show` and `--view agent`
 
@@ -40,6 +40,15 @@ ferros launch --json -c 'break my_crate::parse' -c 'continue --show operands,loc
 - At a stop, `print <path>` (`print config.items[0]`, `print *node`), `bt --user`, `frame <n>`, `next`, `step` and `finish` work as usual.
 
 Output: a `launched` event, then one `response` or `error` line per command, with the program's stdout and stderr as `output` events in between. `data.reason` is `breakpoint`, `watchpoint`, `panic`, `single_step`, `signal`, `fault`, `interrupted`, `exited`, `killed` or `other`. After an `exited` or `killed` stop, remaining commands that need a live process are skipped together with one `not_attached` error (`error.detail.skipped`). The exit status is 0 when every command succeeded and 1 otherwise.
+
+Then pick the recipe that fits the question, so you do not stop or print once per item:
+
+| Question | Use |
+| --- | --- |
+| Which entries of a big `Vec` or map are wrong? | `query <path> \| where ...` |
+| When does a value go wrong over many iterations? | a logpoint with `collect`, or `break ... if` on the bad value |
+| Which step changes a variable it should not? | `--delta` on every resume |
+| What is a hang waiting for? | `tasks --chains` (Tokio), or `threads` and `bt --user` |
 
 ## Recipe: find where a panic happens
 
@@ -150,27 +159,27 @@ ferros launch --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 -
 
 ## Recipe: a live session across separate shell calls
 
-`ferros rpc launch` keeps one session open and takes one JSON-RPC 2.0 request per line. To drive it from separate shell calls, feed it from a file:
+`ferros rpc launch` keeps one session open and takes one JSON-RPC 2.0 request per line. To drive it from separate shell calls, feed it from a file in the project, so that two sessions never share one:
 
 ```sh
-: > /tmp/ferros.in
-nohup sh -c 'tail -f /tmp/ferros.in | ferros rpc launch ./target/debug/my_app > /tmp/ferros.out 2>&1' >/dev/null 2>&1 &
-echo '{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:42"}}' >> /tmp/ferros.in
-echo '{"jsonrpc":"2.0","id":2,"method":"continue","params":{"show":["operands","locals","bt:8"],"view":"agent"}}' >> /tmp/ferros.in
-tail -n 5 /tmp/ferros.out
+: > target/ferros.in
+nohup sh -c 'tail -f target/ferros.in | ferros rpc launch ./target/debug/my_app > target/ferros.out 2>&1' >/dev/null 2>&1 &
+echo '{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:42"}}' >> target/ferros.in
+echo '{"jsonrpc":"2.0","id":2,"method":"continue","params":{"show":["operands","locals","bt:8"],"view":"agent"}}' >> target/ferros.in
+tail -n 5 target/ferros.out
 ```
 
 - `continue`, `next`, `step` and `finish` answer at once with `"state":"running"`; the stop arrives later as an `event/stopped` (or `event/exited`) line, carrying the `show` parts in the agent view.
 - Resume params: `"show": ["operands", "locals", "bt:8"]`, `"view": "agent"`, `"delta": true`, `"base": <n>`, `"full": true`. `query` takes `{"query": "map | where < 0"}`; `tasks` takes `{"chains": true}`; `break` takes `{"args": "src/main.rs:95 log x={x} collect"}`, and a collected logpoint's summary arrives as `event/log_report`.
 - For a hang, `continue`, wait, then send `{"jsonrpc":"2.0","id":3,"method":"interrupt"}`: its response is the stop. Then `tasks --chains`, `threads` and `bt --user`.
 - `params` takes `args`, the text you would type after the command, or structured fields (`{"file":"src/main.rs","line":42}`, `{"path":"config.items"}`).
-- End it with `{"jsonrpc":"2.0","id":99,"method":"quit"}` and then `echo >> /tmp/ferros.in`, which lets `tail` exit.
+- End it with `{"jsonrpc":"2.0","id":99,"method":"quit"}` and then `echo >> target/ferros.in`, which lets `tail` exit.
 
 To inspect a process that is already running, use `ferros attach --json -c 'bt --user' -c quit <pid>`; `quit` detaches and leaves it running.
 
 ## Older ferros
 
-`ferros 0.1.0-beta.2` and older reject `--show`, `--view`, `--delta`, `pin`, `query`, `tasks --chains`, `bt --user` and `collect`. With them:
+The released `ferros 0.1.0-beta.2` and older reject `--show`, `--view`, `--delta`, `pin`, `query`, `tasks --chains`, `bt --user` and `collect`. With them:
 
 - Replace `continue --show ... --view agent` with `-c continue -c locals -c 'bt 12'`.
 - Replace `query` with `print map["key"]` for a known key, or page with `expand_value <handle> <start> <count>` using the `children_handle` from `print` or `locals`.

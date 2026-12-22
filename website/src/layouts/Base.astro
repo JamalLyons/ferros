@@ -5,7 +5,7 @@ import '../styles/tokens.css';
 import '../styles/chrome.css';
 import SiteFooter from '../components/SiteFooter.astro';
 import SiteHeader from '../components/SiteHeader.astro';
-import { shareImage, site } from '../data/site';
+import { shareImage, shareImageAlt, site } from '../data/site';
 import { BLOG_TITLE } from '../lib/blog';
 import { colors } from '../theme';
 
@@ -47,15 +47,13 @@ const canonical = new URL(Astro.url.pathname, site).href;
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1280" />
     <meta property="og:image:height" content="640" />
-    <meta
-      property="og:image:alt"
-      content="The Ferros logo and name beside a screenshot of its terminal UI stopped in a Rust program"
-    />
+    <meta property="og:image:alt" content={shareImageAlt} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@ferros_rs" />
     <meta name="twitter:title" content={shareTitle} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={shareImage} />
+    <meta name="twitter:image:alt" content={shareImageAlt} />
     <slot name="head" />
   </head>
   <body>

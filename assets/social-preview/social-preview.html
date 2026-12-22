@@ -1,28 +1,22 @@
-<!doctype html><html><head><meta charset="utf-8"><style>
-@font-face{font-family:SG;src:url(https://cdn.jsdelivr.net/npm/@fontsource-variable/schibsted-grotesk@5.1.0/files/schibsted-grotesk-latin-wght-normal.woff2) format('woff2');font-weight:100 900}
-@font-face{font-family:MM;src:url(https://cdn.jsdelivr.net/npm/@fontsource-variable/martian-mono@5.1.0/files/martian-mono-latin-wght-normal.woff2) format('woff2');font-weight:100 900}
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Ferros social preview</title><style>
+/* The landing page's hero as a card: art and colors from website/themes/bore, sizes set by hand. */
+@font-face{font-family:SG;src:url(https://cdn.jsdelivr.net/npm/@fontsource-variable/schibsted-grotesk@5.3.0/files/schibsted-grotesk-latin-wght-normal.woff2) format('woff2');font-weight:400 900}
+@font-face{font-family:MM;src:url(https://cdn.jsdelivr.net/npm/@fontsource-variable/martian-mono@5.3.0/files/martian-mono-latin-wght-normal.woff2) format('woff2');font-weight:100 800}
 html,body{margin:0;width:1280px;height:640px;overflow:hidden}
-body{background:radial-gradient(ellipse 70% 90% at 18% 40%,#232931 0%,#14171b 65%);color:#e7eaee;font-family:SG,sans-serif;position:relative}
-.left{position:absolute;left:64px;top:0;bottom:0;width:430px;display:flex;flex-direction:column;justify-content:center}
-.logo{width:150px;height:150px;margin-left:-10px;filter:drop-shadow(0 10px 24px rgba(0,0,0,.55))}
-h1{font-size:92px;font-weight:700;letter-spacing:-3px;margin:10px 0 6px;line-height:1}
-.tag{font-size:31px;line-height:1.22;color:#e7eaee;font-weight:500;margin:0 0 26px}
-.tag b{color:#ec9a5a;font-weight:600}
-.meta{font-family:MM;font-size:15px;color:#9aa4b0;letter-spacing:.2px;line-height:1.9}
-.meta span{color:#d0773a}
-.win{position:absolute;left:520px;top:92px;width:740px;border-radius:12px;background:#1c2026;border:1px solid #353d47;box-shadow:0 30px 70px rgba(0,0,0,.6),0 0 0 1px rgba(0,0,0,.4);overflow:hidden}
-.bar{height:30px;display:flex;align-items:center;gap:8px;padding-left:14px;background:#242a31;border-bottom:1px solid #353d47}
-.bar i{width:11px;height:11px;border-radius:50%;background:#4a535e;display:block}
-.bar i:first-child{background:#d0773a}
-.win img{display:block;width:740px}
-.rule{position:absolute;left:0;right:0;bottom:0;height:5px;background:linear-gradient(90deg,#8a4318,#ec9a5a 40%,#d0773a)}
+body{position:relative;background:#121518;color:#eef0f1;font-family:SG,sans-serif}
+.art{position:absolute;left:0;top:-64px;width:1280px;height:800px}
+.shade{position:absolute;inset:0;background:linear-gradient(90deg,#121518d9 0,#121518c7 500px,#12151800 800px)}
+.text{position:absolute;inset:56px auto 56px 64px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:18px;font-size:42px;font-weight:650;letter-spacing:-.015em;line-height:1}
+.brand img{width:64px;height:64px}
+h1{margin:auto 0;font-size:84px;font-weight:700;letter-spacing:-.04em;line-height:.98}
+p{margin:0;font-family:MM,monospace;font-size:20px;font-stretch:80%;color:#eef0f1}
 </style></head><body>
-<div class="left">
-<img class="logo" src="../Ferros_Logo_v3.png" alt="">
-<h1>Ferros</h1>
-<p class="tag">A debugger for Rust,<br><b>written in Rust.</b></p>
-<div class="meta"><span>macOS</span> · Apple Silicon · no LLDB<br>TUI · REPL · DAP · JSON-RPC</div>
+<img class="art" src="../../website/themes/bore/desktop.png" alt="">
+<div class="shade"></div>
+<div class="text">
+<div class="brand"><img src="../../website/public/favicon.svg" alt="">Ferros</div>
+<h1>The debugger<br>that understands<br>Rust</h1>
+<p>macOS on Apple Silicon</p>
 </div>
-<div class="win"><div class="bar"><i></i><i></i><i></i></div><img src="../../website/public/demo-poster.jpg" alt=""></div>
-<div class="rule"></div>
 </body></html>

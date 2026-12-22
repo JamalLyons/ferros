@@ -106,6 +106,8 @@ final class BenchAgentsTests: XCTestCase {
         XCTAssertNil(phase("test", 1, 1, status: 100, failed: ["x"]).problem)
         XCTAssertNotNil(phase("test", 1, 1, status: 101, tests: nil).problem)
         XCTAssertNotNil(phase("test-integration", 1, 1, status: 86).problem)
+        // A failed test does not hide a leaked fixture.
+        XCTAssertNotNil(phase("test-integration", 1, 1, status: 86, failed: ["x"]).problem)
     }
 
     func testTable() {

@@ -15,7 +15,7 @@
 // path. Load average, swap and free memory are the whole machine's; a worktree's row shows
 // their extremes while that worktree's loop was running.
 //
-// Cleanup, on every way out including SIGINT, SIGTERM and SIGHUP: SIGKILL the running phases'
+// Cleanup, on every way out including SIGINT, SIGQUIT, SIGTERM and SIGHUP: SIGKILL the running phases'
 // sessions and everything executing from the temporary directory, then remove exactly the
 // worktrees created here. It never runs `git worktree prune`, which would also drop other
 // worktrees whose directory is only missing for now (an unmounted volume).
@@ -31,7 +31,7 @@ extension Commands {
         run: BenchAgents.main)
 }
 
-/// The last SIGINT, SIGTERM or SIGHUP received; 0 when none. Written by the signal handler.
+/// The last SIGINT, SIGQUIT, SIGTERM or SIGHUP received; 0 when none. Written by the signal handler.
 private var receivedSignal: sig_atomic_t = 0
 
 /// Namespace for `ferros-dev bench-agents`.
@@ -68,7 +68,7 @@ enum BenchAgents {
         Run it on an otherwise idle machine; load, swap and free memory are machine-wide.
 
         Exit status: 0 measured (test failures are reported, not an error), 1 a phase failed
-        without a failed test (a build error, a leaked fixture), 2 usage or setup error,
+        for another reason (a build error, a failed doctest, a leaked fixture), 2 usage or setup error,
         128 + signal when interrupted.
         """
 
@@ -211,11 +211,12 @@ enum BenchAgents {
         }
 
         /// Why this phase is not a valid measurement; nil when it ran its tests, whether or
-        /// not some failed.
+        /// not some failed. nextest exits 100 for failed tests; anything else (86 for a leaked
+        /// fixture, 101 for a build error or a failed doctest) is reported even beside them.
         var problem: String? {
             if tests == nil { return "`just \(name)` exited \(status) without a test report" }
-            if status != 0 && failed.isEmpty { return "`just \(name)` exited \(status) although no test failed" }
-            return nil
+            if status == 0 || (status == 100 && !failed.isEmpty) { return nil }
+            return "`just \(name)` exited \(status), which its \(failed.count) failed tests do not explain"
         }
     }
 
@@ -581,7 +582,10 @@ enum BenchAgents {
     static func main(_ args: [String]) -> Int32 {
         do {
             let o = try parse(args)
-            for sig in [SIGINT, SIGTERM, SIGHUP] { signal(sig) { receivedSignal = $0 } }
+            for sig in [SIGINT, SIGQUIT, SIGTERM, SIGHUP] { signal(sig) { receivedSignal = $0 } }
+            // Output into a closed pipe must not end the run before its cleanup. A handler, not
+            // SIG_IGN, which the phases would inherit.
+            signal(SIGPIPE) { _ in }
             return try bench(o)
         } catch Bench.Stop.help {
             print(usage)

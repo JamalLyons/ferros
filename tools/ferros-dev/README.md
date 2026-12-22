@@ -43,7 +43,7 @@ Every subcommand exits 0 on success and 2 on a usage error. The other statuses:
 - `signed-ferros` exits 1 when the build or signing failed.
 - `runner` exits with the executable's status, or 126/127 when exec fails.
 - `bench` exits 1 when a ferros run failed and 2 on a setup error. A regression is only a warning, so it still exits 0.
-- `bench-agents` exits 1 when a phase failed without a failed test and 128 + signal when interrupted. Failed tests are results, so it still exits 0.
+- `bench-agents` exits 1 when a phase failed for a reason other than a failed nextest test (a build error, a failed doctest, a leaked fixture) and 128 + signal when interrupted. Failed nextest tests are results, so it still exits 0.
 - `storage clean` exits 1 when the clean hit errors.
 - `reap --watch` exits 86 on a leaked fixture and 70 when it could not follow the command.
 

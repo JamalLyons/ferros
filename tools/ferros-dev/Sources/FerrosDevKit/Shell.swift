@@ -158,6 +158,13 @@ public func gitArgs(_ repo: String, _ args: [String]) -> Output {
     run("git", ["-C", repo] + args)
 }
 
+/// Prints `message` to stderr. Uses write(2) and ignores errors: `FileHandle.write` raises an
+/// exception when stderr is gone (a closed terminal), which would skip the caller's cleanup.
 public func warn(_ message: String) {
-    FileHandle.standardError.write(Data((message + "\n").utf8))
+    let bytes = Array((message + "\n").utf8)
+    var sent = 0
+    while sent < bytes.count {
+        let n = bytes.withUnsafeBytes { write(STDERR_FILENO, $0.baseAddress! + sent, bytes.count - sent) }
+        if n > 0 { sent += n } else if n == 0 || errno != EINTR { return }
+    }
 }

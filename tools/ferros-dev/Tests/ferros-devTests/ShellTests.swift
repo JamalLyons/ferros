@@ -34,4 +34,19 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(out.stderr, "err\n")
         XCTAssertFalse(out.timedOut)
     }
+
+    /// With stderr's reader gone, `warn` returns, so a caller's cleanup still runs.
+    func testWarnSurvivesAClosedStderr() {
+        let oldHandler = signal(SIGPIPE, SIG_IGN)
+        let saved = dup(STDERR_FILENO)
+        var ends: [Int32] = [-1, -1]
+        XCTAssertEqual(pipe(&ends), 0)
+        close(ends[0])
+        dup2(ends[1], STDERR_FILENO)
+        close(ends[1])
+        warn("nobody reads this")
+        dup2(saved, STDERR_FILENO)
+        close(saved)
+        signal(SIGPIPE, oldHandler)
+    }
 }

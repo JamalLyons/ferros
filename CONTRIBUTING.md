@@ -460,7 +460,7 @@ It prints one row per worktree and one for all together, and writes JSON with ev
 - **Peak load average, peak swap and lowest free memory.** These are the whole machine's while that worktree's loop ran, so use an otherwise idle machine. Cached files count as free.
 - **Failures**, summed over the runs, with the name of each failed test below the table. Each phase's output is in `target/bench-agents/logs/`.
 
-The exit status is 0 even when tests failed. It is 1 when a phase failed without a failed test (a build error, a leaked fixture), 2 on a setup error, and 128 plus the signal number when interrupted. Ctrl-C (or SIGTERM or SIGHUP) kills the loops and their fixtures and removes the temporary worktrees. Only SIGKILL leaves them behind: `git worktree list` shows them under a `ferros-bench-agents-` directory, and `git worktree remove --force` removes them.
+The exit status is 0 even when tests failed. It is 1 when a phase failed for another reason (a build error, a failed doctest, a leaked fixture), 2 on a setup error, and 128 plus the signal number when interrupted. Ctrl-C (or SIGQUIT, SIGTERM or SIGHUP, as when the terminal closes) kills the loops and their fixtures and removes the temporary worktrees. Only SIGKILL leaves them behind: `git worktree list` shows them under a `ferros-bench-agents-` directory, and `git worktree remove --force` removes them.
 
 It is not a CI gate and has no checked-in baseline.
 

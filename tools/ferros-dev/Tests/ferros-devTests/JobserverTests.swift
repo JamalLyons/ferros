@@ -15,6 +15,18 @@ final class JobserverTests: XCTestCase {
         XCTAssertEqual(Jobserver.tokens(cores: 1, agents: 1), 1)
     }
 
+    func testSizeShrinksAtOnceAndGrowsLate() {
+        var size = Jobserver.Size(cores: 10)
+        XCTAssertEqual(size.update(agents: 0, now: 0), 8, "room for four that start together")
+        XCTAssertEqual(size.update(agents: 1, now: 1), 8)
+        XCTAssertEqual(size.update(agents: 4, now: 2), 8)
+        XCTAssertEqual(size.update(agents: 3, now: 3), 8, "one is between two commands")
+        XCTAssertEqual(size.update(agents: 4, now: 4), 8)
+        XCTAssertEqual(size.update(agents: 1, now: 5), 8)
+        XCTAssertEqual(size.update(agents: 1, now: 5 + Jobserver.growAfter), 9)
+        XCTAssertEqual(size.update(agents: 6, now: 9), 6)
+    }
+
     func testTestThreads() {
         XCTAssertNil(Jobserver.testThreads(cores: 10, agents: 1))
         XCTAssertEqual(Jobserver.testThreads(cores: 10, agents: 2), 5)
@@ -152,7 +164,8 @@ final class JobserverTests: XCTestCase {
         XCTAssertTrue(try ensure(first, "/w1").contains("--jobserver-auth=fifo:\(pool.fifo)"))
         let holder = Self.holders(pool)
         XCTAssertEqual(holder.count, 1)
-        XCTAssertEqual(free(), Jobserver.tokens(cores: cores, agents: 1))
+        XCTAssertEqual(free(), Jobserver.tokens(cores: cores, agents: Jobserver.crowd))
+        eventually("tokens for 1 agent") { free() == Jobserver.tokens(cores: cores, agents: 1) }
 
         // A second command in the same worktree is the same agent.
         XCTAssertFalse(try ensure(try client(), "/w1").contains("NEXTEST_TEST_THREADS"))
@@ -172,6 +185,7 @@ final class JobserverTests: XCTestCase {
         _ = try ensure(try client(), "/w1")
         let full = Jobserver.tokens(cores: cores, agents: 1)
         try XCTSkipIf(full < 3)
+        eventually("tokens for 1 agent") { free() == full }
         let build = Process()
         build.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
         build.arguments = ["-e", "open(F, '+<', $ARGV[0]) or die; sysread(F, $b, 1) for 1..3; sleep 60", pool.fifo]
@@ -197,7 +211,7 @@ final class JobserverTests: XCTestCase {
         _ = try ensure(c, "/w1")
         let second = try XCTUnwrap(Self.holders(pool).first)
         XCTAssertNotEqual(first, second)
-        XCTAssertEqual(free(), Jobserver.tokens(cores: cores, agents: 1), "a fresh FIFO, not the one a token is missing from")
+        XCTAssertEqual(free(), Jobserver.tokens(cores: cores, agents: Jobserver.crowd), "a fresh FIFO, not the one a token is missing from")
 
         kill(second, SIGTERM)
         eventually("the holder is gone") { Self.holders(pool).isEmpty }

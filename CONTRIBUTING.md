@@ -304,6 +304,18 @@ Contributors and agents often work in several git worktrees at once. [Worktrunk]
 - `wt merge` rebases, then runs the pre-PR checks as its `pre-merge` hook. `wt hook pre-merge` runs them on their own.
 - `wt remove` kills the worktree's leaked fixtures (`pre-remove`) before deleting it.
 
+<a id="compile-permits"></a>
+### Compile permits
+
+On macOS, the `just` recipes that build or test run cargo through `scripts/permits.sh`, so all your worktrees share one pool of compile permits instead of each starting a rustc per core. One active worktree gets every core; more of them together run at most two more rustc processes than there are cores. While other worktrees are active, nextest also runs fewer tests at once: the cores divided by the active worktrees, but at least 3.
+
+There is nothing to set up. The first recipe starts a small background process, the holder, which exits after ten minutes without use. `tools/ferros-dev/run.sh jobserver status` shows it, the free permits and the active worktrees.
+
+- A `NEXTEST_TEST_THREADS` or make jobserver you set yourself is kept.
+- `FERROS_PERMITS=0 just <recipe>` runs without the pool. CI (any environment with `CI` set) and Linux never use it.
+- To give another command its share, run `sh scripts/permits.sh cargo build ...`. Plain `cargo` commands and `just warm-seed` stay outside the pool.
+- If the pool cannot be set up, the command runs without it and says so. Killing the holder does not fail a running build, and the next recipe starts a new one.
+
 ### T3 Code project scripts
 
 T3 Code creates worktrees without `wt`, so these hooks do not run there. Instead, each person adds two project scripts once in their own T3 app (top-right panel, **Add project script**). They are stored per machine, not in the repository, and scripts set through T3's API are ignored.
@@ -368,6 +380,7 @@ Adding a subcommand: shared helpers (process running, terminal output and tables
 | `oracle` | `just oracle` | Cross-check Ferros's backtraces and images against LLDB. |
 | `bench` | `just bench` | Measure Ferros's own memory and CPU use on fixed scenarios. |
 | `bench-agents` | `just bench-agents` | Measure what N worktrees running the test loop at once cost; see [`bench-agents`](#bench-agents). |
+| `jobserver` | most build and test recipes, through `scripts/permits.sh` | Share one pool of compile permits between all worktrees; see [Compile permits](#compile-permits). |
 | `signed-ferros` | | Build `ferros` (`--release` for a release build) and print the path of a signed copy. |
 | `runner` | `.cargo/config.toml` via `scripts/cargo-test-runner.sh` | Cargo target runner: ad-hoc sign each executable Cargo runs with the debugger entitlement, then exec it; see [`runner`](#runner). |
 

@@ -10,6 +10,9 @@
 // and keeps it open. It also owns the token count:
 //
 // - Every cargo runs one job without a token, so the pool shrinks as agents join: `tokens`.
+//   Tokens in use cannot be taken back, so the pool starts at the size for `crowd` agents and
+//   grows only once it may stay larger for `growAfter` seconds: `Size`. Until an agent that
+//   joins later is paid for by a returned token, one rustc more than intended can run.
 // - A build that is killed (Ctrl-C, an agent's timeout) never returns its tokens. Nobody can
 //   see which tokens are lost, so `Ledger` compares the tokens missing from the FIFO with the
 //   most its open clients can hold, and replaces the rest.
@@ -48,6 +51,11 @@ enum Jobserver {
     static let auditEvery = 8
     /// The holder exits after this many seconds without a client.
     static let idleExit = 600.0
+    /// Agents to expect while there are none: several often start at the same moment.
+    static let crowd = 4
+    /// Seconds the pool stays small after agents left. One that runs several commands in a
+    /// row is gone for a moment between them.
+    static let growAfter = 3.0
     /// Seconds `ensure` waits for a holder to come up.
     static let startTimeout = 3.0
 
@@ -75,6 +83,31 @@ enum Jobserver {
     /// `cores` rustc for one agent, as without the pool, and `cores + 2` for more.
     static func tokens(cores: Int, agents: Int) -> Int {
         max(1, min(cores - 1, cores + 2 - agents))
+    }
+
+    /// The pool's size over time: shrinks at once, grows after `growAfter` seconds.
+    struct Size: Equatable {
+        let cores: Int
+        private(set) var tokens: Int
+        private var growing: Double?
+
+        init(cores: Int) {
+            self.cores = cores
+            tokens = Jobserver.tokens(cores: cores, agents: crowd)
+        }
+
+        /// The size with `agents` active at `now`, in seconds on any clock.
+        mutating func update(agents: Int, now: Double) -> Int {
+            let wanted = Jobserver.tokens(cores: cores, agents: agents > 0 ? agents : crowd)
+            if wanted > tokens {
+                let since = growing ?? now
+                growing = since
+                guard now - since >= growAfter else { return tokens }
+            }
+            tokens = wanted
+            growing = nil
+            return tokens
+        }
     }
 
     /// Test threads for each of `agents` nextest runs; nil leaves nextest's default, one per core.
@@ -272,9 +305,11 @@ enum Jobserver {
         /// A FIFO left by a killed holder, whose tokens may be gone.
         var stale: [UInt64]?
         while true {
-            let running = try held(pool)
-            if running, let fifo = pool.fifoIdentity(), fifo != stale { break }
-            if !running, !started {
+            // `held` takes the lock for a moment, which would turn away the holder just started.
+            // That one shows itself by its FIFO, which it makes once it has the lock.
+            if try started || held(pool) {
+                if let fifo = pool.fifoIdentity(), fifo != stale { break }
+            } else {
                 stale = pool.fifoIdentity()
                 try start(pool)
                 started = true
@@ -313,7 +348,8 @@ enum Jobserver {
         guard gauge >= 0 else { throw failure(new) }
         defer { close(gauge) }
         var ledger = Ledger()
-        resize(fd, &ledger, to: tokens(cores: cores, agents: pool.agents().count), wait: 0)
+        var size = Size(cores: cores)
+        resize(fd, &ledger, to: size.update(agents: pool.agents().count, now: Date().timeIntervalSince1970), wait: 0)
         guard rename(new, pool.fifo) == 0 else { throw failure(pool.fifo) }
         let identity = pool.fifoIdentity()
 
@@ -337,7 +373,7 @@ enum Jobserver {
             }
             if agents > 0, ticks % auditEvery == 0 { audit(gauge, pool.fifo, &ledger) }
             ticks += 1
-            resize(fd, &ledger, to: tokens(cores: cores, agents: agents), wait: tick)
+            resize(fd, &ledger, to: size.update(agents: agents, now: Date().timeIntervalSince1970), wait: tick)
         }
     }
 

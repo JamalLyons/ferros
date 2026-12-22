@@ -92,6 +92,8 @@ plan crates/ferros/src/tui/driver.rs
 check "TUI source runs the TUI area and the CLI's unit tests" \
     '[ "$rc" = 0 ] && [ "$unit" = "package(=ferros)" ] && [ "$integration" = "$tui" ]'
 
+check "a scoped source change names the lints it leaves out" 'case $out in *"just check-boundary"*) ;; *) false ;; esac'
+
 for path in crates/ferros-core/src/session/mod.rs crates/ferros-core/src/values/mod.rs crates/ferros-macos/src/lib.rs \
     crates/ferros-controller/src/lib.rs crates/ferros-tests/src/harness/mod.rs crates/ferros-tests/fixtures/hello.rs \
     crates/ferros-tests/build.rs crates/ferros/Cargo.toml Cargo.lock JustFile .config/nextest.toml \
@@ -117,7 +119,7 @@ plan crates/ferros-core/src/async_rt/mod.rs
 check "async runtime source" \
     '[ "$unit" = "rdeps(=ferros-core)" ] && case $integration in *async_tokio*tui::async_tasks*) ;; *) false ;; esac'
 plan crates/ferros-lints/tests/core_layers.rs
-check "lints run no integration test" '[ "$unit" = "package(=ferros-lints)" ] && [ "$integration" = none ]'
+check "lints run no integration test" '[ "$unit" = "package(=ferros-lints)" ] && [ "$integration" = none ] && case $out in *check-boundary*) false ;; esac'
 
 plan $native/stepping.rs
 check "an edited area runs alone" \
@@ -215,9 +217,10 @@ listed() { case "|$2|" in *"|$1|"*) ;; *) false ;; esac }
 for area in $(sed -n 's/^mod \([a-z0-9_]*\);$/\1/p' "$real_native/main.rs"); do
     out=$area
     [ "$area" != tui ] || continue
+    # The three ferros-tests modules that start `ferros`, whichever helper an area imports.
     if listed "$area" "$engine_only_areas"; then
         check "$area starts no ferros binary (else drop it from engine_only_areas)" \
-            '! uses "$area" "ferros_bin|launch_batch|FERROS_BIN|DapClient|JsonSession|tui_screen"'
+            '! uses "$area" "transcript|dap_client|tui_screen|ferros_bin|FERROS_BIN"'
     fi
     if uses "$area" "DapClient"; then
         check "$area speaks DAP, so dap_areas lists it" 'listed "$area" "$dap_areas"'

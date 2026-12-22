@@ -18,10 +18,10 @@ set -eu
 # ---- Area lists: modules of crates/ferros-tests/tests/native, `|`-separated ----
 
 # Areas that never start the `ferros` binary, so no change to the CLI reaches them.
-engine_only_areas="async_futures|async_stepping|async_tokio_unstable|breakpoints|code_writes|debuginfo"
+engine_only_areas="async_futures|async_stepping|breakpoints|code_writes|debuginfo"
 engine_only_areas="$engine_only_areas|disassemble|error_codes|exit_watcher|fixture_staging|fixtures"
 engine_only_areas="$engine_only_areas|lifecycle|live_breakpoints|macos_crate|memory_reads|no_debug_info"
-engine_only_areas="$engine_only_areas|non_local_exits|process_group|process_list|recording|replay|sdk"
+engine_only_areas="$engine_only_areas|non_local_exits|process_group|process_list|replay|sdk"
 engine_only_areas="$engine_only_areas|signal_tracing|single_step|smoke|stdio_pty|symbols|symbols_index"
 engine_only_areas="$engine_only_areas|threads_stops|types|universal_images|values_query"
 
@@ -65,6 +65,7 @@ everything() { unit=all integration=all; }
 # ---- The table: first match wins ----
 
 map_path() {
+    case "$1" in crates/*.rs) rust=1 ;; esac
     case "$1" in
         # Editor and agent files, release notes, CI: no Cargo test reads them.
         vendor/* | .agents/* | .claude/* | .cursor/* | .github/* | changelog.d/* | CHANGELOG.md) ;;
@@ -191,7 +192,7 @@ staged=$(git diff --cached --name-only --no-renames "$merge_base" --)
 untracked=$(git ls-files --others --exclude-standard)
 paths=$(printf '%s\n' "$changed" "$staged" "$untracked" | sed '/^$/d' | LC_ALL=C sort -u)
 
-shell=0 full_path=""
+shell=0 rust=0 full_path=""
 while IFS= read -r path; do
     [ -n "$path" ] || continue
     map_path "$path"
@@ -211,6 +212,11 @@ echo "test-affected: $count changed path(s) since $(git rev-parse --short "$merg
 echo "unit: ${unit:-none}"
 echo "integration: ${integration:-none}"
 [ "$shell" = 0 ] || echo "note: shell scripts changed; run \`just test-scripts\`"
+# ferros-lints scans every crate's sources; it is a gate of its own, not part of this loop.
+case "$rust$unit" in
+    0* | 1all | *ferros-lints*) ;;
+    *) echo "note: boundary and file-map lints are not included; \`just check-boundary\` runs them" ;;
+esac
 [ "$plan_only" = 0 ] || exit 0
 
 case "$unit" in

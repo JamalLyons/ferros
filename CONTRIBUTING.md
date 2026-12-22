@@ -111,7 +111,7 @@ Tests run under [cargo-nextest](https://nexte.st), configured in `.config/nextes
 
 Both `just test` and `just test-integration` print nothing for passing tests. Set `VERBOSE=1` to see every test.
 
-While you work, run `just test-affected`. It looks at every path you changed since the merge base with `trunk`, uncommitted and untracked files included, prints the nextest filtersets it chose, and runs only those tests. A change under `crates/ferros/src/tui/`, for example, runs the CLI's unit tests and the `tui::` integration tests. Shared engine code, Cargo files and any path without a row in the table run both full suites. The table is in `scripts/test-affected.sh`; `sh scripts/test-affected.sh --plan` prints the choice without running anything. It leaves out doctests and lints, so run `just check` before you open a pull request.
+While you work, run `just test-affected`. It looks at every path you changed since the merge base with `trunk`, uncommitted and untracked files included, prints the nextest filtersets it chose, and runs only those tests. A change under `crates/ferros/src/tui/`, for example, runs the CLI's unit tests and the `tui::` integration tests. Shared engine code, Cargo files and any path without a row in the table run both full suites. The table is in `scripts/test-affected.sh`; `sh scripts/test-affected.sh --plan` prints the choice without running anything. A scoped run leaves out doctests, Clippy and the source checks in `just check-boundary`, so run `just check` before you open a pull request.
 
 You can also pick the tests yourself. A bare filter matches any test whose name contains it:
 

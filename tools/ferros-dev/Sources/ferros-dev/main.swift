@@ -14,6 +14,7 @@ enum Commands {
         oracle,
         bench,
         benchAgents,
+        testTimes,
         jobserver,
         signedFerros,
         runner,

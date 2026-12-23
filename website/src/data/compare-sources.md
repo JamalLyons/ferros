@@ -2,7 +2,7 @@
 
 Internal. Not published on the site. Every cell of `compareRows` in `compare.ts` is backed by an entry here. When you change a cell, update its entry and the date.
 
-Last reviewed: 2026-12-03 (Ferros watchpoints row: 2026-12-17; Expressions recheck and the Terminal UI, Stop on panic and Coding agents rows: 2026-12-18; Ferros coding agents cell: 2026-12-21). Versions checked: LLDB from Xcode (`lldb-2103.0.34.407`) and LLVM 23.1.7 docs, GDB 18.1 (2026-09-25), CodeLLDB v1.12.3 (2026-08-23), RustRover 2026.3, Rust 1.100.0.
+Last reviewed: 2026-12-03 (Ferros watchpoints row: 2026-12-17; Expressions recheck and the Terminal UI, Stop on panic and Coding agents rows: 2026-12-18; Ferros coding agents cell: 2026-12-23). Versions checked: LLDB from Xcode (`lldb-2103.0.34.407`) and LLVM 23.1.7 docs, GDB 18.1 (2026-09-25), CodeLLDB v1.12.3 (2026-08-23), RustRover 2026.3, Rust 1.100.0.
 
 LLDB and GDB were tested by hand on an Apple Silicon Mac against the `docs/guide/walkthrough.md` program. CodeLLDB and RustRover were checked from their documentation only, as agreed with the maintainer.
 
@@ -96,7 +96,7 @@ LLDB and GDB were tested by hand on an Apple Silicon Mac against the `docs/guide
 
 | Tool | Cell | Source |
 |---|---|---|
-| Ferros | MCP server (ferros-mcp), ferros rpc and --json | `crates/ferros-mcp` is in the `0.1.0-beta.3` tag, and the Homebrew formula installs `ferros-mcp` beside `ferros` (checked 2026-12-22: `brew upgrade` puts `ferros-mcp 0.1.0-beta.3` on `PATH`); `crates/ferros-tests/tests/native/mcp.rs`; `crates/ferros/src/rpc/`; `docs/guide/agents.md`; `crates/ferros-tests/tests/native/cli_rpc.rs` |
+| Ferros | MCP server (ferros-mcp), ferros rpc and --json | `crates/ferros-mcp` is in the `0.1.0-beta.4` tag, and the Homebrew formula installs `ferros-mcp` beside `ferros` (checked 2026-12-23: `brew upgrade` puts `ferros-mcp 0.1.0-beta.4` on `PATH`); `crates/ferros-tests/tests/native/mcp.rs`; `crates/ferros/src/rpc/`; `docs/guide/agents.md`; `crates/ferros-tests/tests/native/cli_rpc.rs` |
 | LLDB | MCP server since LLVM 21, Python API | LLVM 21.1.0 release notes ("protocol-server start MCP", https://releases.llvm.org/21.1.0/docs/ReleaseNotes.html); https://lldb.llvm.org/use/python-reference.html. Not checked whether Xcode's LLDB includes the MCP server. |
 | GDB | GDB/MI machine interface | GDB manual, "The GDB/MI Interface" (https://sourceware.org/gdb/current/onlinedocs/gdb.html/GDB_002fMI.html) |
 | CodeLLDB | Through VS Code | DAP adapter only; MANUAL.md `codelldb-launch` RPC starts sessions but does not inspect them |

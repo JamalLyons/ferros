@@ -1,9 +1,8 @@
 ---
 // Tokio tasks across worker threads, from a recorded run. Picking a task or a stop shows
 // what `tasks` and `bt --async` printed there. Without JavaScript one task is picked.
-import { answers, height, ids, lines, stops, width, workers } from '../lib/tasks';
+import { answers, height, ids, lines, picked, stops, width, workers } from '../lib/tasks';
 
-const picked = { id: 6, stop: 8 };
 const lanes = [...Array(workers).keys()].map((n) => `Worker ${n + 1}`);
 ---
 

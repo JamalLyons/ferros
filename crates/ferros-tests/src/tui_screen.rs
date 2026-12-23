@@ -533,7 +533,8 @@ impl TuiScreen
     /// next ([`row`](Self::row), [`find`](Self::find)) is up to date too, and a row that
     /// matched before the keys counts only if it still matches after them. Outside the TUI
     /// (the line REPL, what `ferros` prints after the TUI closed) nothing marks that, and the
-    /// first match counts.
+    /// first match counts. Signals are not counted: after a `kill`, wait for text that was not
+    /// on the screen before it.
     ///
     /// # Panics
     ///

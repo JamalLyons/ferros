@@ -20,7 +20,7 @@
 //!
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
 //! thread), `driver.rs` (the driver thread; `driver/commands.rs` runs `:` lines, `driver/tasks.rs` reads async tasks), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`), `signals.rs` (process signals and the forced
-//! test panic),
+//! test panic), `marks.rs` (marks that tell a test when the screen has settled),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane; `panes/threads/tasks.rs` is the Threads pane's Async Tasks view), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
 //! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `config.rs` (the `[tui]` tables of `config.toml`), `keymap.rs` (global keys), `launcher.rs` (`ferros tui` launch dialog and attach process picker), `actions/run.rs` (run control: `c n s f i r q`), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `modal.rs` (the lost-program modal), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
@@ -45,6 +45,7 @@ pub mod input;
 mod keymap;
 pub mod launcher;
 mod layout;
+mod marks;
 mod modal;
 mod mouse;
 mod msg;
@@ -278,10 +279,13 @@ impl Input
 fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut Input, mut app: AppState) -> io::Result<()>
 {
     let mut clock = FrameClock::default();
-    let test_panic = signals::test_panic_from_env();
+    let test_panic = signals::debug_switch(signals::TEST_PANIC_ENV);
     loop {
         // A command error shown long enough goes away; `due` is when the next one does.
         let now = Instant::now();
+        // Read before the tick, which then sees the same driver and takes the spinner down,
+        // and before the channel, which then holds everything the driver sent.
+        let settled = driver.settled();
         let due = match (app.tick(now), app.tick_activity(now, driver.busy())) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -313,23 +317,15 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
                 }
                 continue;
             }
-            Some(wait) => match rx.recv_timeout(wait) {
+            wait => match next_msg(rx, tui, wait.map(|wait| now + wait), due, settled)? {
                 Ok(msg) => msg,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             },
-            None => match due {
-                Some(due) => match rx.recv_timeout(due.saturating_duration_since(now)) {
-                    Ok(msg) => msg,
-                    Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
-                },
-                None => match rx.recv() {
-                    Ok(msg) => msg,
-                    Err(_) => return Ok(()),
-                },
-            },
         };
+        if let Msg::Input(event) = &msg {
+            tui.marks().handled(event);
+        }
         let keyed = draws_at_once(&msg);
         let stop = match &msg {
             Msg::Engine(Update::Stopped(snapshot)) => Some((snapshot.stop_generation, Instant::now())),
@@ -377,6 +373,34 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
             clock.stop = stop;
         }
     }
+}
+
+/// The next message. Times out at `frame`, when a frame is owed, or else at `due`, when the
+/// clock changes something on screen. With no frame owed the screen is up to date, which the
+/// test marks say before the sleep ([`marks`]).
+fn next_msg(
+    rx: &Receiver<Msg>,
+    tui: &mut Tui,
+    frame: Option<Instant>,
+    due: Option<Instant>,
+    settled: bool,
+) -> io::Result<Result<Msg, RecvTimeoutError>>
+{
+    let mut until = frame.or(due);
+    if frame.is_none() {
+        if let Ok(msg) = rx.try_recv() {
+            return Ok(Ok(msg));
+        }
+        tui.sleeping(settled)?;
+        if tui.marks().on() && !settled {
+            let recheck = Instant::now() + marks::RECHECK;
+            until = Some(due.map_or(recheck, |due| due.min(recheck)));
+        }
+    }
+    Ok(match until {
+        Some(until) => rx.recv_timeout(until.saturating_duration_since(Instant::now())),
+        None => rx.recv().map_err(RecvTimeoutError::from),
+    })
 }
 
 /// Whether the screen `msg` changes is drawn without waiting out the [`FRAME`]: input and

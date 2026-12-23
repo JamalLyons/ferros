@@ -63,6 +63,7 @@
 
 mod commands;
 mod disasm;
+mod events;
 mod listing;
 mod memory;
 mod startup;
@@ -78,12 +79,12 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use ferros_controller::{
-    Address, ControllerEvent, DebuggerError, Interrupter, NodeEvaluation, Output, Path, SessionState, StopDetails,
-    StopEvent, ThreadId, ValueChildren,
+    Address, DebuggerError, Interrupter, NodeEvaluation, Path, SessionState, StopDetails, StopEvent, ThreadId, ValueChildren,
 };
 use ferros_protocol::payloads::Quit;
 use ferros_utils::debug;
 
+use self::events::{Next, coalesce};
 use super::msg::{AwaitFrame, Cmd, Msg, StopSnapshot, ThreadStop, Update};
 use super::panes::{registers, statics};
 use super::watch::WatchValue;
@@ -121,6 +122,8 @@ pub struct Driver
     interrupter: Interrupter,
     /// Requests sent and not yet served; the startup lines and first snapshot count as one.
     in_flight: Arc<AtomicUsize>,
+    /// Wakes for controller events queued and not yet forwarded.
+    event_wakes: Arc<AtomicUsize>,
     handle: Option<JoinHandle<ferros_core::Result<Quit>>>,
 }
 
@@ -154,12 +157,15 @@ impl Driver
         let interrupter = debugger.controller.interrupter();
         let pending = Arc::new(AtomicBool::new(false));
         let in_flight = Arc::new(AtomicUsize::new(1));
+        let event_wakes = Arc::new(AtomicUsize::new(0));
         {
+            let event_wakes = Arc::clone(&event_wakes);
             let inbox = inbox.clone();
             let pending = Arc::clone(&pending);
             debugger.controller.set_event_wake(Some(Arc::new(move || {
                 // One wake per burst: the driver drains every queued event when it wakes.
                 if !pending.swap(true, Ordering::AcqRel) {
+                    event_wakes.fetch_add(1, Ordering::AcqRel);
                     let _ = inbox.send(Wake::Events);
                 }
             })));
@@ -169,6 +175,7 @@ impl Driver
             ui,
             pending,
             in_flight: Arc::clone(&in_flight),
+            event_wakes: Arc::clone(&event_wakes),
             thread: None,
             frame: 0,
             static_handles: HashMap::new(),
@@ -186,6 +193,7 @@ impl Driver
             inbox,
             interrupter,
             in_flight,
+            event_wakes,
             handle: Some(handle),
         })
     }
@@ -207,6 +215,13 @@ impl Driver
     pub fn busy(&self) -> bool
     {
         self.in_flight.load(Ordering::Acquire) > 0
+    }
+
+    /// Not [`busy`](Self::busy), and every published event is forwarded (a stop's snapshot too):
+    /// all the driver has to say until something new happens is in the UI's channel.
+    pub fn settled(&self) -> bool
+    {
+        !self.busy() && self.event_wakes.load(Ordering::Acquire) == 0
     }
 
     /// A handle that interrupts the running program from the UI thread, even while the
@@ -255,6 +270,8 @@ struct Serve
     pending: Arc<AtomicBool>,
     /// The [`Driver`]'s count of requests not yet served.
     in_flight: Arc<AtomicUsize>,
+    /// The [`Driver`]'s count of event wakes whose events are not all forwarded.
+    event_wakes: Arc<AtomicUsize>,
     /// The selected thread, as the last snapshot or [`Cmd::SelectThread`] left it.
     thread: Option<ThreadId>,
     /// The selected frame's index, as the last snapshot or [`Cmd::SelectFrame`] left it.
@@ -301,11 +318,17 @@ impl Serve
             event => self.stopped(event),
         }
         self.in_flight.fetch_sub(1, Ordering::AcqRel);
+        // An event wake was taken; it counts until its events are forwarded.
+        let mut woken = false;
         loop {
             self.pending.store(false, Ordering::Release);
             self.pump();
+            if woken {
+                woken = false;
+                self.event_wakes.fetch_sub(1, Ordering::AcqRel);
+            }
             match wakes.recv() {
-                Ok(Wake::Events) => {}
+                Ok(Wake::Events) => woken = true,
                 Ok(Wake::Cmd(Cmd::Quit)) | Err(_) => return self.release(),
                 Ok(Wake::Cmd(cmd)) => {
                     let answers = self.serve(cmd);
@@ -934,51 +957,6 @@ pub fn edit_refused(error: DebuggerError, what: &str) -> String
         DebuggerError::EditDuringStep => STEP_EDIT_REFUSED.to_owned(),
         error => format!("{what}: {error}"),
     }
-}
-
-/// What one drained event, or run of events, becomes.
-#[derive(Debug)]
-enum Next
-{
-    /// This update, as is.
-    Send(Update),
-    /// A stop: send its snapshot.
-    Stop(StopEvent),
-}
-
-/// Turn drained controller events into what the driver sends, in order: consecutive
-/// `Output` events become one [`Update::Output`], a stop becomes [`Next::Stop`].
-fn coalesce(events: Vec<ControllerEvent>) -> Vec<Next>
-{
-    let mut next = Vec::new();
-    let mut output: Vec<Output> = Vec::new();
-    for event in events {
-        let update = match event {
-            ControllerEvent::Output(chunk) => {
-                output.push(chunk);
-                continue;
-            }
-            ControllerEvent::Continued { thread } => Next::Send(Update::Running { thread }),
-            ControllerEvent::Stopped(stop) => Next::Stop(stop),
-            ControllerEvent::Exited(stop) => Next::Send(Update::Exited(stop)),
-            ControllerEvent::WaitFailed(error) => {
-                Next::Send(Update::Lost(format!("waiting for the program failed: {error}")))
-            }
-            ControllerEvent::Log(message) => Next::Send(Update::Log(message)),
-            ControllerEvent::BreakpointChanged(breakpoint) => Next::Send(Update::BreakpointChanged(breakpoint)),
-            ControllerEvent::OutputDropped { bytes } => Next::Send(Update::OutputDropped { bytes }),
-            // A later event kind: nothing to show yet.
-            _ => continue,
-        };
-        if !output.is_empty() {
-            next.push(Next::Send(Update::Output(std::mem::take(&mut output))));
-        }
-        next.push(update);
-    }
-    if !output.is_empty() {
-        next.push(Next::Send(Update::Output(output)));
-    }
-    next
 }
 
 #[cfg(test)]

@@ -201,11 +201,14 @@ impl Loop<'_>
                     }
                 }
             }
-            let msg = match next_msg(rx, &mut clock, state) {
+            let msg = match next_msg(rx, &mut clock, state, tui) {
                 Ok(msg) => msg,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return Ok(None),
             };
+            if let Msg::Input(event) = &msg {
+                tui.marks().handled(event);
+            }
             let action = match msg {
                 Msg::Input(event) => state.handle_event(event),
                 Msg::Signal(Signal::Terminate | Signal::Hangup) => LauncherAction::Quit,
@@ -259,11 +262,21 @@ impl Loop<'_>
 
 /// The next message. Times out when a frame is owed, or when the starting spinner takes its
 /// next step; the loop then draws.
-fn next_msg(rx: &mpsc::Receiver<Msg>, clock: &mut FrameClock, state: &mut LauncherState) -> Result<Msg, RecvTimeoutError>
+fn next_msg(
+    rx: &mpsc::Receiver<Msg>,
+    clock: &mut FrameClock,
+    state: &mut LauncherState,
+    tui: &mut Tui,
+) -> Result<Msg, RecvTimeoutError>
 {
     if let Some(wait) = clock.wait(Instant::now()) {
         return rx.recv_timeout(wait);
     }
+    if let Ok(msg) = rx.try_recv() {
+        return Ok(msg);
+    }
+    // A terminal that is gone fails the next draw, which reports it.
+    let _ = tui.sleeping(!state.is_starting());
     if !state.is_starting() {
         return rx.recv().map_err(RecvTimeoutError::from);
     }

@@ -183,8 +183,8 @@ fn u4_logpoint_streams_while_a_conditional_breakpoint_waits()
         tui.wait_for(r"▶ RUNNING", TIMEOUT);
 
         tui.send_keys(format!(":break loop_counter.rs:{progress} log \"c={{counter}}\"\r").as_bytes());
-        // `wait_for` waits for the screen to go quiet, which streaming output never does:
-        // poll for the first logpoint line instead, and check the program still runs.
+        // `wait_for` needs a moment with nothing left to draw, which streaming output may not
+        // give: poll for the first logpoint line, and check the program still runs.
         let deadline = Instant::now() + TIMEOUT;
         while tui.find("◆ log 2: c=").is_none() {
             assert!(Instant::now() < deadline, "no logpoint line streamed\n{}", tui.dump());

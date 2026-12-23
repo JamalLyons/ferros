@@ -260,6 +260,9 @@ fn cache_retries_debug_info_after_an_in_place_uuid_cache_repair()
             .expect("published entry")
             .expect("cache entry")
             .path();
+        // With its object-file record: an entry without one is outdated when a file in the
+        // debug map is on disk, as the standard library's rlibs of a rustup toolchain are.
+        let published = fs::read(&entry).expect("read the published entry");
         fs::write(&entry, b"corrupt DWARF").expect("corrupt the cache entry in place");
         let modified = fs::metadata(&directory)
             .and_then(|metadata| metadata.modified())
@@ -269,8 +272,7 @@ fn cache_retries_debug_info_after_an_in_place_uuid_cache_repair()
         let descriptor = descriptor(&executable, 0x2_0000_0000);
         expect_no_debug_info(cache.load_image(descriptor.clone()));
 
-        fs::write(&entry, fs::read(dwarf_member(&fixture)).expect("read matching DWARF"))
-            .expect("repair cache entry in place");
+        fs::write(&entry, published).expect("repair cache entry in place");
         assert_eq!(
             fs::metadata(directory)
                 .and_then(|metadata| metadata.modified())

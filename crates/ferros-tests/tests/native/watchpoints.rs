@@ -231,19 +231,37 @@ fn repl_watch_reports_the_old_and_new_value()
 /// XNU sometimes raised that completed step again as soon as the program ran, and the
 /// continue stopped as a `SingleStep` on the line it left. Many iterations make the
 /// intermittent repeat all but certain without the backend's handling of it.
+///
+/// Nearly all of the test's time is the program's 10 ms sleep in each iteration. It is
+/// needed until #1430 is fixed: without it the breakpoint itself is missed.
 #[test]
 fn continuing_from_a_breakpoint_with_a_watchpoint_set_never_stops_as_a_step()
 {
+    continue_with_a_watchpoint_set(&["100000"]);
+}
+
+/// The same in a loop that does not sleep (#1430): the step over the breakpoint sometimes
+/// never traps, so the program runs on without its breakpoint, past the end of the loop.
+#[test]
+#[ignore = "#1430: a step over a breakpoint is lost while a watchpoint is set"]
+fn a_breakpoint_in_a_tight_loop_is_hit_each_time_with_a_watchpoint_set()
+{
+    continue_with_a_watchpoint_set(&["100000", "--no-sleep"]);
+}
+
+/// Runs `loop_counter` with `args` to its breakpoint again and again, with a watchpoint set.
+fn continue_with_a_watchpoint_set(args: &'static [&'static str])
+{
     /// Continues checked; without the fix, one of them stopped as a step in every run tried.
     const CONTINUES: usize = 300;
-    harness::run_with_timeout(Duration::from_secs(90), |t| {
+    harness::run_with_timeout(Duration::from_secs(90), move |t| {
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
         let controller =
             Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(
-                LaunchSpec::new(fixture.path()).arg("100000").arg(tag.as_str()),
+                LaunchSpec::new(fixture.path()).args(args.iter().copied()).arg(tag.as_str()),
             ))
             .expect("launch");
         controller

@@ -78,6 +78,8 @@ pub struct ReplyFaultInjector
     /// Drop the acknowledgement of the next Continue the loop handles, after handling it.
     /// Tests only (#250).
     pub(super) continue_ack: Arc<AtomicBool>,
+    /// That resume's reply timeout in milliseconds; 0 means the backend's own. Tests only.
+    continue_ack_timeout: Arc<AtomicU64>,
     /// The acknowledgement withheld by `continue_ack`, kept so the resume times out.
     pub(super) withheld_ack: Arc<Mutex<Option<mpsc::Sender<()>>>>,
     /// The next resume takes one extra task suspend, its last `task_resume` resumes the
@@ -234,10 +236,22 @@ impl ReplyFaultInjector
     }
 
     /// Make the exception loop handle the next Continue but never acknowledge it, as if
-    /// the acknowledgement had not arrived within the reply timeout. Tests only (#250).
-    pub fn drop_next_continue_ack(&self)
+    /// the acknowledgement had not arrived within the reply timeout. The next resume that
+    /// waits for one waits `reply_timeout` instead of the backend's 5 s. Tests only (#250).
+    pub fn drop_next_continue_ack(&self, reply_timeout: Duration)
     {
+        let millis = u64::try_from(reply_timeout.as_millis()).unwrap_or(u64::MAX).max(1);
+        self.continue_ack_timeout.store(millis, Ordering::SeqCst);
         self.continue_ack.store(true, Ordering::SeqCst);
+    }
+
+    /// `default`, unless [`Self::drop_next_continue_ack`] set this resume's reply timeout.
+    pub(crate) fn take_continue_ack_timeout(&self, default: Duration) -> Duration
+    {
+        match self.continue_ack_timeout.swap(0, Ordering::SeqCst) {
+            0 => default,
+            millis => Duration::from_millis(millis),
+        }
     }
 
     /// Make the next resume fail partway, after the task is running again: the backend

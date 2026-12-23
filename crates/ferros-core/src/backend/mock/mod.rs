@@ -29,7 +29,7 @@
 //! [`BackendError::InvalidState`] (a real backend would block forever; the mock refuses
 //! rather than hang the test). The one exception is a target that dies after a refused
 //! resume ([`MockBackend::die_refusing_nth_resume`]): its terminal event comes after a
-//! real delay, and `wait` sleeps for it.
+//! real delay, and `wait` sleeps for it ([`MockBackend::publish_death`] ends the delay).
 //!
 //! ## Inspecting the mock afterwards
 //!
@@ -550,6 +550,24 @@ impl MockBackend
             "die_refusing_nth_resume: {event:?} is not a terminal event"
         );
         self.lock().racing.push_back((nth, Race::Death(event, delay)));
+    }
+
+    /// Publish the terminal event of a target that died after a refused resume (see
+    /// [`die_refusing_nth_resume`](Self::die_refusing_nth_resume)) now, whatever is left of
+    /// its delay, so a test can give it a long delay without waiting for it.
+    ///
+    /// # Panics
+    ///
+    /// If no such death is pending: the resume was not refused yet, or `wait` already
+    /// returned the event.
+    pub fn publish_death(&self)
+    {
+        let mut inner = self.lock();
+        let Some((_, due)) = inner.dying.as_mut() else {
+            drop(inner);
+            panic!("publish_death: no death is pending")
+        };
+        *due = Instant::now();
     }
 
     /// Make the next call of `kind` fail with `error`, after it is recorded and before

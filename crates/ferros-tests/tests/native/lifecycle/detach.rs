@@ -606,18 +606,17 @@ fn forwarding_resume_reports_a_signal_selection_failure_once_from_wait()
 /// #250 W9: a Continue the exception loop never acknowledges makes a forwarding resume
 /// wait out the reply timeout and return `Ok` with the target running; `wait` reports
 /// the timeout once. The loop still handled the command, so the signal is delivered.
+/// The hook shortens that resume's timeout from 5 s.
 #[test]
 fn forwarding_resume_reports_an_unacknowledged_continue_once_from_wait()
 {
+    const REPLY_TIMEOUT: Duration = Duration::from_millis(300);
     harness::run(|t| {
         let (mut d, faults, handler) = held_sigusr1(t);
-        faults.drop_next_continue_ack();
+        faults.drop_next_continue_ack(REPLY_TIMEOUT);
         let started = Instant::now();
         d.resume_with_signal().expect("the timeout is reported by wait");
-        assert!(
-            started.elapsed() >= Duration::from_secs(4),
-            "resume returned before the reply timeout"
-        );
+        assert!(started.elapsed() >= REPLY_TIMEOUT, "resume returned before the reply timeout");
         assert_eq!(d.state(), SessionState::Running);
         // The handler stop and the timeout reach `wait` in either order.
         let (mut errors, mut hits) = (0, 0);

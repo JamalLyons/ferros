@@ -769,6 +769,14 @@ fn die_refusing_nth_resume_refuses_it_then_publishes_the_death_late()
     assert_eq!(mock.resume(&ResumeRequest::continue_all()), Err(BackendError::StopPending));
     mock.kill().expect("kill a dying process");
     assert!(is_invalid_state(&mock.wait(Some(Duration::ZERO))));
+
+    // `publish_death` ends the delay.
+    mock.launch(&spec()).expect("relaunch");
+    mock.die_refusing_nth_resume(1, StopEvent::Killed { signal: 9 }, Duration::from_secs(60));
+    assert_eq!(mock.resume(&ResumeRequest::continue_all()), Err(BackendError::StopPending));
+    assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(None), "not published yet");
+    mock.publish_death();
+    assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(Some(StopEvent::Killed { signal: 9 })));
 }
 
 #[test]

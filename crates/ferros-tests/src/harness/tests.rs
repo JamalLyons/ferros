@@ -9,7 +9,7 @@ use super::launch::{LaunchWatchdog, permission_guidance};
 use super::log::EventRing;
 use super::process::{KILL_SETTLE, pids_with_tag, tagged_pids, unique_tag};
 use super::tracking::ProcessCleanup;
-use super::{DEBUGGER_ENTITLEMENT, run_with_timeout};
+use super::{DEBUGGER_ENTITLEMENT, run};
 
 /// A long-running stand-in for a half-launched fixture: a shell with the tag in its argument
 /// list, blocked reading a pipe that the returned `Child` holds open. It uses no CPU.
@@ -29,6 +29,9 @@ fn spawn_tagged(tag: &str) -> DropGuard<Child, impl FnOnce(Child) + use<>>
     })
 }
 
+/// The deadline of a test here, counted from when its body is ready for it.
+const DEADLINE: Duration = Duration::from_millis(100);
+
 #[test]
 fn deadline_joins_capture_readers()
 {
@@ -38,13 +41,14 @@ fn deadline_joins_capture_readers()
     let (buffers_tx, buffers_rx) = mpsc::channel();
     let (release, released) = mpsc::channel::<()>();
     let result = panic::catch_unwind(|| {
-        run_with_timeout(Duration::from_secs(2), move |t| {
+        run(move |t| {
             let entry = t.shared.track(tag, ProcessCleanup::Tagged, Some(dir));
             let buffers = entry.start_readers().expect("start readers");
             for buffer in &buffers {
                 assert_eq!(Arc::strong_count(&buffer.bytes), 2, "reader must be live before timeout");
             }
             buffers_tx.send(buffers).expect("send buffers");
+            t.expire_in(DEADLINE);
             let _ = released.recv();
             drop(entry);
         });
@@ -63,30 +67,31 @@ fn deadline_uses_one_settle_window_for_all_tags()
 {
     let (children_tx, children_rx) = mpsc::channel();
     let (release, released) = mpsc::channel::<()>();
-    let timeout = Duration::from_secs(2);
-    let started = Instant::now();
     let result = panic::catch_unwind(|| {
-        run_with_timeout(timeout, move |t| {
+        run(move |t| {
             let tags = [t.tag(), t.tag(), t.tag()];
             // Keep the Child handles outside the harness. Each killed process will
-            // remain a zombie for the entire settle window unless this test reaps it.
+            // remain a zombie for the entire settle window unless this test reaps it: that
+            // window is what the test measures, so it cannot wait less.
             let children = tags.each_ref().map(|tag| spawn_tagged(tag.as_str()));
-            children_tx.send(children).expect("send children");
+            children_tx.send((children, Instant::now())).expect("send children");
+            t.expire_in(DEADLINE);
             let _ = released.recv();
             drop(tags);
         });
     });
-    let elapsed = started.elapsed();
+    let (children, ready) = children_rx.try_recv().expect("receive children");
+    let elapsed = ready.elapsed();
 
     assert!(result.is_err(), "a body that outlives its deadline must fail");
-    for mut child in children_rx.try_recv().expect("receive children") {
+    for mut child in children {
         let status = child.try_wait().expect("try_wait").expect("tagged child was not killed");
         assert!(!status.success(), "tagged child should have been killed");
     }
     drop(release);
     assert!(
-        elapsed < timeout + KILL_SETTLE + Duration::from_secs(2),
-        "timeout cleanup took {elapsed:?} including the {timeout:?} deadline"
+        elapsed < DEADLINE + KILL_SETTLE + Duration::from_secs(2),
+        "timeout cleanup took {elapsed:?} including the {DEADLINE:?} deadline"
     );
 }
 

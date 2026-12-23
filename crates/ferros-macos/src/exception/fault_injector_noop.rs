@@ -34,6 +34,12 @@ impl ReplyFaultInjector
     }
 
     #[inline(always)]
+    pub(crate) fn take_continue_ack_timeout(&self, default: Duration) -> Duration
+    {
+        default
+    }
+
+    #[inline(always)]
     pub(super) fn take_thread_freeze_failure(&self) -> bool
     {
         false

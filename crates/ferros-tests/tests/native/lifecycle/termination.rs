@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use super::{TIMEOUT, process_state, signal};
 
 /// How often the program passes the breakpoint once its gate is open.
-const PASSES: &str = "20";
+const PASSES: &str = "5";
 
 /// The signals that end ferros, as `kill` options, and the exit status each leads to.
 const SIGNALS: [(&str, i32); 2] = [("-TERM", 143), ("-HUP", 129)];
@@ -303,6 +303,7 @@ fn launched_program_is_killed_by_sigterm_and_sighup_in_every_front_end()
 
 /// The signal arrives while the program keeps hitting a breakpoint whose condition is false:
 /// whichever step of passing it is under way, the detach leaves neither a trap nor a stop.
+/// The program passes the breakpoint until the gate opens, so the signal cannot come too late.
 #[test]
 fn attached_program_survives_sigterm_while_it_hits_a_conditional_breakpoint()
 {
@@ -310,14 +311,14 @@ fn attached_program_survives_sigterm_while_it_hits_a_conditional_breakpoint()
         let fixture = fixture!("loop_counter");
         for delay in [40, 55, 73, 90] {
             let (_, gate) = t.scratch_file("ferros-termination", ".gate");
-            let mut target = t.spawn(&fixture, &["60", "--exit-gate", gate.to_str().expect("UTF-8 gate path")]);
+            let mut target = t.spawn(&fixture, &[PASSES, "--tick-gate", gate.to_str().expect("UTF-8 gate path")]);
             let mut session = JsonSession::attach(t.tag(), &["attach", "--json"], target.pid().raw());
             let location = format!("{} if counter == 1000000", breakpoint(&fixture));
             session.send(&json!({"version": 1, "id": 1, "command": "break", "args": location}).to_string());
             while !session.next_line().contains(r#""type":"breakpoint""#) {}
             session.send(&json!({"version": 1, "id": 2, "command": "continue", "args": ""}).to_string());
             while !session.next_line().contains("continued") {}
-            std::fs::write(&gate, b"exit\n").expect("open exit gate");
+            // The delays put the signal at different steps of a pass.
             std::thread::sleep(Duration::from_millis(delay));
 
             signal(session.pid(), "-TERM");
@@ -327,7 +328,8 @@ fn attached_program_survives_sigterm_while_it_hits_a_conditional_breakpoint()
     });
 }
 
-/// The signal arrives before, during or just after the attach.
+/// The signal arrives before, during or just after the attach. The delays are the test: each
+/// starts a ferros of its own and ends it at another point of its start.
 #[test]
 fn attached_program_survives_sigterm_during_the_attach()
 {

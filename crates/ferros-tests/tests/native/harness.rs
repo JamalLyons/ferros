@@ -13,6 +13,9 @@ use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TEST_ID_ARG_PREFIX};
 use ferros_tests::{fixture, scratch, transcript};
 
+/// The deadline of a test of it, counted from when the body is ready for it.
+const DEADLINE: Duration = Duration::from_millis(100);
+
 /// Pid and identifying argument of a debuggee, handed out of a test body.
 type Seen = Arc<Mutex<Option<(u32, String)>>>;
 
@@ -71,9 +74,10 @@ fn deadline_kills_debuggee_and_reports_timeout()
     let slot = Arc::clone(&seen);
     let started = Instant::now();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        harness::run_with_timeout(Duration::from_secs(2), move |t| {
+        harness::run(move |t| {
             let d = t.launch_with_args(&fixture!("loop_counter"), &["3000"]);
             *slot.lock().expect("slot lock") = Some((d.pid().raw(), d.tag().to_owned()));
+            t.expire_in(DEADLINE);
             thread::sleep(Duration::from_secs(60));
             drop(d);
         });
@@ -96,9 +100,10 @@ fn deadline_reaps_a_spawned_child()
     let (release_tx, release_rx) = mpsc::channel::<()>();
     let (dropped_tx, dropped_rx) = mpsc::channel();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        harness::run_with_timeout(Duration::from_secs(2), move |t| {
+        harness::run(move |t| {
             let child = t.spawn(&fixture, &["3000"]);
             pid_tx.send(child.pid().raw()).expect("send child's pid");
+            t.expire_in(DEADLINE);
             let _ = release_rx.recv();
             drop(child);
             let _ = dropped_tx.send(());
@@ -128,11 +133,14 @@ fn deadline_reaps_a_spawned_child()
 #[test]
 fn deadline_removes_registered_scratch_paths()
 {
+    // Set before the body starts, unlike the other tests' deadlines, so it needs room for a
+    // busy machine: this test covers the timeout `run_with_timeout` is given.
+    const TIMEOUT: Duration = Duration::from_secs(1);
     let (path_tx, path_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel::<()>();
     let started = Instant::now();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        harness::run_with_timeout(Duration::from_secs(2), move |t| {
+        harness::run_with_timeout(TIMEOUT, move |t| {
             let (_, file) = t.scratch_file("ferros-harness-selftest", ".gate");
             let dir = scratch::create_dir("ferros-harness-selftest");
             fs::write(dir.join("inner"), b"x").expect("write inside registered directory");
@@ -152,7 +160,7 @@ fn deadline_removes_registered_scratch_paths()
     assert!(gone.0, "registered file {} survived the deadline", file.display());
     assert!(gone.1, "registered directory {} survived the deadline", dir.display());
     assert!(
-        started.elapsed() < Duration::from_secs(2) + Duration::from_secs(4),
+        started.elapsed() < TIMEOUT + Duration::from_secs(4),
         "scratch removal must not extend deadline cleanup"
     );
 }
@@ -197,10 +205,11 @@ fn deadline_reaps_a_detached_debuggee()
     let slot = Arc::clone(&seen);
     let (release, released) = mpsc::channel::<()>();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        harness::run_with_timeout(Duration::from_secs(2), move |t| {
+        harness::run(move |t| {
             let mut d = t.launch_with_args(&fixture!("loop_counter"), &["3000"]);
             d.detach().expect("detach");
             *slot.lock().expect("slot lock") = Some((d.pid().raw(), d.tag().to_owned()));
+            t.expire_in(DEADLINE);
             let _ = released.recv();
             drop(d);
         });
@@ -435,11 +444,15 @@ fn forced_timeout_prints_engine_events_and_dap_stderr()
         return;
     }
     let _ = transcript::ferros_bin();
-    harness::run_with_timeout(Duration::from_secs(2), |t| {
+    harness::run(|t| {
         let _d = t.launch(&fixture!("hello"));
         let mut dap = DapClient::start_with_args(&["--log-file", "/nonexistent/ferros-test-dir/dap.log"]);
         let caps = dap.request("initialize", serde_json::json!({"adapterID": "ferros"}));
         assert_eq!(caps["success"], true);
+        while !dap.stderr().contains("warning: logging is disabled") {
+            thread::sleep(Duration::from_millis(5));
+        }
+        t.expire_in(DEADLINE);
         thread::sleep(Duration::from_secs(60));
     });
 }

@@ -125,13 +125,17 @@ where
         panic!("ferros-tests: failed to spawn the test worker thread: {err}");
     }
 
-    let deadline = Instant::now() + timeout;
-    let outcome = match events_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(Event::Finished(result)) => Outcome::Finished(result),
-        Ok(Event::LaunchStalled) => Outcome::LaunchStalled,
-        Err(RecvTimeoutError::Timeout) => Outcome::TimedOut,
-        Err(RecvTimeoutError::Disconnected) => {
-            Outcome::Finished(Err(Box::new("ferros-tests: the test worker thread vanished")))
+    let started = Instant::now();
+    let mut timeout = timeout;
+    let outcome = loop {
+        match events_rx.recv_timeout(timeout.saturating_sub(started.elapsed())) {
+            Ok(Event::Finished(result)) => break Outcome::Finished(result),
+            Ok(Event::LaunchStalled) => break Outcome::LaunchStalled,
+            Ok(Event::ExpireIn(rest)) => timeout = timeout.min(started.elapsed() + rest),
+            Err(RecvTimeoutError::Timeout) => break Outcome::TimedOut,
+            Err(RecvTimeoutError::Disconnected) => {
+                break Outcome::Finished(Err(Box::new("ferros-tests: the test worker thread vanished")));
+            }
         }
     };
 
@@ -170,6 +174,8 @@ pub(super) enum Event
 {
     Finished(thread::Result<()>),
     LaunchStalled,
+    /// The deadline moves to this long from now, unless it is nearer already.
+    ExpireIn(Duration),
 }
 
 enum Outcome

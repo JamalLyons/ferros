@@ -9,7 +9,7 @@
 //! - `loop_call`
 //!
 //! Pass `<count> --exit-gate <file>` (any count) to wait for the test to write to the file
-//! before exiting.
+//! before counting. `--tick-gate` is the same, but calls `tick` every 5 ms while it waits.
 
 #[inline(never)]
 fn tick(counter: u64) -> u64
@@ -30,9 +30,13 @@ fn main()
     let option = options.next();
     let progress = option.as_deref() == Some("--progress");
     let no_sleep = option.as_deref() == Some("--no-sleep");
-    if option.as_deref() == Some("--exit-gate") {
+    let tick_gate = option.as_deref() == Some("--tick-gate");
+    if tick_gate || option.as_deref() == Some("--exit-gate") {
         let path = options.next().expect("exit gate path");
         while std::fs::metadata(&path).expect("read exit gate").len() == 0 {
+            if tick_gate {
+                tick(0);
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }

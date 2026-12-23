@@ -31,7 +31,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -205,6 +205,35 @@ impl DapClient
             received: Vec::new(),
             event_cursor: 0,
             seq: 0,
+        }
+    }
+
+    /// The pid of `ferros dap`.
+    #[must_use]
+    pub fn pid(&self) -> u32
+    {
+        self.child.id()
+    }
+
+    /// Wait for `ferros dap` to exit; its stdin stays open.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it does not exit within [`MESSAGE_TIMEOUT`].
+    #[must_use = "the exit status says whether ferros succeeded"]
+    pub fn wait_exit(&mut self) -> ExitStatus
+    {
+        let deadline = Instant::now() + MESSAGE_TIMEOUT;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("wait for ferros dap") {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "ferros dap did not exit; stderr:\n{}",
+                self.stderr.text()
+            );
+            thread::sleep(Duration::from_millis(10));
         }
     }
 

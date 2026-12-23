@@ -1,5 +1,5 @@
 //! Selection of the backend, object format, terminal signals, job control, process
-//! listing, the TUI's signal watcher and signal names for the host operating system.
+//! listing, the signal watchers and signal names for the host operating system.
 //!
 //! `ferros-core` holds no OS-specific code, so the CLI's OS-specific choices (entitlement
 //! checks, trace recording, terminal signals, and job control) live here. Host session
@@ -357,15 +357,39 @@ pub fn job_control(give_terminal: bool, stdin_is_terminal: bool) -> io::Result<B
     }
 }
 
-/// The TUI's signal watcher: while alive, `SIGTERM`, `SIGHUP`, `SIGTSTP` and `SIGCONT` no
-/// longer have their default action; each reaches `on_signal` on a watcher thread instead.
-/// Dropping it ends and joins the thread.
+/// A signal watcher: while alive, the signals it was started for no longer have their
+/// default action; each reaches a callback on a watcher thread instead. Dropping it ends and
+/// joins the thread.
 pub struct SignalWatch
 {
     #[cfg(target_os = "macos")]
     handle: signal_hook::iterator::Handle,
     #[cfg(target_os = "macos")]
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Pass each of `signals` to `on_signal` on a thread called `name`.
+#[cfg(target_os = "macos")]
+fn watch_signals(name: &str, signals: &[i32], on_signal: impl Fn(i32) + Send + 'static) -> io::Result<SignalWatch>
+{
+    let mut signals = signal_hook::iterator::Signals::new(signals)?;
+    let handle = signals.handle();
+    let thread = std::thread::Builder::new().name(name.to_owned()).spawn(move || {
+        // Ends when the handle is closed.
+        for signal in signals.forever() {
+            on_signal(signal);
+        }
+    });
+    match thread {
+        Ok(thread) => Ok(SignalWatch {
+            handle,
+            thread: Some(thread),
+        }),
+        Err(error) => {
+            handle.close();
+            Err(error)
+        }
+    }
 }
 
 /// Start the TUI's [`SignalWatch`]: each `SIGTERM`, `SIGHUP`, `SIGTSTP` and `SIGCONT` is
@@ -380,32 +404,13 @@ pub fn watch_tui_signals(on_signal: impl Fn(Signal) + Send + 'static) -> io::Res
     {
         use signal_hook::consts::{SIGCONT, SIGHUP, SIGTERM, SIGTSTP};
 
-        let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGTSTP, SIGCONT])?;
-        let handle = signals.handle();
-        let thread = std::thread::Builder::new()
-            .name("ferros-tui-signals".to_owned())
-            .spawn(move || {
-                // Ends when the handle is closed.
-                for raw in signals.forever() {
-                    let signal = match raw {
-                        SIGTERM => Signal::Terminate,
-                        SIGHUP => Signal::Hangup,
-                        SIGTSTP => Signal::Suspend,
-                        _ => Signal::Continue,
-                    };
-                    on_signal(signal);
-                }
+        watch_signals("ferros-tui-signals", &[SIGTERM, SIGHUP, SIGTSTP, SIGCONT], move |raw| {
+            on_signal(match raw {
+                SIGTERM => Signal::Terminate,
+                SIGHUP => Signal::Hangup,
+                SIGTSTP => Signal::Suspend,
+                _ => Signal::Continue,
             });
-        let thread = match thread {
-            Ok(thread) => thread,
-            Err(error) => {
-                handle.close();
-                return Err(error);
-            }
-        };
-        Ok(SignalWatch {
-            handle,
-            thread: Some(thread),
         })
     }
 
@@ -413,6 +418,52 @@ pub fn watch_tui_signals(on_signal: impl Fn(Signal) + Send + 'static) -> io::Res
     {
         drop(on_signal);
         Ok(SignalWatch {})
+    }
+}
+
+/// Start the [`SignalWatch`] of the front ends without a terminal UI
+/// ([`crate::termination`]): `SIGTERM` and `SIGHUP` are passed to `on_signal` by number, on a
+/// watcher thread. A signal ferros was started with ignored (`nohup`) stays ignored. The
+/// terminal's settings are kept for [`restore_terminal`]. On an OS without support nothing is
+/// caught.
+///
+/// # Errors
+///
+/// A handler could not be installed or the thread could not be spawned.
+pub fn watch_termination_signals(on_signal: impl Fn(i32) + Send + 'static) -> io::Result<SignalWatch>
+{
+    #[cfg(target_os = "macos")]
+    {
+        use ferros_macos::terminal::{TerminalSettings, signal_is_ignored};
+        use signal_hook::consts::{SIGHUP, SIGTERM};
+
+        // Before the line editor takes the terminal; an error means stdin is not one.
+        if let Ok(settings) = TerminalSettings::save() {
+            let _ = macos::TERMINAL.set(settings);
+        }
+        let mut signals = Vec::new();
+        for signal in [SIGTERM, SIGHUP] {
+            if !signal_is_ignored(signal)? {
+                signals.push(signal);
+            }
+        }
+        watch_signals("ferros-signals", &signals, on_signal)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        drop(on_signal);
+        Ok(SignalWatch {})
+    }
+}
+
+/// Put the terminal on stdin back as [`watch_termination_signals`] found it, when ferros is
+/// its foreground job. A terminal that is gone is left alone.
+pub fn restore_terminal()
+{
+    #[cfg(target_os = "macos")]
+    if let Some(settings) = macos::TERMINAL.get() {
+        let _ = settings.restore();
     }
 }
 
@@ -732,11 +783,15 @@ pub fn inspect_report_target(path: &Path) -> TargetInfo
 mod macos
 {
     use std::io;
+    use std::sync::OnceLock;
 
     use ferros_core::ProcessId;
-    use ferros_macos::terminal::{Foreground, SuspendCatcher, suspend_process_group};
+    use ferros_macos::terminal::{Foreground, SuspendCatcher, TerminalSettings, suspend_process_group};
 
     use crate::repl::jobs::JobControl;
+
+    /// The terminal's settings when ferros started, for [`restore_terminal`](super::restore_terminal).
+    pub static TERMINAL: OnceLock<TerminalSettings> = OnceLock::new();
 
     /// `SIGTSTP` is caught while the program runs; the terminal is optionally handed over.
     pub struct Jobs

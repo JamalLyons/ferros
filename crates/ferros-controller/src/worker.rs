@@ -20,7 +20,7 @@
 use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-util"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Instant;
 
 use ferros_core::backend::{CapturedStream, DetachMode, OutputHandoff, StdioCapture, StopEvent};
@@ -81,6 +81,9 @@ pub(super) struct Worker
     idle_until: Instant,
     /// A [`Request::WithSession`] task panicked; the worker shuts down.
     poisoned: bool,
+    /// Dropped once the session is gone, for the [`Requester::shutdown`](super::Requester::shutdown)
+    /// that ended the worker.
+    shutdown_waiter: Option<Sender<()>>,
     /// Makes the stdout and stderr endpoints of each launch, when output is captured.
     capture: Option<Box<dyn StdioCapture>>,
     /// The reader threads of the last captured launch, until drained.
@@ -142,6 +145,7 @@ impl Worker
             run_to_hit: None,
             idle_until: Instant::now(),
             poisoned: false,
+            shutdown_waiter: None,
             capture,
             readers: None,
             lingering: None,
@@ -162,7 +166,7 @@ impl Worker
                 let message = self
                     .deferred
                     .pop_front()
-                    .unwrap_or_else(|| self.inbox.recv().unwrap_or(Message::Shutdown));
+                    .unwrap_or_else(|| self.inbox.recv().unwrap_or(Message::Shutdown(None)));
                 if let Flow::Shutdown = self.handle(message) {
                     break;
                 }
@@ -192,7 +196,7 @@ impl Worker
                 match self.inbox.recv_timeout(idle) {
                     Ok(message) => message,
                     Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => Message::Shutdown,
+                    Err(RecvTimeoutError::Disconnected) => Message::Shutdown(None),
                 }
             };
             if let Flow::Shutdown = self.handle(message) {
@@ -202,7 +206,11 @@ impl Worker
         if let Err(error) = self.release() {
             tracing::warn!("releasing the process at controller shutdown failed: {error}");
         }
-        // Dropping the session handles what release left (a running attached process).
+        // Dropping the session handles what release left (a running attached process); only
+        // then is the process released, which is what the waiter waits for.
+        let waiter = self.shutdown_waiter.take();
+        drop(self);
+        drop(waiter);
     }
 
     /// Serve one message.
@@ -235,7 +243,10 @@ impl Worker
                 let _ = reply.send(answer);
                 if self.poisoned { Flow::Shutdown } else { Flow::Continue }
             }
-            Message::Shutdown => Flow::Shutdown,
+            Message::Shutdown(waiter) => {
+                self.shutdown_waiter = waiter;
+                Flow::Shutdown
+            }
         }
     }
 

@@ -86,9 +86,10 @@ pub use self::state::ConfigSource;
 use self::terminal::Tui;
 pub use self::theme::ColorChoice;
 use self::theme::Theme;
-use crate::platform;
+use crate::platform::{self, SignalWatch};
 use crate::repl::Debugger;
 use crate::repl::output::released;
+use crate::termination;
 
 /// The shortest time between two redraws (about 60 frames a second). A burst of messages
 /// inside one frame becomes one redraw.
@@ -128,21 +129,34 @@ pub struct Settings
 ///
 /// `started` is the start line (`launched process <pid>`). `startup` holds the `-c` command
 /// lines the driver runs before the first stop is shown. `settings` picks the theme, glyphs,
-/// keys and history. Returns `true` when nothing failed.
-pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, settings: Settings) -> bool
+/// keys and history. `termination` covered `SIGTERM` and `SIGHUP` during the start; it ends
+/// once the TUI catches them itself. Returns `true` when nothing failed.
+pub fn run(
+    debugger: Debugger,
+    started: &str,
+    startup: Vec<String>,
+    settings: Settings,
+    termination: Option<termination::Watch>,
+) -> bool
 {
-    run_inner(debugger, started, startup, settings, None)
+    run_inner(debugger, started, startup, settings, None, termination)
 }
 
 /// Run the TUI over a started `debugger` reusing an already-entered [`Tui`] (for example
 /// handed off from [`launcher::run`] without leaving the alternate screen).
 pub fn run_on(debugger: Debugger, started: &str, startup: Vec<String>, settings: Settings, tui: Tui) -> bool
 {
-    run_inner(debugger, started, startup, settings, Some(tui))
+    run_inner(debugger, started, startup, settings, Some(tui), None)
 }
 
-fn run_inner(debugger: Debugger, started: &str, startup: Vec<String>, settings: Settings, existing_tui: Option<Tui>)
--> bool
+fn run_inner(
+    debugger: Debugger,
+    started: &str,
+    startup: Vec<String>,
+    settings: Settings,
+    existing_tui: Option<Tui>,
+    termination: Option<termination::Watch>,
+) -> bool
 {
     let theme = Theme::choose(settings.color, None);
     let glyphs = Glyphs::choose(settings.ascii, None);
@@ -150,6 +164,12 @@ fn run_inner(debugger: Debugger, started: &str, startup: Vec<String>, settings: 
     // `--color always` overrides `NO_COLOR` and `--color never` writes no color reset either.
     crossterm::style::force_color_output(theme.has_color());
     let (tx, rx) = mpsc::channel();
+    // Before the driver runs the startup lines: a signal meanwhile waits for the UI loop.
+    let signal_tx = tx.clone();
+    let signals = platform::watch_tui_signals(move |signal| {
+        let _ = signal_tx.send(Msg::Signal(signal));
+    });
+    drop(termination);
     let driver = match Driver::spawn_with(debugger, tx.clone(), startup) {
         Ok(driver) => driver,
         Err(error) => {
@@ -184,7 +204,7 @@ fn run_inner(debugger: Debugger, started: &str, startup: Vec<String>, settings: 
     app.startup_notices(&notices);
     // The terminal may be gone (its window closed): a failed write here must not panic, as
     // `println!` would, so every line below ignores its error.
-    let mut ok = match ui(tx, &rx, &driver, app, existing_tui) {
+    let mut ok = match ui(tx, &rx, &driver, app, existing_tui, signals) {
         Ok(()) => true,
         Err(error) => {
             let _ = writeln!(io::stderr(), "error: terminal UI: {error}");
@@ -213,12 +233,10 @@ fn ui(
     driver: &Driver,
     mut app: AppState,
     existing_tui: Option<Tui>,
+    signals: io::Result<SignalWatch>,
 ) -> io::Result<()>
 {
-    let signal_tx = tx.clone();
-    let _signals = platform::watch_tui_signals(move |signal| {
-        let _ = signal_tx.send(Msg::Signal(signal));
-    })?;
+    let _signals = signals?;
     let mut tui = match existing_tui {
         Some(mut tui) => {
             tui.set_mouse(app.mouse)?;

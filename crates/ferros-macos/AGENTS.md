@@ -15,7 +15,7 @@ Open first: `src/lib.rs` (`new_session` pairs `MachOFormat` with `MacOSBackend`;
 - `runtime.rs`: `MacOSRuntime` (libunwind, `__longjmp`, `_sigtramp` frame, `pthread_mutex_t` lock state).
 - `registers/`: thread-state access (`arm64.rs`, `debug.rs` for single-step, watchpoint and hardware breakpoint debug state).
 - `launch.rs`: `posix_spawn` and `PipeCapture`. `pty.rs`: `PtyCapture`, a launch on a pseudo-terminal whose input the controller writes. `lifecycle.rs`: death notification and reaping. `threads.rs`: thread listing.
-- `guards.rs`: RAII guards. `terminal.rs`: job control for the CLI.
+- `guards.rs`: RAII guards. `terminal.rs`: job control, terminal settings and ignored signals for the CLI.
 - `resign.rs`: `resigned_copy`, a copy of a hardened or platform program ad-hoc signed with only `get-task-allow` (`ferros launch --resign`).
 - `setup.rs`: `sign_current_exe`, which re-signs the running `ferros` with the embedded debugger entitlements (`ferros setup`).
 - `ffi.rs`, `constants.rs`, `types.rs`, `error.rs`, `diagnostics.rs`, `entitlement.rs`, `file_identity.rs`, `hash.rs`: bindings and support. `entitlement.rs` checks whether this process holds `com.apple.security.cs.debugger`.

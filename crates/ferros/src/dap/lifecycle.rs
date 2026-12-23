@@ -186,6 +186,7 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
     // Install breakpoints the client set before the process existed so unresolved ones
     // stay pending in the session and resolve when libraries load later.
     let panics = super::breakpoints::install_before_start(&mut server.breakpoints, &controller);
+    crate::termination::session_starts(&controller);
     let pid = match controller.start(target) {
         Ok(pid) => pid,
         Err(error) => {

@@ -780,18 +780,14 @@ impl JsonSession
     #[must_use]
     pub fn launch(tag: Tag, fixture: &Fixture, leading: &[&str], args: &[&str]) -> Self
     {
-        let mut command_line: Vec<String> = leading.iter().map(|arg| (*arg).to_owned()).collect();
-        command_line.push(fixture.path().display().to_string());
-        command_line.push("--".to_owned());
-        command_line.extend(args.iter().map(|arg| (*arg).to_owned()));
-        command_line.push(tag.as_str().to_owned());
-        Self::spawn(tag, &command_line)
+        let (path, own_tag) = (fixture.path().display().to_string(), tag.as_str().to_owned());
+        let program = [&[path.as_str(), "--"], args].concat();
+        Self::spawn(tag, &[leading, &program, &[&own_tag]].concat())
     }
 
     /// Start `ferros <leading>... <pid>`, attaching to a running process, where `leading`
-    /// is the subcommand and its options (`["rpc", "attach"]`, `["attach", "--json"]` or
-    /// `["attach"]`). `tag` is held as for [`launch`](Self::launch); the attached process
-    /// is the caller's to clean up.
+    /// is the subcommand and its options (`["rpc", "attach"]`, say). `tag` is held as for
+    /// [`launch`](Self::launch); the attached process is the caller's to clean up.
     ///
     /// # Panics
     ///
@@ -799,12 +795,10 @@ impl JsonSession
     #[must_use]
     pub fn attach(tag: Tag, leading: &[&str], pid: u32) -> Self
     {
-        let mut command_line: Vec<String> = leading.iter().map(|arg| (*arg).to_owned()).collect();
-        command_line.push(pid.to_string());
-        Self::spawn(tag, &command_line)
+        Self::spawn(tag, &[leading, &[&pid.to_string()]].concat())
     }
 
-    fn spawn(tag: Tag, command_line: &[String]) -> Self
+    fn spawn(tag: Tag, command_line: &[&str]) -> Self
     {
         let log_path = scratch::unique_path("ferros-json-log", ".log");
         tag.remove_on_cleanup(log_path.clone());
@@ -828,6 +822,13 @@ impl JsonSession
             log_path,
             cursor: 0,
         }
+    }
+
+    /// The pid of `ferros`.
+    #[must_use]
+    pub fn pid(&self) -> u32
+    {
+        self.child.id()
     }
 
     /// Write `line` and a newline to ferros's stdin.

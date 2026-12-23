@@ -31,8 +31,8 @@ ansi-to-tui = { version = "9.0.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 ferros-macos = { path = "../ferros-macos" }
-# `platform::watch_tui_signals`: SIGTERM, SIGHUP and SIGTSTP become TUI messages. Already in
-# the build through crossterm.
+# `platform::watch_signals`: SIGTERM and SIGHUP release the program in every front end, and
+# with SIGTSTP become messages in the TUI. Already in the build through crossterm.
 signal-hook = "0.3.18"
 
 [lints]

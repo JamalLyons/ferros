@@ -318,6 +318,35 @@ fn dropping_the_handle_detaches_a_stopped_attached_process()
     assert!(!kinds.contains(&MockCallKind::Kill), "{kinds:?}");
 }
 
+/// A signal watcher ends the session while another thread holds the controller (#1389): the
+/// process is released by the time `shutdown` returns, and nothing resumes it afterwards.
+#[test]
+fn shutdown_from_another_thread_releases_a_running_process()
+{
+    for attached in [true, false] {
+        let target = if attached {
+            Target::Attach(ProcessId::new(4242))
+        } else {
+            launch()
+        };
+        let mock = mock();
+        let controller = spawn(&mock, Vec::new());
+        controller.start(target).expect("start");
+        controller.resume(ResumeMode::Continue).expect("resume");
+        let requester = controller.requester();
+        let gone = std::thread::spawn(move || requester.shutdown(EVENT_TIMEOUT))
+            .join()
+            .expect("join");
+        assert!(gone);
+        assert_eq!(mock.state(), MockState::NoProcess);
+        let kinds: Vec<_> = mock.calls().iter().map(MockCall::kind).collect();
+        assert_eq!(kinds.contains(&MockCallKind::Detach), attached, "{kinds:?}");
+        assert_eq!(kinds.contains(&MockCallKind::Kill), !attached, "{kinds:?}");
+        assert_worker_stopped(&controller.resume(ResumeMode::Continue));
+        assert!(controller.shutdown(Duration::ZERO), "a second shutdown finds the worker gone");
+    }
+}
+
 #[test]
 fn dropping_the_handle_interrupts_and_detaches_a_running_attached_process()
 {

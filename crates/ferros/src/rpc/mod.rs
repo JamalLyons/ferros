@@ -41,7 +41,8 @@
 //!
 //! The loop ends at `quit`, a successful `detach`, or the end of stdin (which releases the process as `quit`
 //! does, and answers no `interrupt` still waiting for its stop), or when stdout is closed. Ctrl-C while the program runs interrupts it (the stop
-//! is a `stopped` event); it never ends ferros.
+//! is a `stopped` event); it never ends ferros. `SIGTERM` and `SIGHUP` do, after releasing the
+//! process as `quit` does ([`crate::termination`]); nothing more is written then.
 
 pub mod wire;
 
@@ -63,6 +64,7 @@ use crate::repl::bundle::{self, ResumeOptions};
 use crate::repl::commands::{self, CommandError};
 use crate::repl::jobs::NoJobControl;
 use crate::repl::{Ctx, Debugger, OutputFormat};
+use crate::termination;
 
 /// What wakes the request loop.
 enum Signal
@@ -147,6 +149,7 @@ impl<'a> Loop<'a>
         if self.broken {
             return;
         }
+        termination::hold();
         let written = writeln!(self.out, "{line}").and_then(|()| self.out.flush());
         if let Err(error) = written {
             warn!("cannot write to stdout, ending the session: {error}");

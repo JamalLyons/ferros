@@ -20,16 +20,16 @@ set -eu
 # Areas that never start the `ferros` binary, so no change to the CLI reaches them.
 engine_only_areas="async_futures|async_stepping|breakpoints|code_writes|debuginfo"
 engine_only_areas="$engine_only_areas|disassemble|error_codes|exit_watcher|fixture_staging|fixtures"
-engine_only_areas="$engine_only_areas|lifecycle|live_breakpoints|macos_crate|memory_reads|no_debug_info"
+engine_only_areas="$engine_only_areas|live_breakpoints|macos_crate|memory_reads|no_debug_info"
 engine_only_areas="$engine_only_areas|non_local_exits|process_group|process_list|replay|sdk"
 engine_only_areas="$engine_only_areas|signal_tracing|single_step|smoke|stdio_pty|symbols|symbols_index"
 engine_only_areas="$engine_only_areas|threads_stops|types|universal_images|values_query"
 
 # Areas that speak DAP to `ferros dap`.
-dap_areas="dap|dap_async|dap_breakpoints|dap_inspect|dap_panics|dap_zed|dlopen_breakpoints|harness|threads_names"
+dap_areas="dap|dap_async|dap_breakpoints|dap_inspect|dap_panics|dap_zed|dlopen_breakpoints|harness|lifecycle|threads_names"
 
 # Areas that use `ferros rpc`, the interactive JSON-lines loop, or its error lines.
-rpc_areas="backtrace|cargo_targets|cli|cli_json|cli_rpc|error_remedies|harness|mcp|setup|stop_at_main"
+rpc_areas="backtrace|cargo_targets|cli|cli_json|cli_rpc|error_remedies|harness|lifecycle|mcp|setup|stop_at_main"
 rpc_areas="$rpc_areas|values_maps|values_tree"
 
 # Areas that list async tasks or walk async call chains.

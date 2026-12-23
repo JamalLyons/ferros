@@ -106,6 +106,23 @@ async fn running_task(tag: u32) -> u32
     seen
 }
 
+/// Wait until every worker is idle, so each parked task is suspended at its oneshot: it
+/// sends `ready` before it gets there, and its worker can be preempted in between. A
+/// current-thread runtime has polled them all once `run` itself runs.
+#[cfg(target_os = "macos")]
+fn wait_for_parked_workers()
+{
+    let metrics = tokio::runtime::Handle::current().metrics();
+    let workers = metrics.num_workers();
+    if workers == 1 {
+        return;
+    }
+    // An odd count means the worker is parked.
+    while (0..workers).any(|worker| metrics.worker_park_unpark_count(worker).is_multiple_of(2)) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 #[cfg(target_os = "macos")]
 async fn run()
 {
@@ -121,8 +138,7 @@ async fn run()
     for _ in 0..PARKED {
         started.recv().await;
     }
-    // Let each parked task reach its oneshot after sending.
-    tokio::task::yield_now().await;
+    wait_for_parked_workers();
     let seen = spawn(running_task(7)).await.unwrap_or(0);
     if std::env::args().nth(1).as_deref() == Some("park") {
         Never.await;

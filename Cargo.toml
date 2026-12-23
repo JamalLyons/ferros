@@ -18,7 +18,7 @@ exclude = ["fuzz"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 rust-version = "1.100"
 
 [profile.dev.package.ferros-fixtures]

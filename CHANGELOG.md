@@ -10,6 +10,27 @@ Each version's section has a title, a summary of its biggest changes and highlig
 
 Pending entries live as fragments in [`changelog.d/`](changelog.d/README.md) until the next release merges them here. `just changelog preview` prints them.
 
+## [0.1.0-beta.4] - 2026-12-23 - Ready for Rust 1.101
+
+Rust 1.101 changes the debug info of standard library types. With earlier Ferros versions, programs built with it showed raw fields instead of values. This release reads them again. If you update Rust, update Ferros too.
+
+### Highlights
+
+- **Values from Rust 1.101 programs:** `String`, `&str`, `Vec`, maps, sets, `Rc` and `Arc` print, index and dereference as before, conditions on them work, and `catch panic` shows the panic message. Tested with the 1.101 beta and the current nightly.
+- **An error instead of a wrong length:** when Ferros does not know a collection's layout, `query orders | len` says so. It used to answer `0`.
+- **Earlier warning:** a nightly check prints values from programs built with Rust beta and nightly, so the next change like this is found before it reaches a stable release.
+
+### Fixed
+
+- `query` reports an error for a standard library value whose layout Ferros does not know, instead of a length of `0` ([#1416](https://github.com/JamalLyons/ferros/pull/1416), part of [#1387](https://github.com/JamalLyons/ferros/issues/1387)).
+- Programs built with Rust 1.101 show standard library values again. 1.101 changed how debug info describes `usize` and moved `Rc`, `Arc` and `Weak`, so `String`, `&str`, `Vec`, the maps and sets, `Rc` and `Arc` printed raw fields, conditions on them could not be evaluated, and `catch panic` lost the panic message ([#1416](https://github.com/JamalLyons/ferros/pull/1416), closes [#1387](https://github.com/JamalLyons/ferros/issues/1387)).
+
+### Internal
+
+- On macOS, the `just` build and test recipes of all worktrees share one pool of compile permits, so several agents building at once no longer start a `rustc` per core each ([#1386](https://github.com/JamalLyons/ferros/pull/1386), closes [#1311](https://github.com/JamalLyons/ferros/issues/1311)).
+
+**Full diff:** [0.1.0-beta.3...0.1.0-beta.4](https://github.com/JamalLyons/ferros/compare/0.1.0-beta.3...0.1.0-beta.4)
+
 ## [0.1.0-beta.3] - 2026-12-22 - Correct lines after a rebuild, and stops that show more
 
 Ferros now shows the right lines and files after you rebuild, and interrupting a running program puts you on a thread you can inspect. A stop can answer with the values, locals and frames you were going to ask for next, and collections, Tokio tasks and logpoints can be summarized inside the debugger.
@@ -246,7 +267,8 @@ Build from source: clone the repository, check out the `0.1.0-beta.1` tag and ru
 
 Ferros is written and maintained by Jamal Lyons ([@JamalLyons](https://github.com/JamalLyons)), with AI coding agents (Claude, Cursor, Grok and Gemini) credited as co-authors on their commits. Dependency updates come from Dependabot and Renovate. Ferros draws on ideas from `gdb`, `lldb`, `rr`, `probe-rs` and `miri`.
 
-[Unreleased]: https://github.com/JamalLyons/ferros/compare/0.1.0-beta.3...HEAD
+[Unreleased]: https://github.com/JamalLyons/ferros/compare/0.1.0-beta.4...HEAD
+[0.1.0-beta.4]: https://github.com/JamalLyons/ferros/compare/0.1.0-beta.3...0.1.0-beta.4
 [0.1.0-beta.3]: https://github.com/JamalLyons/ferros/compare/0.1.0-beta.2...0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/JamalLyons/ferros/compare/0.1.0-beta.1...0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/JamalLyons/ferros/releases/tag/0.1.0-beta.1

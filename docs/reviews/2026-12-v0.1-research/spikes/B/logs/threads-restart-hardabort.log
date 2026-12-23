@@ -1,0 +1,14 @@
+[holder] in syscall: true; abort (1, 0)
+  ran 20 ms after the abort: Timeout(6467877788) ; diff []
+  allocs(10) -> 45
+[mallocer] in syscall: false; abort (1, 0)
+  allocs(10) -> 45
+[reader] in syscall: true; abort (1, 0)
+  ran 20 ms after the abort: Timeout(6467881232) ; diff ["x8 0x0->0x104e39260", "x9 0x1->0x1eeb2f328", "x17 0x1e3400380->0x1e33ff368", "x20 0x16b622bb0->0x400000002"]
+  allocs(10) -> 45
+64.50000113 Point { x: 4, y: -2 } Circle { c: Point { x: 4, y: -2 }, r: 1.5 } Named("héllo", [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]) LibPoint { x: 3, y: -9, secret: 7 } 7 {"k": 1}
+3 2.1666666666666665 [1, 1, 1, 1, 1, 1, 1, 1] 6 5 7 6 12
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+program end: Some(Exited { code: 0 })
+exit=0

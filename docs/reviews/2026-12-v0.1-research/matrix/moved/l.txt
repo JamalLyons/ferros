@@ -1,0 +1,9 @@
+b moved.rs:10
+b moved.rs:13
+b moved.rs:17
+run
+frame variable a
+c
+frame variable s
+c
+frame variable m

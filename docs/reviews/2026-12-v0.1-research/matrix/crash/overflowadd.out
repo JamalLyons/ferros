@@ -1,0 +1,14 @@
+=== overflowadd
+launched process 60283
+start overflowadd 42
+
+thread 'main' (29464585) panicked at c.rs:11:76:
+attempt to add with overflow
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+process exited with status 101
+error: Not attached to a process
+hint: No program is being debugged; it may have exited (look for an `exited` stop). Launch or attach again.
+error: Not attached to a process
+hint: No program is being debugged; it may have exited (look for an `exited` stop). Launch or attach again.
+error: Not attached to a process
+hint: No program is being debugged; it may have exited (look for an `exited` stop). Launch or attach again.

@@ -1,0 +1,25 @@
+=== doublepanic
+launched process 60269
+start doublepanic 42
+
+thread 'main' (29464519) panicked at c.rs:12:105:
+first
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'main' (29464519) panicked at c.rs:12:71:
+in drop
+stack backtrace:
+   0:        0x102d288c8 - std[d28d9deb04fda6f8]::backtrace_rs::backtrace::libunwind::trace
+                               at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/../../backtrace/src/backtrace/libunwind.rs:117:9
+   1:        0x102d288c8 - std[d28d9deb04fda6f8]::backtrace_rs::backtrace::trace_unsynchronized::<std[d28d9deb04fda6f8]::sys::backtrace::_print_fmt::{closure#1}>
+                               at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/../../backtrace/src/backtrace/mod.rs:66:14
+   2:        0x102d288c8 - std[d28d9deb04fda6f8]::sys::backtrace::_print_fmt
+                               at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/sys/backtrace.rs:74:9
+   3:        0x102d288c8 - <<std[d28d9deb04fda6f8]::sys::backtrace::BacktraceLock>::print::DisplayBacktrace as core[e78f7293afa7e62d]::fmt::Display>::fmt
+                               at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/sys/backtrace.rs:44:26
+   4:        0x102d38440 - <core[e78f7293afa7e62d]::fmt::rt::Argument>::fmt
+                               at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/fmt/rt.rs:152:76
+   5:        0x102d38440 - core[e78f7293afa7e62d]::fmt::write
+                               at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/fmt/mod.rs:1687:22
+   6:        0x102d2c818 - core[e78f7293afa7e62d]::io::write::default_write_fmt::<std[d28d9deb04fda6f8]::sys::stdio::unix::Stderr>
+                               at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/io/write.rs:402:11

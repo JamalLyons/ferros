@@ -1,0 +1,838 @@
+diff --git a/crates/ferros-core/src/session/expr.rs b/crates/ferros-core/src/session/expr.rs
+new file mode 100644
+index 00000000..2838471c
+--- /dev/null
++++ b/crates/ferros-core/src/session/expr.rs
+@@ -0,0 +1,282 @@
++//! SPIKE (not product code): a read-only expression evaluator over the `print` path engine.
++//! `expr := expr binop expr | '!' expr | '-' expr | expr 'as' type | postfix | literal | matches!(postfix, Variant)`
++//! A postfix's text is handed to `values::path` unchanged; an index that is not a literal is evaluated
++//! first and spliced in as one. Nothing here can run code in the program.
++#![allow(clippy::pedantic, missing_docs, reason = "spike")]
++
++use super::Session;
++use crate::types::ThreadId;
++use crate::values::condition::{Literal, parse_literal, read_scalar};
++use crate::values::path::{Path, Place, Storage, length, variant_name};
++use crate::values::types::{BaseEncoding, TypeKind};
++use crate::values::{FormatOptions, Variable};
++
++type R<T> = std::result::Result<T, String>;
++
++#[derive(Debug, Clone, PartialEq)]
++enum Tok { Word(String), Num(String), Quoted(String), Op(&'static str) }
++const OPS: &[&str] = &["::", "..", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+", "-", "*", "/", "%", "<", ">", "!", "(", ")", "[", "]", ".", ",", "&", "|", "^", "?", "{", "}", "="];
++
++fn lex(text: &str) -> R<Vec<Tok>>
++{
++    let (mut out, mut rest) = (Vec::new(), text);
++    while let Some(ch) = rest.chars().next() {
++        let run = |s: &str, f: &dyn Fn(char) -> bool| s.find(|c: char| !f(c)).unwrap_or(s.len());
++        let word = |c: char| c.is_alphanumeric() || c == '_';
++        let used = if ch.is_whitespace() { ch.len_utf8() }
++        else if ch.is_ascii_digit() {
++            let mut n = run(rest, &word);
++            // `1.5` is a float after an operator; `t.0.1` is two fields.
++            let after_dot = matches!(out.last(), Some(Tok::Op(".")));
++            if !after_dot && rest[n..].starts_with('.') && rest[n + 1..].starts_with(|c: char| c.is_ascii_digit()) { n += 1 + run(&rest[n + 1..], &word); }
++            out.push(Tok::Num(rest[..n].to_owned())); n
++        } else if word(ch) { let n = run(rest, &word); out.push(Tok::Word(rest[..n].to_owned())); n }
++        else if ch == '"' || ch == '\'' {
++            let mut esc = false;
++            let end = rest.char_indices().skip(1).find(|&(_, c)| { let hit = c == ch && !esc; esc = c == '\\' && !esc; hit }).ok_or("unterminated literal")?.0 + 1;
++            out.push(Tok::Quoted(rest[..end].to_owned())); end
++        } else { let op = OPS.iter().find(|op| rest.starts_with(**op)).ok_or_else(|| format!("unexpected `{ch}`"))?; out.push(Tok::Op(op)); op.len() };
++        rest = &rest[used..];
++    }
++    Ok(out)
++}
++
++#[derive(Debug, Clone)]
++enum Piece { Text(String), Index(Box<Ex>) }
++#[derive(Debug, Clone)]
++enum Ex { Lit(V), Path(Vec<Piece>), Len(Vec<Piece>, bool), Variant(Vec<Piece>, String), Un(&'static str, Box<Ex>), Bin(&'static str, Box<Ex>, Box<Ex>), Cast(Box<Ex>, String) }
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++struct Int { bits: u32, signed: bool, size: bool }
++#[derive(Debug, Clone, PartialEq)]
++enum V { Int(i128, Option<Int>), Float(f64, Option<u32>), Bool(bool), Char(char), Str(String) }
++
++fn int(name: &str) -> Option<Int>
++{
++    let (signed, w) = name.strip_prefix('i').map(|w| (true, w)).or_else(|| name.strip_prefix('u').map(|w| (false, w)))?;
++    Some(Int { bits: match w { "8" => 8, "16" => 16, "32" => 32, "64" | "size" => 64, "128" => 128, _ => return None }, signed, size: w == "size" })
++}
++impl Int
++{
++    fn name(self) -> String { format!("{}{}", if self.signed { 'i' } else { 'u' }, if self.size { "size".into() } else { self.bits.to_string() }) }
++    fn fits(self, v: i128) -> bool
++    {
++        if self.signed { self.bits == 128 || (-(1i128 << (self.bits - 1))..1i128 << (self.bits - 1)).contains(&v) } else { v >= 0 && (self.bits >= 127 || v < 1i128 << self.bits) }
++    }
++    fn wrap(self, v: i128) -> i128
++    {
++        if self.bits == 128 { return v; }
++        let low = v & ((1i128 << self.bits) - 1);
++        if self.signed && low >> (self.bits - 1) & 1 == 1 { low - (1i128 << self.bits) } else { low }
++    }
++}
++impl V
++{
++    fn ty(&self) -> String
++    {
++        match self { V::Int(_, Some(t)) => t.name(), V::Int(..) => "integer".into(), V::Float(_, Some(b)) => format!("f{b}"), V::Float(..) => "float".into(), V::Bool(_) => "bool".into(), V::Char(_) => "char".into(), V::Str(_) => "str".into() }
++    }
++    fn show(&self) -> String
++    {
++        match self { V::Int(v, _) => v.to_string(), V::Float(v, Some(32)) => format!("{:?}", *v as f32), V::Float(v, _) => format!("{v:?}"), V::Bool(b) => b.to_string(), V::Char(c) => format!("{c:?}"), V::Str(s) => format!("{s:?}") }
++    }
++}
++
++struct P { t: Vec<Tok>, i: usize }
++impl P
++{
++    fn peek(&self) -> Option<&Tok> { self.t.get(self.i) }
++    fn is(&self, op: &str) -> bool { matches!(self.peek(), Some(Tok::Op(o)) if *o == op) }
++    fn eat(&mut self, op: &str) -> bool { let hit = self.is(op); self.i += usize::from(hit); hit }
++    fn want(&mut self, op: &str) -> R<()> { if self.eat(op) { Ok(()) } else { Err(format!("expected `{op}`, found {}", self.found())) } }
++    fn found(&self) -> String { match self.peek() { None => "the end".into(), Some(Tok::Op(o)) => format!("`{o}`"), Some(Tok::Word(w) | Tok::Num(w) | Tok::Quoted(w)) => format!("`{w}`") } }
++    fn word(&mut self) -> R<String> { if let Some(Tok::Word(w)) = self.peek() { let w = w.clone(); self.i += 1; Ok(w) } else { Err(format!("expected a name, found {}", self.found())) } }
++
++    fn expr(&mut self, min: u8) -> R<Ex>
++    {
++        let mut left = self.unary()?;
++        loop {
++            if matches!(self.peek(), Some(Tok::Word(w)) if w == "as") { if 11 < min { break; } self.i += 1; let ty = self.word()?; left = Ex::Cast(Box::new(left), ty); continue; }
++            let Some(Tok::Op(op)) = self.peek() else { break };
++            let op = *op;
++            let power = match op { "*" | "/" | "%" => 10, "+" | "-" => 9, "<<" | ">>" => 8, "&" => 7, "^" => 6, "|" => 5, "==" | "!=" | "<" | "<=" | ">" | ">=" => 4, "&&" => 3, "||" => 2, _ => break };
++            if power < min { break; }
++            self.i += 1;
++            let right = self.expr(power + 1)?;
++            if power == 4 && matches!(self.peek(), Some(Tok::Op("==" | "!=" | "<" | "<=" | ">" | ">="))) { return Err("comparison operators cannot be chained".into()); }
++            left = Ex::Bin(op, Box::new(left), Box::new(right));
++        }
++        Ok(left)
++    }
++
++    fn unary(&mut self) -> R<Ex>
++    {
++        for op in ["!", "-"] { if self.eat(op) { let inner = self.unary()?; return Ok(Ex::Un(op, Box::new(inner))); } }
++        if self.eat("*") {
++            return match self.unary()? { Ex::Path(mut p) => { p.insert(0, Piece::Text("*".into())); Ok(Ex::Path(p)) } _ => Err("cannot dereference this expression".into()) };
++        }
++        match self.peek().cloned() {
++            Some(Tok::Num(n)) => { self.i += 1; number(&n) }
++            Some(Tok::Quoted(q)) => { self.i += 1; Ok(Ex::Lit(match parse_literal(&q)? { Literal::Char(c) => V::Char(c), Literal::String(s) => V::Str(s), _ => return Err("literal".into()) })) }
++            Some(Tok::Word(w)) if w == "true" || w == "false" => { self.i += 1; Ok(Ex::Lit(V::Bool(w == "true"))) }
++            Some(Tok::Word(w)) if w == "matches" && matches!(self.t.get(self.i + 1), Some(Tok::Op("!"))) => {
++                self.i += 2; self.want("(")?; let Ex::Path(p) = self.unary()? else { return Err("matches! takes a value path".into()) }; self.want(",")?;
++                let mut v = self.word()?; while self.eat("::") { v = self.word()?; }
++                if self.eat("(") { self.want("..")?; self.want(")")?; } else if self.eat("{") { self.want("..")?; self.want("}")?; }
++                if !self.is(")") { return Err("only `Variant`, `Variant(..)` and `Variant { .. }` patterns are supported".into()); }
++                self.want(")")?; Ok(Ex::Variant(p, v))
++            }
++            Some(Tok::Word(_) | Tok::Op("::")) => { let mut name = String::new(); if self.eat("::") { name.push_str("::"); } name.push_str(&self.word()?); while self.eat("::") { name = format!("{name}::{}", self.word()?); }
++                if self.is("(") { return Err(format!("`{name}(...)` runs code in the program; use `call {name}(...)` to run it")); }
++                self.postfix(vec![Piece::Text(name)]) }
++            Some(Tok::Op("(")) => { self.i += 1; let inner = self.expr(0)?; self.want(")")?;
++                match inner { Ex::Path(p) => { let mut q = vec![Piece::Text("(".into())]; q.extend(p); q.push(Piece::Text(")".into())); self.postfix(q) } other => Ok(other) } }
++            _ => Err(format!("expected a value, found {}", self.found())),
++        }
++    }
++
++    fn postfix(&mut self, mut p: Vec<Piece>) -> R<Ex>
++    {
++        loop {
++            if self.eat("[") { let e = self.expr(0)?; self.want("]")?; p.push(Piece::Index(Box::new(e))); }
++            else if self.eat(".") {
++                let name = if let Some(Tok::Num(n)) = self.peek() { let n = n.clone(); self.i += 1; n } else { self.word()? };
++                if self.eat("(") {
++                    if !self.eat(")") { return Err(format!("`.{name}(...)` runs code in the program; use `call` to run it")); }
++                    return Ok(match name.as_str() {
++                        "len" => Ex::Len(p, false), "is_empty" => Ex::Len(p, true),
++                        "is_some" => Ex::Variant(p, "Some".into()), "is_none" => Ex::Variant(p, "None".into()), "is_ok" => Ex::Variant(p, "Ok".into()), "is_err" => Ex::Variant(p, "Err".into()),
++                        _ => return Err(format!("`.{name}()` runs code in the program; use `call` to run it")),
++                    });
++                }
++                p.push(Piece::Text(format!(".{name}")));
++            } else { return Ok(Ex::Path(p)); }
++        }
++    }
++}
++
++fn number(n: &str) -> R<Ex>
++{
++    let clean = n.replace('_', "");
++    if clean.contains('.') || clean.ends_with("f32") || clean.ends_with("f64") {
++        let (d, b) = if let Some(d) = clean.strip_suffix("f32") { (d, Some(32)) } else if let Some(d) = clean.strip_suffix("f64") { (d, Some(64)) } else { (clean.as_str(), None) };
++        return d.parse().map(|v: f64| Ex::Lit(V::Float(if b == Some(32) { f64::from(d.parse::<f32>().unwrap_or(v as f32)) } else { v }, b))).map_err(|_| format!("invalid number `{n}`"));
++    }
++    let hex = clean.starts_with("0x");
++    let at = clean.find(['i', 'u']).unwrap_or(clean.len());
++    let (d, ty) = if hex && at == clean.len() { (clean.as_str(), None) } else if at < clean.len() { (&clean[..at], Some(int(&clean[at..]).ok_or_else(|| format!("invalid suffix in `{n}`"))?)) } else { (clean.as_str(), None) };
++    let Literal::Integer { magnitude, .. } = parse_literal(d)? else { return Err(format!("invalid number `{n}`")) };
++    let v = i128::try_from(magnitude).map_err(|_| "integers above i128::MAX are not supported")?;
++    if ty.is_some_and(|t| !t.fits(v)) { return Err(format!("literal `{n}` is out of range")); }
++    Ok(Ex::Lit(V::Int(v, ty)))
++}
++
++fn unify(op: &str, a: V, b: V) -> R<(V, V)>
++{
++    let bad = |a: &V, b: &V| Err(format!("mismatched types: {} {op} {}; cast one side, as in `x as {}`", a.ty(), b.ty(), a.ty()));
++    Ok(match (a, b) {
++        (V::Int(x, None), V::Int(y, t)) | (V::Int(x, t), V::Int(y, None)) => { if let Some(t) = t { for v in [x, y] { if !t.fits(v) { return Err(format!("literal {v} is out of range for {}", t.name())); } } } (V::Int(x, t), V::Int(y, t)) }
++        (V::Float(x, None), V::Float(y, t)) | (V::Float(x, t), V::Float(y, None)) => { let r = |v: f64| if t == Some(32) { f64::from(v as f32) } else { v }; (V::Float(r(x), t), V::Float(r(y), t)) }
++        (a, b) if std::mem::discriminant(&a) == std::mem::discriminant(&b) && a.ty() == b.ty() => (a, b),
++        (a, b) => return bad(&a, &b),
++    })
++}
++
++fn binary(op: &'static str, a: V, b: V) -> R<V>
++{
++    use std::cmp::Ordering;
++    if matches!(op, "<<" | ">>") {
++        let (V::Int(x, t), V::Int(n, _)) = (&a, &b) else { return Err(format!("cannot shift {}", a.ty())) };
++        let t = t.unwrap_or(Int { bits: 32, signed: true, size: false });
++        if !(0..i128::from(t.bits)).contains(n) { return Err(format!("attempt to shift {} with overflow", if op == "<<" { "left" } else { "right" })); }
++        return Ok(V::Int(if op == "<<" { t.wrap(x.wrapping_shl(*n as u32)) } else { x >> n }, Some(t)));
++    }
++    let (a, b) = unify(op, a, b)?;
++    if let "==" | "!=" | "<" | "<=" | ">" | ">=" = op {
++        let o = match (&a, &b) { (V::Int(x, _), V::Int(y, _)) => Some(x.cmp(y)), (V::Float(x, _), V::Float(y, _)) => x.partial_cmp(y), (V::Bool(x), V::Bool(y)) => Some(x.cmp(y)), (V::Char(x), V::Char(y)) => Some(x.cmp(y)), (V::Str(x), V::Str(y)) => Some(x.cmp(y)), _ => return Err("cannot compare".into()) };
++        return Ok(V::Bool(match op { "==" => o == Some(Ordering::Equal), "!=" => o != Some(Ordering::Equal), "<" => o == Some(Ordering::Less), ">" => o == Some(Ordering::Greater), "<=" => matches!(o, Some(Ordering::Less | Ordering::Equal)), _ => matches!(o, Some(Ordering::Greater | Ordering::Equal)) }));
++    }
++    match (a, b) {
++        (V::Int(x, t), V::Int(y, _)) => {
++            // An untyped pair is i32, as rustc infers.
++            let t = t.unwrap_or(Int { bits: 32, signed: true, size: false });
++            let verb = match op { "+" => "add", "-" => "subtract", "*" => "multiply", "/" => "divide", "%" => "calculate the remainder", _ => "" };
++            if matches!(op, "/" | "%") && y == 0 { return Err(if op == "/" { "attempt to divide by zero" } else { "attempt to calculate the remainder with a divisor of zero" }.into()); }
++            let v = match op { "+" => x.checked_add(y), "-" => x.checked_sub(y), "*" => x.checked_mul(y), "/" => x.checked_div(y), "%" => x.checked_rem(y), "&" => Some(x & y), "|" => Some(x | y), "^" => Some(t.wrap(x ^ y)), _ => return Err(format!("cannot apply `{op}`")) };
++            v.filter(|v| t.fits(*v)).map(|v| V::Int(v, Some(t))).ok_or_else(|| format!("attempt to {verb} with overflow ({})", t.name()))
++        }
++        (V::Float(x, t), V::Float(y, _)) => { let v = match op { "+" => x + y, "-" => x - y, "*" => x * y, "/" => x / y, "%" => x % y, _ => return Err(format!("cannot apply `{op}` to floats")) }; Ok(V::Float(if t == Some(32) { f64::from(v as f32) } else { v }, t)) }
++        (V::Bool(x), V::Bool(y)) => Ok(V::Bool(match op { "&" => x & y, "|" => x | y, "^" => x ^ y, _ => return Err(format!("cannot apply `{op}` to bool")) })),
++        (a, _) => Err(format!("cannot apply `{op}` to {}", a.ty())),
++    }
++}
++
++fn cast(v: V, ty: &str) -> R<V>
++{
++    let refuse = |v: &V| Err(format!("cannot cast {} as {ty}", v.ty()));
++    if let Some(t) = int(ty) {
++        return Ok(V::Int(match v { V::Int(x, _) => t.wrap(x), V::Bool(b) => i128::from(b), V::Char(c) => t.wrap(i128::from(u32::from(c))), V::Float(f, _) => if f.is_nan() { 0 } else { let (lo, hi) = if t.signed { if t.bits == 128 { (i128::MIN, i128::MAX) } else { (-(1i128 << (t.bits - 1)), (1i128 << (t.bits - 1)) - 1) } } else { (0, if t.bits == 128 { return Err("f64 as u128 is not supported".into()) } else { (1i128 << t.bits) - 1 }) }; (f as i128).clamp(lo, hi) }, V::Str(_) => return refuse(&v) }, Some(t)));
++    }
++    match (ty, v) {
++        ("f64", V::Int(x, _)) => Ok(V::Float(x as f64, Some(64))), ("f32", V::Int(x, _)) => Ok(V::Float(f64::from(x as f32), Some(32))),
++        ("f64", V::Float(x, _)) => Ok(V::Float(x, Some(64))), ("f32", V::Float(x, _)) => Ok(V::Float(f64::from(x as f32), Some(32))),
++        ("char", V::Int(x, Some(Int { bits: 8, signed: false, .. }))) => Ok(V::Char(char::from(x as u8))), ("bool", V::Bool(b)) => Ok(V::Bool(b)), ("char", V::Char(c)) => Ok(V::Char(c)),
++        (_, v) => refuse(&v),
++    }
++}
++
++impl Session
++{
++    /// SPIKE: evaluate `text` in the selected frame. Reads memory only.
++    pub fn evaluate_expression(&mut self, text: &str) -> R<String>
++    {
++        let tokens = lex(text)?; if tokens.len() > 256 { return Err("expression too long".into()); }
++        let mut p = P { t: tokens, i: 0 };
++        let e = p.expr(0)?; if p.i < p.t.len() { return Err(format!("unexpected {}", p.found())); }
++        let vars = self.selected_frame_variables().map_err(|e| e.to_string())?;
++        if let Ex::Path(p) = &e { let (path, root) = self.expr_path(p, &vars)?; return self.path_node(&root, &path, FormatOptions::default()).map(|n| n.summary).map_err(|e| e.to_string()); }
++        self.ev(&e, &vars).map(|v| v.show())
++    }
++    fn expr_path(&mut self, p: &[Piece], vars: &[Variable]) -> R<(Path, Variable)>
++    {
++        let mut text = String::new();
++        for piece in p { match piece { Piece::Text(t) => text.push_str(t), Piece::Index(e) => { let v = self.ev(e, vars)?; text.push_str(&format!("[{}]", v.show())); } } }
++        let path = Path::parse(&text).map_err(|e| e.to_string())?;
++        let root = path.root().to_owned();
++        let var = match vars.iter().rfind(|v| v.name == root) { Some(v) => v.clone(), None => self.static_variable(&root).map_err(|e| e.to_string())?.ok_or_else(|| format!("no variable or static named `{root}`"))?.variable };
++        Ok((path, var))
++    }
++    fn expr_place(&mut self, p: &[Piece], vars: &[Variable]) -> R<(std::sync::Arc<crate::symbols::BinaryImage>, Place)>
++    {
++        let (path, root) = self.expr_path(p, vars)?; self.evaluate_path(&root, &path).map_err(|e| e.to_string())
++    }
++    fn ev(&mut self, e: &Ex, vars: &[Variable]) -> R<V>
++    {
++        match e {
++            Ex::Lit(v) => Ok(v.clone()),
++            Ex::Un("!", x) => match self.ev(x, vars)? { V::Bool(b) => Ok(V::Bool(!b)), V::Int(v, Some(t)) => Ok(V::Int(t.wrap(!v), Some(t))), v => Err(format!("cannot apply `!` to {}", v.ty())) },
++            Ex::Un(_, x) => match self.ev(x, vars)? { V::Int(v, None) => Ok(V::Int(-v, None)), V::Int(v, Some(t)) if t.signed && t.fits(-v) => Ok(V::Int(-v, Some(t))), V::Int(_, Some(t)) if t.signed => Err("attempt to negate with overflow".into()), V::Float(f, t) => Ok(V::Float(-f, t)), v => Err(format!("cannot apply `-` to {}", v.ty())) },
++            Ex::Bin(op @ ("&&" | "||"), a, b) => { let need = |v| if let V::Bool(b) = v { Ok(b) } else { Err(format!("`{op}` needs bool, found {}", v.ty())) }; let a = need(self.ev(a, vars)?)?; if a == (*op == "||") { return Ok(V::Bool(a)); } Ok(V::Bool(need(self.ev(b, vars)?)?)) }
++            Ex::Bin(op, a, b) => { let a = self.ev(a, vars)?; let b = self.ev(b, vars)?; binary(op, a, b) }
++            Ex::Cast(x, ty) => { let v = self.ev(x, vars)?; cast(v, ty) }
++            Ex::Len(p, empty) => { let (image, place) = self.expr_place(p, vars)?; let types = image.types().map_err(|e| e.to_string())?; let n = length(place, types, image.endian(), &mut |a, n| self.read_memory(a, n)).map_err(|e| e.reason)?; Ok(if *empty { V::Bool(n == 0) } else { V::Int(n.into(), int("usize")) }) }
++            Ex::Variant(p, want) => { let (image, place) = self.expr_place(p, vars)?; let types = image.types().map_err(|e| e.to_string())?; let (active, name, all) = variant_name(place, types, image.endian(), &mut |a, n| self.read_memory(a, n)).map_err(|e| e.to_string())?; if !all.contains(want) { return Err(format!("{name} has no variant {want}")); } Ok(V::Bool(active == *want)) }
++            Ex::Path(p) => {
++                let (image, mut place) = self.expr_place(p, vars)?; let types = image.types().map_err(|e| e.to_string())?; let endian = image.endian();
++                // Operands look through references, as `&i32 + i32` does in Rust.
++                for _ in 0..4 { let id = types.strip_aliases(place.ty); let Some(ty) = types.get(id) else { break }; let TypeKind::Pointer(ptr) = &ty.kind else { break }; if !matches!(ptr.kind, crate::values::types::PointerKind::Reference { .. }) { break; } let Some(to) = ptr.pointee else { break };
++                    let raw = match &place.storage { Storage::Bytes(b, _) => b.clone(), Storage::Memory(a) => self.read_memory(*a, 8).map_err(|e| e.to_string())? }; place = Place { ty: to, storage: Storage::Memory(crate::types::Address::new(u64::from_le_bytes(raw.try_into().map_err(|_| "pointer")?))) }; }
++                let id = types.strip_aliases(place.ty); let ty = types.get(id).ok_or("type unknown")?; let name = ty.name.clone().unwrap_or_default();
++                if let TypeKind::Base(BaseEncoding::Float) = ty.kind { let b = match &place.storage { Storage::Bytes(b, _) => b.clone(), Storage::Memory(a) => self.read_memory(*a, ty.size.unwrap_or(8) as usize).map_err(|e| e.to_string())? };
++                    return match *b { [a, b, c, d] => Ok(V::Float(f64::from(f32::from_le_bytes([a, b, c, d])), Some(32))), [a, b, c, d, e, f, g, h] => Ok(V::Float(f64::from_le_bytes([a, b, c, d, e, f, g, h]), Some(64))), _ => Err(format!("{name} is not supported")) }; }
++                let text = matches!(name.as_str(), "alloc::string::String" | "&str" | "&mut str");
++                if !text && !matches!(ty.kind, TypeKind::Base(_)) { return Err(format!("operators on {name} are its trait implementations, code in the program; compare its fields instead")); }
++                if text && length(place.clone(), types, endian, &mut |a, n| self.read_memory(a, n)).map_err(|e| e.reason)? >= 1024 { return Err("strings of 1,024 bytes or more are not compared".into()); }
++                match read_scalar(&place, types, endian, &mut |a, n| self.read_memory(a, n))? { Literal::Bool(b) => Ok(V::Bool(b)), Literal::Char(c) => Ok(V::Char(c)), Literal::String(s) => Ok(V::Str(s)),
++                    Literal::Integer { magnitude, negative } => { let v = i128::try_from(magnitude).map_err(|_| "integers above i128::MAX are not supported")?; Ok(V::Int(if negative { -v } else { v }, Some(int(&name).ok_or_else(|| format!("unknown integer type {name}"))?))) } }
++            }
++        }
++    }
++    #[doc(hidden)]
++    pub fn _spike_thread(&self) -> Option<ThreadId> { self.selected }
++}
+diff --git a/crates/ferros-core/src/session/mod.rs b/crates/ferros-core/src/session/mod.rs
+index d8c24e98..750732e7 100644
+--- a/crates/ferros-core/src/session/mod.rs
++++ b/crates/ferros-core/src/session/mod.rs
+@@ -100,6 +100,7 @@ mod stepping;
+ #[cfg(test)]
+ mod tests;
+ mod thread_stops;
++mod expr;
+ mod value_tree;
+ mod variables;
+ mod watchpoints;
+diff --git a/crates/ferros-core/src/values/path/eval.rs b/crates/ferros-core/src/values/path/eval.rs
+index 3504f726..a139b51c 100644
+--- a/crates/ferros-core/src/values/path/eval.rs
++++ b/crates/ferros-core/src/values/path/eval.rs
+@@ -66,6 +66,51 @@ pub(crate) fn evaluate(
+     }
+ }
+ 
++/// SPIKE: element count of `place` (bytes for text), as `len()` reports it, without calling it.
++pub(crate) fn length(place: Place, types: &TypeTable, endian: RunTimeEndian, read: &mut dyn FnMut(Address, usize) -> DebuggerResult<Vec<u8>>) -> Result<u64, PathError>
++{
++    let expr = Expr::Variable("len()".to_owned());
++    let mut evaluator = Evaluator { types, endian, read };
++    let (value, _) = evaluator.auto_deref(&expr, Value::Place(place))?;
++    let place = match value { Value::Slice(slice) => return Ok(slice.len), Value::Place(place) => place };
++    match evaluator.shape(place.ty) {
++        Shape::Array(_, len) => Ok(len),
++        Shape::Elements => Ok(evaluator.elements(&expr, &place)?.len),
++        _ => {
++            let ty = types.strip_aliases(place.ty);
++            let name = evaluator.type_name(ty);
++            let known = types.get(ty).is_some_and(|ty| CollectionKind::of(&ty).is_some()) || ["::HashMap<", "::HashSet<", "::BTreeMap<", "::BTreeSet<"].iter().any(|n| name.contains(n));
++            if !known { return Err(PathError::at(&expr, format!("{name} has no length Ferros can read; a method of your own is code in the program"))); }
++            let mut formatter = ValueFormatter::reading(types, endian, FormatOptions::default(), evaluator.read);
++            Ok(crate::values::tree::children(&place, &mut formatter).map_or(0, |children| children.count()))
++        }
++    }
++}
++
++/// SPIKE: the active variant's name of an enum value, and its enum's name.
++pub(crate) fn variant_name(place: Place, types: &TypeTable, endian: RunTimeEndian, read: &mut dyn FnMut(Address, usize) -> DebuggerResult<Vec<u8>>) -> Result<(String, String, Vec<String>), PathError>
++{
++    let expr = Expr::Variable("matches!".to_owned());
++    let mut evaluator = Evaluator { types, endian, read };
++    let mut value = Value::Place(place);
++    for _ in 0..16 {
++        let Value::Place(place) = &value else { break };
++        let ty = types.strip_aliases(place.ty);
++        if let Some(TypeKind::Enum(layout)) = types.get(ty).map(|ty| ty.kind.clone()) {
++            let tag = match layout.discriminant.as_ref().and_then(|d| evaluator.member_place(&expr, place, d, 0).ok()) {
++                Some(tag) => Some(evaluator.load(&expr, &tag)?),
++                None => None,
++            };
++            let name = types.get(ty).and_then(|ty| ty.name.clone());
++            let variant = variant_for_tag(&layout, tag.as_deref(), endian).map_err(|error| PathError::at(&expr, error.to_string()))?;
++            let label = |v: &Variant| variant_label(v, name.as_deref(), types);
++            return Ok((label(variant), name.clone().unwrap_or_default(), layout.variants.iter().map(label).collect()));
++        }
++        value = match evaluator.auto_deref_step(&expr, &value) { Some(next) => next?.0, None => break };
++    }
++    Err(PathError::at(&expr, "not an enum"))
++}
++
+ // ---- Evaluator ----
+ struct Evaluator<'a>
+ {
+diff --git a/crates/ferros-core/src/values/path/mod.rs b/crates/ferros-core/src/values/path/mod.rs
+index bb8b242d..c77277f2 100644
+--- a/crates/ferros-core/src/values/path/mod.rs
++++ b/crates/ferros-core/src/values/path/mod.rs
+@@ -60,7 +60,7 @@ mod parse;
+ 
+ use std::fmt;
+ 
+-pub(crate) use self::eval::{Place, Storage, evaluate};
++pub(crate) use self::eval::{Place, Storage, evaluate, length, variant_name};
+ 
+ // ---- Parsed path ----
+ /// A parsed `print` path.
+diff --git a/crates/ferros-macos/examples/spike_call.rs b/crates/ferros-macos/examples/spike_call.rs
+new file mode 100644
+index 00000000..d08a9557
+--- /dev/null
++++ b/crates/ferros-macos/examples/spike_call.rs
+@@ -0,0 +1,463 @@
++//! SPIKE (not product code): injected calls through Ferros's Session/Backend.
++#![allow(clippy::all, missing_docs, clippy::undocumented_unsafe_blocks, clippy::allow_attributes_without_reason, clippy::borrow_as_ptr, clippy::ptr_as_ptr)]
++use std::collections::HashMap;
++use std::time::{Duration, Instant};
++
++use ferros_core::backend::{LaunchSpec, ResumeRequest, ThreadAction};
++use ferros_core::types::{Address, Registers, ThreadId, VectorRegisterValue};
++use ferros_core::{BreakpointLocation, Session, StopEvent};
++use object::{Object, ObjectSymbol};
++
++unsafe extern "C" {
++    fn thread_abort_safely(t: u32) -> i32;
++    fn thread_abort(t: u32) -> i32;
++    fn task_for_pid(me: u32, pid: i32, out: *mut u32) -> i32;
++    static mach_task_self_: u32;
++    fn mach_vm_allocate(t: u32, a: *mut u64, s: u64, f: i32) -> i32;
++    fn mach_vm_protect(t: u32, a: u64, s: u64, max: i32, p: i32) -> i32;
++}
++const BRK: [u8; 4] = [0, 0, 0x20, 0xd4];
++type R<T> = Result<T, String>;
++fn e<E: std::fmt::Display>(x: E) -> String { x.to_string() }
++
++struct Dbg { s: Session, syms: Vec<(String, u64)>, traps: HashMap<u64, Vec<u8>>, abort: bool }
++
++#[derive(Debug)]
++enum Out { Ret(Box<Registers>), Trap(u64, Box<Registers>), Fault(String), Timeout(u64), Exited(String) }
++
++impl Dbg {
++    fn launch(bin: &str) -> R<Self> {
++        let mut s = ferros_macos::new_session().map_err(e)?;
++        s.launch(&LaunchSpec::new(bin)).map_err(e)?;
++        let data = std::fs::read(bin).map_err(e)?;
++        let f = object::File::parse(&*data).map_err(e)?;
++        let img = s.images().map_err(e)?.into_iter().find(|i| format!("{i:?}").contains(bin.rsplit('/').next().unwrap())).ok_or("image")?;
++        let mut syms = vec![];
++        for y in f.symbols() {
++            if y.address() == 0 { continue }
++            if let (Ok(n), Ok(Some(a))) = (y.name(), s.runtime_address(&img, y.address())) { syms.push((n.to_owned(), a.value())); }
++        }
++        Ok(Self { s, syms, traps: HashMap::new(), abort: true })
++    }
++    fn sym(&self, parts: &[&str]) -> R<u64> {
++        let v: Vec<_> = self.syms.iter().filter(|(n, _)| parts.iter().all(|p| if let Some(x) = p.strip_prefix('$') { n.ends_with(x) } else { n.contains(p) })).collect();
++        v.first().map(|x| x.1).ok_or(format!("no symbol {parts:?}"))
++    }
++    fn run_to_line(&mut self, line: u32) -> R<ThreadId> {
++        let id = self.s.set_breakpoint(BreakpointLocation::Line { file: "main.rs".into(), line }).map_err(e)?;
++        self.s.resume().map_err(e)?;
++        let ev = self.s.wait(Some(Duration::from_secs(10))).map_err(e)?;
++        self.s.delete_breakpoint(id).map_err(e)?;
++        match ev { Some(StopEvent::Breakpoint { thread, .. }) => Ok(thread), o => Err(format!("{o:?}")) }
++    }
++    fn plant(&mut self, a: u64) -> R<()> {
++        if self.traps.contains_key(&a) { return Ok(()) }
++        let old = self.s.backend_mut().read_memory(Address::new(a), 4).map_err(e)?;
++        self.s.backend_mut().write_memory(Address::new(a), &BRK).map_err(e)?;
++        self.traps.insert(a, old); Ok(())
++    }
++    fn unplant_all(&mut self) -> R<()> {
++        for (a, old) in std::mem::take(&mut self.traps) { self.s.backend_mut().write_memory(Address::new(a), &old).map_err(e)?; } Ok(())
++    }
++    /// Run only `t` until a trap/fault/timeout.
++    fn go(&mut self, t: ThreadId, timeout: Duration) -> R<Out> {
++        let req = ResumeRequest { default_action: ThreadAction::Suspend, thread_actions: vec![(t, ThreadAction::Continue)], signals: vec![] };
++        let b = self.s.backend_mut();
++        b.resume(&req).map_err(e)?;
++        let ev = match b.wait(Some(timeout)).map_err(e)? {
++            None => { b.interrupt().map_err(e)?; let x = b.wait(Some(Duration::from_secs(5))).map_err(e)?;
++                let r = b.read_registers(t).map_err(e)?; 
++                if std::env::var_os("V").is_some() { eprintln!("    timeout stop: {x:?}"); }
++                return Ok(Out::Timeout(r.pc.value())) }
++            Some(ev) => ev };
++        if ev.is_terminal() { return Ok(Out::Exited(format!("{ev:?}"))) }
++        let r = Box::new(b.read_registers(t).map_err(e)?);
++        Ok(match ev { StopEvent::Breakpoint { .. } => Out::Trap(r.pc.value(), r), o => Out::Fault(format!("{o:?} pc={:#x} {}", r.pc.value(), self.name(r.pc.value()))) })
++    }
++    fn name(&mut self, a: u64) -> String {
++        self.s.symbolicate(Address::new(a)).ok().flatten().map(|s| format!("{s:?}").chars().take(160).collect()).unwrap_or_default()
++    }
++    fn rd(&mut self, a: u64, n: usize) -> R<Vec<u8>> { self.s.backend_mut().read_memory(Address::new(a), n).map_err(e) }
++    fn wr(&mut self, a: u64, d: &[u8]) -> R<()> { self.s.backend_mut().write_memory(Address::new(a), d).map_err(e) }
++    fn regs(&mut self, t: ThreadId) -> R<Registers> { self.s.backend_mut().read_registers(t).map_err(e) }
++    fn setregs(&mut self, t: ThreadId, r: &Registers) -> R<()> { self.s.backend_mut().write_registers(t, r).map_err(e) }
++    fn abort_syscall(&mut self, t: ThreadId) -> (i32, i32) { unsafe { let a = if std::env::var_os("HARDABORT").is_some() { 1 } else { thread_abort_safely(t.raw() as u32) }; let b = if a != 0 { thread_abort(t.raw() as u32) } else { 0 }; (a, b) } }
++    /// AAPCS64 call. The return trap is `ret`, which the caller planted.
++    fn setup(&mut self, base: &Registers, f: u64, args: &[u64], fargs: &[f64], sret: u64, sp: u64, ret: u64) -> Registers {
++        let mut r = base.clone();
++        for (i, a) in args.iter().enumerate() { r.general[i] = *a }
++        for (i, a) in fargs.iter().enumerate() { r.vector[i] = VectorRegisterValue::from_u128(a.to_bits() as u128) }
++        r.general[8] = sret; r.general[30] = ret; r.sp = Address::new(sp); r.pc = Address::new(f);
++        // A null frame record ends frame-pointer walks at the injected frame.
++        r.fp = Address::new(0); r.general[29] = 0;
++        r
++    }
++    fn call(&mut self, t: ThreadId, f: u64, args: &[u64], fargs: &[f64], sret: u64, to: Duration) -> R<Out> {
++        let ret = self.ret_trap()?; self.plant(ret)?;
++        let base = self.regs(t)?;
++        let sp = (base.sp.value() - 128 - 4096) & !15;
++        let r = self.setup(&base, f, args, fargs, sret, sp, ret);
++        self.setregs(t, &r)?;
++        Ok(match self.go(t, to)? { Out::Trap(pc, r) if pc == ret => Out::Ret(r), o => o })
++    }
++    fn ret_trap(&self) -> R<u64> { self.sym(&["$_main"]) }
++}
++fn diff(a: &Registers, b: &Registers) -> Vec<String> {
++    let mut v = vec![];
++    for i in 0..31 { if a.general[i] != b.general[i] { v.push(format!("x{i} {:#x}->{:#x}", a.general[i], b.general[i])) } }
++    if a.pc != b.pc { v.push("pc".into()) } if a.sp != b.sp { v.push("sp".into()) } if a.status != b.status { v.push(format!("cpsr {:#x}->{:#x}", a.status, b.status)) }
++    for i in 0..32 { if a.vector[i] != b.vector[i] { v.push(format!("v{i}")) } }
++    if a.floating.fpsr != b.floating.fpsr { v.push(format!("fpsr {:x?}->{:x?}", a.floating.fpsr, b.floating.fpsr)) }
++    if a.floating.fpcr != b.floating.fpcr { v.push("fpcr".into()) }
++    v
++}
++
++/// Debug fmt through a debugger-served `dyn Write`: the vtable's write_str IS a trap.
++fn debug_fmt(d: &mut Dbg, t: ThreadId, fmt_fn: u64, obj: u64, cap: usize, alternate: bool) -> R<(String, String, usize)> {
++    let base = d.regs(t)?;
++    let ret = d.ret_trap()?; d.plant(ret)?;
++    // three more distinct trap addresses inside main (never executed while we call)
++    let (ws, wc, wf) = (ret + 4, ret + 8, ret + 12);
++    for a in [ws, wc, wf] { d.plant(a)?; }
++    let scratch = (base.sp.value() - 128 - 256) & !15;
++    let (vt, fm) = (scratch, scratch + 64);
++    let q = |v: &[u64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
++    d.wr(vt, &q(&[0, 0, 1, ws, wc, wf]))?;
++    // FormattingOptions { flags: u32, width: u16, precision: u16 } then buf: &mut dyn Write (offsets from DWARF; checked by layouts.sh)
++    let flags: u64 = 0xE000_0020 | if alternate { 1 << 23 } else { 0 };
++    let mut f = Vec::new(); 
++    let (opt_off, buf_off) = std::env::var("FMT_LAYOUT").ok().and_then(|s| s.split_once(',').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))).unwrap_or((16usize, 0usize));
++    f.resize(24, 0u8);
++    f[opt_off..opt_off + 8].copy_from_slice(&flags.to_le_bytes());
++    f[buf_off..buf_off + 16].copy_from_slice(&q(&[0xdead_beef, vt]));
++    d.wr(fm, &f)?;
++    let r = d.setup(&base, fmt_fn, &[obj, fm], &[], 0, scratch - 64, ret);
++    d.setregs(t, &r)?;
++    let (mut text, mut stops, mut status) = (Vec::new(), 0, "ok".to_string());
++    loop {
++        match d.go(t, Duration::from_secs(2))? {
++            Out::Trap(pc, r) if pc == ret => { if r.general[0] & 1 != 0 { status = if text.len() >= cap { "truncated".into() } else { "fmt returned Err".into() } } break }
++            Out::Trap(pc, mut r) if pc == ws || pc == wc => {
++                stops += 1;
++                if pc == ws { let b = d.rd(r.general[1], (r.general[2] as usize).min(cap))?; text.extend(b) }
++                else { text.extend(char::from_u32(r.general[1] as u32).unwrap_or('?').to_string().bytes()) }
++                r.general[0] = u64::from(text.len() >= cap); // Err ends the formatting early
++                r.pc = Address::new(r.general[30]);
++                d.setregs(t, &r)?;
++            }
++            o => { status = format!("{o:?}").chars().take(200).collect(); break }
++        }
++    }
++    d.unplant_all()?;
++    d.setregs(t, &base)?;
++    Ok((String::from_utf8_lossy(&text).into_owned(), status, stops))
++}
++
++/// Call through `__rust_try` so an unwind runs destructors and stops at our catch.
++fn call_catching(d: &mut Dbg, t: ThreadId, f: u64, args: &[u64]) -> R<String> {
++    let base = d.regs(t)?;
++    let rt = d.sym(&["$___rust_try"])?;
++    let ret = d.ret_trap()?; let (tf, cf) = (ret + 4, ret + 8);
++    for a in [ret, tf, cf] { d.plant(a)?; }
++    let sp = (base.sp.value() - 128 - 4096) & !15;
++    let r = d.setup(&base, rt, &[tf, 0x1234, cf], &[], 0, sp, ret);
++    d.setregs(t, &r)?;
++    let mut inner = 0; let mut out = String::new();
++    loop {
++        match d.go(t, Duration::from_secs(3))? {
++            Out::Trap(pc, mut r) if pc == tf => { // now in __rust_try's try region: jump to the real target
++                inner = r.general[30]; d.plant(inner)?;
++                for (i, a) in args.iter().enumerate() { r.general[i] = *a }
++                r.pc = Address::new(f); d.setregs(t, &r)?;
++            }
++            Out::Trap(pc, mut r) if pc == inner && inner != 0 => {
++                out = format!("returned {:#x}", r.general[0]);
++                let old = d.traps.remove(&inner).unwrap(); d.wr(inner, &old)?;
++                r.pc = Address::new(inner); d.setregs(t, &r)?;
++            }
++            Out::Trap(pc, mut r) if pc == cf => { // caught: x1 = exception object. Run std's own cleanup.
++                let cl = d.sym(&["9panicking12catch_unwind7cleanup"])?;
++                let lr = r.general[30];
++                r.general[0] = r.general[1]; r.pc = Address::new(cl); 
++                out = "PANIC caught by __rust_try; std cleanup run".into();
++                let _ = lr; d.setregs(t, &r)?;
++            }
++            Out::Trap(pc, r) if pc == ret => { out += &format!(" (__rust_try={})", r.general[0]); break }
++            o => { out += &format!(" FAILED {o:?}").chars().take(300).collect::<String>(); break }
++        }
++    }
++    d.unplant_all()?; d.setregs(t, &base)?;
++    Ok(out)
++}
++
++fn finish(mut d: Dbg) -> R<()> {
++    d.s.resume().map_err(e)?;
++    let ev = d.s.wait(Some(Duration::from_secs(5))).map_err(e)?;
++    println!("program end: {ev:?}");
++    if !ev.as_ref().is_some_and(StopEvent::is_terminal) {
++        if ev.is_none() { let _ = d.s.interrupt(); let _ = d.s.wait(Some(Duration::from_secs(2))); }
++        if d.s.state() == ferros_core::SessionState::Stopped { for t in d.s.threads().map_err(e)? { if let Ok(st) = d.s.stack_trace_for(t, 12) { println!("  thread {t}: {:?}", st.iter().filter_map(|f| f.symbol.as_ref().map(|s| format!("{s:?}").chars().take(90).collect::<String>())).collect::<Vec<_>>()) } } }
++        let _ = d.s.kill(); }
++    Ok(())
++}
++
++fn var_target(d: &mut Dbg, path: &str) -> R<u64> {
++    let p = ferros_core::Path::parse(path).map_err(e)?;
++    let v = d.s.selected_frame_variables().map_err(e)?.into_iter().find(|v| v.name == p.root()).ok_or("var")?;
++    let n = d.s.path_node(&v, &p, Default::default()).map_err(e)?;
++    n.address.map(|a| a.value()).ok_or("no address".into())
++}
++
++fn main() { if let Err(x) = run() { println!("ERROR {x}"); std::process::exit(1) } }
++fn run() -> R<()> {
++    let a: Vec<String> = std::env::args().collect();
++    let (bin, what) = (&a[1], a[2].as_str());
++    let mut d = Dbg::launch(bin)?;
++    let line = std::fs::read_to_string(std::path::Path::new(bin).ancestors().nth(3).unwrap().join("src/main.rs")).map_err(e)?.lines().position(|l| l.contains("// BREAK")).unwrap() as u32 + 1;
++    let t = d.run_to_line(line)?;
++    let orig = d.regs(t)?;
++    let s = |d: &Dbg, n: &str| d.sym(&[&format!("${}{n}", n.len())]);
++    let ms = Duration::from_millis;
++    match what {
++        "basic" => {
++            // Fill every register the callee may clobber with a pattern, to prove the restore.
++            let mut pat = orig.clone();
++            for i in 0..18 { pat.general[i] = 0x1111_0000_0000_0000 | i as u64 }
++            for i in 0..32 { pat.vector[i] = VectorRegisterValue::from_u128(0xabcd_0000_0000_0000_0000_0000_0000_0000 | (i as u128) << 64 | 0x77 + i as u128) }
++            pat.floating.fpsr = Some(0x0800_0010); pat.floating.fpcr = Some(0x0100_0000); // QC|IXC; FZ
++            d.setregs(t, &pat)?;
++            let snap = d.regs(t)?;
++            println!("pattern round-trips: {:?}", diff(&pat, &snap));
++            let lo = snap.sp.value() - 128; let stack = d.rd(lo, 128 + 4096)?;
++            let textp = d.ret_trap()?; let text = d.rd(textp, 64)?;
++            let t0 = Instant::now();
++            let f = s(&d, "add")?; if let Out::Ret(r) = d.call(t, f, &[40, 2], &[], 0, ms(1000))? { println!("add(40,2) = {}", r.general[0]) }
++            println!("  one call: {:?}", t0.elapsed());
++            d.setregs(t, &snap)?;
++            let f = s(&d, "addf")?; if let Out::Ret(r) = d.call(t, f, &[], &[2.0, 9.0], 0, ms(1000))? { println!("addf(2,9) = {}  callee changed: {:?}", f64::from_bits(r.vector[0].as_u128() as u64), diff(&snap, &r).len()) }
++            d.setregs(t, &snap)?;
++            let buf = (snap.sp.value() - 128 - 1024) & !15;
++            let f = s(&d, "big")?; if let Out::Ret(_) = d.call(t, f, &[7], &[], buf, ms(1000))? { println!("big(7) via sret = {:?}", d.rd(buf, 64)?.chunks(8).map(|c| c[0]).collect::<Vec<_>>()) }
++            d.setregs(t, &snap)?;
++            let f = s(&d, "allocs")?; if let Out::Ret(r) = d.call(t, f, &[100], &[], 0, ms(1000))? { println!("allocs(100) = {}", r.general[0]) }
++            d.unplant_all()?; d.setregs(t, &snap)?;
++            let after = d.regs(t)?;
++            println!("register diff after restore: {:?}", diff(&snap, &after));
++            println!("stack bytes identical: {}  text identical: {}", d.rd(lo, 128 + 4096)? == stack, d.rd(textp, 64)? == text);
++            let n = 50; let t0 = Instant::now();
++            for _ in 0..n { let f = s(&d, "add")?; d.call(t, f, &[1, 2], &[], 0, ms(1000))?; d.unplant_all()?; d.setregs(t, &snap)?; }
++            println!("mean call+restore over {n}: {:?}", t0.elapsed() / n);
++            d.setregs(t, &orig)?;
++        }
++        "debug" => {
++            for (path, parts) in [("*p", vec!["10calltarget5PointNt", "$5Debug3fmtB4_"]), ("*s", vec!["5Shape", "5Debug3fmt"]), ("*n", vec!["5Shape", "5Debug3fmt"]), ("*lp", vec!["8LibPoint", "5Debug3fmt"])] {
++                let f = match d.sym(&parts) { Ok(f) => f, Err(_) => d.syms.iter().find(|(n, _)| n.starts_with("__RNvX") && n.contains(parts[0].trim_end_matches("Nt")) && n.contains("5Debug3fmt")).map(|x| x.1).ok_or("no Debug")? };
++                let obj = var_target(&mut d, path)?;
++                let t0 = Instant::now();
++                let r = debug_fmt(&mut d, t, f, obj, 4096, false)?; println!("{path}: {r:?} in {:?}", t0.elapsed());
++                let r = debug_fmt(&mut d, t, f, obj, 4096, true)?; println!("{path:#}: {:?}", r);
++                let r = debug_fmt(&mut d, t, f, obj, 12, false)?; println!("{path} cap 12: {r:?}");
++            }
++            println!("register diff: {:?}", diff(&orig, &d.regs(t)?));
++        }
++        "panic-raw" => { let f = s(&d, "boom")?; let o = d.call(t, f, &[99], &[], 0, ms(3000))?; println!("raw call that panics: {}", format!("{o:?}").chars().take(300).collect::<String>()); if matches!(o, Out::Exited(_)) { return Ok(()) } d.unplant_all()?; d.setregs(t, &orig)?; }
++        "panic-abandon" => {
++            // trap the panic entry, restore registers, never unwind
++            let pe = d.sym(&["$7___rustc17rust_begin_unwind"])?; d.plant(pe)?;
++            let f = s(&d, "lock_then_boom")?; let o = d.call(t, f, &[99], &[], 0, ms(3000))?;
++            if let Out::Trap(pc, _) = &o { println!("stopped at panic entry: {}", pc == &pe) } else { println!("{o:?}") }
++            d.unplant_all()?; d.setregs(t, &orig)?;
++        }
++        "panic-catch" => { for f in ["boom", "lock_then_boom", "am_panicking", "add"] { let a = s(&d, f)?; println!("{f}: {}", call_catching(&mut d, t, a, &[99, 1])?); } println!("register diff: {:?}", diff(&orig, &d.regs(t)?)); }
++        "deadlock" | "deadlock-noabort" => {
++            let f = s(&d, "takes_lock")?; let t0 = Instant::now();
++            let o = d.call(t, f, &[], &[], 0, ms(300))?; println!("takes_lock: {} after {:?}", format!("{o:?}"), t0.elapsed());
++            if let Out::Timeout(pc) = o { println!("  blocked at {}", d.name(pc)); }
++            if what == "deadlock" { println!("  thread_abort_safely/abort -> {:?}", d.abort_syscall(t)); }
++            d.unplant_all()?; d.setregs(t, &orig)?; println!("register diff right after restore: {:?}", diff(&orig, &d.regs(t)?));
++        }
++        "threads" | "threads-abort" => {
++            d.abort = what == "threads-abort";
++            for th in d.s.threads().map_err(e)? { if th == t { continue }
++                let nm = d.s.thread_name(th).ok().flatten().unwrap_or_default();
++                let o = d.regs(th)?; println!("[{nm}] at {}", d.name(o.pc.value()));
++                let prev = d.rd(o.pc.value() - 4, 4)?; println!("  previous instruction is svc: {}  carry={}", prev == [0x01, 0x10, 0, 0xd4], o.status >> 29 & 1);
++                if d.abort { println!("  abort -> {:?}; diff after abort: {:?}", d.abort_syscall(th), diff(&o, &d.regs(th)?)); }
++                let f = s(&d, "add")?; let r = d.call(th, f, &[20, 3], &[], 0, ms(500))?;
++                println!("  add(20,3) -> {}", match r { Out::Ret(r) => r.general[0].to_string(), o => format!("{o:?}").chars().take(300).collect() });
++                let f = s(&d, "allocs")?; let sn = d.regs(th)?; let _ = sn; d.setregs(th, &o)?; let r = d.call(th, f, &[10], &[], 0, ms(500))?;
++                println!("  allocs(10) -> {}", match r { Out::Ret(r) => r.general[0].to_string(), o => { let s = format!("{o:?}").chars().take(300).collect(); if let Out::Timeout(pc) = o { println!("    blocked at {}", d.name(pc)) } s } });
++                d.unplant_all()?; d.setregs(th, &o)?; println!("  diff after restore: {:?}", diff(&o, &d.regs(th)?));
++            }
++        }
++        "prologue" => {
++            // stop on each instruction of calls_helper's prologue and call add there
++            let f = s(&d, "calls_helper")?; let id = d.s.set_breakpoint(BreakpointLocation::Address(Address::new(f))).map_err(e)?;
++            d.s.resume().map_err(e)?; println!("{:?}", d.s.wait(Some(Duration::from_secs(5))).map_err(e)?);
++            d.s.delete_breakpoint(id).map_err(e)?;
++            for i in 0..12 { let t = d.s.selected_thread().unwrap(); let o = d.regs(t)?; let below = d.rd(o.sp.value() - 128, 256)?;
++                let g = s(&d, "add")?; let r = d.call(t, g, &[i, 100], &[], 0, ms(500))?; d.unplant_all()?; d.setregs(t, &o)?;
++                println!("  +{:#x}: {} diff {:?} redzone+stack same {}", o.pc.value() - f, match r { Out::Ret(r) => r.general[0].to_string(), o => format!("{o:?}") }, diff(&o, &d.regs(t)?), d.rd(o.sp.value() - 128, 256)? == below);
++                d.s.step_instruction(t).map_err(e)?; d.s.wait(Some(Duration::from_secs(2))).map_err(e)?; }
++        }
++        "breakpoint" => { let h = s(&d, "helper")?; d.plant(h)?; let f = s(&d, "calls_helper")?; let o = d.call(t, f, &[5], &[], 0, ms(1000))?;
++            if let Out::Trap(pc, _) = o { println!("nested stop at helper: {}", pc == h); 
++              let fr = d.s.stack_trace_for(t, 10).map_err(e)?; println!("  backtrace from inside: {:?}", fr.iter().map(|f| f.symbol.as_ref().map(|s| format!("{s:?}").chars().take(80).collect::<String>())).collect::<Vec<_>>()); }
++            d.unplant_all()?; d.setregs(t, &orig)?; }
++        "debug2" => {
++            let (n, fns) = d.s.functions(Some("Debug>::fmt"), 0, 500).map_err(e)?;
++            println!("{n} functions with line info match `Debug>::fmt`; a few: {:?}", fns.iter().take(4).map(|f| &f.name).collect::<Vec<_>>());
++            for frame in 0..2 { d.s.select_frame(frame).map_err(e)?;
++                for v in d.s.selected_frame_variables().map_err(e)? {
++                    let ty = v.type_name.clone().unwrap_or_default();
++                    let (path, ty) = match ty.strip_prefix('&') { Some(t) if !t.starts_with('[') && t != "str" => (format!("*{}", v.name), t.to_owned()), _ => (v.name.clone(), ty.clone()) };
++                    // DWARF spells default allocator parameters that v0 symbols also spell
++                    let want = format!("<{ty} as core::fmt::Debug>::fmt");
++                    let Some(f) = fns.iter().find(|f| f.name == want) else { println!("  {}: {ty}: no `{want}` in the program", v.name); continue };
++                    let entry = f.entry.value();
++                    let Ok(obj) = var_target(&mut d, &path) else { println!("  {}: no address", v.name); continue };
++                    d.s.select_frame(0).map_err(e)?; let o = d.regs(t)?;
++                    let r = debug_fmt(&mut d, t, entry, obj, 300, false)?; println!("  {}: {:?}", v.name, r);
++                    assert!(diff(&o, &d.regs(t)?).is_empty()); d.s.select_frame(frame).map_err(e)?;
++                } }
++            println!("register diff: {:?}", diff(&orig, &d.regs(t)?));
++        }
++        "threads-restart" => {
++            for th in d.s.threads().map_err(e)? { if th == t { continue }
++                let nm = d.s.thread_name(th).ok().flatten().unwrap_or_default(); let o = d.regs(th)?;
++                let svc = d.rd(o.pc.value() - 4, 4)? == [0x01, 0x10, 0, 0xd4];
++                println!("[{nm}] in syscall: {svc}; abort {:?}", d.abort_syscall(th));
++                let after = if svc { let r = d.go(th, ms(20))?; let rr = d.regs(th)?; println!("  ran 20 ms after the abort: {} ; diff {:?}", format!("{r:?}").chars().take(60).collect::<String>(), diff(&o, &rr).iter().take(4).collect::<Vec<_>>()); matches!(r, Out::Timeout(_)) } else { false };
++                let _ = after; d.abort_syscall(th);
++                let f = s(&d, "allocs")?; let r = d.call(th, f, &[10], &[], 0, ms(300))?;
++                println!("  allocs(10) -> {}", match r { Out::Ret(r) => r.general[0].to_string(), o => format!("{o:?}").chars().take(80).collect() });
++                d.abort_syscall(th); d.unplant_all()?;
++                let mut back = o.clone(); if svc { back.pc = Address::new(o.pc.value() - 4); } // re-execute the svc
++                d.setregs(th, &back)?;
++            }
++        }
++        "malloc" => {
++            // stop at random points of a thread that allocates in a loop; call an allocating function from it and from main
++            let ths = d.s.threads().map_err(e)?; let mut m = t; for th in ths { if d.s.thread_name(th).ok().flatten().as_deref() == Some("mallocer") { m = th } }
++            let f = s(&d, "allocs")?; let (mut st, mut inm) = (HashMap::<String, u32>::new(), 0);
++            let start = Instant::now(); let mut n = 0;
++            while start.elapsed() < Duration::from_secs(25) && n < 400 { n += 1;
++                // let only the allocating thread run a moment, so main stays at its breakpoint
++                match d.go(m, Duration::from_micros(200 + n % 97))? { Out::Timeout(_) => {}, o => return Err(format!("{o:?}")) }
++                let o = d.regs(m)?; let user = d.s.stack_trace_for(m, 3).map_err(e)?; let top = format!("{:?}", user.first().and_then(|f| f.symbol.as_ref()));
++                if top.contains("malloc") || top.contains("free") || top.contains("xzm") || top.contains("nano") { inm += 1 }
++                for (who, th) in [("main", t), ("itself", m)] { let b = d.regs(th)?; 
++                    let r = d.call(th, f, &[10], &[], 0, ms(60))?; let k = match &r { Out::Ret(r) if r.general[0] == 45 => "ok".to_string(), Out::Timeout(_) => "DEADLOCK".into(), Out::Ret(_) => "WRONG".into(), o => format!("{o:?}").chars().take(60).collect() };
++                    if k != "ok" && !st.contains_key(&format!("{who}: {k}")) { println!("  first {who} {k}: allocating thread was at {}", top.chars().take(90).collect::<String>()); }
++                    *st.entry(format!("{who}: {k}")).or_default() += 1;
++                    if matches!(r, Out::Timeout(_)) { d.abort_syscall(th); }
++                    d.setregs(th, &b)?; }
++                let _ = o; }
++            d.unplant_all()?; println!("{n} stops, innermost frame in the allocator {inm} times: {st:?}");
++        }
++        "dlopen" => {
++            // the shared cache is mapped at the same address in every process of this boot
++            let (dlo, dls, dle) = (libc::dlopen as *const () as u64, libc::dlsym as *const () as u64, libc::dlerror as *const () as u64);
++            let mut path = std::env::var("DYLIB").map_err(e)?.into_bytes(); path.push(0);
++            let buf = (orig.sp.value() - 128 - 1024) & !15; d.wr(buf, &path)?;
++            let t0 = Instant::now();
++            let base = d.regs(t)?; let mut low = base.clone(); low.sp = Address::new(buf - 64); d.setregs(t, &low)?;
++            let h = match d.call(t, dlo, &[buf, 2], &[], 0, ms(20000))? { Out::Ret(r) => r.general[0], o => return Err(format!("dlopen {o:?}")) };
++            println!("dlopen -> {h:#x} in {:?}", t0.elapsed());
++            if h == 0 { d.setregs(t, &low)?; if let Out::Ret(r) = d.call(t, dle, &[], &[], 0, ms(2000))? { let m = d.rd(r.general[0], 700)?; println!("dlerror: {}", String::from_utf8_lossy(m.split(|b| *b == 0).next().unwrap())); } }
++            else {
++                for round in 0..2 {
++                d.wr(buf, b"ferros_eval\0")?; d.setregs(t, &low)?; let f = match d.call(t, dls, &[h, buf], &[], 0, ms(2000))? { Out::Ret(r) => r.general[0], o => return Err(format!("{o:?}")) };
++                d.setregs(t, &orig)?; let lp = var_target(&mut d, "*lp")?; d.setregs(t, &low)?;
++                let o = d.call(t, f, &[lp, buf, 1000], &[], 0, ms(2000))?; if let Out::Ret(r) = o { println!("round {round}: {}", String::from_utf8_lossy(&d.rd(buf, r.general[0] as usize)?)) } else { println!("{o:?}") } }
++                d.setregs(t, &low)?; let b = d.sym(&["$6applib4bump"])?; if let Out::Ret(r) = d.call(t, b, &[], &[], 0, ms(2000))? { println!("the program's own bump() -> {}", r.general[0]) }
++            }
++            d.unplant_all()?; d.setregs(t, &orig)?;
++        }
++        "eval" => unsafe {
++            let t0 = Instant::now();
++            let mut task = 0; if task_for_pid(mach_task_self_, d.s.pid().unwrap().raw() as i32, &mut task) != 0 { return Err("task_for_pid".into()) }
++            let data = std::fs::read(std::env::var("OBJ").map_err(e)?).map_err(e)?; let (l, names) = jit_load(&mut d, task, &data)?;
++            println!("loaded: {l}  in {:?}", t0.elapsed());
++            let locals: Vec<String> = std::env::var("LOCALS").unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(str::to_owned).collect();
++            let mut ptrs = vec![]; for v in &locals { ptrs.extend(var_target(&mut d, v)?.to_le_bytes()) }
++            let sp = (orig.sp.value() - 128 - 8192) & !15; let (env, pp, out) = (sp, sp + 512, sp + 1024);
++            d.wr(env, &(env + 256).to_le_bytes().repeat(32))?; if !ptrs.is_empty() { d.wr(pp, &ptrs)?; }
++            let pe = d.sym(&["$7___rustc17rust_begin_unwind"])?; d.plant(pe)?;
++            let mut low = orig.clone(); low.sp = Address::new(sp - 64); d.setregs(t, &low)?;
++            let t1 = Instant::now(); let o = d.call(t, names, &[env, pp, out, 4096], &[], 0, ms(3000))?;
++            match o { Out::Ret(r) => println!("RESULT {}   (ran in {:?})", String::from_utf8_lossy(&d.rd(out, r.general[0] as usize)?), t1.elapsed()), Out::Trap(pc, _) if pc == pe => println!("PANICKED (stopped at the panic entry, not unwound)"), o => println!("{}", format!("{o:?}").chars().take(300).collect::<String>()) }
++            d.unplant_all()?; d.setregs(t, &orig)?;
++        },
++        "native" => {
++            let list = std::fs::read_to_string(std::env::var("EXPRS").map_err(e)?).map_err(e)?;
++            for x in list.lines().filter(|l| !l.is_empty()) { let t0 = Instant::now(); let r = d.s.evaluate_expression(x); println!("N {x}  =>  {}  [{:?}]", match r { Ok(v) => v, Err(m) => format!("ERR {m}") }, t0.elapsed()); }
++        }
++        "jit" => unsafe {
++            let mut task = 0; println!("task_for_pid {}", task_for_pid(mach_task_self_, d.s.pid().unwrap().raw() as i32, &mut task));
++            for (nm, p) in [("RX", 5), ("RWX", 7)] { let mut a = 0u64; let k = mach_vm_allocate(task, &mut a, 0x4000, 1);
++                // mov x0,#77 ; ret
++                let code: [u32; 2] = [0xd280_09a0, 0xd65f_03c0]; d.wr(a, &code.iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<_>>())?;
++                let k2 = mach_vm_protect(task, a, 0x4000, 0, p); println!("alloc {k} protect {nm} {k2}");
++                let r = d.call(t, a, &[], &[], 0, ms(1000))?; println!("  run -> {}", match r { Out::Ret(r) => r.general[0].to_string(), o => format!("{o:?}").chars().take(300).collect() });
++                d.unplant_all()?; d.setregs(t, &orig)?; }
++        },
++        _ => return Err("scenario?".into()),
++    }
++    finish(d)
++}
++
++/// Load a relocatable Mach-O object into the target, binding every symbol the target already has to
++/// the target's own copy (functions and statics), and the rest to the copy in the object.
++unsafe fn jit_load(d: &mut Dbg, task: u32, data: &[u8]) -> R<(String, u64)> {
++    use object::{ObjectSection, RelocationFlags, RelocationTarget, SectionKind};
++    let f = object::File::parse(data).map_err(e)?;
++    let have: HashMap<String, u64> = d.syms.iter().cloned().collect();
++    let private = |n: &str| n.starts_with("l_") || n.starts_with("ltmp") || n.starts_with("L") || n.starts_with("GCC_") || n.contains("8___ferros") || n.contains(&std::env::var("MODFN").unwrap_or("9stop_here".into()));
++    let mut place = HashMap::new(); let (mut text, mut rw) = (0u64, 0u64);
++    for s in f.sections() { let nm = s.name().unwrap_or(""); if s.size() == 0 || nm.starts_with("__debug") || nm.starts_with("__apple") || matches!(nm, "__compact_unwind" | "__eh_frame" | "__gcc_except_tab") { continue }
++        let c = if s.kind() == SectionKind::Text { &mut text } else { &mut rw }; *c = c.next_multiple_of(s.align().max(16)); place.insert(s.index(), (s.kind() == SectionKind::Text, *c)); *c += s.size(); }
++    let nsym = f.symbols().count() as u64 + 8; let stubs = text.next_multiple_of(16); let text_len = (stubs + nsym * 16).next_multiple_of(0x4000);
++    let got = rw.next_multiple_of(16); let rw_len = (got + nsym * 8).next_multiple_of(0x4000);
++    let mut base = 0u64; if unsafe { mach_vm_allocate(task, &mut base, text_len + rw_len, 1) } != 0 { return Err("allocate".into()) }
++    let addr = |(t, o): (bool, u64)| if t { base + o } else { base + text_len + o };
++    let mut img = vec![0u8; (text_len + rw_len) as usize]; let off = |a: u64| (a - base) as usize;
++    for s in f.sections() { if let Some(p) = place.get(&s.index()) { let a = off(addr(*p)); let b = s.data().map_err(e)?; img[a..a + b.len()].copy_from_slice(b); } }
++    let (mut slots, mut bound, mut own, mut sys, mut missing) = (HashMap::<String, u64>::new(), 0, 0, 0, vec![]);
++    let mut cache = HashMap::<usize, (u64, bool)>::new();
++    let mut resolve = |i: object::SymbolIndex| -> R<(String, u64, bool)> { let y = f.symbol_by_index(i).map_err(e)?; let n = y.name().map_err(e)?.to_owned();
++        if let Some(&(a, x)) = cache.get(&i.0) { return Ok((n, a, x)) }
++        let r = if let Some(a) = have.get(&n).filter(|_| !private(&n)) { bound += 1; (*a, true) }
++        else if let Some(si) = y.section_index() { let sec = f.section_by_index(si).map_err(e)?; match place.get(&si) { Some(p) => { own += 1; (addr(*p) + y.address() - sec.address(), false) } None => (0, false) } }
++        else { let c = std::ffi::CString::new(n.strip_prefix('_').unwrap_or(&n).to_owned()).unwrap(); let a = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c.as_ptr()) } as u64; if a == 0 { missing.push(n.clone()) } else { sys += 1 } (a, true) };
++        cache.insert(i.0, r); Ok((n, r.0, r.1)) };
++    let mut nrel = 0;
++    for s in f.sections() { let Some(p) = place.get(&s.index()).copied() else { continue };
++        for (ro, r) in s.relocations() { nrel += 1; let at = addr(p) + ro; let o = off(at);
++            let (n, mut to, ext) = match r.target() { RelocationTarget::Symbol(i) => resolve(i)?, RelocationTarget::Section(si) => { let sec = f.section_by_index(si).map_err(e)?; let Some(q) = place.get(&si) else { continue }; (String::new(), addr(*q).wrapping_sub(sec.address()), false) } _ => return Err("target".into()) };
++            let RelocationFlags::MachO { r_type, .. } = r.flags() else { return Err("flags".into()) }; let r_type = r_type.0;
++            let add = r.addend(); let ins = u32::from_le_bytes(img[o..o + 4].try_into().unwrap());
++            let mut slot = |img: &mut Vec<u8>, to: u64, k: &str| -> u64 { let len = slots.len() as u64; let i = *slots.entry(format!("{k}{n}{to}")).or_insert(len);
++                if k == "g" { let a = base + text_len + got + i * 8; img[off(a)..off(a) + 8].copy_from_slice(&to.to_le_bytes()); a }
++                else { let a = base + stubs + i * 16; let w = off(a); img[w..w + 4].copy_from_slice(&0x5800_0050u32.to_le_bytes()); img[w + 4..w + 8].copy_from_slice(&0xd61f_0200u32.to_le_bytes()); img[w + 8..w + 16].copy_from_slice(&to.to_le_bytes()); a } };
++            let mut put = |img: &mut Vec<u8>, v: u32| img[o..o + 4].copy_from_slice(&v.to_le_bytes());
++            let page = |a: u64| (a >> 12) as i64;
++            match r_type {
++                0 => { let old = i64::from_le_bytes(img[o..o + 8].try_into().unwrap()); let base_add = if n.is_empty() { old } else { add }; img[o..o + 8].copy_from_slice(&to.wrapping_add(base_add as u64).to_le_bytes()); }
++                2 => { if ext { to = slot(&mut img, to, "s"); } let v = (to.wrapping_add(add as u64) as i64 - at as i64) >> 2; put(&mut img, (ins & 0xfc00_0000) | (v as u32 & 0x03ff_ffff)); }
++                3 | 5 | 8 => { let a = if r_type == 3 { to.wrapping_add(add as u64) } else { slot(&mut img, to, "g") }; let v = page(a) - page(at); if v.abs() >= 1 << 20 { return Err(format!("adrp range {n}")) }
++                    put(&mut img, (ins & 0x9f00_001f) | ((v as u32 & 3) << 29) | (((v >> 2) as u32 & 0x7ffff) << 5)); }
++                4 | 6 | 9 => { let a = if r_type == 4 { to.wrapping_add(add as u64) } else { slot(&mut img, to, "g") } & 0xfff;
++                    let sh = if ins & 0x3b00_0000 == 0x3900_0000 { let s = ins >> 30; if s == 0 && ins & 0x0480_0000 == 0x0480_0000 { 4 } else { s } } else { 0 };
++                    put(&mut img, (ins & !(0xfff << 10)) | (((a >> sh) as u32) << 10)); }
++                1 | 7 => {}
++                t => return Err(format!("relocation type {t}")),
++            } } }
++    if !missing.is_empty() { println!("UNRESOLVED (not in the program, not in the object): {missing:?}"); }
++    for (i, c) in img.chunks(1 << 20).enumerate() { d.wr(base + ((i as u64) << 20), c)?; }
++    if unsafe { mach_vm_protect(task, base, text_len, 0, 5) } != 0 { return Err("protect".into()) }
++    let want = std::env::var("SHIM").unwrap_or_default(); let all: Vec<_> = f.symbols().filter(|y| y.section_index().is_some() && y.name().is_ok_and(|n| n.contains("11ferros_shim"))).collect(); if all.len() > 1 { println!("AMBIGUOUS: {} instances of the probe: {:?}", all.len(), all.iter().map(|y| y.name().unwrap().to_owned()).collect::<Vec<_>>()); }
++    let entry = all.into_iter().find(|y| y.name().is_ok_and(|n| n.contains(&want))).ok_or("no probe in the object")?; let sec = f.section_by_index(entry.section_index().unwrap()).unwrap();
++    let ea = addr(place[&sec.index()]) + entry.address() - sec.address();
++    Ok((format!("{} bytes at {base:#x}, {nrel} relocations; symbols: {bound} bound to the program, {own} from the object, {sys} from system libraries", img.len()), ea))
++}

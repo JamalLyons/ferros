@@ -1,0 +1,200 @@
+## dev-default
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 widgetredbi≠" 41 "@1
+## dev-packed
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 widgetredbi≠" 41 "@1
+## dev-split-off
+  process  F: NOSTOP                                                       L: NOSTOP
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: NOSTOP                                                       L: NOSTOP
+  parse    F: NOSTOP                                                       L: NOSTOP
+## dev-O1
+  process  F: ok4 n/a1                                                     L: 2/1hits ok3 n/a1 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok13 n/a10 BAD bias=5≠0@6                                    L: ok13 n/a10 BAD bias=5≠0@6
+  closure  F: ok3 n/a6                                                     L: ok3 n/a6
+  parse    F: ok1 n/a1                                                     L: ok1 n/a1
+## dev-line-tables
+  process  F: ok0 n/a5                                                     L: ok0 n/a5
+  generic  F: ok0 n/a24                                                    L: 1/6hits ok0 n/a4
+  closure  F: ok0 n/a9                                                     L: 1/3hits ok0 n/a3
+  parse    F: ok0 n/a2                                                     L: ok0 n/a2
+## dev-limited
+  process  F: ok0 n/a5                                                     L: ok0 n/a5
+  generic  F: ok0 n/a24                                                    L: 1/6hits ok0 n/a4
+  closure  F: ok0 n/a9                                                     L: 1/3hits ok0 n/a3
+  parse    F: ok0 n/a2                                                     L: ok0 n/a2
+## dev-remap
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 widgetredbi≠" 41 "@1
+## dev-v0
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 widgetredbi≠" 41 "@1
+## dev-abort
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 widgetredbi≠" 41 "@1
+## rel-plain
+  process  F: NOSTOP                                                       L: NOSTOP
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: NOSTOP                                                       L: NOSTOP
+  parse    F: NOSTOP                                                       L: NOSTOP
+## rel-O3
+  process  F: ok3 n/a2                                                     L: 2/1hits ok2 n/a2 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok2 n/a1                                             L: 1/3hits ok2 n/a1
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## rel-O2
+  process  F: ok3 n/a2                                                     L: 2/1hits ok2 n/a2 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok2 n/a1                                             L: 1/3hits ok2 n/a1
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## rel-O1
+  process  F: ok4 n/a1                                                     L: 2/1hits ok3 n/a1 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok0 n/a3                                             L: 1/3hits ok0 n/a3
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## rel-Os
+  process  F: ok4 n/a1                                                     L: 2/1hits ok3 n/a1 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok0 n/a3                                             L: 1/3hits ok0 n/a3
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## rel-Oz
+  process  F: ok4 n/a1                                                     L: 2/1hits ok3 n/a1 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: ok0 n/a9                                                     L: ok0 n/a9
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## rel-thin
+  process  F: ok3 n/a2                                                     L: 2/1hits ok2 n/a2 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok2 n/a1                                             L: 1/3hits ok2 n/a1
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## rel-fat
+  process  F: ok3 n/a2                                                     L: 2/1hits ok2 n/a2 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok1 n/a2                                             L: 1/3hits ok0 n/a3
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a1 BAD text=(data_ptr = " 41     codeKin≠" 41 "@1,extra stop#2 L73
+## rel-fat-packed
+  process  F: ok3 n/a2                                                     L: 2/1hits ok2 n/a2 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok1 n/a2                                             L: 1/3hits ok0 n/a3
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a1 BAD text=(data_ptr = " 41     codeKin≠" 41 "@1,extra stop#2 L73
+## rel-cgu1
+  process  F: ok3 n/a2                                                     L: 2/1hits ok2 n/a2 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: 2/6hits ok0 n/a8
+  closure  F: 1/3hits ok0 n/a3                                             L: 1/3hits ok0 n/a3
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a1 BAD text=(data_ptr = " 41 kindZero", ≠" 41 "@1,extra stop#2 L73
+## rel-abort
+  process  F: ok3 n/a2                                                     L: 2/1hits ok2 n/a2 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok2 n/a1                                             L: 1/3hits ok2 n/a1
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## rel-packed
+  process  F: ok3 n/a2                                                     L: 2/1hits ok2 n/a2 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok2 n/a1                                             L: 1/3hits ok2 n/a1
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## rel-strip-debuginfo
+  process  F: NOSTOP                                                       L: NOSTOP
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: NOSTOP                                                       L: NOSTOP
+  parse    F: NOSTOP                                                       L: NOSTOP
+## rel-strip-symbols
+  process  F: NOSTOP                                                       L: NOSTOP
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: NOSTOP                                                       L: NOSTOP
+  parse    F: NOSTOP                                                       L: NOSTOP
+## nightly-cranelift
+  process  F: NOSTOP                                                       L: ok0 n/a5
+  generic  F: NOSTOP                                                       L: 1/6hits ok0 n/a4
+  closure  F: NOSTOP                                                       L: 1/3hits ok0 n/a3
+  parse    F: NOSTOP                                                       L: ok0 n/a2
+## nightly-buildstd
+  process  F: ok0 n/a5                                                     L: ok0 n/a5
+  generic  F: ok0 n/a24                                                    L: 1/6hits ok0 n/a4
+  closure  F: ok0 n/a9                                                     L: 1/3hits ok0 n/a3
+  parse    F: ok0 n/a2                                                     L: ok0 n/a2
+## nightly-trimpaths
+  process  F: ok0 n/a5                                                     L: ok0 n/a5
+  generic  F: ok0 n/a24                                                    L: 1/6hits ok0 n/a4
+  closure  F: ok0 n/a9                                                     L: 1/3hits ok0 n/a3
+  parse    F: ok0 n/a2                                                     L: ok0 n/a2
+## nightly-dev
+  process  F: ok0 n/a5                                                     L: ok0 n/a5
+  generic  F: ok0 n/a24                                                    L: 1/6hits ok0 n/a4
+  closure  F: ok0 n/a9                                                     L: 1/3hits ok0 n/a3
+  parse    F: ok0 n/a2                                                     L: ok0 n/a2
+## nightly-rel
+  process  F: ok3 n/a1 BAD label=alloc::string::String { vec:≠"widget-126"@1 L: 2/1hits ok3 n/a1 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok2 n/a1                                             L: 1/3hits ok2 n/a1
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## beta-dev
+  process  F: ok4 n/a0 BAD label=alloc::string::String { vec:≠"widget-126"@1 L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok1 n/a0 BAD text=&str { data_ptr: 0x102124350≠" 41 "@1      L: ok1 n/a0 BAD text=(data_ptr = " 41 widgetredbi≠" 41 "@1
+## beta-rel
+  process  F: ok3 n/a1 BAD label=alloc::string::String { vec:≠"widget-126"@1 L: 2/1hits ok3 n/a1 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok2 n/a1                                             L: 1/3hits ok2 n/a1
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## dev-1.86
+  process  F: ok4 n/a0 BAD label=alloc::string::String { vec:≠"widget-126"@1 L: ok4 n/a0 BAD label={≠"widget-126"@1
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 ", length =≠" 41 "@1
+## dev-1.89
+  process  F: ok4 n/a0 BAD label=alloc::string::String { vec:≠"widget-126"@1 L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 ", length =≠" 41 "@1
+## dev-1.91
+  process  F: ok4 n/a0 BAD label=alloc::string::String { vec:≠"widget-126"@1 L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 ", length =≠" 41 "@1
+## dev-1.92
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 ", length =≠" 41 "@1
+## dev-1.94
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 ", length =≠" 41 "@1
+## dev-1.96
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 ", length =≠" 41 "@1
+## dev-1.98
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 widgetredbi≠" 41 "@1
+## dev-1.99
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: ok24 n/a0                                                    L: ok18 n/a6
+  closure  F: ok9 n/a0                                                     L: ok9 n/a0
+  parse    F: ok2 n/a0                                                     L: ok1 n/a0 BAD text=(data_ptr = " 41 widgetredbi≠" 41 "@1
+## rel-1.92
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok0 n/a3                                             L: 1/3hits ok0 n/a3
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73
+## rel-1.96
+  process  F: ok5 n/a0                                                     L: 2/1hits ok4 n/a0 BAD label={≠"widget-126"@1,extra stop#2 L53
+  generic  F: NOSTOP                                                       L: NOSTOP
+  closure  F: 1/3hits ok0 n/a3                                             L: 1/3hits ok0 n/a3
+  parse    F: 2/1hits ok0 n/a2 BAD extra stop#2 L73                        L: 2/1hits ok0 n/a2 BAD extra stop#2 L73

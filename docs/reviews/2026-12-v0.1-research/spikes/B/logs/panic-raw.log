@@ -1,0 +1,11 @@
+
+thread 'main' (29462578) panicked at src/main.rs:24:86:
+boom 99
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+raw call that panics: Fault("Fault { thread: ThreadId(2819), kind: MemoryAccess, detail: \"EXC_BAD_ACCESS, codes [1, -8]\" } pc=0x2cf334658 ")
+64.50000113 Point { x: 4, y: -2 } Circle { c: Point { x: 4, y: -2 }, r: 1.5 } Named("héllo", [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]) LibPoint { x: 3, y: -9, secret: 7 } 7 {"k": 1}
+3 2.1666666666666665 [1, 1, 1, 1, 1, 1, 1, 1] 6 5 7 6 12
+panicking=true ltb=100
+held=5 spun=true read=Ok(0) bump=101
+program end: Some(Exited { code: 0 })
+exit=0

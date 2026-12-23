@@ -1,0 +1,13 @@
+=== segv
+launched process 60266
+start segv 42
+stopped: memory access fault at 0x1045802d8 (thread 6147)
+#0 0x00000001045802d8 * in core::ptr::read_volatile::<u32> at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ptr/mod.rs:2163 [inlined]
+#1 0x00000001045802d8 in c::main at $HOME/ferros-v01-research/matrix/crash/c.rs:6
+#2 0x0000000104584b28 in <fn() as core::ops::function::FnOnce<()>>::call_once at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250
+#3 0x000000010457e424 in std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()> at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/sys/backtrace.rs:166
+#4 0x000000010457fa48 in std::rt::lang_start::<()>::{closure#0} at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/rt.rs:206
+#5 0x00000001045a1e24 in <&dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe as core::ops::function::FnOnce<()>>::call_once at /rus
+* 0 thread 6147 "main"
+stopped: memory access fault at 0x1045802d8 (thread 6147)
+killed process 60266

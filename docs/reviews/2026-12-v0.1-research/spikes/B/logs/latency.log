@@ -1,0 +1,5 @@
+obj, incremental, cold cache: exit 0 20.76s 
+obj, incremental, expression edited: exit 0 17.85s 
+obj, incremental, edited again: exit 0 18.59s 
+metadata only, incremental, cold: exit 0 1.81s 
+metadata only, incremental, edited: exit 0 0.45s 

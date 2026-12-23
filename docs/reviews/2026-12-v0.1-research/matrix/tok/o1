@@ -1,0 +1,56 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.06s
+=== 1.100.0
+launched process 49761
+(ferros) catch panic
+catch panic: on
+(ferros) break main.rs:13
+breakpoint 1: 2 locations
+  0x10093688c: tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:13
+  0x1009368e0: tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:13
+(ferros) continue
+stopped: breakpoint 1 at 0x10093688c (thread 5635)
+  tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:13
+  13      println!("spawned {label}"); // STOP
+(ferros) print label
+label: alloc::string::String = "ready"
+(ferros) tasks
+  task 11 idle tok::worker at $HOME/ferros-v01-research/matrix/tok/src/main.rs:4
+  task 12 idle tok::worker at $HOME/ferros-v01-research/matrix/tok/src/main.rs:4
+  task 13 idle tok::worker at $HOME/ferros-v01-research/matrix/tok/src/main.rs:4
+(ferros) bt --async
+error: no async task is running on the selected thread (use 'tasks' and 'task <id>' or 'bt --async <id>')
+(ferros) break main.rs:5 if doubled == 2
+breakpoint 2 at 0x100936f14: tok::worker::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:5 (if doubled == 2)
+(ferros) continue
+stopped: breakpoint 1 at 0x1009368e0 (thread 5635)
+  tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:13
+  13      println!("spawned {label}"); // STOP
+(ferros) print name
+error: no variable or static named 'name' in the selected frame
+(ferros) delete 2
+deleted breakpoint 2
+(ferros) continue
+spawned ready
+2
+4
+6
+
+thread 'main' (29409924) panicked at src/main.rs:16:7:
+called `Result::unwrap()` on an `Err` value: "boom text"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+stopped: panic: called `Result::unwrap()` on an `Err` value: "boom text" at $HOME/ferros-v01-research/matrix/tok/src/main.rs:16 (thread 5635)
+  16      r.unwrap();
+(ferros) bt 12
+#0 0x00000001009ee628 in __rustc::rust_panic at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:882
+#1 0x00000001009cf358 in std::panicking::panic_with_hook at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:836
+#2 0x00000001009bfa50 in std::panicking::panic_handler::{closure#0} at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:685
+#3 0x00000001009b8398 in std::sys::backtrace::__rust_end_short_backtrace::<std::panicking::panic_handler::{closure#0}, !> at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/sys/backtrace.rs:182
+#4 0x00000001009c0194 in __rustc::rust_begin_unwind at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:676
+#5 0x00000001009f01b0 in core::panicking::panic_fmt at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:80
+#6 0x00000001009efefc in core::result::unwrap_failed at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/result.rs:1870
+#7 0x0000000100936c5c in <core::result::Result<u8, alloc::string::String>>::unwrap at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/result.rs:1232 [inlined]
+#8 0x0000000100936c5c * in tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:16
+#9 0x0000000100935768 in <tokio::runtime::park::CachedParkThread>::block_on::<tok::main::{closure#0}>::{closure#0} at $HOME/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.55.0/src/runtime/park.rs:391
+#10 0x00000001009355f4 in tokio::task::coop::with_budget::<core::task::poll::Poll<()>, <tokio::runtime::park::CachedParkThread>::block_on<tok::main::{closure#0}>::{closure#0}> at $HOME/.cargo/registry/src/index.crates.
+#11 0x00000001009355f4 in tokio::task::coop::budget::<core::task::poll::Poll<()>, <tokio::runtime::park::CachedParkThread>::block_on<tok::main::{closure#0}>::{closure#0}> at $HOME/.cargo/registry/src/index.crates.io-19
+killed process 49761

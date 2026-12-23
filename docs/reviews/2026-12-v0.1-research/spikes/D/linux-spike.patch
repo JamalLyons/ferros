@@ -1,0 +1,2406 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 026faa9e..c589c7a8 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -784,6 +784,17 @@ dependencies = [
+  "serde_json",
+ ]
+ 
++[[package]]
++name = "ferros-linux"
++version = "0.1.0-beta.3"
++dependencies = [
++ "ferros-core",
++ "libc",
++ "object 0.41.0",
++ "serde_json",
++ "tracing",
++]
++
+ [[package]]
+ name = "ferros-macos"
+ version = "0.1.0-beta.3"
+@@ -825,6 +836,7 @@ name = "ferros-sdk"
+ version = "0.1.0-beta.3"
+ dependencies = [
+  "ferros-controller",
++ "ferros-linux",
+  "ferros-macos",
+ ]
+ 
+diff --git a/Cargo.toml b/Cargo.toml
+index 0363d77e..3da2eac9 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -4,6 +4,7 @@ members = [
+     "crates/ferros-controller",
+     "crates/ferros-core",
+     "crates/ferros-lints",
++    "crates/ferros-linux",
+     "crates/ferros-mcp",
+     "crates/ferros-macos",
+     "crates/ferros-mir",
+diff --git a/crates/ferros-core/src/objfile/mod.rs b/crates/ferros-core/src/objfile/mod.rs
+index bf93c59a..66193467 100644
+--- a/crates/ferros-core/src/objfile/mod.rs
++++ b/crates/ferros-core/src/objfile/mod.rs
+@@ -82,6 +82,23 @@ pub trait ObjectFormat: Send + Sync
+     fn mapped_symbols(&self, memory: &mut dyn TargetMemory, load_address: Address)
+     -> Result<Arc<dyn MappedSymbols>, String>;
+ 
++    /// [`mapped_symbols`](Self::mapped_symbols) of an image the loader lists as the file
++    /// `path`, for a format whose full symbol table is in the file and not in memory. The
++    /// default ignores the file.
++    ///
++    /// # Errors
++    /// As for [`mapped_symbols`](Self::mapped_symbols).
++    fn listed_symbols(
++        &self,
++        memory: &mut dyn TargetMemory,
++        load_address: Address,
++        path: &Path,
++    ) -> Result<Arc<dyn MappedSymbols>, String>
++    {
++        let _ = path;
++        self.mapped_symbols(memory, load_address)
++    }
++
+     /// The alignment at which this format's images can start in memory no loader lists,
+     /// or `None` (the default) when the format has no such images to search for.
+     ///
+diff --git a/crates/ferros-core/src/session/exits.rs b/crates/ferros-core/src/session/exits.rs
+index 589d6264..411630eb 100644
+--- a/crates/ferros-core/src/session/exits.rs
++++ b/crates/ferros-core/src/session/exits.rs
+@@ -342,7 +342,15 @@ impl Session
+     ) -> std::result::Result<ExitImage, String>
+     {
+         let mut memory = BackendTarget(self.backend.as_mut());
+-        let code = self.format.mapped_symbols(&mut memory, Address::new(load_address))?;
++        let path = self
++            .loaded_images
++            .iter()
++            .find(|image| image.descriptor_load_address() == load_address)
++            .ok_or("the image is no longer listed")?
++            .descriptor_path();
++        let code = self
++            .format
++            .listed_symbols(&mut memory, Address::new(load_address), path)?;
+         let index = code.load(&mut memory)?;
+         let mut entries = Vec::new();
+         for (address, key) in index.symbols().filter(|&(address, _)| code.contains(address)) {
+diff --git a/crates/ferros-core/src/session/panics.rs b/crates/ferros-core/src/session/panics.rs
+index d18167bf..19272914 100644
+--- a/crates/ferros-core/src/session/panics.rs
++++ b/crates/ferros-core/src/session/panics.rs
+@@ -382,7 +382,15 @@ impl Session
+     ) -> std::result::Result<Vec<Address>, String>
+     {
+         let mut memory = BackendTarget(self.backend.as_mut());
+-        let code = self.format.mapped_symbols(&mut memory, Address::new(load_address))?;
++        let path = self
++            .loaded_images
++            .iter()
++            .find(|image| image.descriptor_load_address() == load_address)
++            .ok_or("the image is no longer listed")?
++            .descriptor_path();
++        let code = self
++            .format
++            .listed_symbols(&mut memory, Address::new(load_address), path)?;
+         let index = code.load(&mut memory)?;
+         let mut entries = index.matching_symbols(&mut memory, &mut |name| runtime.is_panic_entry(name))?;
+         entries.retain(|&address| code.contains(address));
+diff --git a/crates/ferros-core/src/session/stack.rs b/crates/ferros-core/src/session/stack.rs
+index af817aba..e1fd59aa 100644
+--- a/crates/ferros-core/src/session/stack.rs
++++ b/crates/ferros-core/src/session/stack.rs
+@@ -568,7 +568,7 @@ impl Session
+             if image.symtab.is_none() && image.symtab_failed_in_request != Some(request) && !failed_in_stop {
+                 let symbols = self
+                     .format
+-                    .mapped_symbols(&mut BackendTarget(self.backend.as_mut()), load_address);
++                    .listed_symbols(&mut BackendTarget(self.backend.as_mut()), load_address, image.descriptor_path());
+                 let image = &mut self.loaded_images[index];
+                 match symbols {
+                     Ok(symbols) => {
+diff --git a/crates/ferros-linux/Cargo.toml b/crates/ferros-linux/Cargo.toml
+new file mode 100644
+index 00000000..a6faf751
+--- /dev/null
++++ b/crates/ferros-linux/Cargo.toml
+@@ -0,0 +1,21 @@
++[package]
++name = "ferros-linux"
++version.workspace = true
++publish = false
++rust-version.workspace = true
++edition = "2024"
++description = "Throwaway spike: Linux arm64 (ptrace, ELF) backend for Ferros."
++license = "Apache-2.0"
++
++[dependencies]
++ferros-core = { path = "../ferros-core", features = ["record"] }
++object = { version = "0.41.0", default-features = false, features = ["std", "read", "elf", "compression"] }
++serde_json = "1.0"
++tracing = { workspace = true }
++
++[target.'cfg(target_os = "linux")'.dependencies]
++libc = "0.2.177"
++
++[[bin]]
++name = "ferros-server"
++path = "src/bin/ferros-server.rs"
+diff --git a/crates/ferros-linux/src/backend.rs b/crates/ferros-linux/src/backend.rs
+new file mode 100644
+index 00000000..c24d292c
+--- /dev/null
++++ b/crates/ferros-linux/src/backend.rs
+@@ -0,0 +1,744 @@
++//! [`Backend`] over `ptrace(2)` (`PTRACE_SEIZE`) and `/proc`.
++//!
++//! All-stop is emulated: when one thread reports a stop, every running thread gets
++//! `PTRACE_INTERRUPT` and is waited for before [`Backend::wait`] returns.
++
++use std::collections::{BTreeMap, VecDeque};
++use std::fs::File;
++use std::io;
++use std::os::unix::fs::FileExt;
++use std::sync::Arc;
++use std::time::{Duration, Instant};
++
++use ferros_core::arch::{Arch, Arm64};
++use ferros_core::backend::{
++    Backend, BackendError, BackendResult, DetachMode, FaultKind, HardwareWatchpoint, ImageLoadNotifier, ImageRole,
++    LaunchSpec, LoadedImage, ResumeRequest, StopEvent, ThreadAction, WatchAccess,
++};
++use ferros_core::types::{
++    Address, Architecture, BuildIdentity, MemoryPermissions, MemoryRegion, MemoryRegionId, ProcessId, Registers, ThreadId,
++};
++use libc::{c_int, pid_t};
++
++use crate::ptrace::{EVENT_STOP, NT_ARM_HW_BREAK, NT_ARM_HW_WATCH, errno_to_backend, request};
++use crate::{elf, launch, proc, ptrace};
++
++const TRACE_OPTIONS: c_int = libc::PTRACE_O_TRACECLONE | libc::PTRACE_O_TRACEEXEC;
++const TRAP_TRACE: c_int = 2;
++const TRAP_HWBKPT: c_int = 4;
++
++#[derive(Debug, Clone, Copy, Default)]
++struct Thread
++{
++    running: bool,
++    /// Created by a clone and not seen stopped yet.
++    newborn: bool,
++    /// A signal in signal-delivery-stop, not delivered yet.
++    held: Option<c_int>,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum State
++{
++    None,
++    Stopped,
++    Running,
++}
++
++/// What a wait status means to the loop.
++enum Seen
++{
++    /// Nothing for the engine; the thread stays stopped or is gone.
++    Quiet,
++    /// Nothing for the engine; the thread must go on doing what the resume asked.
++    GoOn(pid_t),
++    Interrupted,
++    Event(StopEvent),
++}
++
++/// The Linux backend of the spike.
++#[derive(Debug)]
++pub struct LinuxBackend
++{
++    pid: pid_t,
++    launched: bool,
++    state: State,
++    threads: BTreeMap<pid_t, Thread>,
++    queue: VecDeque<StopEvent>,
++    interrupting: bool,
++    last: ResumeRequest,
++    memory: Option<File>,
++    watchpoints: Vec<(u64, u32)>,
++    breakpoints: Vec<(u64, u32)>,
++}
++
++impl LinuxBackend
++{
++    #[must_use]
++    pub fn new() -> Self
++    {
++        Self {
++            pid: 0,
++            launched: false,
++            state: State::None,
++            threads: BTreeMap::new(),
++            queue: VecDeque::new(),
++            interrupting: false,
++            last: ResumeRequest::continue_all(),
++            memory: None,
++            watchpoints: Vec::new(),
++            breakpoints: Vec::new(),
++        }
++    }
++
++    fn stopped(&self) -> BackendResult<()>
++    {
++        match self.state {
++            State::Stopped => Ok(()),
++            State::Running => Err(BackendError::InvalidState("the target is running".into())),
++            State::None => Err(BackendError::InvalidState("no process".into())),
++        }
++    }
++
++    fn tid(&self, thread: ThreadId) -> BackendResult<pid_t>
++    {
++        self.stopped()?;
++        pid_t::try_from(thread.raw())
++            .ok()
++            .filter(|tid| self.threads.contains_key(tid))
++            .ok_or_else(|| BackendError::NotFound(format!("thread {}", thread.raw())))
++    }
++
++    fn open_memory(&mut self) -> BackendResult<()>
++    {
++        let file = File::options()
++            .read(true)
++            .write(true)
++            .open(format!("/proc/{}/mem", self.pid))
++            .map_err(|e| errno_to_backend("opening /proc/pid/mem", &e))?;
++        self.memory = Some(file);
++        Ok(())
++    }
++
++    fn memory(&self) -> BackendResult<&File>
++    {
++        self.stopped()?;
++        self.memory
++            .as_ref()
++            .ok_or_else(|| BackendError::InvalidState("no process".into()))
++    }
++
++    fn reset(&mut self)
++    {
++        // Dropping the old value must not kill again.
++        self.state = State::None;
++        *self = Self::new();
++    }
++
++    /// Block until a tracee changes state or `deadline` passes.
++    fn next_status(deadline: Option<Instant>) -> BackendResult<Option<(pid_t, c_int)>>
++    {
++        let mut pause = 0u64;
++        loop {
++            if let Some(seen) = ptrace::poll_wait().map_err(|e| errno_to_backend("waitpid", &e))? {
++                return Ok(Some(seen));
++            }
++            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
++                return Ok(None);
++            }
++            // waitpid has no timeout. Spike: spin briefly, then poll at up to 1 ms.
++            if pause < 50 {
++                std::thread::yield_now();
++            } else {
++                std::thread::sleep(Duration::from_micros((pause * 10).min(1000)));
++            }
++            pause += 1;
++        }
++    }
++
++    fn resume_thread(&mut self, tid: pid_t, action: ThreadAction, signal: c_int) -> io::Result<()>
++    {
++        let what = match action {
++            ThreadAction::Suspend => return Ok(()),
++            ThreadAction::Continue => libc::PTRACE_CONT,
++            ThreadAction::Step => libc::PTRACE_SINGLESTEP,
++        };
++        match request(what as u32, tid, 0, signal as usize) {
++            // Killed while stopped: its exit status is still to come.
++            Err(error) if error.raw_os_error() != Some(libc::ESRCH) => return Err(error),
++            _ => {}
++        }
++        if let Some(thread) = self.threads.get_mut(&tid) {
++            thread.running = true;
++            thread.held = None;
++        }
++        Ok(())
++    }
++
++    /// Apply the process-wide debug registers to one thread.
++    fn program_debug_registers(&self, tid: pid_t) -> io::Result<()>
++    {
++        for (set, values) in [(NT_ARM_HW_WATCH, &self.watchpoints), (NT_ARM_HW_BREAK, &self.breakpoints)] {
++            let slots = ptrace::debug_slots(tid, set).unwrap_or(0);
++            if slots != 0 {
++                ptrace::set_debug_registers(tid, set, slots, values)?;
++            }
++        }
++        Ok(())
++    }
++
++    fn classify(&mut self, tid: pid_t, status: c_int) -> Seen
++    {
++        let thread_id = ThreadId::new(tid as u64);
++        if libc::WIFEXITED(status) || libc::WIFSIGNALED(status) {
++            self.threads.remove(&tid);
++            if tid != self.pid {
++                return Seen::Quiet;
++            }
++            return Seen::Event(if libc::WIFEXITED(status) {
++                StopEvent::Exited { code: libc::WEXITSTATUS(status) }
++            } else {
++                StopEvent::Killed { signal: libc::WTERMSIG(status) }
++            });
++        }
++        let signal = libc::WSTOPSIG(status);
++        let event = status >> 16;
++        let known = self.threads.contains_key(&tid);
++        let entry = self.threads.entry(tid).or_default();
++        let newborn = std::mem::take(&mut entry.newborn) || !known;
++        entry.running = false;
++        match event {
++            libc::PTRACE_EVENT_CLONE => {
++                if let Ok(child) = ptrace::event_message(tid) {
++                    // Its first stop may have been reported already.
++                    self.threads.entry(child as pid_t).or_insert(Thread { running: true, newborn: true, held: None });
++                }
++                return Seen::GoOn(tid);
++            }
++            libc::PTRACE_EVENT_EXEC => {
++                // The other threads are gone and the address space is new.
++                self.threads.retain(|&other, _| other == tid);
++                let _ = self.open_memory();
++                return Seen::Event(StopEvent::Other {
++                    thread: Some(thread_id),
++                    reason: "the program replaced itself (exec)".into(),
++                });
++            }
++            EVENT_STOP if newborn => {
++                if let Err(error) = self.program_debug_registers(tid) {
++                    tracing::warn!("debug registers of new thread {tid}: {error}");
++                }
++                return Seen::GoOn(tid);
++            }
++            // Unasked: PTRACE_INTERRUPT reached a thread that had already stopped but was not
++            // collected yet, and stayed pending until this resume.
++            EVENT_STOP if signal == libc::SIGTRAP && self.interrupting => return Seen::Interrupted,
++            // That, or a job-control group stop: let it run.
++            EVENT_STOP => return Seen::GoOn(tid),
++            _ => {}
++        }
++        let (_, code, address) = ptrace::signal_info(tid).unwrap_or((signal, 0, 0));
++        let pc = || ptrace::read_registers(tid).map_or(Address::ZERO, |r| r.pc);
++        // A step that completes over a system call reports si_code 0 (SI_USER).
++        if signal == libc::SIGTRAP && code == 0 && self.last.action_for(thread_id) == ThreadAction::Step {
++            return Seen::Event(StopEvent::SingleStep { thread: thread_id });
++        }
++        if signal == libc::SIGTRAP && code > 0 {
++            return Seen::Event(match code {
++                TRAP_TRACE => StopEvent::SingleStep { thread: thread_id },
++                TRAP_HWBKPT if self.breakpoints.iter().any(|&(at, _)| at == address) => {
++                    StopEvent::Breakpoint { thread: thread_id, pc: pc() }
++                }
++                TRAP_HWBKPT => StopEvent::Watchpoint { thread: thread_id, address: Address::new(address) },
++                _ => StopEvent::Breakpoint { thread: thread_id, pc: pc() },
++            });
++        }
++        let kind = match signal {
++            libc::SIGSEGV | libc::SIGBUS => Some(FaultKind::MemoryAccess),
++            libc::SIGILL => Some(FaultKind::IllegalInstruction),
++            libc::SIGFPE => Some(FaultKind::Arithmetic),
++            _ => None,
++        };
++        // si_code > 0: the kernel raised it for an instruction of this thread.
++        if let Some(kind) = kind
++            && code > 0
++        {
++            return Seen::Event(StopEvent::Fault {
++                thread: thread_id,
++                kind,
++                detail: format!("signal {signal}, code {code}, address {address:#x}"),
++            });
++        }
++        if let Some(thread) = self.threads.get_mut(&tid) {
++            thread.held = Some(signal);
++        }
++        Seen::Event(StopEvent::Signal { thread: thread_id, signal })
++    }
++
++    /// Stop every running thread and queue what they report.
++    fn stop_all(&mut self) -> BackendResult<()>
++    {
++        for (&tid, _) in self.threads.iter().filter(|(_, t)| t.running && !t.newborn) {
++            let _ = request(libc::PTRACE_INTERRUPT as u32, tid, 0, 0);
++        }
++        let mut since = Instant::now();
++        while self.threads.values().any(|thread| thread.running) {
++            let Some((tid, status)) = Self::next_status(Some(Instant::now() + Duration::from_millis(5)))? else {
++                // A leader that called pthread_exit is a zombie: it reports nothing until the
++                // whole process ends.
++                let pid = self.pid;
++                for (&tid, thread) in &mut self.threads {
++                    if thread.running && matches!(proc::state(pid, tid), Some('Z') | None) {
++                        thread.running = false;
++                    }
++                }
++                if since.elapsed() > Duration::from_secs(5) {
++                    tracing::warn!("threads still running: {:?}", self.threads);
++                    since = Instant::now();
++                }
++                continue;
++            };
++            match self.classify(tid, status) {
++                Seen::Event(event) => self.queue.push_back(event),
++                Seen::Quiet | Seen::Interrupted | Seen::GoOn(_) => {}
++            }
++        }
++        self.queue.make_contiguous().sort_by_key(StopEvent::is_terminal);
++        self.state = State::Stopped;
++        self.interrupting = false;
++        Ok(())
++    }
++
++    fn take_queued(&mut self) -> Option<StopEvent>
++    {
++        let event = self.queue.pop_front()?;
++        if event.is_terminal() {
++            self.reset();
++        }
++        Some(event)
++    }
++
++    fn seize(pid: pid_t, options: c_int) -> io::Result<()>
++    {
++        request(libc::PTRACE_SEIZE as u32, pid, 0, options as usize)
++    }
++
++    fn debug_register_state(&mut self, set: c_int) -> BackendResult<usize>
++    {
++        self.stopped()?;
++        Ok(ptrace::debug_slots(self.pid, set).unwrap_or(0))
++    }
++
++    fn program_all(&mut self) -> BackendResult<()>
++    {
++        for &tid in self.threads.keys() {
++            self.program_debug_registers(tid)
++                .map_err(|e| errno_to_backend("writing debug registers", &e))?;
++        }
++        Ok(())
++    }
++}
++
++impl Default for LinuxBackend
++{
++    fn default() -> Self
++    {
++        Self::new()
++    }
++}
++
++impl Drop for LinuxBackend
++{
++    fn drop(&mut self)
++    {
++        if self.state != State::None && self.launched {
++            let _ = self.kill();
++        }
++    }
++}
++
++impl Backend for LinuxBackend
++{
++    fn launch(&mut self, spec: &LaunchSpec) -> BackendResult<ProcessId>
++    {
++        if self.state != State::None {
++            return Err(BackendError::InvalidState("a process is already being debugged".into()));
++        }
++        self.pid = launch::spawn(spec, |pid| Self::seize(pid, TRACE_OPTIONS | libc::PTRACE_O_EXITKILL))?;
++        self.launched = true;
++        loop {
++            let Some((tid, status)) = Self::next_status(Some(Instant::now() + Duration::from_secs(5)))? else {
++                return Err(BackendError::Os { code: 0, message: "no exec stop within 5 s".into() });
++            };
++            if tid == self.pid && status >> 16 == libc::PTRACE_EVENT_EXEC {
++                break;
++            }
++            if tid == self.pid && !libc::WIFSTOPPED(status) {
++                self.reset();
++                return Err(BackendError::NotFound("the program ended before its first instruction".into()));
++            }
++            let _ = request(libc::PTRACE_CONT as u32, tid, 0, 0);
++        }
++        self.threads.insert(self.pid, Thread::default());
++        self.state = State::Stopped;
++        self.open_memory()?;
++        Ok(ProcessId::new(self.pid as u32))
++    }
++
++    fn attach(&mut self, pid: ProcessId) -> BackendResult<()>
++    {
++        if self.state != State::None {
++            return Err(BackendError::InvalidState("a process is already being debugged".into()));
++        }
++        self.pid = pid.raw() as pid_t;
++        // Threads may appear while the list is read: repeat until nothing is new.
++        loop {
++            let mut found = false;
++            for tid in proc::threads(self.pid).map_err(|e| errno_to_backend("listing threads", &e))? {
++                if self.threads.contains_key(&tid) {
++                    continue;
++                }
++                if let Err(error) = Self::seize(tid, TRACE_OPTIONS) {
++                    if tid == self.pid {
++                        self.reset();
++                        let scope = std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default();
++                        return Err(errno_to_backend(
++                            &format!("PTRACE_SEIZE (kernel.yama.ptrace_scope is {})", scope.trim()),
++                            &error,
++                        ));
++                    }
++                    continue;
++                }
++                found = true;
++                self.threads.insert(tid, Thread { running: true, ..Thread::default() });
++            }
++            if !found {
++                break;
++            }
++        }
++        self.state = State::Running;
++        self.stop_all()?;
++        self.open_memory()
++    }
++
++    fn detach(&mut self, mode: DetachMode) -> BackendResult<()>
++    {
++        self.stopped()?;
++        let signal = if mode == DetachMode::LeaveSuspended { libc::SIGSTOP } else { 0 };
++        let mut failure = None;
++        for &tid in self.threads.keys() {
++            let signal = if tid == self.pid { signal } else { 0 };
++            if signal != 0 {
++                // SAFETY: sends a signal to the target.
++                unsafe { libc::kill(self.pid, signal) };
++            }
++            if let Err(error) = request(libc::PTRACE_DETACH as u32, tid, 0, 0) {
++                failure = Some(error);
++            }
++        }
++        self.reset();
++        failure.map_or(Ok(()), |error| Err(BackendError::DetachCleanup(error.to_string())))
++    }
++
++    fn hold_attached_on_drop(&mut self)
++    {
++        // The kernel detaches when the tracing *thread* ends and lets the tracees run, so
++        // the only way to keep the target stopped is a job-control stop.
++        // SAFETY: sends a signal to the target.
++        unsafe { libc::kill(self.pid, libc::SIGSTOP) };
++    }
++
++    fn kill(&mut self) -> BackendResult<()>
++    {
++        if self.state == State::None {
++            return Err(BackendError::InvalidState("no process".into()));
++        }
++        // SAFETY: sends a signal to the target.
++        unsafe { libc::kill(self.pid, libc::SIGKILL) };
++        let deadline = Instant::now() + Duration::from_secs(5);
++        let pid = self.pid;
++        while let Ok(Some((tid, status))) = Self::next_status(Some(deadline)) {
++            if tid == pid && !libc::WIFSTOPPED(status) {
++                self.reset();
++                return Ok(());
++            }
++        }
++        self.reset();
++        Err(BackendError::KillCleanup("the process was not reaped within 5 s".into()))
++    }
++
++    fn wait(&mut self, timeout: Option<Duration>) -> BackendResult<Option<StopEvent>>
++    {
++        match self.state {
++            State::None => return Err(BackendError::InvalidState("no process".into())),
++            State::Stopped => {
++                if self.queue.is_empty()
++                    && let Ok(Some((tid, status))) = ptrace::poll_wait()
++                {
++                    // Killed from outside while stopped.
++                    if let Seen::Event(event) = self.classify(tid, status) {
++                        self.queue.push_back(event);
++                    }
++                }
++                return match self.take_queued() {
++                    None if timeout.is_none() => Err(BackendError::InvalidState("stopped with nothing pending".into())),
++                    event => Ok(event),
++                };
++            }
++            State::Running => {}
++        }
++        let deadline = timeout.map(|timeout| Instant::now() + timeout);
++        loop {
++            let Some((tid, status)) = Self::next_status(deadline)? else {
++                return Ok(None);
++            };
++            let event = match self.classify(tid, status) {
++                Seen::Quiet => continue,
++                Seen::GoOn(tid) => {
++                    let action = self.last.action_for(ThreadId::new(tid as u64));
++                    self.resume_thread(tid, action, 0)
++                        .map_err(|e| errno_to_backend("continuing a thread", &e))?;
++                    continue;
++                }
++                Seen::Interrupted => StopEvent::Interrupted { thread: None },
++                Seen::Event(event) => event,
++            };
++            if event.is_terminal() {
++                self.reset();
++                return Ok(Some(event));
++            }
++            self.queue.push_front(event);
++            self.stop_all()?;
++            return Ok(self.take_queued());
++        }
++    }
++
++    fn resume(&mut self, request: &ResumeRequest) -> BackendResult<()>
++    {
++        self.stopped()?;
++        if !self.queue.is_empty() {
++            return Err(BackendError::StopPending);
++        }
++        for (thread, _) in &request.thread_actions {
++            self.tid(*thread)?;
++        }
++        for &(thread, signal) in &request.signals {
++            let tid = self.tid(thread)?;
++            if request.action_for(thread) == ThreadAction::Suspend {
++                return Err(BackendError::Unsupported("a signal for a suspended thread".into()));
++            }
++            if self.threads[&tid].held != Some(signal) {
++                return Err(BackendError::Unsupported(format!("signal {signal} is not held")));
++            }
++        }
++        self.last = request.clone();
++        self.state = State::Running;
++        for tid in self.threads.keys().copied().collect::<Vec<_>>() {
++            let thread = ThreadId::new(tid as u64);
++            let signal = request.signal_for(thread).unwrap_or(0);
++            if let Err(error) = self.resume_thread(tid, request.action_for(thread), signal) {
++                self.stop_all()?;
++                return Err(errno_to_backend("resuming a thread", &error));
++            }
++        }
++        Ok(())
++    }
++
++    fn interrupt(&mut self) -> BackendResult<()>
++    {
++        match self.state {
++            State::None => Err(BackendError::InvalidState("no process".into())),
++            State::Stopped => Ok(()),
++            State::Running if self.interrupting => Ok(()),
++            State::Running => {
++                self.interrupting = true;
++                for (&tid, _) in self.threads.iter().filter(|(_, t)| t.running) {
++                    if request(libc::PTRACE_INTERRUPT as u32, tid, 0, 0).is_ok() {
++                        return Ok(());
++                    }
++                }
++                Ok(())
++            }
++        }
++    }
++
++    fn threads(&mut self) -> BackendResult<Vec<ThreadId>>
++    {
++        self.stopped()?;
++        Ok(self.threads.keys().map(|&tid| ThreadId::new(tid as u64)).collect())
++    }
++
++    fn thread_name(&mut self, thread: ThreadId) -> BackendResult<Option<String>>
++    {
++        let tid = self.tid(thread)?;
++        Ok(proc::thread_name(self.pid, tid))
++    }
++
++    fn pending_stops(&mut self) -> BackendResult<Vec<StopEvent>>
++    {
++        self.stopped()?;
++        Ok(self.queue.iter().filter(|event| !event.is_terminal()).cloned().collect())
++    }
++
++    fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
++    {
++        let tid = self.tid(thread)?;
++        ptrace::read_registers(tid).map_err(|e| errno_to_backend("PTRACE_GETREGSET", &e))
++    }
++
++    fn write_registers(&mut self, thread: ThreadId, registers: &Registers) -> BackendResult<()>
++    {
++        let tid = self.tid(thread)?;
++        ptrace::write_registers(tid, registers)
++    }
++
++    fn read_memory(&mut self, address: Address, len: usize) -> BackendResult<Vec<u8>>
++    {
++        let mut bytes = vec![0; len];
++        self.memory()?
++            .read_exact_at(&mut bytes, address.value())
++            .map_err(|e| BackendError::NotFound(format!("reading {len} bytes at {address}: {e}")))?;
++        Ok(bytes)
++    }
++
++    fn write_memory(&mut self, address: Address, data: &[u8]) -> BackendResult<()>
++    {
++        // /proc/pid/mem writes through page protections (FOLL_FORCE) and the kernel keeps
++        // the instruction cache coherent, so nothing is reprotected.
++        let old = self.read_memory(address, data.len())?;
++        let memory = self.memory()?;
++        memory.write_all_at(data, address.value()).map_err(|error| {
++            let undone = memory.write_all_at(&old, address.value()).is_ok();
++            let error = errno_to_backend(&format!("writing at {address} (undone: {undone})"), &error);
++            tracing::debug!("{error}");
++            error
++        })
++    }
++
++    fn memory_regions(&mut self) -> BackendResult<Vec<MemoryRegion>>
++    {
++        self.stopped()?;
++        let maps = proc::maps(self.pid).map_err(|e| errno_to_backend("/proc/pid/maps", &e))?;
++        Ok(maps
++            .into_iter()
++            .enumerate()
++            .map(|(id, map)| {
++                MemoryRegion::new(
++                    MemoryRegionId::new(id),
++                    Address::new(map.start),
++                    Address::new(map.end),
++                    MemoryPermissions::new(map.read, map.write, map.execute),
++                    (!map.path.is_empty()).then_some(map.path),
++                )
++            })
++            .collect())
++    }
++
++    fn images(&mut self) -> BackendResult<Vec<LoadedImage>>
++    {
++        self.stopped()?;
++        let maps = proc::maps(self.pid).map_err(|e| errno_to_backend("/proc/pid/maps", &e))?;
++        let executable = proc::executable(self.pid);
++        let mut images = Vec::new();
++        for (index, map) in maps.iter().enumerate() {
++            if map.offset != 0 || !map.path.starts_with('/') {
++                continue;
++            }
++            // An image has code: a file mapped only as data (std's backtrace printer maps
++            // its own executable) is not one.
++            let code = maps[index..]
++                .iter()
++                .take_while(|next| next.path == map.path && (next.start == map.start || next.offset != 0))
++                .any(|next| next.execute);
++            if !code || self.read_memory(Address::new(map.start), 4).is_ok_and(|magic| magic != b"\x7fELF") {
++                continue;
++            }
++            let path = std::path::PathBuf::from(&map.path);
++            let main = executable.as_deref().is_some_and(|exe| exe.to_string_lossy().trim_end_matches(" (deleted)") == map.path);
++            let build_id = elf::mapped_build_id(&mut |at, len| {
++                self.read_memory(Address::new(at), len).map_err(|e| e.to_string())
++            }, map.start)
++            .unwrap_or(BuildIdentity::Unknown);
++            images.push(LoadedImage {
++                path,
++                load_address: Address::new(map.start),
++                build_id,
++                role: if main { ImageRole::MainExecutable } else { ImageRole::Library },
++            });
++        }
++        images.sort_by_key(|image| image.role != ImageRole::MainExecutable);
++        Ok(images)
++    }
++
++    fn image_load_notifier(&mut self) -> BackendResult<Option<ImageLoadNotifier>>
++    {
++        let Some(main) = self.images()?.into_iter().find(|image| image.role == ImageRole::MainExecutable) else {
++            return Ok(None);
++        };
++        let hook = elf::loader_hook(
++            &mut |at, len| self.read_memory(Address::new(at), len).map_err(|e| e.to_string()),
++            main.load_address.value(),
++        );
++        Ok(match hook {
++            // A static program loads nothing.
++            None => None,
++            Some(0) => proc::auxv(self.pid, libc::AT_ENTRY).map(|entry| ImageLoadNotifier::Bootstrap(Address::new(entry))),
++            Some(hook) => Some(ImageLoadNotifier::Notifier(Address::new(hook))),
++        })
++    }
++
++    fn watchpoint_slots(&mut self) -> BackendResult<usize>
++    {
++        self.debug_register_state(NT_ARM_HW_WATCH)
++    }
++
++    fn set_watchpoints(&mut self, watchpoints: &[HardwareWatchpoint]) -> BackendResult<()>
++    {
++        let slots = self.watchpoint_slots()?;
++        if watchpoints.len() > slots {
++            return Err(BackendError::Unsupported(format!("{slots} hardware watchpoints are available")));
++        }
++        let mut values = Vec::new();
++        for watch in watchpoints {
++            // Byte address select covers bytes of one doubleword.
++            let offset = watch.address.value() % 8;
++            if watch.len == 0 || offset + u64::from(watch.len) > 8 {
++                return Err(BackendError::Unsupported("a watchpoint must lie within 8 aligned bytes".into()));
++            }
++            let select = ((1u32 << watch.len) - 1) << offset;
++            let access = match watch.access {
++                WatchAccess::Read => 1,
++                WatchAccess::Write => 2,
++                WatchAccess::ReadWrite => 3,
++            };
++            values.push((watch.address.value() & !7, select << 5 | access << 3 | 2 << 1 | 1));
++        }
++        self.watchpoints = values;
++        self.program_all()
++    }
++
++    fn hardware_breakpoint_slots(&mut self) -> BackendResult<usize>
++    {
++        self.debug_register_state(NT_ARM_HW_BREAK)
++    }
++
++    fn set_hardware_breakpoints(&mut self, addresses: &[Address]) -> BackendResult<()>
++    {
++        let slots = self.hardware_breakpoint_slots()?;
++        if addresses.len() > slots {
++            return Err(BackendError::Unsupported(format!("{slots} hardware breakpoints are available")));
++        }
++        self.breakpoints = addresses.iter().map(|a| (a.value(), 0xf << 5 | 2 << 1 | 1)).collect();
++        self.program_all()
++    }
++
++    fn architecture(&self) -> Architecture
++    {
++        Architecture::Arm64
++    }
++
++    fn arch(&self) -> BackendResult<Arc<dyn Arch>>
++    {
++        Ok(Arc::new(Arm64::with_addressable_bits(48)?))
++    }
++}
+diff --git a/crates/ferros-linux/src/bin/ferros-server.rs b/crates/ferros-linux/src/bin/ferros-server.rs
+new file mode 100644
+index 00000000..b27e9280
+--- /dev/null
++++ b/crates/ferros-linux/src/bin/ferros-server.rs
+@@ -0,0 +1,20 @@
++//! Runs a Linux backend for the calls on stdin.
++
++fn main()
++{
++    #[cfg(target_os = "linux")]
++    {
++        use std::os::fd::FromRawFd as _;
++        // The program inherits this process's stdout, so the protocol moves to a descriptor
++        // of its own and descriptor 1 becomes stderr.
++        // SAFETY: descriptors 1 and 2 are open; the duplicate is owned by `output` alone.
++        let output = unsafe {
++            let protocol = libc::fcntl(1, libc::F_DUPFD_CLOEXEC, 3);
++            libc::dup2(2, 1);
++            std::fs::File::from_raw_fd(protocol)
++        };
++        if let Err(error) = ferros_linux::remote::serve(ferros_linux::LinuxBackend::new(), std::io::stdin().lock(), output) {
++            eprintln!("ferros-server: {error}");
++        }
++    }
++}
+diff --git a/crates/ferros-linux/src/elf.rs b/crates/ferros-linux/src/elf.rs
+new file mode 100644
+index 00000000..5598cf57
+--- /dev/null
++++ b/crates/ferros-linux/src/elf.rs
+@@ -0,0 +1,490 @@
++//! [`ElfFormat`]: ELF64 little-endian images for the engine.
++
++use std::collections::HashMap;
++use std::os::unix::fs::MetadataExt;
++use std::path::{Path, PathBuf};
++use std::sync::Arc;
++
++use ferros_core::DebuggerError;
++use ferros_core::objfile::{
++    ByteOrder, DWARF_SECTIONS, DebugSections, FileIdentity, FileIdentityReader, ImageContents, ImageMapping, ImageProbe,
++    ImageSegment, ImageSlice, MappedImage, MappedSymbols, ObjectFormat, SectionData, SymbolIndex, SymbolKey, TargetMemory,
++};
++use ferros_core::types::{Address, Architecture, BuildId, BuildIdentity};
++use object::elf::{PF_X, PT_DYNAMIC, PT_LOAD, PT_NOTE};
++use object::read::elf::{ElfFile64, ProgramHeader as _};
++use object::{LittleEndian, Object as _, ObjectSection as _, ObjectSymbol as _};
++
++type Read<'a> = &'a mut dyn FnMut(u64, usize) -> Result<Vec<u8>, String>;
++
++const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
++const DT_STRTAB: u64 = 5;
++const DT_SYMTAB: u64 = 6;
++const DT_STRSZ: u64 = 10;
++const DT_DEBUG: u64 = 21;
++
++/// One program header.
++#[derive(Debug, Clone, Copy)]
++struct Segment
++{
++    kind: u32,
++    flags: u32,
++    offset: u64,
++    address: u64,
++    file_size: u64,
++    size: u64,
++}
++
++fn u64_at(bytes: &[u8], at: usize) -> Option<u64>
++{
++    Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
++}
++
++fn u32_at(bytes: &[u8], at: usize) -> Option<u32>
++{
++    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
++}
++
++/// The program headers of the ELF64 image mapped at `base`.
++fn segments(read: Read<'_>, base: u64) -> Result<Vec<Segment>, String>
++{
++    let header = read(base, 64)?;
++    // 64-bit (2), little-endian (1).
++    if header[..4] != ELF_MAGIC || header[4..6] != [2, 1] {
++        return Err(format!("no little-endian ELF64 header at {base:#x}"));
++    }
++    let table = u64_at(&header, 32).ok_or("short header")?;
++    let count = usize::from(u16::from_le_bytes([header[56], header[57]]));
++    let bytes = read(base.wrapping_add(table), count * 56)?;
++    Ok(bytes
++        .chunks_exact(56)
++        .filter_map(|p| {
++            Some(Segment {
++                kind: u32_at(p, 0)?,
++                flags: u32_at(p, 4)?,
++                offset: u64_at(p, 8)?,
++                address: u64_at(p, 16)?,
++                file_size: u64_at(p, 32)?,
++                size: u64_at(p, 40)?,
++            })
++        })
++        .collect())
++}
++
++/// What to add to a link-time address to get the runtime one.
++fn slide(segments: &[Segment], base: u64) -> Result<u64, String>
++{
++    segments
++        .iter()
++        .find(|s| s.kind == PT_LOAD.0 && s.offset == 0)
++        .map(|s| base.wrapping_sub(s.address))
++        .ok_or_else(|| "no segment covers the header".to_owned())
++}
++
++fn note_build_id(notes: &[u8]) -> Option<BuildId>
++{
++    let mut at = 0;
++    while let (Some(name), Some(size), Some(kind)) = (u32_at(notes, at), u32_at(notes, at + 4), u32_at(notes, at + 8)) {
++        let name_at = at + 12;
++        let data_at = name_at + (name as usize).next_multiple_of(4);
++        if kind == 3 && notes.get(name_at..name_at + 3) == Some(b"GNU".as_slice()) {
++            return BuildId::new(notes.get(data_at..data_at + size as usize)?);
++        }
++        at = data_at + (size as usize).next_multiple_of(4);
++    }
++    None
++}
++
++/// The GNU build id of the image mapped at `base`; [`BuildIdentity::Absent`] without one.
++pub fn mapped_build_id(read: Read<'_>, base: u64) -> Result<BuildIdentity, String>
++{
++    let segments = segments(read, base)?;
++    let slide = slide(&segments, base)?;
++    for note in segments.iter().filter(|s| s.kind == PT_NOTE.0) {
++        let bytes = read(slide.wrapping_add(note.address), note.size as usize)?;
++        if let Some(id) = note_build_id(&bytes) {
++            return Ok(BuildIdentity::Known(id));
++        }
++    }
++    Ok(BuildIdentity::Absent)
++}
++
++fn dynamic(read: Read<'_>, base: u64) -> Option<(u64, Vec<(u64, u64)>)>
++{
++    let segments = segments(read, base).ok()?;
++    let slide = slide(&segments, base).ok()?;
++    let table = segments.iter().find(|s| s.kind == PT_DYNAMIC.0)?;
++    let bytes = read(slide.wrapping_add(table.address), table.size as usize).ok()?;
++    let entries = bytes
++        .chunks_exact(16)
++        .filter_map(|e| Some((u64_at(e, 0)?, u64_at(e, 8)?)))
++        .take_while(|&(tag, _)| tag != 0)
++        .collect();
++    Some((slide, entries))
++}
++
++/// `r_debug.r_brk` of the program at `base`: `Some(0)` before the loader set it, `None`
++/// for a program without a loader.
++pub fn loader_hook(read: Read<'_>, base: u64) -> Option<u64>
++{
++    let (_, entries) = dynamic(read, base)?;
++    let debug = entries.iter().find(|&&(tag, _)| tag == DT_DEBUG)?.1;
++    if debug == 0 {
++        return Some(0);
++    }
++    u64_at(&read(debug + 16, 8).ok()?, 0)
++}
++
++#[derive(Debug, Clone)]
++struct Symbol
++{
++    start: u64,
++    size: u64,
++    name: String,
++}
++
++/// An image's code ranges and function symbols.
++#[derive(Debug, Clone)]
++struct ElfSymbols
++{
++    code: Vec<(u64, u64)>,
++    symbols: Arc<Vec<Symbol>>,
++}
++
++impl MappedSymbols for ElfSymbols
++{
++    fn contains(&self, address: Address) -> bool
++    {
++        self.code.iter().any(|&(start, end)| (start..end).contains(&address.value()))
++    }
++
++    fn load(&self, _memory: &mut dyn TargetMemory) -> Result<Box<dyn SymbolIndex>, String>
++    {
++        Ok(Box::new(self.clone()))
++    }
++}
++
++impl SymbolIndex for ElfSymbols
++{
++    fn lookup(&self, address: Address) -> Option<SymbolKey>
++    {
++        let at = self.symbols.partition_point(|s| s.start <= address.value()).checked_sub(1)?;
++        let symbol = &self.symbols[at];
++        // Hand-written assembly has size 0: take it up to the next symbol.
++        let inside = symbol.size == 0 || address.value() < symbol.start + symbol.size;
++        (inside && self.contains(address)).then_some(SymbolKey(at as u64))
++    }
++
++    fn lookup_entry(&self, _memory: &mut dyn TargetMemory, address: Address) -> Option<SymbolKey>
++    {
++        self.lookup(address)
++            .filter(|key| self.symbols[key.0 as usize].start == address.value())
++    }
++
++    fn symbols(&self) -> Box<dyn Iterator<Item = (Address, SymbolKey)> + '_>
++    {
++        Box::new(
++            (0..)
++                .zip(self.symbols.iter())
++                .map(|(key, s)| (Address::new(s.start), SymbolKey(key))),
++        )
++    }
++
++    fn read_name(&self, _memory: &mut dyn TargetMemory, key: SymbolKey) -> Result<Option<String>, String>
++    {
++        Ok(self.symbols.get(key.0 as usize).map(|s| s.name.clone()))
++    }
++}
++
++/// Function symbols of the `.dynsym` as mapped: the only symbol table that is in memory.
++fn mapped_dynsym(read: Read<'_>, base: u64) -> Vec<Symbol>
++{
++    let Some((slide, entries)) = dynamic(read, base) else {
++        return Vec::new();
++    };
++    // The loader rewrites these to runtime addresses in some images and not in others.
++    let find = |wanted| {
++        entries
++            .iter()
++            .find(|&&(tag, _)| tag == wanted)
++            .map(|&(_, value)| if value < base { value.wrapping_add(slide) } else { value })
++    };
++    let (Some(symtab), Some(strtab)) = (find(DT_SYMTAB), find(DT_STRTAB)) else {
++        return Vec::new();
++    };
++    // No entry count is recorded: linkers put the string table after the symbols.
++    let Some(size) = strtab.checked_sub(symtab).filter(|&size| size < 1 << 26) else {
++        return Vec::new();
++    };
++    let Ok(table) = read(symtab, size as usize) else {
++        return Vec::new();
++    };
++    let strings_size = entries
++        .iter()
++        .find(|&&(tag, _)| tag == DT_STRSZ)
++        .map_or(0, |&(_, size)| size as usize);
++    let strings = read(strtab, strings_size).unwrap_or_default();
++    let mut symbols: Vec<Symbol> = table
++        .chunks_exact(24)
++        // STT_FUNC or STT_GNU_IFUNC, defined.
++        .filter(|s| matches!(s[4] & 0xf, 2 | 10) && u16::from_le_bytes([s[6], s[7]]) != 0)
++        .filter_map(|s| {
++            let name = strings.get(u32_at(s, 0)? as usize..)?;
++            let end = name.iter().position(|&b| b == 0)?;
++            Some(Symbol {
++                start: slide.wrapping_add(u64_at(s, 8)?),
++                size: u64_at(s, 16)?,
++                name: String::from_utf8(name[..end].to_vec()).ok()?,
++            })
++        })
++        .collect();
++    symbols.sort_by_key(|s| s.start);
++    symbols
++}
++
++fn code_ranges(segments: &[Segment], slide: u64) -> Vec<(u64, u64)>
++{
++    segments
++        .iter()
++        .filter(|s| s.kind == PT_LOAD.0 && s.flags & PF_X.0 != 0)
++        .map(|s| (slide.wrapping_add(s.address), slide.wrapping_add(s.address) + s.size))
++        .collect()
++}
++
++/// The ELF object format of the spike.
++#[derive(Debug, Clone, Copy, Default)]
++pub struct ElfFormat;
++
++impl ElfFormat
++{
++    #[must_use]
++    pub fn shared() -> Arc<dyn ObjectFormat>
++    {
++        Arc::new(Self)
++    }
++}
++
++fn reader(memory: &mut dyn TargetMemory) -> impl FnMut(u64, usize) -> Result<Vec<u8>, String>
++{
++    move |at, len| memory.read(Address::new(at), len)
++}
++
++impl ObjectFormat for ElfFormat
++{
++    fn mapped_symbols(&self, memory: &mut dyn TargetMemory, load_address: Address)
++    -> Result<Arc<dyn MappedSymbols>, String>
++    {
++        let base = load_address.value();
++        let mut read = reader(memory);
++        let segments = segments(&mut read, base)?;
++        let slide = slide(&segments, base)?;
++        let code = code_ranges(&segments, slide);
++        Ok(Arc::new(ElfSymbols {
++            code,
++            symbols: Arc::new(mapped_dynsym(&mut read, base)),
++        }))
++    }
++
++    fn listed_symbols(
++        &self,
++        memory: &mut dyn TargetMemory,
++        load_address: Address,
++        path: &Path,
++    ) -> Result<Arc<dyn MappedSymbols>, String>
++    {
++        let base = load_address.value();
++        let mut read = reader(memory);
++        let segments = segments(&mut read, base)?;
++        let slide = slide(&segments, base)?;
++        // The spike does not check that the file is still the mapped build.
++        let symbols = file_symbols(path, slide).unwrap_or_else(|| mapped_dynsym(&mut read, base));
++        Ok(Arc::new(ElfSymbols {
++            code: code_ranges(&segments, slide),
++            symbols: Arc::new(symbols),
++        }))
++    }
++
++    fn unlisted_image_alignment(&self) -> Option<u64>
++    {
++        // The vdso, which has no file.
++        Some(0x1000)
++    }
++
++    fn probe_unlisted_image(&self, memory: &mut dyn TargetMemory, at: Address) -> ImageProbe
++    {
++        match memory.read(at, 4) {
++            Err(_) => ImageProbe::Unreadable,
++            Ok(magic) if magic == ELF_MAGIC => {
++                self.mapped_symbols(memory, at).map_or(ImageProbe::Nothing, ImageProbe::Image)
++            }
++            Ok(_) => ImageProbe::Nothing,
++        }
++    }
++
++    fn map_image(&self, memory: &mut dyn TargetMemory, load_address: Address) -> MappedImage
++    {
++        let base = load_address.value();
++        let mut read = reader(memory);
++        let mapping = segments(&mut read, base).and_then(|segments| {
++            ImageMapping::from_segments(&image_segments(&segments), base).map_err(|error| error.to_string())
++        });
++        let slice = mapped_build_id(&mut read, base)
++            .ok()
++            .map(|id| ImageSlice::new(Vec::new(), id));
++        MappedImage { mapping, slice }
++    }
++
++    fn open_image(&self, path: &Path, load_address: u64, slice: Option<&ImageSlice>) -> ferros_core::Result<ImageContents>
++    {
++        let invalid = |detail: String| DebuggerError::InvalidArgument(format!("{}: {detail}", path.display()));
++        let bytes = std::fs::read(path).map_err(DebuggerError::Io)?;
++        let file = ElfFile64::<LittleEndian>::parse(&*bytes).map_err(|error| invalid(error.to_string()))?;
++        let build_id = file_build_id(&file);
++        if let Some(BuildIdentity::Known(mapped)) = slice.map(ImageSlice::build_id)
++            && build_id != BuildIdentity::Known(mapped)
++        {
++            return Err(invalid("the file is another build than the mapped image".into()));
++        }
++        let segments: Vec<Segment> = file
++            .elf_program_headers()
++            .iter()
++            .map(|p| Segment {
++                kind: p.p_type(LittleEndian).0,
++                flags: p.p_flags(LittleEndian).0,
++                offset: p.p_offset(LittleEndian),
++                address: p.p_vaddr(LittleEndian),
++                file_size: p.p_filesz(LittleEndian),
++                size: p.p_memsz(LittleEndian),
++            })
++            .collect();
++        let debug = if file.section_by_name(".debug_info").is_some() {
++            Ok(debug_sections(&file))
++        } else {
++            companion(path, &file, build_id).ok_or_else(|| DebuggerError::NoDebugInfo {
++                path: path.to_path_buf(),
++                detail: "no .debug_info, build-id or .gnu_debuglink companion".into(),
++            })
++        };
++        Ok(ImageContents {
++            architecture: Architecture::Arm64,
++            endian: ByteOrder::Little,
++            build_id,
++            mapping: ImageMapping::from_segments(&image_segments(&segments), load_address)?,
++            eh_frame: section(&file, ".eh_frame"),
++            eh_frame_hdr: section(&file, ".eh_frame_hdr"),
++            unwind_hints: None,
++            debug,
++        })
++    }
++
++    fn file_identity_reader(&self) -> Option<FileIdentityReader>
++    {
++        Some(|metadata| {
++            Some(FileIdentity::new(
++                metadata.dev(),
++                metadata.ino(),
++                metadata.ctime(),
++                metadata.ctime_nsec(),
++            ))
++        })
++    }
++}
++
++fn image_segments(segments: &[Segment]) -> Vec<ImageSegment>
++{
++    segments
++        .iter()
++        .filter(|s| s.kind == PT_LOAD.0)
++        .map(|s| ImageSegment {
++            address: s.address,
++            size: s.size,
++            file_offset: s.offset,
++            file_size: s.file_size,
++        })
++        .collect()
++}
++
++fn file_build_id(file: &ElfFile64<'_, LittleEndian>) -> BuildIdentity
++{
++    match file.build_id() {
++        Ok(Some(id)) => BuildId::new(id).map_or(BuildIdentity::Unknown, BuildIdentity::Known),
++        Ok(None) => BuildIdentity::Absent,
++        Err(_) => BuildIdentity::Unknown,
++    }
++}
++
++fn section(file: &ElfFile64<'_, LittleEndian>, name: &str) -> Option<SectionData>
++{
++    // `section_by_name` also finds `.zdebug_*`.
++    let section = file.section_by_name(name)?;
++    Some(SectionData {
++        address: section.address(),
++        data: Arc::from(&*section.uncompressed_data().ok()?),
++    })
++}
++
++fn debug_sections(file: &ElfFile64<'_, LittleEndian>) -> DebugSections
++{
++    let dwarf: HashMap<_, _> = DWARF_SECTIONS
++        .iter()
++        .filter_map(|&wanted| Some((wanted, section(file, wanted.name())?.data)))
++        .collect();
++    DebugSections {
++        dwarf,
++        debug_frame: section(file, ".debug_frame"),
++    }
++}
++
++/// Debug information in a separate file: by build id, then by `.gnu_debuglink`.
++fn companion(path: &Path, file: &ElfFile64<'_, LittleEndian>, build_id: BuildIdentity) -> Option<DebugSections>
++{
++    let mut candidates = Vec::new();
++    if let Some(id) = build_id.known() {
++        let hex = id.to_string();
++        candidates.push(PathBuf::from(format!(
++            "/usr/lib/debug/.build-id/{}/{}.debug",
++            &hex[..2],
++            &hex[2..]
++        )));
++    }
++    if let Ok(Some((name, _crc))) = file.gnu_debuglink() {
++        let name = String::from_utf8_lossy(name).into_owned();
++        let directory = path.parent()?;
++        candidates.push(directory.join(&name));
++        candidates.push(directory.join(".debug").join(&name));
++        candidates.push(
++            Path::new("/usr/lib/debug")
++                .join(directory.strip_prefix("/").ok()?)
++                .join(&name),
++        );
++    }
++    candidates
++        .into_iter()
++        .filter(|candidate| candidate != path)
++        .find_map(|candidate| {
++            let bytes = std::fs::read(candidate).ok()?;
++            let file = ElfFile64::<LittleEndian>::parse(&*bytes).ok()?;
++            file.section_by_name(".debug_info")?;
++            Some(debug_sections(&file))
++        })
++}
++
++/// Function symbols of the file's `.symtab`, which is not mapped in the target.
++fn file_symbols(path: &Path, slide: u64) -> Option<Vec<Symbol>>
++{
++    let bytes = std::fs::read(path).ok()?;
++    let file = ElfFile64::<LittleEndian>::parse(&*bytes).ok()?;
++    let mut symbols: Vec<Symbol> = file
++        .symbols()
++        .filter(|s| s.kind() == object::SymbolKind::Text && s.is_definition())
++        .filter_map(|s| {
++            Some(Symbol {
++                start: slide.wrapping_add(s.address()),
++                size: s.size(),
++                name: s.name().ok()?.to_owned(),
++            })
++        })
++        .collect();
++    symbols.sort_by_key(|s| s.start);
++    (!symbols.is_empty()).then_some(symbols)
++}
+diff --git a/crates/ferros-linux/src/launch.rs b/crates/ferros-linux/src/launch.rs
+new file mode 100644
+index 00000000..5eef569e
+--- /dev/null
++++ b/crates/ferros-linux/src/launch.rs
+@@ -0,0 +1,142 @@
++//! Start a program seized by this thread and stopped at its `exec`.
++
++use std::ffi::{CString, OsString};
++use std::io;
++use std::os::unix::ffi::{OsStrExt, OsStringExt};
++use std::path::Path;
++
++use ferros_core::backend::{BackendError, BackendResult, LaunchSpec, ProcessGroup, StdioSpec};
++use libc::{c_int, pid_t};
++
++use crate::ptrace::errno_to_backend;
++
++fn c_string(bytes: &[u8]) -> BackendResult<CString>
++{
++    CString::new(bytes).map_err(|_| BackendError::Unsupported("a launch string contains a NUL byte".into()))
++}
++
++enum Stream
++{
++    Keep,
++    Open(CString),
++    Duplicate(c_int),
++}
++
++fn stream(spec: &StdioSpec) -> BackendResult<Stream>
++{
++    Ok(match spec {
++        StdioSpec::Inherit => Stream::Keep,
++        StdioSpec::Null => Stream::Open(c"/dev/null".to_owned()),
++        StdioSpec::Path(path) => Stream::Open(c_string(path.as_os_str().as_bytes())?),
++        StdioSpec::Descriptor(fd) => Stream::Duplicate(*fd),
++    })
++}
++
++/// Fork a child that waits to be seized, call `seize` on it, and let it exec.
++pub fn spawn(spec: &LaunchSpec, seize: impl FnOnce(pid_t) -> io::Result<()>) -> BackendResult<pid_t>
++{
++    let os = |what: &str| errno_to_backend(what, &io::Error::last_os_error());
++    let program = std::path::absolute(&spec.program).map_err(|e| errno_to_backend("program path", &e))?;
++    if !Path::new(&program).exists() {
++        return Err(BackendError::NotFound(format!("program '{}'", program.display())));
++    }
++    let path = c_string(program.as_os_str().as_bytes())?;
++    let mut args = vec![c_string(spec.program.as_os_str().as_bytes())?];
++    for arg in &spec.args {
++        args.push(c_string(arg.as_bytes())?);
++    }
++    let mut vars: Vec<(OsString, OsString)> = if spec.env.inherit { std::env::vars_os().collect() } else { Vec::new() };
++    for (key, value) in &spec.env.vars {
++        vars.retain(|(existing, _)| existing != key.as_str());
++        vars.push((key.into(), value.into()));
++    }
++    let env = vars
++        .into_iter()
++        .map(|(key, value)| {
++            let mut entry = key.into_vec();
++            entry.push(b'=');
++            entry.extend(value.into_vec());
++            c_string(&entry)
++        })
++        .collect::<BackendResult<Vec<_>>>()?;
++    let cwd = spec.cwd.as_ref().map(|cwd| c_string(cwd.as_os_str().as_bytes())).transpose()?;
++    let streams = [stream(&spec.stdin)?, stream(&spec.stdout)?, stream(&spec.stderr)?];
++    let pointers = |strings: &[CString]| -> Vec<*const libc::c_char> {
++        strings.iter().map(|s| s.as_ptr()).chain([std::ptr::null()]).collect()
++    };
++    let (argv, envp) = (pointers(&args), pointers(&env));
++
++    let (mut go, mut report) = ([0; 2], [0; 2]);
++    // SAFETY: plain libc calls on local buffers; after fork the child only makes
++    // async-signal-safe calls on data built before it.
++    unsafe {
++        if libc::pipe2(go.as_mut_ptr(), libc::O_CLOEXEC) != 0 || libc::pipe2(report.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
++            return Err(os("pipe2"));
++        }
++        let pid = libc::fork();
++        if pid < 0 {
++            return Err(os("fork"));
++        }
++        if pid == 0 {
++            libc::close(go[1]);
++            let mut byte = 0u8;
++            if libc::read(go[0], (&raw mut byte).cast(), 1) != 1 {
++                libc::_exit(127);
++            }
++            let fail = || -> ! {
++                let code = *libc::__errno_location();
++                libc::write(report[1], (&raw const code).cast(), 4);
++                libc::_exit(127)
++            };
++            match spec.process_group {
++                Some(ProcessGroup::New) if libc::setpgid(0, 0) != 0 => fail(),
++                Some(ProcessGroup::NewSession) if libc::setsid() < 0 => fail(),
++                _ => {}
++            }
++            for (fd, stream) in (0..).zip(&streams) {
++                let source = match stream {
++                    Stream::Keep => continue,
++                    Stream::Duplicate(source) => *source,
++                    Stream::Open(path) => {
++                        let flags = if fd == 0 { libc::O_RDONLY } else { libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND };
++                        libc::open(path.as_ptr(), flags, 0o644)
++                    }
++                };
++                if source < 0 || libc::dup2(source, fd) < 0 {
++                    fail();
++                }
++            }
++            if let Some(cwd) = &cwd
++                && libc::chdir(cwd.as_ptr()) != 0
++            {
++                fail();
++            }
++            // Rust ignores SIGPIPE in this process; the program must start with the default.
++            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
++            libc::execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr());
++            fail()
++        }
++        libc::close(go[0]);
++        libc::close(report[1]);
++        let seized = seize(pid);
++        if seized.is_ok() {
++            libc::write(go[1], b"g".as_ptr().cast(), 1);
++        }
++        libc::close(go[1]);
++        let mut code: c_int = 0;
++        // End of file: the exec closed the pipe, or the child died.
++        let failed = libc::read(report[0], (&raw mut code).cast(), 4) == 4;
++        libc::close(report[0]);
++        let error = match seized {
++            Err(error) => Some(errno_to_backend("PTRACE_SEIZE", &error)),
++            Ok(()) if failed => Some(errno_to_backend("starting the program", &io::Error::from_raw_os_error(code))),
++            Ok(()) => None,
++        };
++        if let Some(error) = error {
++            libc::kill(pid, libc::SIGKILL);
++            libc::waitpid(pid, std::ptr::null_mut(), libc::__WALL);
++            return Err(error);
++        }
++        Ok(pid)
++    }
++}
+diff --git a/crates/ferros-linux/src/lib.rs b/crates/ferros-linux/src/lib.rs
+new file mode 100644
+index 00000000..8fdf1b30
+--- /dev/null
++++ b/crates/ferros-linux/src/lib.rs
+@@ -0,0 +1,43 @@
++//! Throwaway spike: a Linux arm64 platform crate (ptrace + /proc + ELF).
++#![allow(unsafe_code, reason = "raw ptrace")]
++
++#[cfg(target_os = "linux")]
++mod backend;
++mod elf;
++#[cfg(target_os = "linux")]
++mod launch;
++#[cfg(target_os = "linux")]
++mod proc;
++#[cfg(target_os = "linux")]
++mod ptrace;
++pub mod remote;
++mod runtime;
++
++#[cfg(target_os = "linux")]
++pub use backend::LinuxBackend;
++pub use elf::ElfFormat;
++pub use runtime::LinuxRuntime;
++
++/// A session on a new [`LinuxBackend`].
++#[cfg(target_os = "linux")]
++pub fn new_session() -> ferros_core::Result<ferros_core::Session>
++{
++    Ok(
++        ferros_core::Session::new(Box::new(LinuxBackend::new()), ElfFormat::shared())
++            .with_runtime(LinuxRuntime::shared()),
++    )
++}
++
++/// A session whose backend is a `ferros-server` started by `FERROS_REMOTE`, with the
++/// target's files where `FERROS_REMOTE_PATHS` (`remote=local,...`) says. Works on any OS.
++pub fn remote_session(command: &str) -> ferros_core::Result<ferros_core::Session>
++{
++    let paths = std::env::var("FERROS_REMOTE_PATHS").unwrap_or_default();
++    let paths = paths
++        .split(',')
++        .filter_map(|pair| pair.split_once('='))
++        .map(|(remote, local)| (remote.into(), local.into()))
++        .collect();
++    let backend = remote::RemoteBackend::connect(command, remote::Paths(paths))?;
++    Ok(ferros_core::Session::new(Box::new(backend), ElfFormat::shared()).with_runtime(LinuxRuntime::shared()))
++}
+diff --git a/crates/ferros-linux/src/proc.rs b/crates/ferros-linux/src/proc.rs
+new file mode 100644
+index 00000000..913701a0
+--- /dev/null
++++ b/crates/ferros-linux/src/proc.rs
+@@ -0,0 +1,87 @@
++//! What `/proc/<pid>` says about the target.
++
++use std::fs;
++use std::path::PathBuf;
++
++/// One line of `/proc/<pid>/maps`.
++#[derive(Debug, Clone)]
++pub struct Mapping
++{
++    pub start: u64,
++    pub end: u64,
++    pub read: bool,
++    pub write: bool,
++    pub execute: bool,
++    pub offset: u64,
++    pub path: String,
++}
++
++pub fn maps(pid: i32) -> std::io::Result<Vec<Mapping>>
++{
++    let text = fs::read_to_string(format!("/proc/{pid}/maps"))?;
++    Ok(text.lines().filter_map(parse).collect())
++}
++
++fn parse(line: &str) -> Option<Mapping>
++{
++    let mut rest = line;
++    let mut field = || {
++        let trimmed = rest.trim_start();
++        let (head, tail) = trimmed.split_once(' ').unwrap_or((trimmed, ""));
++        rest = tail;
++        head
++    };
++    let (range, permissions, offset) = (field(), field(), field());
++    let _device = field();
++    let _inode = field();
++    let path = rest.trim_start().trim_end_matches(" (deleted)").to_owned();
++    let (start, end) = range.split_once('-')?;
++    let hex = |text| u64::from_str_radix(text, 16).ok();
++    Some(Mapping {
++        start: hex(start)?,
++        end: hex(end)?,
++        read: permissions.contains('r'),
++        write: permissions.contains('w'),
++        execute: permissions.contains('x'),
++        offset: hex(offset)?,
++        path,
++    })
++}
++
++pub fn threads(pid: i32) -> std::io::Result<Vec<i32>>
++{
++    let mut tids: Vec<i32> = fs::read_dir(format!("/proc/{pid}/task"))?
++        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
++        .collect();
++    tids.sort_unstable();
++    Ok(tids)
++}
++
++/// The state letter of a thread (`Z` for a zombie leader), or `None` when it is gone.
++pub fn state(pid: i32, tid: i32) -> Option<char>
++{
++    let stat = fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).ok()?;
++    stat.rsplit_once(") ")?.1.chars().next()
++}
++
++pub fn thread_name(pid: i32, tid: i32) -> Option<String>
++{
++    let name = fs::read_to_string(format!("/proc/{pid}/task/{tid}/comm")).ok()?;
++    Some(name.trim_end_matches('\n').to_owned())
++}
++
++pub fn executable(pid: i32) -> Option<PathBuf>
++{
++    fs::read_link(format!("/proc/{pid}/exe")).ok()
++}
++
++/// The value of an auxiliary vector entry.
++pub fn auxv(pid: i32, kind: u64) -> Option<u64>
++{
++    let bytes = fs::read(format!("/proc/{pid}/auxv")).ok()?;
++    let word = |chunk: &[u8]| u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
++    bytes
++        .chunks_exact(16)
++        .find(|entry| word(&entry[..8]) == kind)
++        .map(|entry| word(&entry[8..]))
++}
+diff --git a/crates/ferros-linux/src/ptrace.rs b/crates/ferros-linux/src/ptrace.rs
+new file mode 100644
+index 00000000..ebfaf54b
+--- /dev/null
++++ b/crates/ferros-linux/src/ptrace.rs
+@@ -0,0 +1,155 @@
++//! Thin wrappers over `ptrace(2)` and `waitpid(2)`.
++
++use std::io;
++
++use ferros_core::backend::{BackendError, BackendResult};
++use ferros_core::types::{Address, Architecture, Registers, VectorRegisterValue};
++use libc::{c_int, c_void, pid_t};
++
++pub const NT_PRSTATUS: c_int = 1;
++pub const NT_PRFPREG: c_int = 2;
++pub const NT_ARM_HW_BREAK: c_int = 0x402;
++pub const NT_ARM_HW_WATCH: c_int = 0x403;
++/// `PTRACE_EVENT_STOP`, missing from some libc versions.
++pub const EVENT_STOP: c_int = 128;
++
++pub fn errno_to_backend(what: &str, error: &io::Error) -> BackendError
++{
++    let message = format!("{what}: {error}");
++    match error.raw_os_error() {
++        Some(libc::ESRCH | libc::ENOENT) => BackendError::NotFound(message),
++        Some(libc::EPERM | libc::EACCES) => BackendError::PermissionDenied(message),
++        Some(code) => BackendError::Os { code: code.into(), message },
++        None => BackendError::Os { code: 0, message },
++    }
++}
++
++/// One ptrace request whose result is only success or failure.
++pub fn request(request: u32, tid: pid_t, addr: usize, data: usize) -> io::Result<()>
++{
++    // SAFETY: callers pass requests that take integers, or pointers to live local buffers.
++    let result = unsafe { libc::ptrace(request as _, tid, addr as *mut c_void, data as *mut c_void) };
++    if result == -1 { Err(io::Error::last_os_error()) } else { Ok(()) }
++}
++
++pub fn event_message(tid: pid_t) -> io::Result<u64>
++{
++    let mut message: libc::c_ulong = 0;
++    request(libc::PTRACE_GETEVENTMSG as u32, tid, 0, &raw mut message as usize)?;
++    Ok(message as u64)
++}
++
++/// `(si_signo, si_code, si_addr)`.
++pub fn signal_info(tid: pid_t) -> io::Result<(c_int, c_int, u64)>
++{
++    // SAFETY: an all-zero siginfo_t is valid; the kernel fills it; `si_addr` only reads the union.
++    unsafe {
++        let mut info: libc::siginfo_t = std::mem::zeroed();
++        request(libc::PTRACE_GETSIGINFO as u32, tid, 0, &raw mut info as usize)?;
++        Ok((info.si_signo, info.si_code, info.si_addr() as u64))
++    }
++}
++
++/// A register set into `buffer`; the bytes the kernel filled.
++pub fn get_regset(tid: pid_t, set: c_int, buffer: &mut [u8]) -> io::Result<usize>
++{
++    let mut iov = libc::iovec { iov_base: buffer.as_mut_ptr().cast(), iov_len: buffer.len() };
++    request(libc::PTRACE_GETREGSET as u32, tid, set as usize, &raw mut iov as usize)?;
++    Ok(iov.iov_len)
++}
++
++pub fn set_regset(tid: pid_t, set: c_int, buffer: &[u8]) -> io::Result<()>
++{
++    let mut iov = libc::iovec { iov_base: buffer.as_ptr().cast_mut().cast(), iov_len: buffer.len() };
++    request(libc::PTRACE_SETREGSET as u32, tid, set as usize, &raw mut iov as usize)
++}
++
++fn word(bytes: &[u8], index: usize) -> u64
++{
++    u64::from_le_bytes(bytes[index * 8..index * 8 + 8].try_into().expect("8 bytes"))
++}
++
++/// `struct user_pt_regs`: x0-x30, sp, pc, pstate.
++const GPR_WORDS: usize = 34;
++/// `struct user_fpsimd_state`: v0-v31, fpsr, fpcr, padding.
++const FPR_BYTES: usize = 528;
++
++pub fn read_registers(tid: pid_t) -> io::Result<Registers>
++{
++    let mut gpr = [0u8; GPR_WORDS * 8];
++    get_regset(tid, NT_PRSTATUS, &mut gpr)?;
++    let mut registers = Registers::new().with_arch(Architecture::Arm64);
++    registers.general = (0..31).map(|index| word(&gpr, index)).collect();
++    registers.fp = Address::new(word(&gpr, 29));
++    registers.sp = Address::new(word(&gpr, 31));
++    registers.pc = Address::new(word(&gpr, 32));
++    registers.status = word(&gpr, 33);
++    let mut fpr = [0u8; FPR_BYTES];
++    if get_regset(tid, NT_PRFPREG, &mut fpr).is_ok() {
++        registers.vector = fpr[..512]
++            .chunks_exact(16)
++            .map(|v| VectorRegisterValue::from_bytes(v.try_into().expect("16 bytes")))
++            .collect();
++        registers.floating.fpsr = Some(u32::from_le_bytes(fpr[512..516].try_into().expect("4")));
++        registers.floating.fpcr = Some(u32::from_le_bytes(fpr[516..520].try_into().expect("4")));
++    }
++    Ok(registers)
++}
++
++pub fn write_registers(tid: pid_t, registers: &Registers) -> BackendResult<()>
++{
++    if registers.architecture() != Architecture::Arm64 || registers.general.len() < 31 {
++        return Err(BackendError::Unsupported("not an arm64 register set".into()));
++    }
++    let mut gpr = Vec::with_capacity(GPR_WORDS * 8);
++    for (index, value) in registers.general[..31].iter().enumerate() {
++        let value = if index == 29 { registers.fp.value() } else { *value };
++        gpr.extend_from_slice(&value.to_le_bytes());
++    }
++    for value in [registers.sp.value(), registers.pc.value(), registers.status] {
++        gpr.extend_from_slice(&value.to_le_bytes());
++    }
++    set_regset(tid, NT_PRSTATUS, &gpr).map_err(|e| errno_to_backend("PTRACE_SETREGSET", &e))?;
++    if registers.vector.len() == 32 {
++        let mut fpr: Vec<u8> = registers.vector.iter().flat_map(|v| *v.bytes()).collect();
++        fpr.extend_from_slice(&registers.floating.fpsr.unwrap_or(0).to_le_bytes());
++        fpr.extend_from_slice(&registers.floating.fpcr.unwrap_or(0).to_le_bytes());
++        fpr.resize(FPR_BYTES, 0);
++        set_regset(tid, NT_PRFPREG, &fpr).map_err(|e| errno_to_backend("PTRACE_SETREGSET fp", &e))?;
++    }
++    Ok(())
++}
++
++/// How many debug registers of `set` a thread has.
++pub fn debug_slots(tid: pid_t, set: c_int) -> io::Result<usize>
++{
++    let mut state = [0u8; 8 + 16 * 16];
++    get_regset(tid, set, &mut state)?;
++    Ok(usize::from(state[0]))
++}
++
++/// Program `(address, control)` pairs into `set`, clearing the other slots.
++pub fn set_debug_registers(tid: pid_t, set: c_int, slots: usize, values: &[(u64, u32)]) -> io::Result<()>
++{
++    let mut state = vec![0u8; 8];
++    for slot in 0..slots {
++        let (address, control) = values.get(slot).copied().unwrap_or((0, 0));
++        state.extend_from_slice(&address.to_le_bytes());
++        state.extend_from_slice(&control.to_le_bytes());
++        state.extend_from_slice(&[0; 4]);
++    }
++    set_regset(tid, set, &state)
++}
++
++/// The next status change of a tracee of this thread, or `None` when there is none yet.
++pub fn poll_wait() -> io::Result<Option<(pid_t, c_int)>>
++{
++    let mut status = 0;
++    // SAFETY: `status` is a live local.
++    let tid = unsafe { libc::waitpid(-1, &raw mut status, libc::WNOHANG | libc::__WALL | libc::__WNOTHREAD) };
++    match tid {
++        0 => Ok(None),
++        -1 => Err(io::Error::last_os_error()),
++        tid => Ok(Some((tid, status))),
++    }
++}
+diff --git a/crates/ferros-linux/src/remote.rs b/crates/ferros-linux/src/remote.rs
+new file mode 100644
+index 00000000..24edf25e
+--- /dev/null
++++ b/crates/ferros-linux/src/remote.rs
+@@ -0,0 +1,406 @@
++//! The remote split: [`serve`] runs a backend for calls read from a stream, and
++//! [`RemoteBackend`] sends its calls to one. Both speak the backend trace schema
++//! (`ferros_core::backend::record::schema`), one JSON object per line.
++
++use std::io::{BufRead, BufReader, Write};
++use std::path::{Path, PathBuf};
++use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
++use std::sync::{Arc, Mutex, PoisonError};
++use std::time::Duration;
++
++use ferros_core::arch::Arch;
++use ferros_core::backend::record::schema::{
++    BackendCall, BackendOutcome, TraceArch, TraceDuration, TraceLaunchSpec, TraceRegisters, TraceResult,
++    TraceResumeRequest, TraceWatchpoint, decode_hex, encode_hex,
++};
++use ferros_core::backend::{
++    Backend, BackendError, BackendResult, DetachMode, HardwareWatchpoint, ImageLoadNotifier, LaunchSpec, LoadedImage,
++    ResumeRequest, StopEvent,
++};
++use ferros_core::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
++
++/// Answer calls from `input` on `output` with `backend` until the input ends.
++pub fn serve(mut backend: impl Backend, input: impl BufRead, mut output: impl Write) -> std::io::Result<()>
++{
++    for line in input.lines() {
++        let call: BackendCall = serde_json::from_str(&line?)?;
++        let result = match execute(&mut backend, call) {
++            Ok(outcome) => TraceResult::Ok(outcome),
++            Err(error) => TraceResult::Err((&error).into()),
++        };
++        serde_json::to_writer(&mut output, &result)?;
++        output.write_all(b"\n")?;
++        output.flush()?;
++    }
++    Ok(())
++}
++
++fn execute(backend: &mut impl Backend, call: BackendCall) -> BackendResult<BackendOutcome>
++{
++    let malformed = |detail: String| BackendError::Unsupported(format!("malformed call: {detail}"));
++    Ok(match call {
++        BackendCall::Launch { spec } => BackendOutcome::ProcessId(backend.launch(&spec.into())?.raw()),
++        BackendCall::Attach { pid } => backend.attach(ProcessId::new(pid)).map(|()| BackendOutcome::Unit)?,
++        BackendCall::Detach { mode } => backend.detach(mode.into()).map(|()| BackendOutcome::Unit)?,
++        BackendCall::HoldAttachedOnDrop => {
++            backend.hold_attached_on_drop();
++            BackendOutcome::Unit
++        }
++        BackendCall::Kill => backend.kill().map(|()| BackendOutcome::Unit)?,
++        BackendCall::Wait { timeout } => {
++            BackendOutcome::StopEvent(backend.wait(timeout.map(Duration::from))?.as_ref().map(Into::into))
++        }
++        BackendCall::Resume { request } => backend.resume(&request.into()).map(|()| BackendOutcome::Unit)?,
++        BackendCall::Interrupt => backend.interrupt().map(|()| BackendOutcome::Unit)?,
++        BackendCall::Threads => BackendOutcome::Threads(backend.threads()?.into_iter().map(ThreadId::raw).collect()),
++        BackendCall::ThreadName { thread } => BackendOutcome::ThreadName(backend.thread_name(ThreadId::new(thread))?),
++        BackendCall::PendingStops => {
++            BackendOutcome::PendingStops(backend.pending_stops()?.iter().map(Into::into).collect())
++        }
++        BackendCall::ReadRegisters { thread } => {
++            BackendOutcome::Registers((&backend.read_registers(ThreadId::new(thread))?).into())
++        }
++        BackendCall::WriteRegisters { thread, registers } => {
++            let registers = Registers::try_from(registers).map_err(malformed)?;
++            backend.write_registers(ThreadId::new(thread), &registers)?;
++            BackendOutcome::Unit
++        }
++        BackendCall::ReadMemory { address, len } => {
++            BackendOutcome::Bytes(encode_hex(&backend.read_memory(Address::new(address), len)?))
++        }
++        BackendCall::WriteMemory { address, data } => {
++            backend.write_memory(Address::new(address), &decode_hex(&data).map_err(malformed)?)?;
++            BackendOutcome::Unit
++        }
++        BackendCall::MemoryRegions => {
++            BackendOutcome::MemoryRegions(backend.memory_regions()?.iter().map(Into::into).collect())
++        }
++        BackendCall::Images => BackendOutcome::Images(backend.images()?.iter().map(Into::into).collect()),
++        BackendCall::ImageLoadNotifier => {
++            BackendOutcome::ImageLoadNotifier(backend.image_load_notifier()?.map(Into::into))
++        }
++        BackendCall::WatchpointSlots => BackendOutcome::WatchpointSlots(backend.watchpoint_slots()?),
++        BackendCall::SetWatchpoints { watchpoints } => {
++            let watchpoints: Vec<_> = watchpoints.into_iter().map(HardwareWatchpoint::from).collect();
++            backend.set_watchpoints(&watchpoints).map(|()| BackendOutcome::Unit)?
++        }
++        BackendCall::HardwareBreakpointSlots => {
++            BackendOutcome::HardwareBreakpointSlots(backend.hardware_breakpoint_slots()?)
++        }
++        BackendCall::SetHardwareBreakpoints { addresses } => {
++            let addresses: Vec<_> = addresses.into_iter().map(Address::new).collect();
++            backend.set_hardware_breakpoints(&addresses).map(|()| BackendOutcome::Unit)?
++        }
++        BackendCall::Architecture => BackendOutcome::Architecture(backend.architecture().into()),
++        BackendCall::Arch => BackendOutcome::Arch(TraceArch::from_arch(backend.arch()?.as_ref())),
++    })
++}
++
++/// Which local directory holds the files of a remote one.
++#[derive(Debug, Clone, Default)]
++pub struct Paths(pub Vec<(PathBuf, PathBuf)>);
++
++impl Paths
++{
++    fn launch(&self, spec: &LaunchSpec) -> TraceLaunchSpec
++    {
++        let mut spec = spec.clone();
++        // The debugger's own environment means nothing on the other machine.
++        for (remote, local) in &self.0 {
++            if let Ok(rest) = Path::new(&spec.program).strip_prefix(local) {
++                spec.program = remote.join(rest);
++                break;
++            }
++        }
++        (&spec).into()
++    }
++
++    fn image(&self, mut image: LoadedImage) -> LoadedImage
++    {
++        for (remote, local) in &self.0 {
++            if let Ok(rest) = image.path.strip_prefix(remote) {
++                image.path = local.join(rest);
++                break;
++            }
++        }
++        image
++    }
++}
++
++#[derive(Debug)]
++struct Link
++{
++    child: Child,
++    input: ChildStdin,
++    output: BufReader<ChildStdout>,
++    calls: u64,
++    received: usize,
++}
++
++impl Drop for Link
++{
++    fn drop(&mut self)
++    {
++        // A file: the CLI holds the stderr lock while it drops the session.
++        if let Some(path) = std::env::var_os("FERROS_REMOTE_STATS") {
++            let _ = std::fs::write(path, format!("{} calls, {} bytes received
++", self.calls, self.received));
++        }
++        let _ = self.child.kill();
++        let _ = self.child.wait();
++    }
++}
++
++/// A backend on the other end of a command's standard streams.
++#[derive(Debug)]
++pub struct RemoteBackend
++{
++    link: Mutex<Link>,
++    paths: Paths,
++}
++
++impl RemoteBackend
++{
++    /// Start `command`, which must run [`serve`] on its standard streams.
++    pub fn connect(command: &str, paths: Paths) -> std::io::Result<Self>
++    {
++        let mut words = command.split_whitespace();
++        let program = words.next().unwrap_or_default();
++        let mut child = Command::new(program).args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
++        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
++            return Err(std::io::Error::other("the server has no standard streams"));
++        };
++        let link = Link { child, input, output: BufReader::new(output), calls: 0, received: 0 };
++        Ok(Self { link: Mutex::new(link), paths })
++    }
++
++    fn send(&self, call: &BackendCall) -> std::io::Result<TraceResult>
++    {
++        let mut link = self.link.lock().unwrap_or_else(PoisonError::into_inner);
++        let mut line = serde_json::to_string(call)?;
++        line.push('\n');
++        link.input.write_all(line.as_bytes())?;
++        link.input.flush()?;
++        line.clear();
++        link.calls += 1;
++        link.received += link.output.read_line(&mut line)?;
++        Ok(serde_json::from_str(&line)?)
++    }
++
++    fn answer<T>(&self, call: BackendCall, convert: impl FnOnce(BackendOutcome) -> Result<T, String>) -> BackendResult<T>
++    {
++        let link = |message: String| BackendError::Os { code: 0, message: format!("remote server: {message}") };
++        match self.send(&call).map_err(|error| link(error.to_string()))? {
++            TraceResult::Err(error) => Err(error.into()),
++            TraceResult::Ok(outcome) => convert(outcome).map_err(link),
++        }
++    }
++
++    fn unit(&self, call: BackendCall) -> BackendResult<()>
++    {
++        self.answer(call, |outcome| match outcome {
++            BackendOutcome::Unit => Ok(()),
++            other => Err(wrong_kind("unit", &other)),
++        })
++    }
++}
++
++fn wrong_kind(expected: &str, found: &BackendOutcome) -> String
++{
++    format!("expected a {expected} result, found {found:?}")
++}
++
++impl Backend for RemoteBackend
++{
++    fn launch(&mut self, spec: &LaunchSpec) -> BackendResult<ProcessId>
++    {
++        let call = BackendCall::Launch {
++            spec: self.paths.launch(spec),
++        };
++        self.answer(call, |outcome| match outcome {
++            BackendOutcome::ProcessId(pid) => Ok(ProcessId::new(pid)),
++            other => Err(wrong_kind("process id", &other)),
++        })
++    }
++
++    fn attach(&mut self, pid: ProcessId) -> BackendResult<()>
++    {
++        self.unit(BackendCall::Attach {
++            pid: pid.raw(),
++        })
++    }
++
++    fn detach(&mut self, mode: DetachMode) -> BackendResult<()>
++    {
++        self.unit(BackendCall::Detach { mode: mode.into() })
++    }
++
++    fn hold_attached_on_drop(&mut self)
++    {
++        let _ = self.unit(BackendCall::HoldAttachedOnDrop);
++    }
++
++    fn kill(&mut self) -> BackendResult<()>
++    {
++        self.unit(BackendCall::Kill)
++    }
++
++    fn wait(&mut self, timeout: Option<Duration>) -> BackendResult<Option<StopEvent>>
++    {
++        let call = BackendCall::Wait {
++            timeout: timeout.map(TraceDuration::from),
++        };
++        self.answer(call, |outcome| match outcome {
++            BackendOutcome::StopEvent(event) => Ok(event.map(StopEvent::from)),
++            other => Err(wrong_kind("stop event", &other)),
++        })
++    }
++
++    fn resume(&mut self, request: &ResumeRequest) -> BackendResult<()>
++    {
++        self.unit(BackendCall::Resume {
++            request: TraceResumeRequest::from(request),
++        })
++    }
++
++    fn interrupt(&mut self) -> BackendResult<()>
++    {
++        self.unit(BackendCall::Interrupt)
++    }
++
++    fn threads(&mut self) -> BackendResult<Vec<ThreadId>>
++    {
++        self.answer(BackendCall::Threads, |outcome| match outcome {
++            BackendOutcome::Threads(threads) => Ok(threads.into_iter().map(ThreadId::new).collect()),
++            other => Err(wrong_kind("thread list", &other)),
++        })
++    }
++
++    fn thread_name(&mut self, thread: ThreadId) -> BackendResult<Option<String>>
++    {
++        self.answer(BackendCall::ThreadName { thread: thread.raw() }, |outcome| match outcome {
++            BackendOutcome::ThreadName(name) => Ok(name),
++            other => Err(wrong_kind("thread name", &other)),
++        })
++    }
++
++    fn pending_stops(&mut self) -> BackendResult<Vec<StopEvent>>
++    {
++        self.answer(BackendCall::PendingStops, |outcome| match outcome {
++            BackendOutcome::PendingStops(events) => Ok(events.into_iter().map(StopEvent::from).collect()),
++            other => Err(wrong_kind("pending stops", &other)),
++        })
++    }
++
++    fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
++    {
++        self.answer(BackendCall::ReadRegisters { thread: thread.raw() }, |outcome| match outcome {
++            BackendOutcome::Registers(registers) => Registers::try_from(registers),
++            other => Err(wrong_kind("register set", &other)),
++        })
++    }
++
++    fn write_registers(&mut self, thread: ThreadId, registers: &Registers) -> BackendResult<()>
++    {
++        self.unit(BackendCall::WriteRegisters {
++            thread: thread.raw(),
++            registers: TraceRegisters::from(registers),
++        })
++    }
++
++    fn read_memory(&mut self, address: Address, len: usize) -> BackendResult<Vec<u8>>
++    {
++        let call = BackendCall::ReadMemory {
++            address: address.value(),
++            len,
++        };
++        self.answer(call, |outcome| match outcome {
++            BackendOutcome::Bytes(hex) => decode_hex(&hex),
++            other => Err(wrong_kind("byte buffer", &other)),
++        })
++    }
++
++    fn write_memory(&mut self, address: Address, data: &[u8]) -> BackendResult<()>
++    {
++        self.unit(BackendCall::WriteMemory {
++            address: address.value(),
++            data: encode_hex(data),
++        })
++    }
++
++    fn memory_regions(&mut self) -> BackendResult<Vec<MemoryRegion>>
++    {
++        self.answer(BackendCall::MemoryRegions, |outcome| match outcome {
++            BackendOutcome::MemoryRegions(regions) => {
++                regions.into_iter().map(MemoryRegion::try_from).collect::<Result<_, _>>()
++            }
++            other => Err(wrong_kind("memory region list", &other)),
++        })
++    }
++
++    fn images(&mut self) -> BackendResult<Vec<LoadedImage>>
++    {
++        self.answer(BackendCall::Images, |outcome| match outcome {
++            BackendOutcome::Images(images) => images
++                .into_iter()
++                .map(|image| LoadedImage::try_from(image).map(|image| self.paths.image(image)))
++                .collect::<Result<_, _>>(),
++            other => Err(wrong_kind("image list", &other)),
++        })
++    }
++
++    fn image_load_notifier(&mut self) -> BackendResult<Option<ImageLoadNotifier>>
++    {
++        self.answer(BackendCall::ImageLoadNotifier, |outcome| match outcome {
++            BackendOutcome::ImageLoadNotifier(notifier) => Ok(notifier.map(ImageLoadNotifier::from)),
++            other => Err(wrong_kind("image-load notifier", &other)),
++        })
++    }
++
++    fn watchpoint_slots(&mut self) -> BackendResult<usize>
++    {
++        self.answer(BackendCall::WatchpointSlots, |outcome| match outcome {
++            BackendOutcome::WatchpointSlots(slots) => Ok(slots),
++            other => Err(wrong_kind("watchpoint slot count", &other)),
++        })
++    }
++
++    fn set_watchpoints(&mut self, watchpoints: &[HardwareWatchpoint]) -> BackendResult<()>
++    {
++        self.unit(BackendCall::SetWatchpoints {
++            watchpoints: watchpoints.iter().map(TraceWatchpoint::from).collect(),
++        })
++    }
++
++    fn hardware_breakpoint_slots(&mut self) -> BackendResult<usize>
++    {
++        self.answer(BackendCall::HardwareBreakpointSlots, |outcome| match outcome {
++            BackendOutcome::HardwareBreakpointSlots(slots) => Ok(slots),
++            other => Err(wrong_kind("hardware breakpoint slot count", &other)),
++        })
++    }
++
++    fn set_hardware_breakpoints(&mut self, addresses: &[Address]) -> BackendResult<()>
++    {
++        self.unit(BackendCall::SetHardwareBreakpoints {
++            addresses: addresses.iter().map(|address| address.value()).collect(),
++        })
++    }
++
++    fn architecture(&self) -> Architecture
++    {
++        self.answer(BackendCall::Architecture, |outcome| match outcome {
++            BackendOutcome::Architecture(architecture) => Ok(architecture.to_architecture()),
++            other => Err(wrong_kind("architecture", &other)),
++        })
++        .unwrap_or(Architecture::Arm64)
++    }
++
++    fn arch(&self) -> BackendResult<Arc<dyn Arch>>
++    {
++        self.answer(BackendCall::Arch, |outcome| match outcome {
++            BackendOutcome::Arch(arch) => arch.to_arch().map_err(|err| err.to_string()),
++            other => Err(wrong_kind("arch", &other)),
++        })
++    }
++}
+diff --git a/crates/ferros-linux/src/runtime.rs b/crates/ferros-linux/src/runtime.rs
+new file mode 100644
+index 00000000..6fb70d60
+--- /dev/null
++++ b/crates/ferros-linux/src/runtime.rs
+@@ -0,0 +1,74 @@
++//! [`LinuxRuntime`]: panic entries and the arm64 signal frame.
++
++use std::sync::{Arc, LazyLock};
++
++use ferros_core::runtime::{ExitSource, MemoryAccess, SignalContext, TargetRuntime, TrampolineFrame};
++use ferros_core::types::{Address, Architecture};
++
++/// The Linux runtime of the spike.
++#[derive(Debug, Clone, Copy, Default)]
++pub struct LinuxRuntime;
++
++impl LinuxRuntime
++{
++    #[must_use]
++    pub fn shared() -> Arc<dyn TargetRuntime>
++    {
++        Arc::new(Self)
++    }
++}
++
++/// The first attempt: the exported entries. libgcc has no symbol for the moment it
++/// transfers control to a landing pad.
++static EXITS: LazyLock<[ExitSource; 2]> = LazyLock::new(|| {
++    [
++        ExitSource::named("libgcc_s.so.1", &["_Unwind_RaiseException", "_Unwind_Resume"]),
++        ExitSource::named("libc.so.6", &["longjmp", "_longjmp", "siglongjmp"]),
++    ]
++});
++
++/// `mov x8, #__NR_rt_sigreturn` and `svc #0`: the vdso's `__kernel_rt_sigreturn`.
++const SIGRETURN: [u32; 2] = [0xd280_1168, 0xd400_0001];
++/// `struct rt_sigframe`: `siginfo_t` (128), then `ucontext` whose `uc_mcontext` is at 176.
++const SIGCONTEXT: u64 = 128 + 176;
++/// `fault_address`, x0-x30, sp, pc, pstate, padded to 16, then 4096 reserved bytes.
++const SIGCONTEXT_SIZE: u64 = 288 + 4096;
++
++impl TargetRuntime for LinuxRuntime
++{
++    fn exit_sources(&self) -> &[ExitSource]
++    {
++        &*EXITS
++    }
++
++    fn signal_context(&self, memory: &dyn MemoryAccess, frame: &TrampolineFrame) -> Option<SignalContext>
++    {
++        if frame.architecture != Architecture::Arm64 {
++            return None;
++        }
++        let next = Address::new(frame.pc.value().checked_add(4)?);
++        if [memory.read_u32(frame.pc).ok()?, memory.read_u32(next).ok()?] != SIGRETURN {
++            return None;
++        }
++        let context = frame.sp.value().checked_add(SIGCONTEXT)?;
++        let register = |index: u64| memory.read_u64(Address::new(context + 8 + 8 * index)).ok();
++        Some(SignalContext {
++            general: (0..29).map(register).collect::<Option<_>>()?,
++            fp: register(29)?,
++            lr: register(30)?,
++            sp: register(31)?,
++            pc: register(32)?,
++            frame_end: Address::new(context + SIGCONTEXT_SIZE),
++        })
++    }
++
++    fn has_panic_entries(&self) -> bool
++    {
++        true
++    }
++
++    fn is_panic_entry(&self, raw: &str) -> bool
++    {
++        raw == "rust_panic" || (raw.starts_with("_RNvC") && raw.ends_with("7___rustc10rust_panic"))
++    }
++}
+diff --git a/crates/ferros-sdk/Cargo.toml b/crates/ferros-sdk/Cargo.toml
+index b9b3be66..db9af0d2 100644
+--- a/crates/ferros-sdk/Cargo.toml
++++ b/crates/ferros-sdk/Cargo.toml
+@@ -19,6 +19,7 @@ test-util = ["ferros-controller/test-util"]
+ 
+ [dependencies]
+ ferros-controller = { path = "../ferros-controller" }
++ferros-linux = { path = "../ferros-linux" }
+ 
+ [target.'cfg(target_os = "macos")'.dependencies]
+ ferros-macos = { path = "../ferros-macos" }
+diff --git a/crates/ferros-sdk/src/lib.rs b/crates/ferros-sdk/src/lib.rs
+index e91c1a28..fa6ae40c 100644
+--- a/crates/ferros-sdk/src/lib.rs
++++ b/crates/ferros-sdk/src/lib.rs
+@@ -109,12 +109,21 @@ pub fn native_capturing(options: ControllerOptions) -> ferros_controller::Result
+ /// [`BackendError::Unsupported`] naming [`std::env::consts::OS`].
+ pub fn native_session() -> ferros_controller::Result<Session>
+ {
++    if let Ok(command) = std::env::var("FERROS_REMOTE") {
++        return ferros_linux::remote_session(&command);
++    }
++
+     #[cfg(target_os = "macos")]
+     {
+         ferros_macos::new_session()
+     }
+ 
+-    #[cfg(not(target_os = "macos"))]
++    #[cfg(target_os = "linux")]
++    {
++        ferros_linux::new_session()
++    }
++
++    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+     {
+         Err(DebuggerError::Backend(BackendError::Unsupported(format!(
+             "no debugger backend for platform: {}",

@@ -1,0 +1,11 @@
+[package]
+name = "calltarget"
+version = "0.1.0"
+edition = "2024"
+[lib]
+name = "applib"
+path = "src/lib.rs"
+[[bin]]
+name = "calltarget"
+path = "src/main.rs"
+[workspace]

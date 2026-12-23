@@ -1,0 +1,3 @@
+[workspace]
+members = ["my_macro", "app"]
+resolver = "2"

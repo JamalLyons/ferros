@@ -15,5 +15,6 @@ Current truth lives in:
 - [`2026-11-released-process-validation.md`](2026-11-released-process-validation.md): issue #76 initial released-process investigation.
 - [`2026-11-signal-release-validation.md`](2026-11-signal-release-validation.md): issue #76 follow-up signal-release run.
 - [`2026-12-dx-agent-dev-tools-research.md`](2026-12-dx-agent-dev-tools-research.md): December 2026 agent developer-tools research.
+- [`2026-12-v0.1-research/`](2026-12-v0.1-research/README.md): December 2026 v0.1 readiness research behind epic #1388: report, track reports, test scripts and spikes.
 - [`2026-symbol-mapping-investigation.md`](2026-symbol-mapping-investigation.md): symbol-mapping investigation.
 - [`epic-draft.md`](epic-draft.md): an epic draft.

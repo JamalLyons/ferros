@@ -1,0 +1,52 @@
+--- eval []: applib::bump()
+
+RESULT 101   (ran in 705.5µs)
+panicking=false ltb=101
+held=5 spun=true read=Ok(0) bump=102
+--- eval [v]: { let mut w = v.to_vec(); w.sort_by(|a, b| b.cmp(a)); w.iter().map(|x| format!("<{x}>")).collect::<Vec<_>>().join("") }
+
+RESULT "<30><20><10>"   (ran in 741.333µs)
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+--- eval [n]: match n { Shape::Named(s, v) if s.starts_with('h') => v.iter().map(|p| p.x * p.y).max(), _ => None }
+
+RESULT Some(12)   (ran in 756.209µs)
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+--- eval [p]: { trait Tr { fn dist(&self) -> f64; } impl Tr for Point { fn dist(&self) -> f64 { ((self.x * self.x + self.y * self.y) as f64).sqrt() } } p.dist() }
+
+RESULT 4.47213595499958   (ran in 730.834µs)
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+--- eval [lp]: lp.private_secret()
+rustc exit 1 in 0.069s
+error[E0624]: method `private_secret` is private
+  --> src/main.rs:35:324
+   |
+35 | ...ut(__o, __n) }); let _ = write!(__c, "{:?}", { lp.private_secret() }); __c.position() as usize }));     let r = fa * 2.0 + local ...
+   |                                                      ^^^^^^^^^^^^^^ private method
+   |
+  ::: src/lib.rs:10:5
+   |
+10 |     fn private_secret(&self) -> u8 { self.secret }
+   |     ------------------------------ private method defined here
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0624`.
+
+--- eval []: LOCK.try_lock().is_ok()
+
+RESULT false   (ran in 669.625µs)
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+--- eval [v]: v[17]
+
+PANICKED (stopped at the panic entry, not unwound)
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+--- eval []: { thread_local!(static T: std::cell::Cell<u8> = const { std::cell::Cell::new(4) }); T.get() }
+
+Fault("Signal { thread: ThreadId(3075), signal: 6 } pc=0x181848650 ")
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101

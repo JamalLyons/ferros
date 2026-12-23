@@ -1,0 +1,12 @@
+=== abort
+launched process 60262
+start abort 42
+stopped: signal 6 (thread 5891)
+#0 0x0000000181848650 * in __pthread_kill
+#1 0x0000000181884960 in pthread_kill
+#2 0x0000000181918480 in abort
+#3 0x0000000102910b5c in std::sys::pal::unix::abort_internal at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/sys/pal/unix/mod.rs:300
+#4 0x00000001029108b8 in std::process::abort at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/process.rs:2639
+#5 0x00000001028d0318 in c::main at $HOME/ferros-v01-research/matrix/crash/c.rs:7
+* 0 thread 5891 "main"
+process killed by signal 6

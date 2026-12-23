@@ -1,0 +1,19 @@
+64.50000113 Point { x: 4, y: -2 } Circle { c: Point { x: 4, y: -2 }, r: 1.5 } Named("héllo", [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]) LibPoint { x: 3, y: -9, secret: 7 } 7 {"k": 1}
+Some(Breakpoint { thread: ThreadId(3075), pc: Address(4297341316) })
+  +0x0: 100 diff [] redzone+stack same true
+  +0x4: 101 diff [] redzone+stack same true
+  +0x8: 102 diff [] redzone+stack same true
+  +0xc: 103 diff [] redzone+stack same true
+  +0x10: 104 diff [] redzone+stack same true
+  +0x1984: 105 diff [] redzone+stack same true
+  +0x1988: 106 diff [] redzone+stack same true
+  +0x198c: 107 diff [] redzone+stack same true
+  +0x1990: 108 diff [] redzone+stack same true
+  +0x1994: 109 diff [] redzone+stack same true
+  +0x1998: 110 diff [] redzone+stack same true
+  +0x199c: 111 diff [] redzone+stack same true
+3 2.1666666666666665 [1, 1, 1, 1, 1, 1, 1, 1] 6 5 7 6 12
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+program end: Some(Exited { code: 0 })
+exit=0

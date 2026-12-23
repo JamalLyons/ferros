@@ -1,0 +1,12 @@
+[package]
+name = "syncost"
+version = "0.1.0"
+edition = "2024"
+[workspace]
+[features]
+default = ["with"]
+with = ["dep:syn"]
+[dependencies]
+syn = { version = "2", default-features = false, features = ["full", "parsing"], optional = true }
+[profile.release]
+strip = true

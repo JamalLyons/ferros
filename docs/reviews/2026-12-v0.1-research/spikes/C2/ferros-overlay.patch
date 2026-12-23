@@ -1,0 +1,125 @@
+diff --git a/crates/ferros/src/facts.rs b/crates/ferros/src/facts.rs
+new file mode 100644
+index 00000000..5adbb285
+--- /dev/null
++++ b/crates/ferros/src/facts.rs
+@@ -0,0 +1,75 @@
++//! SPIKE (never to be merged): overlay move/init facts from a sidecar on `locals` and `print`.
++//! `FERROS_FACTS=<facts.json>`; positions are (file, line, column), as in the line table.
++use std::sync::OnceLock;
++
++use ferros_core::StackFrame;
++use ferros_protocol::Variable;
++use serde_json::Value;
++
++fn facts() -> Option<&'static Value>
++{
++    static FACTS: OnceLock<Option<Value>> = OnceLock::new();
++    FACTS
++        .get_or_init(|| serde_json::from_slice(&std::fs::read(std::env::var_os("FERROS_FACTS")?).ok()?).ok())
++        .as_ref()
++}
++
++/// Mark each of `rows` (all with the frame's variables in declaration order).
++pub fn annotate(frame: &StackFrame, rows: &mut [Variable])
++{
++    let names: Vec<String> = rows.iter().map(|row| row.name.clone()).collect();
++    for (at, row) in rows.iter_mut().enumerate() {
++        let nth = names[..at].iter().filter(|name| **name == names[at]).count();
++        if let Some(mark) = mark(frame, &names[at], nth) {
++            row.value = format!("<{mark}> stale bytes: {}", row.value);
++        }
++    }
++}
++
++/// `None` means live or not known: only a definite state is worth a mark.
++pub fn mark(frame: &StackFrame, name: &str, nth: usize) -> Option<String>
++{
++    let location = frame.location.as_ref()?;
++    let (line, column) = (u64::from(location.line?), u64::from(location.column?));
++    let file = location.file.rsplit('/').next()?;
++    let function = facts()?["functions"]
++        .as_array()?
++        .iter()
++        .filter(|f| f["file"].as_str().is_some_and(|f| f.rsplit('/').next() == Some(file)))
++        .filter(|f| f["lines"][0].as_u64() <= Some(line) && Some(line) <= f["lines"][1].as_u64())
++        .filter(|f| point(f, line, column).is_some())
++        .min_by_key(|f| f["lines"][1].as_u64().unwrap_or(0) - f["lines"][0].as_u64().unwrap_or(0))?;
++    let index = function["vars"]
++        .as_array()?
++        .iter()
++        .enumerate()
++        .filter(|(_, var)| var[0] == name)
++        .nth(nth)?
++        .0
++        .to_string();
++    let point = point(function, line, column)?;
++    let (before, after) = (&point[2][&index], &point[3][&index]);
++    // A caller frame stands inside a call: both sides of it must agree.
++    if frame.index > 0 && before[0] != after[0] {
++        return None;
++    }
++    let lines = |v: &Value| {
++        let lines: Vec<_> = v.as_array().into_iter().flatten().map(ToString::to_string).collect();
++        (!lines.is_empty()).then(|| lines.join("/"))
++    };
++    let (moved, dropped) = (lines(&before[1]), lines(&before[2]));
++    match before[0].as_str()? {
++        "uninit" => Some(match (moved, dropped) {
++            (Some(at), _) => format!("moved at line {at}"),
++            (None, Some(at)) => format!("dropped at line {at}"),
++            _ => "not assigned yet".to_owned(),
++        }),
++        "maybe" => moved.map(|at| format!("maybe moved at line {at}")),
++        _ => None,
++    }
++}
++
++fn point(function: &Value, line: u64, column: u64) -> Option<&Value>
++{
++    function["points"].as_array()?.iter().find(|p| p[0] == line && p[1] == column)
++}
+diff --git a/crates/ferros/src/main.rs b/crates/ferros/src/main.rs
+index a1838f0a..70b7f8ac 100644
+--- a/crates/ferros/src/main.rs
++++ b/crates/ferros/src/main.rs
+@@ -15,6 +15,7 @@
+     test,
+     allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+ )]
++mod facts;
+ mod cargo;
+ mod clean;
+ mod config;
+diff --git a/crates/ferros/src/repl/commands/values.rs b/crates/ferros/src/repl/commands/values.rs
+index 0da0b0d6..4d2d15e5 100644
+--- a/crates/ferros/src/repl/commands/values.rs
++++ b/crates/ferros/src/repl/commands/values.rs
+@@ -71,7 +71,7 @@ impl ReplCommand for Locals
+         let values = ctx.controller().locals()?;
+         let status = ctx.status()?;
+         ctx.debugger.sync_value_handles(status.stop_generation);
+-        let variables = values
++        let mut variables: Vec<Variable> = values
+             .iter()
+             .map(|value| {
+                 let handle = ctx.debugger.register_value_children(value.children);
+@@ -79,6 +79,7 @@ impl ReplCommand for Locals
+                 Variable::from(value).with_children_handle(handle)
+             })
+             .collect();
++        crate::facts::annotate(&ctx.controller().selected_frame()?, &mut variables);
+         Ok(ResponseData::Locals(LocalsData {
+             frame_index: status.selected_frame,
+             variables,
+@@ -180,6 +181,10 @@ fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
+     let handle = ctx.debugger.register_value_children(value.children);
+     let mut data = PrintData::new(path.to_string(), &value).with_stop(status.stop_generation);
+     data.variable = data.variable.with_children_handle(handle);
++    let shadowed = ctx.controller().locals()?.iter().filter(|v| v.name == path.root()).count();
++    if let Some(mark) = crate::facts::mark(&ctx.controller().selected_frame()?, path.root(), shadowed.saturating_sub(1)) {
++        data.variable.value = format!("<{mark}> stale bytes: {}", data.variable.value);
++    }
+     Ok(ResponseData::Print(data))
+ }
+ 

@@ -1,0 +1,7 @@
+[package]
+name = "facts-nightly"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[package.metadata.rust-analyzer]
+rustc_private = true

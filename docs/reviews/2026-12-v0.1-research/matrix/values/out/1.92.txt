@@ -1,0 +1,49 @@
+launched process 31962
+(ferros) break values.rs:19
+breakpoint 1 at 0x104fe73a4: values::main at $HOME/ferros-v01-research/matrix/values/values.rs:19
+(ferros) continue
+stopped: breakpoint 1 at 0x104fe73a4 (thread 4355)
+  values::main at $HOME/ferros-v01-research/matrix/values/values.rs:19
+  19      println!("stop {}", count); // STOP
+(ferros) locals
+count: usize = 7
+neg: isize = -3
+tup: (usize, char, bool, f64) = (1, 'x', true, 2.5) #1
+s: alloc::string::String = "héllo"
+st: &str = "text"
+bx: alloc::boxed::Box<str, alloc::alloc::Global> = "boxed"
+v: alloc::vec::Vec<usize, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3) #2
+vs: alloc::vec::Vec<alloc::string::String, alloc::alloc::Global> = ["a", "b"] (len: 2, capacity: 2) #3
+sl: &[u8] = [1, 2, 3] #4
+arr: [usize; 3] = [4, 4, 4] #5
+hm: std::collections::hash::map::HashMap<&str, usize, std::hash::random::RandomState> = {"k": 5} #6
+bm: alloc::collections::btree::map::BTreeMap<usize, &str, alloc::alloc::Global> = {9: "nine"} #7
+hs: std::collections::hash::set::HashSet<u8, std::hash::random::RandomState> = {8} #8
+bs: alloc::collections::btree::set::BTreeSet<char, alloc::alloc::Global> = {'z'} #9
+vd: alloc::collections::vec_deque::VecDeque<u16, alloc::alloc::Global> = [1, 2] (len: 2, capacity: 2) #10
+ll: alloc::collections::linked_list::LinkedList<u16, alloc::alloc::Global> = [3, 4] #11
+bh: alloc::collections::binary_heap::BinaryHeap<u16, alloc::alloc::Global> = [6] (len: 1, capacity: 1) #12
+rc: alloc::rc::Rc<usize, alloc::alloc::Global> = Rc(strong: 1, weak: 0) 11 #13
+ar: alloc::sync::Arc<alloc::string::String, alloc::alloc::Global> = Arc(strong: 1, weak: 1) "arc" #14
+wk: alloc::sync::Weak<alloc::string::String, alloc::alloc::Global> = Weak(strong: 1, weak: 1) "arc"
+ce: core::cell::Cell<usize> = 12
+rf: core::cell::RefCell<alloc::vec::Vec<u8, alloc::alloc::Global>> = [1] (len: 1, capacity: 1) (unborrowed) #15
+mx: std::sync::poison::mutex::Mutex<usize> = Mutex(unlocked) 13
+rw: std::sync::poison::rwlock::RwLock<&str> = RwLock(unlocked) "rw"
+at: core::sync::atomic::AtomicUsize = 14
+ab: core::sync::atomic::AtomicBool = true
+cow: alloc::borrow::Cow<str> = Borrowed("cow") #16
+dy: alloc::boxed::Box<dyn values::Speak, alloc::alloc::Global> = values::Dog { age: 15 } (type inferred from vtable methods) #17
+so: core::option::Option<usize> = Some(16) #18
+ss: core::option::Option<&str> = Some("opt") #19
+er: core::result::Result<u8, alloc::string::String> = Err("bad") #20
+na: values::Niche = A(17) #21
+nb: values::Niche = B
+nc: values::Niche = C('q') #22
+pb: std::path::PathBuf = "/tmp/x"
+du: core::time::Duration = 1.5s
+nz: core::num::nonzero::NonZero<usize> = 18
+r: core::ops::range::Range<usize> = core::ops::range::Range<usize> { start: 1, end: 5 } #23
+big: u128 = 1267650600228229401496703205376
+fp: fn(u32) -> u32 = 0x104fdfc54 <core::ops::function::FnOnce::call_once>
+killed process 31962

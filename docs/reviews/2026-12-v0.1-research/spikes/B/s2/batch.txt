@@ -1,0 +1,8 @@
+|applib::bump()
+v|{ let mut w = v.to_vec(); w.sort_by(|a, b| b.cmp(a)); w.iter().map(|x| format!("<{x}>")).collect::<Vec<_>>().join("") }
+n|match n { Shape::Named(s, v) if s.starts_with('h') => v.iter().map(|p| p.x * p.y).max(), _ => None }
+p|{ trait Tr { fn dist(&self) -> f64; } impl Tr for Point { fn dist(&self) -> f64 { ((self.x * self.x + self.y * self.y) as f64).sqrt() } } p.dist() }
+lp|lp.private_secret()
+|LOCK.try_lock().is_ok()
+v|v[17]
+|{ thread_local!(static T: std::cell::Cell<u8> = const { std::cell::Cell::new(4) }); T.get() }

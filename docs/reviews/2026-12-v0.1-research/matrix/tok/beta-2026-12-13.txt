@@ -1,0 +1,54 @@
+launched process 49869
+(ferros) catch panic
+catch panic: on
+(ferros) break main.rs:13
+breakpoint 1: 2 locations
+  0x1044cb334: tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:13
+  0x1044cb374: tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:13
+(ferros) continue
+stopped: breakpoint 1 at 0x1044cb334 (thread 4611)
+  tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:13
+  13      println!("spawned {label}"); // STOP
+(ferros) print label
+label: alloc::string::String = alloc::string::String { vec: alloc::vec::Vec<u8, alloc::alloc::Global> { buf: alloc::raw_vec::RawVec<u8, alloc::alloc::Global> { inner: alloc::raw_vec::RawVecInner<alloc::alloc::Global> { ptr: core::ptr::non_null::NonNull<u8> { pointer: 0x10477d9c0 }, cap: 5, alloc: alloc::alloc::Global {} }, _marker: PhantomData<u8> }, len: 5 } <unrecognized layout> } <unrecognized layout>
+(ferros) tasks
+  task 11 idle tok::worker at $HOME/ferros-v01-research/matrix/tok/src/main.rs:4
+  task 12 idle tok::worker at $HOME/ferros-v01-research/matrix/tok/src/main.rs:4
+  task 13 idle tok::worker at $HOME/ferros-v01-research/matrix/tok/src/main.rs:4
+(ferros) bt --async
+error: no async task is running on the selected thread (use 'tasks' and 'task <id>' or 'bt --async <id>')
+(ferros) break main.rs:5 if doubled == 2
+breakpoint 2 at 0x1044cb914: tok::worker::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:5 (if doubled == 2)
+(ferros) continue
+stopped: breakpoint 1 at 0x1044cb374 (thread 4611)
+  tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:13
+  13      println!("spawned {label}"); // STOP
+(ferros) print name
+error: no variable or static named 'name' in the selected frame
+(ferros) delete 2
+deleted breakpoint 2
+(ferros) continue
+spawned ready
+2
+4
+6
+
+thread 'main' (29410483) panicked at src/main.rs:16:7:
+called `Result::unwrap()` on an `Err` value: "boom text"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+stopped: panic at $HOME/ferros-v01-research/matrix/tok/src/main.rs:16 (thread 4611)
+  16      r.unwrap();
+(ferros) bt 12
+#0 0x000000010457ab70 in __rustc::rust_panic at /rustc/6e31388c6c7cbb58ebaff166c1f1b45d3fce77e4/library/std/src/panicking.rs:882
+#1 0x000000010455abe0 in std::panicking::panic_with_hook at /rustc/6e31388c6c7cbb58ebaff166c1f1b45d3fce77e4/library/std/src/panicking.rs:836
+#2 0x000000010454b9f0 in std::panicking::panic_handler::{closure#0} at /rustc/6e31388c6c7cbb58ebaff166c1f1b45d3fce77e4/library/std/src/panicking.rs:685
+#3 0x0000000104545278 in std::sys::backtrace::__rust_end_short_backtrace::<std::panicking::panic_handler::{closure#0}, !> at /rustc/6e31388c6c7cbb58ebaff166c1f1b45d3fce77e4/library/std/src/sys/backtrace.rs:182
+#4 0x000000010454c11c in __rustc::rust_begin_unwind at /rustc/6e31388c6c7cbb58ebaff166c1f1b45d3fce77e4/library/std/src/panicking.rs:676
+#5 0x000000010457c7d8 in core::panicking::panic_fmt at /rustc/6e31388c6c7cbb58ebaff166c1f1b45d3fce77e4/library/core/src/panicking.rs:80
+#6 0x000000010457cb24 in core::result::unwrap_failed::unwrap_failed_inner at /rustc/6e31388c6c7cbb58ebaff166c1f1b45d3fce77e4/library/core/src/result.rs:1874
+#7 0x00000001045760ac in core::result::unwrap_failed::<alloc::string::String> at /rustc/6e31388c6c7cbb58ebaff166c1f1b45d3fce77e4/library/core/src/result.rs:1876
+#8 0x00000001044cb694 in <core::result::Result<u8, alloc::string::String>>::unwrap at /rustc/6e31388c6c7cbb58ebaff166c1f1b45d3fce77e4/library/core/src/result.rs:1232 [inlined]
+#9 0x00000001044cb694 * in tok::main::{closure#0} at $HOME/ferros-v01-research/matrix/tok/src/main.rs:16
+#10 0x00000001044c2594 in <tokio::runtime::park::CachedParkThread>::block_on::<tok::main::{closure#0}>::{closure#0} at $HOME/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.55.0/src/runtime/park.rs:391
+#11 0x00000001044c2420 in tokio::task::coop::with_budget::<core::task::poll::Poll<()>, <tokio::runtime::park::CachedParkThread>::block_on<tok::main::{closure#0}>::{closure#0}> at $HOME/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.55.0/src/task/coop/mod.rs:167 [inlined]
+killed process 49869

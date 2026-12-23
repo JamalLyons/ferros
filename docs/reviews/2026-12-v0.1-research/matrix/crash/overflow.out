@@ -1,0 +1,13 @@
+=== overflow
+launched process 60261
+start overflow 42
+stopped: memory access fault at 0x10426c910 (thread 4867)
+#0 0x000000010426c910 * in c::recurse at $HOME/ferros-v01-research/matrix/crash/c.rs:2
+#1 0x000000010426c998 in c::recurse at $HOME/ferros-v01-research/matrix/crash/c.rs:2
+#2 0x000000010426c998 in c::recurse at $HOME/ferros-v01-research/matrix/crash/c.rs:2
+#3 0x000000010426c998 in c::recurse at $HOME/ferros-v01-research/matrix/crash/c.rs:2
+#4 0x000000010426c998 in c::recurse at $HOME/ferros-v01-research/matrix/crash/c.rs:2
+#5 0x000000010426c998 in c::recurse at $HOME/ferros-v01-research/matrix/crash/c.rs:2
+* 0 thread 4867 "main"
+stopped: memory access fault at 0x10426c910 (thread 4867)
+killed process 60261

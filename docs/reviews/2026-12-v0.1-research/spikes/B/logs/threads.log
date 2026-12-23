@@ -1,0 +1,23 @@
+[holder] at 
+  previous instruction is svc: true  carry=1
+  add(20,3) -> Timeout(4331338568)
+    blocked at Symbolication { image_id: ImageId(1429900962497761291), frames: [SymbolFrame { symbol: SymbolName { raw: "_RNvCs5Cl2J71hYAL_10calltarget6allocs", demangled: Som
+  allocs(10) -> Timeout(4331344484)
+  diff after restore: []
+[mallocer] at 
+  previous instruction is svc: false  carry=1
+  add(20,3) -> 23
+  allocs(10) -> 45
+  diff after restore: []
+[reader] at 
+  previous instruction is svc: true  carry=0
+  add(20,3) -> Timeout(4331338568)
+    blocked at Symbolication { image_id: ImageId(1429900962497761291), frames: [SymbolFrame { symbol: SymbolName { raw: "_RNvCs5Cl2J71hYAL_10calltarget6allocs", demangled: Som
+  allocs(10) -> Timeout(4331344484)
+  diff after restore: []
+64.50000113 Point { x: 4, y: -2 } Circle { c: Point { x: 4, y: -2 }, r: 1.5 } Named("héllo", [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]) LibPoint { x: 3, y: -9, secret: 7 } 7 {"k": 1}
+3 2.1666666666666665 [1, 1, 1, 1, 1, 1, 1, 1] 6 5 7 6 12
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+program end: Some(Exited { code: 0 })
+exit=0

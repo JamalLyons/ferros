@@ -1,0 +1,11 @@
+task_for_pid 0
+alloc 0 protect RX 0
+  run -> 77
+alloc 0 protect RWX 2
+  run -> Fault("Fault { thread: ThreadId(2819), kind: MemoryAccess, detail: \"EXC_BAD_ACCESS, codes [2, 4341825536]\" } pc=0x102cb0000 ")
+64.50000113 Point { x: 4, y: -2 } Circle { c: Point { x: 4, y: -2 }, r: 1.5 } Named("héllo", [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]) LibPoint { x: 3, y: -9, secret: 7 } 7 {"k": 1}
+3 2.1666666666666665 [1, 1, 1, 1, 1, 1, 1, 1] 6 5 7 6 12
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+program end: Some(Exited { code: 0 })
+exit=0

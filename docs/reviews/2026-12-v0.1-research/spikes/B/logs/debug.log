@@ -1,0 +1,19 @@
+*p: ("Point { x: ", "Fault(\"Fault { thread: ThreadId(3075), kind: MemoryAccess, detail: \\\"EXC_BAD_ACCESS, codes [1, -8589934588]\\\" } pc=0x1048c97ec \")", 4) in 1.173791ms
+*p: ("Point {\n    x: ", "Fault(\"Fault { thread: ThreadId(3075), kind: MemoryAccess, detail: \\\"EXC_BAD_ACCESS, codes [1, -8589934588]\\\" } pc=0x1048c97ec \")", 5)
+*p cap 12: ("Point { x: ", "Fault(\"Fault { thread: ThreadId(3075), kind: MemoryAccess, detail: \\\"EXC_BAD_ACCESS, codes [1, -8589934588]\\\" } pc=0x1048c97ec \")", 4)
+*s: ("Circle { c: Point { x: 4, y: -2 }, r: 1.5 }", "ok", 22) in 1.031167ms
+*s: ("Circle {\n    c: Point {\n        x: 4,\n        y: -2,\n    },\n    r: 1.5,\n}", "ok", 31)
+*s cap 12: ("Circle { c: ", "truncated", 4)
+*n: ("Named(\"héllo\", [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }])", "ok", 30) in 1.313041ms
+*n: ("Named(\n    \"héllo\",\n    [\n        Point {\n            x: 1,\n            y: 2,\n        },\n        Point {\n            x: 3,\n            y: 4,\n        },\n    ],\n)", "ok", 58)
+*n cap 12: ("Named(\"héllo", "truncated", 4)
+*lp: ("LibPoint { x: 3, y: -9, secret: 7 }", "ok", 15) in 686.375µs
+*lp: ("LibPoint {\n    x: 3,\n    y: -9,\n    secret: 7,\n}", "ok", 19)
+*lp cap 12: ("LibPoint { x", "truncated", 3)
+register diff: []
+64.50000113 Point { x: 4, y: -2 } Circle { c: Point { x: 4, y: -2 }, r: 1.5 } Named("héllo", [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]) LibPoint { x: 3, y: -9, secret: 7 } 7 {"k": 1}
+3 2.1666666666666665 [1, 1, 1, 1, 1, 1, 1, 1] 6 5 7 6 12
+panicking=false ltb=100
+held=5 spun=true read=Ok(0) bump=101
+program end: Some(Exited { code: 0 })
+exit=0

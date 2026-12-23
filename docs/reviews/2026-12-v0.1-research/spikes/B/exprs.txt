@@ -1,0 +1,43 @@
+v.len() > 2 && p.x + 1 == 5
+p.x + 1
+p.x * p.y - 3
+-p.y as u64
+p.y as u8
+p.x / 0
+p.x + 2147483647
+p.x as i64 + 2147483647
+local as f64 / 2.0
+local + p.x
+local as i32 + p.x
+v[local as usize - 8]
+v[p.x as usize]
+v[v.len() - 1] % 7
+(p.x + 1) * 2 == 10 || p.y / 0 == 1
+!(p.x > 3)
+fa == 0.1
+fa * 2.0
+fa as f32
+matches!(s, Shape::Circle { .. })
+matches!(n, Shape::Empty)
+matches!(s, Shape::Square)
+s.r > 1.0
+s.c.x << 2 | 1
+n.0 == "héllo"
+n.0 < "i"
+n.0.len()
+n.1.len() == 2 && n.1[p.x as usize - 3].x == 3
+n.1.is_empty()
+*p == *p
+p.dist()
+lp.norm1()
+add(1, 2)
+lp.secret as char
+'a' < 'b'
+1 < 2 < 3
+v
+p
+nope + 1
+p.x.y + 1
+300u8
+p.x == 5000000000
+SPIN.v.value

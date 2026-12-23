@@ -1,0 +1,5 @@
+rlib (per-unit objects), incremental, cold cache: exit 0 13.51s 
+rlib, incremental, expression edited: exit 0 4.23s 
+rlib, incremental, edited again: exit 0 3.54s 
+rlib, incremental, probe removed: exit 0 5.78s 
+rlib, incremental, probe added back: exit 0 5.41s 

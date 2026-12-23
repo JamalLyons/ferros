@@ -1,0 +1,26 @@
+diff --git a/crates/ferros-core/src/values/pretty/mod.rs b/crates/ferros-core/src/values/pretty/mod.rs
+index 9d8ca771..71b0937f 100644
+--- a/crates/ferros-core/src/values/pretty/mod.rs
++++ b/crates/ferros-core/src/values/pretty/mod.rs
+@@ -138,7 +138,7 @@ fn word(bytes: &[u8], endian: RunTimeEndian) -> Option<u64>
+ fn usize_value(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<u64>
+ {
+     let ty = types.get(types.strip_aliases(value.ty))?;
+-    if ty.name.as_deref() != Some("usize") || !matches!(ty.kind, TypeKind::Base(BaseEncoding::Unsigned)) {
++    if !matches!(ty.name.as_deref(), Some("usize" | "u64")) || !matches!(ty.kind, TypeKind::Base(BaseEncoding::Unsigned)) {
+         return None;
+     }
+     word(value.bytes, endian)
+diff --git a/crates/ferros-core/src/values/pretty/shared.rs b/crates/ferros-core/src/values/pretty/shared.rs
+index 6dfbe478..8941d635 100644
+--- a/crates/ferros-core/src/values/pretty/shared.rs
++++ b/crates/ferros-core/src/values/pretty/shared.rs
+@@ -439,7 +439,7 @@ fn borrow_state(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian)
+ {
+     let flag = cell_value(field(value, "borrow", types)?, types)?;
+     let ty = types.get(types.strip_aliases(flag.ty))?;
+-    if ty.name.as_deref() != Some("isize") || !matches!(ty.kind, TypeKind::Base(BaseEncoding::Signed)) {
++    if !matches!(ty.name.as_deref(), Some("isize" | "i64")) || !matches!(ty.kind, TypeKind::Base(BaseEncoding::Signed)) {
+         return None;
+     }
+     let raw = word(flag.bytes, endian)?;

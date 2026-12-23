@@ -1,0 +1,15 @@
+=== threadpanic
+launched process 60268
+start threadpanic 42
+
+thread 'wk' (29464556) panicked at c.rs:9:113:
+index out of bounds: the len is 0 but the index is 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+true
+process exited with status 0
+error: Not attached to a process
+hint: No program is being debugged; it may have exited (look for an `exited` stop). Launch or attach again.
+error: Not attached to a process
+hint: No program is being debugged; it may have exited (look for an `exited` stop). Launch or attach again.
+error: Not attached to a process
+hint: No program is being debugged; it may have exited (look for an `exited` stop). Launch or attach again.

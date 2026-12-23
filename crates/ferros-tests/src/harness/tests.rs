@@ -11,16 +11,18 @@ use super::process::{KILL_SETTLE, pids_with_tag, tagged_pids, unique_tag};
 use super::tracking::ProcessCleanup;
 use super::{DEBUGGER_ENTITLEMENT, run_with_timeout};
 
-/// A long-running stand-in for a half-launched fixture: `yes` repeats its argument forever.
+/// A long-running stand-in for a half-launched fixture: a shell with the tag in its argument
+/// list, blocked reading a pipe that the returned `Child` holds open. It uses no CPU.
 fn spawn_tagged(tag: &str) -> DropGuard<Child, impl FnOnce(Child) + use<>>
 {
-    let child = Command::new("/usr/bin/yes")
+    let child = Command::new("/bin/sh")
+        .args(["-c", "read -r _", "ferros-stand-in"])
         .arg(tag)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .expect("spawn /usr/bin/yes");
+        .expect("spawn /bin/sh");
     DropGuard::new(child, |mut child| {
         let _ = child.kill();
         let _ = child.wait();

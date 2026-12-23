@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests for scripts/test-affected.sh. A copy of the script runs in a throwaway git
+# Tests for scripts/test-affected.sh and scripts/test-affected-engine.sh. A copy of the scripts runs in a throwaway git
 # repository with a stub `just` that logs its arguments, so nothing is built. The last
 # cases check the script's area lists against this checkout's integration tests.
 # Usage: just test-scripts
@@ -8,6 +8,7 @@
 # check takes its condition as eval text, expanded when it runs.
 # shellcheck disable=SC2016,SC2034
 set -eu
+unset FERROS_TEST_AFFECTED_MAP FERROS_TEST_AFFECTED_MAX_DRIFT || true
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 real_root=$(CDPATH='' cd -- "$script_dir/../.." && pwd)
@@ -40,7 +41,8 @@ export JUST_LOG PATH
 
 g() { git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
 g init -q -b trunk
-cp "$script" "$repo/scripts/"
+cp "$script" "$real_root/scripts/test-affected-engine.sh" "$real_root/scripts/rust-lines.awk" \
+    "$real_root/scripts/rust-uses.awk" "$repo/scripts/"
 mkdir -p "$repo/crates/ferros/src/tui" "$repo/crates/ferros-core/src/session"
 echo a >"$repo/crates/ferros/src/tui/mod.rs"
 echo a >"$repo/crates/ferros-core/src/session/mod.rs"
@@ -94,8 +96,7 @@ check "TUI source runs the TUI area and the CLI's unit tests" \
 
 check "a scoped source change names the lints it leaves out" 'case $out in *"just check-boundary"*) ;; *) false ;; esac'
 
-for path in crates/ferros-core/src/session/mod.rs crates/ferros-core/src/values/mod.rs crates/ferros-macos/src/lib.rs \
-    crates/ferros-controller/src/lib.rs crates/ferros-tests/src/harness/mod.rs crates/ferros-tests/fixtures/hello.rs \
+for path in crates/ferros-macos/ferros.entitlements crates/ferros-core/benches/micro/main.rs crates/ferros-tests/src/harness/mod.rs crates/ferros-tests/fixtures/hello.rs \
     crates/ferros-tests/build.rs crates/ferros/Cargo.toml Cargo.lock JustFile .config/nextest.toml \
     scripts/cargo-test-runner.sh tools/ferros-dev/run.sh "$native/main.rs" brand/new.path "crates/ferros-tests/src/é.rs"; do
     plan "$path"
@@ -115,9 +116,6 @@ check "REPL source excludes only engine areas" \
 plan crates/ferros-protocol/src/stop.rs
 check "protocol source reaches its dependents and the portable tests" \
     '[ "$unit" = "rdeps(=ferros-protocol)" ] && case $integration in *"| binary(portable)") ;; *) false ;; esac'
-plan crates/ferros-core/src/async_rt/mod.rs
-check "async runtime source" \
-    '[ "$unit" = "rdeps(=ferros-core)" ] && case $integration in *async_tokio*tui::async_tasks*) ;; *) false ;; esac'
 plan crates/ferros-lints/tests/core_layers.rs
 check "lints run no integration test" '[ "$unit" = "package(=ferros-lints)" ] && [ "$integration" = none ] && case $out in *check-boundary*) false ;; esac'
 
@@ -145,6 +143,253 @@ check "a changelog fragment runs nothing" '[ "$rc" = 0 ] && [ "$unit" = none ] &
 plan scripts/tests/new.sh
 check "shell scripts point at test-scripts" \
     '[ "$unit" = none ] && case $out in *"just test-scripts"*) ;; *) false ;; esac'
+
+# ---- Engine changes: the recorded map ----
+
+for path in core/src/session/mod.rs macos/src/new.rs controller/src/lib.rs sdk/src/lib.rs utils/src/lib.rs; do
+    plan "crates/ferros-$path"
+    check "no map: full suites for ferros-$path" \
+        '[ "$unit" = all ] && [ "$integration" = all ] && case $out in *"just test-affected-map"*) ;; *) false ;; esac'
+done
+
+reset
+engine=crates/ferros-core/src/engine.rs
+cat >"$repo/$engine" <<'RUST'
+//! Docs.
+use std::fmt::Write;
+
+use crate::a::Thing;
+
+/// A limit.
+const LIMIT: usize = 4;
+
+#[derive(Debug)]
+pub struct Engine
+{
+    thing: Thing,
+}
+
+pub trait Port
+{
+    fn open(&self);
+    fn close(&self) {}
+}
+
+impl Engine
+{
+    pub fn step(&self) -> usize
+    {
+        // Comment.
+        LIMIT
+    }
+
+    pub const fn width() -> usize
+    {
+        8
+    }
+
+    fn read(
+        &self,
+        at: usize,
+    ) -> Thing
+    {
+        Thing::at(at)
+    }
+
+    fn idle(&self)
+    {
+        self.read(0);
+    }
+}
+
+impl Port for Engine
+{
+    fn open(&self)
+    {
+        self.step();
+    }
+}
+
+impl Drop for Engine
+{
+    fn drop(&mut self)
+    {
+        self.idle();
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    #[test]
+    fn steps()
+    {
+        assert_eq!(1, 1);
+    }
+}
+RUST
+mkdir -p "$repo/$native"
+echo a >"$repo/$native/stepping.rs"
+g add -A
+g commit -qm engine
+g branch -qf trunk HEAD
+maps=$repo/.git/ferros/test-affected
+mkdir -p "$maps"
+map=$maps/$(g rev-parse HEAD).map
+{
+    echo "test-affected map 1"
+    printf 'fn\t%s\t%s\t%s\n' "$engine" step native:stepping,native:tui::run_control,ferros-core \
+        "$engine" width ferros-core "$engine" read native:values,ferros-tests::portable "$engine" idle "" \
+        "$engine" open native:dap,ferros::bin/ferros "$engine" close "" "$engine" drop native:lifecycle
+} >"$map"
+
+# engine SED: the plan after that edit of the engine file.
+engine() {
+    reset
+    sed "$1" "$repo/$engine" >"$work/edited.rs"
+    cp "$work/edited.rs" "$repo/$engine"
+    run --plan
+}
+full() { [ "$unit" = all ] && [ "$integration" = all ]; }
+nothing() { [ "$rc" = 0 ] && [ "$unit" = none ] && [ "$integration" = none ]; }
+native_only() { [ "$integration" = "(binary(native) & test(/^($1)::/))" ]; }
+file_areas='dap|lifecycle|stepping|tui::run_control|values'
+
+engine 's/        LIMIT/        LIMIT + 1/'
+check "an edited function selects the areas that reach it" \
+    '[ "$unit" = "binary_id(=ferros-core)" ] && native_only "stepping|tui::run_control"'
+engine 's/        at: usize,/        at: u32,/'
+check "a multi-line signature belongs to its function" \
+    '[ "$unit" = none ] && [ "$integration" = "binary_id(=ferros-tests::portable) | (binary(native) & test(/^(values)::/))" ]'
+engine 's/self.read(0)/self.read(1)/'
+check "a function no test reaches selects nothing" nothing
+engine 's/^\/\/! Docs/\/\/! More docs/'
+check "a comment outside a function selects nothing" nothing
+engine 's/assert_eq!(1, 1)/assert_eq!(2, 2)/'
+check "a unit test runs its crate" '[ "$unit" = "binary_id(=ferros-core)" ] && [ "$integration" = none ]'
+
+engine 's/usize = 4/usize = 5/'
+check "an edited constant runs everything" full
+engine 's/^    thing: Thing,/    thing: Box<Thing>,/'
+check "an edited field runs everything" full
+engine 's/^        8$/        9/'
+check "an edited const fn runs everything" full
+engine 's/^pub struct/#[repr(C)]\
+pub struct/'
+check "a new attribute on an old item runs everything" full
+engine 's/^#\[derive(Debug)\]/#[derive(Clone)]/'
+check "a trait an old type no longer derives runs everything" 'full && case $out in *"no longer derives Debug"*) ;; *) false ;; esac'
+engine '/^#\[derive(Debug)\]/d'
+check "a removed derive runs everything" full
+engine 's/^#\[derive(Debug)\]/#[derive(Clone, Debug)]/'
+check "a new derive selects nothing by itself" nothing
+engine 's/^    fn open(&self)$/    fn close(\&self) {}\
+\
+    fn open(\&self)/'
+check "a new override of a trait method runs everything" full
+engine '/^impl Drop/,/^}/d'
+check "a removed Drop impl runs everything" full
+engine 's/^        LIMIT/    LIMIT\
+  }/'
+check "a file rustfmt would not write runs everything" full
+engine 's/crate::a::Thing/crate::b::Thing/'
+check "an import that changes a used name selects the whole file" \
+    '[ "$unit" = "binary_id(=ferros-core) | binary_id(=ferros::bin/ferros)" ] && case $integration in *"^($file_areas)::"*) ;; *) false ;; esac'
+engine 's/^use std::fmt::Write;/use std::fmt::{Read, Write};/'
+check "an import nothing old uses selects nothing" nothing
+
+engine 's/^    thing: Thing,/    thing: Thing,\
+    count: usize,/'
+check "a new field selects nothing by itself" nothing
+engine 's/^const LIMIT/const OTHER: usize = 1;\
+const LIMIT/'
+check "a new constant selects nothing by itself" nothing
+engine 's/^    fn idle(&self)$/    fn helper(\&self)\
+    {\
+    }\
+\
+    fn idle(\&self)/'
+check "a new private function selects nothing by itself" nothing
+engine 's/^    fn idle(&self)$/    pub fn helper(\&self)\
+    {\
+    }\
+\
+    fn idle(\&self)/'
+check "a new public function selects the whole file" 'case $integration in *"$file_areas"*) ;; *) false ;; esac'
+engine 's/^    fn open(&self);/    fn open(\&self);\
+    fn flush(\&self) {}/; s/^impl Drop/impl Clone for Engine\
+{\
+    fn clone(\&self) -> Self\
+    {\
+        todo!()\
+    }\
+}\
+\
+impl Drop/'
+check "a new trait method and a new trait impl select nothing by themselves" nothing
+
+reset
+rm "$repo/$engine"
+run --plan
+check "a removed engine file with a trait impl runs everything" full
+reset
+echo b >>"$repo/$native/stepping.rs"
+g commit -qam "stepping edit"
+g branch -qf trunk HEAD
+engine 's/        Thing::at(at)/        Thing::new(at)/'
+check "an area edited since the map was recorded is added" \
+    'case $integration in *"^(stepping|values)::"*) ;; *) false ;; esac'
+
+sed '/	step	/d' "$map" >"$work/smaller"
+cp "$map" "$work/map"
+cp "$work/smaller" "$map"
+engine 's/        LIMIT/        LIMIT + 1/'
+check "a function the map does not know runs everything" 'full && case $out in *"step is not in the map"*) ;; *) false ;; esac'
+echo "test-affected map 2" >"$map"
+run --plan
+check "a map in another format runs everything" full
+cp "$work/map" "$map"
+
+# --missed: cargo is a stub that lists one selected test.
+cat >"$work/bin/cargo" <<'STUB'
+#!/bin/sh
+echo '{"rust-suites":{"x":{"binary-id":"ferros-tests::native","testcases":{"stepping::one":{"filter-match":{"status":"matches"}},"dap::two":{"filter-match":{"status":"mismatch"}}}}}}'
+STUB
+chmod +x "$work/bin/cargo"
+cat >"$work/failed.log" <<'LOG'
+        FAIL [   0.157s] ( 580/1147) ferros-tests::native stepping::one
+     TIMEOUT [ 150.001s] ( 581/1147) ferros-tests::native dap::two
+        FAIL [   0.157s] (   1/9) ferros-lints::platform_boundary core
+LOG
+engine 's/        LIMIT/        LIMIT + 1/'
+run --missed "$work/failed.log"
+check "a failed test outside the plan is named" \
+    '[ "$rc" = 0 ] && [ "$out" = "test-affected would have skipped this failing test: ferros-tests::native dap::two" ]'
+: >"$work/empty.log"
+run --missed "$work/empty.log"
+check "a log without failures names nothing and runs nothing" '[ "$rc" = 0 ] && [ -z "$out$log" ]'
+engine 's/usize = 4/usize = 5/'
+run --missed "$work/failed.log"
+check "a full plan misses nothing" '[ "$rc" = 0 ] && [ -z "$out" ]'
+rm "$work/bin/cargo"
+
+i=0
+while [ $((i += 1)) -le 3 ]; do
+    reset
+    echo "// $i" >>"$repo/$engine"
+    g commit -qam "drift $i"
+    g branch -qf trunk HEAD
+done
+engine 's/        LIMIT/        LIMIT + 1/'
+check "a map a few merges old is used" '[ "$unit" != all ]'
+FERROS_TEST_AFFECTED_MAX_DRIFT=2
+export FERROS_TEST_AFFECTED_MAX_DRIFT
+run --plan
+check "an outdated map runs everything" 'full && case $out in *"3 merges old"*) ;; *) false ;; esac'
+unset FERROS_TEST_AFFECTED_MAX_DRIFT
+mv "$map" "$maps/0123456789012345678901234567890123456789.map"
+run --plan
+check "a map of another history runs everything" full
 
 # ---- Which paths count as changed ----
 
@@ -201,7 +446,7 @@ test-integration" ]'
 lists=$(sed -n '/^[a-z_]*_areas=/p' "$script")
 eval "$lists"
 # shellcheck disable=SC2154 # the lists come from the eval above
-all_areas="$engine_only_areas|$dap_areas|$rpc_areas|$async_areas"
+all_areas="$engine_only_areas|$dap_areas|$rpc_areas"
 real_native=$real_root/$native
 rc=0 log=""
 for area in $(printf '%s\n' "$all_areas" | tr '|' ' '); do
@@ -230,9 +475,6 @@ for area in $(sed -n 's/^mod \([a-z0-9_]*\);$/\1/p' "$real_native/main.rs"); do
     fi
     if uses "$area" "JsonSession|\"rpc\""; then
         check "$area uses the request loop, so rpc_areas lists it" 'listed "$area" "$rpc_areas"'
-    fi
-    if uses "$area" "async_tasks|async_backtrace|bt --async"; then
-        check "$area inspects async tasks, so async_areas lists it" 'listed "$area" "$async_areas"'
     fi
 done
 

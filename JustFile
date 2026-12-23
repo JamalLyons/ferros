@@ -357,8 +357,9 @@ test-integration FILTER="":
 # Warm target/ in the primary checkout so new worktrees clone compiled dependencies.
 # Runs at nice -n 10 without executing tests or launching fixtures: mirrors the exact
 # build flags of `just test` and `just test-integration`, plus `ferros-dev signed-ferros`
-# on macOS (or `cargo build -p ferros` off macOS). Does not copy mtimes or touch other
-# worktrees. Run in the primary checkout after updating trunk; see CONTRIBUTING.md.
+# and the rustdoc JSON one boundary lint reads on macOS (or `cargo build -p ferros` off
+# macOS). Does not copy mtimes or touch other worktrees. Run in the primary checkout after
+# updating trunk; see CONTRIBUTING.md.
 # Pre-build test targets and signed ferros at nice -n 10 to warm target/ for new worktrees
 warm-seed:
     #!/usr/bin/env sh
@@ -370,19 +371,27 @@ warm-seed:
         quiet_flag="--cargo-quiet"
         cargo_quiet="--quiet"
     fi
-    echo "warm-seed: [1/3] unit tests (cargo nextest --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --no-run)"
+    steps=3
+    [ "$(uname -s)" != Darwin ] || steps=4
+    echo "warm-seed: [1/$steps] unit tests (cargo nextest --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --no-run)"
     # shellcheck disable=SC2086 # $quiet_flag is empty or one word
     nice -n 10 cargo nextest run $quiet_flag --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --no-run
-    echo "warm-seed: [2/3] fixtures and integration tests (ferros-fixtures + ferros-tests --no-run)"
+    echo "warm-seed: [2/$steps] fixtures and integration tests (ferros-fixtures + ferros-tests --no-run)"
     # shellcheck disable=SC2086 # $cargo_quiet is empty or one word
     nice -n 10 cargo build $cargo_quiet -p ferros-fixtures
     # shellcheck disable=SC2086 # $quiet_flag is empty or one word
     nice -n 10 cargo nextest run $quiet_flag -p ferros-tests --no-run
     if [ "$(uname -s)" = Darwin ]; then
-        echo "warm-seed: [3/3] signed ferros (tools/ferros-dev/run.sh signed-ferros)"
+        echo "warm-seed: [3/$steps] signed ferros (tools/ferros-dev/run.sh signed-ferros)"
         nice -n 10 sh tools/ferros-dev/run.sh signed-ferros >/dev/null
+        # The flags and target directory of ferros_macos_test_hooks_are_unreachable_without_test_util
+        # (crates/ferros-lints/tests/platform_boundary.rs): cold, that test takes 45 CPU seconds.
+        echo "warm-seed: [4/$steps] rustdoc JSON of ferros-macos (just check-boundary)"
+        # shellcheck disable=SC2086 # $cargo_quiet is empty or one word
+        RUSTC_BOOTSTRAP=1 nice -n 10 cargo rustdoc --target-dir "${CARGO_TARGET_DIR:-target}/rustdoc-json" $cargo_quiet \
+            -p ferros-macos --lib -- -Z unstable-options --output-format json --document-hidden-items -A warnings
     else
-        echo "warm-seed: [3/3] ferros binary (cargo build -p ferros)"
+        echo "warm-seed: [3/$steps] ferros binary (cargo build -p ferros)"
         # shellcheck disable=SC2086 # $cargo_quiet is empty or one word
         nice -n 10 cargo build $cargo_quiet -p ferros
     fi

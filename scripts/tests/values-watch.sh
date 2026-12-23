@@ -36,6 +36,8 @@ mkdir -p "$CARGO_TARGET_DIR/nextest/ci"
     done <"$list"
     echo '</testsuite>'
 } >"$CARGO_TARGET_DIR/nextest/ci/junit.xml"
+# The recipe's leak watcher replaces nextest's status.
+! grep -q '^!' "$list" || exit 86
 ! grep -qv '^~' "$list" || exit 100
 STUB
 printf '#!/bin/sh\necho "$WORK/bin/rustc-$3"\n' >"$work/bin/rustup"
@@ -97,7 +99,8 @@ check 'a change updates the open issue' 'grep -q "^issue edit 7 " "$work/gh.log"
 check 'a change opens no second issue' '! grep -q "issue create" "$work/gh.log"'
 
 scenario '' "!d::leaks$nl" '' ''
-check 'a test that starts to leak is a change' 'grep -qF -- "- \`d::leaks\`" "$dir/report.md"'
+check 'a test that starts to leak is a change' \
+    '[ $code = 0 ] && grep -qF -- "- \`d::leaks\`" "$dir/report.md" && grep -q "issue create" "$work/gh.log"'
 
 scenario '' '' '' 7
 check 'an open issue learns that nothing differs any more' 'grep -q "^issue edit 7 " "$work/gh.log"'

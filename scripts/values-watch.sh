@@ -44,9 +44,14 @@ test_values() {
     rm -f "$junit"
     status=0
     NEXTEST_PROFILE=ci NEXTEST_RETRIES=2 just test-values "$1" || status=$?
-    # Nextest exits 100 when tests ran and some failed.
+    # Nextest exits 100 when tests ran and some failed. The recipe exits 86 when a process
+    # outlived the tests, whatever nextest found; that is a result only if a test failed.
     case $status in
         0 | 100) ;;
+        86) [ -f "$junit" ] && [ -n "$(failed_tests "$junit")" ] || {
+            echo "values-watch: just test-values $1 leaked a process, and no test failed" >&2
+            return 1
+        } ;;
         *)
             echo "values-watch: just test-values $1 exited $status" >&2
             return 1

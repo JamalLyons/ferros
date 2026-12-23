@@ -470,8 +470,8 @@ raw too and carry no note of their own. The command still succeeds. The release 
 each compilation unit's `DW_AT_producer`. Units that name no rustc release (C code) and
 layouts rustc itself defines (enums, references, slices, `str`, boxes, trait objects) are
 not limited. A layout no probe recognises inside the window prints raw fields and
-`<unrecognized layout>`, and `query` on it is an error, as it is on a value older than the
-window. `just test-values older` checks the fallback, and so does the
+`<unrecognized layout>`, and a `query` stage on it is an error, as it is on a value older than
+the window. `just test-values older` checks the fallback, and so does the
 mock test `std_values_older_than_the_window_show_raw_fields_and_one_note` in
 `tests/portable/backend_mock/values.rs`, which runs everywhere.
 

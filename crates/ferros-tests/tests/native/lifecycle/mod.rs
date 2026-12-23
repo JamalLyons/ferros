@@ -6,6 +6,7 @@ mod detach;
 mod holder;
 mod launch_exit;
 mod signals;
+mod termination;
 
 use std::process::Command;
 use std::time::Duration;

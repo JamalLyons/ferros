@@ -19,7 +19,7 @@
 //! whether any command failed. At `quit` or the end of input a launched process is
 //! killed and an attached one is detached; `detach [--suspended]` detaches either (left
 //! stopped with `--suspended`, which a launch sharing ferros's session refuses) and ends
-//! the loop too.
+//! the loop too. `SIGTERM` and `SIGHUP` release it as `quit` does ([`crate::termination`]).
 //!
 //! By default a launched program shares ferros's stdout and stderr. With a
 //! [`StdioCapture`] ([`Debugger::start_with`], `launch --capture-output`) its output comes
@@ -61,6 +61,7 @@ use ferros_utils::warn;
 use self::commands::CommandError;
 use self::jobs::JobControl;
 use self::output::{AsyncRenderContext, Text};
+use crate::termination;
 
 /// How the command loop formats its output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +228,7 @@ impl Debugger
             None => Controller::spawn(session, options)?,
         };
         let launched = matches!(target, Target::Launch(_));
+        termination::session_starts(&controller);
         let pid = controller.start(target)?;
         if defaults.catch_panic {
             controller.set_break_on_panic(true)?;
@@ -363,8 +365,7 @@ impl Debugger
     /// The kill or detach error of the session.
     pub fn finish(&mut self) -> ferros_core::Result<Quit>
     {
-        // A running attached process is interrupted and released when the controller is
-        // dropped; the loop never leaves one running.
+        // The loop never leaves an attached process running (the controller's drop would release it).
         Ok(Quit::from(self.controller.release()?))
     }
 
@@ -845,6 +846,7 @@ pub fn stop_at_main(
         format,
     };
     let ran = commands::run_to_main(&mut ctx);
+    termination::hold();
     let suspend = ctx.suspend.take();
     let left_entry = ran.is_ok() || ctx.status().is_ok_and(|status| !status.at_entry);
     let written = match ran {
@@ -920,6 +922,7 @@ fn run_with_format<R: BufRead>(
             format,
         };
         let ran = run_line(&mut ctx, &line);
+        termination::hold();
         let suspend = ctx.suspend.take();
         quit = ctx.quit;
         let Some(ran) = ran else { continue };
@@ -956,6 +959,7 @@ fn run_with_format<R: BufRead>(
     }
     batch_skip.finish(out, &mut ok);
     input.finish();
+    termination::hold();
     if !quit {
         match release_with_format(debugger, out, err, format) {
             Ok(data) => {

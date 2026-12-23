@@ -4,7 +4,7 @@ The `Controller` front ends (REPL, JSON-lines, `ferros rpc`, `ferros dap`) hold 
 
 Open first: `src/lib.rs` (policy, events, and the `ferros-core` types the API exposes), then `src/handle.rs` (`Controller`).
 
-Dropping a `Controller` kills a launched program and detaches a stopped attached one; a running attached program is interrupted and detached by `Session`'s drop.
+Dropping a `Controller` kills a launched program and detaches a stopped attached one; a running attached program is interrupted and detached by `Session`'s drop. `Requester::shutdown` does the same from another thread.
 
 ## `src/`
 - `lib.rs`: crate docs (policy, events, captured output, shutdown), the "Core types in this API" list that `platform_boundary.rs` checks the CLI's `ferros_core` imports against, and the re-exports.

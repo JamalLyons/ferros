@@ -4,7 +4,9 @@
 //! Only [`Input::Editor`](super::Input::Editor) uses this; batch files and piped stdin
 //! skip blank lines as before.
 
+use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use rustyline::completion::{Completer, Pair};
 use rustyline::error::ReadlineError;
@@ -15,6 +17,8 @@ use rustyline::validate::Validator;
 use rustyline::{Context, Helper};
 
 use super::{commands, is_skipped, split_line};
+use crate::platform;
+use crate::tui::input::TerminalInput;
 
 /// Completes registered REPL command names and aliases in the first word of the line.
 #[derive(Debug, Default, Clone, Copy)]
@@ -97,6 +101,12 @@ impl Repeat
     }
 }
 
+/// Whether the terminal on stdin hung up (its window was closed).
+fn terminal_is_closed() -> bool
+{
+    matches!(platform::wait_for_terminal_input(Duration::ZERO), Ok(TerminalInput::HungUp))
+}
+
 /// rustyline with [`CommandHelper`] and a [`Repeat`].
 pub struct LineEditor
 {
@@ -129,10 +139,16 @@ impl LineEditor
     ///
     /// # Errors
     ///
-    /// rustyline's, including `Interrupted` (Ctrl-C) and `Eof`.
+    /// rustyline's, including `Interrupted` (Ctrl-C) and `Eof` (Ctrl-D). A terminal that was
+    /// closed is an `Io` error, not `Eof`: the user did not end the session.
     pub fn readline(&mut self, prompt: &str) -> Result<String, ReadlineError>
     {
-        let line = self.editor.readline(prompt)?;
+        let line = self.editor.readline(prompt).map_err(|error| match error {
+            ReadlineError::Eof if terminal_is_closed() => {
+                io::Error::new(io::ErrorKind::BrokenPipe, "the terminal was closed").into()
+            }
+            error => error,
+        })?;
         if !line.trim().is_empty() {
             let _ = self.editor.add_history_entry(line.as_str());
         }

@@ -44,7 +44,9 @@ use crate::{OutputStream, SessionTask};
 pub(crate) enum Message
 {
     Request(Box<Request>, Sender<Result<Response>>),
-    Shutdown,
+    /// Release the process and end the worker. The sender, if any, is dropped once the
+    /// session is gone ([`Requester::shutdown`] waits for that).
+    Shutdown(Option<Sender<()>>),
 }
 
 /// The error of a handle whose worker has ended.
@@ -363,7 +365,7 @@ impl Drop for Controller
     /// session's drop interrupts and detaches a running attached one) and join the worker.
     fn drop(&mut self)
     {
-        let _ = self.requester.requests.send(Message::Shutdown);
+        let _ = self.requester.requests.send(Message::Shutdown(None));
         if let Some(worker) = self.worker.take()
             && worker.join().is_err()
         {
@@ -590,6 +592,25 @@ impl Requester
             Response::Released(released) => Ok(released),
             other => Err(unexpected(&other)),
         }
+    }
+
+    /// Release the process and end the controller from any thread, as dropping the
+    /// [`Controller`] does: a launched process is killed, an attached one is detached,
+    /// interrupted first when it runs. Nothing can resume the program in between, and every
+    /// later request fails with [`DebuggerError::ControllerStopped`].
+    ///
+    /// Requests already sent are served first. Returns whether the session was gone within
+    /// `timeout`; when it was not, the shutdown stays queued and still happens. True at once
+    /// when the controller had already ended.
+    #[must_use]
+    pub fn shutdown(&self, timeout: Duration) -> bool
+    {
+        let (done, gone) = mpsc::channel();
+        if self.requests.send(Message::Shutdown(Some(done))).is_err() {
+            return true;
+        }
+        // Nothing is ever sent: the worker drops `done` after the session.
+        !matches!(gone.recv_timeout(timeout), Err(RecvTimeoutError::Timeout))
     }
 
     /// A snapshot of the session and the controller ([`Request::Status`]).

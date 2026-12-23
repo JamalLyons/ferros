@@ -13,6 +13,9 @@
 //! - [`wait_for_input`]: waits for the terminal on stdin to be readable and tells a hung-up
 //!   terminal (its window closed, its pty master gone) from one with input, so the TUI's
 //!   input thread never asks crossterm to read a terminal that only returns end of file.
+//! - [`TerminalSettings`]: puts the terminal back as ferros found it when a signal ends
+//!   ferros while its line editor holds the terminal in raw mode.
+//! - [`signal_is_ignored`]: whether ferros was started with a signal ignored (`nohup`).
 
 use std::io;
 use std::mem::MaybeUninit;
@@ -47,6 +50,25 @@ fn set_action(signal: libc::c_int, handler: libc::sighandler_t) -> io::Result<li
         }
         Ok(previous.assume_init())
     }
+}
+
+/// Whether this process ignores `signal`, as one started by `nohup` ignores `SIGHUP`.
+///
+/// # Errors
+///
+/// The OS error of `sigaction` (`signal` is not a signal number).
+pub fn signal_is_ignored(signal: i32) -> io::Result<bool>
+{
+    let mut current = MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: a null new action only reads the current one, which `sigaction` writes to
+    // `current` on success.
+    let action = unsafe {
+        if libc::sigaction(signal, std::ptr::null(), current.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        current.assume_init()
+    };
+    Ok(action.sa_sigaction == libc::SIG_IGN)
 }
 
 /// While alive, `SIGTSTP` (terminal Ctrl-Z) sets a flag instead of stopping the process.
@@ -253,6 +275,53 @@ impl Foreground
     }
 }
 
+/// The settings of the terminal on stdin, to be put back later.
+pub struct TerminalSettings(libc::termios);
+
+impl std::fmt::Debug for TerminalSettings
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("TerminalSettings").finish_non_exhaustive()
+    }
+}
+
+impl TerminalSettings
+{
+    /// The settings of the terminal on stdin now.
+    ///
+    /// # Errors
+    ///
+    /// When stdin is not a terminal.
+    pub fn save() -> io::Result<Self>
+    {
+        get_attributes(libc::STDIN_FILENO).map(Self)
+    }
+
+    /// Put the saved settings back, if the caller's process group is the terminal's
+    /// foreground job: a background job must not change the settings under the shell.
+    ///
+    /// # Errors
+    ///
+    /// The OS error of `tcsetattr` (the terminal hung up).
+    pub fn restore(&self) -> io::Result<()>
+    {
+        // SAFETY: `getpgrp` and `tcgetpgrp` take and return plain integers.
+        let foreground = unsafe { libc::getpgrp() == libc::tcgetpgrp(libc::STDIN_FILENO) };
+        if foreground {
+            // At once: draining would wait for a terminal that no longer reads.
+            // SAFETY: the settings were read by `tcgetattr`.
+            if without_sigttou(|| unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const self.0) }) == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// What [`wait_for_input`] saw on the terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalInput
@@ -310,6 +379,17 @@ fn input_from(revents: libc::c_short) -> TerminalInput
 mod tests
 {
     use super::*;
+
+    #[test]
+    fn an_ignored_signal_is_told_from_one_with_its_default_action()
+    {
+        // `SIGINFO`'s default action is to do nothing, so changing it affects no other test.
+        assert!(!signal_is_ignored(libc::SIGINFO).unwrap());
+        let previous = set_action(libc::SIGINFO, libc::SIG_IGN).unwrap();
+        assert!(signal_is_ignored(libc::SIGINFO).unwrap());
+        set_action(libc::SIGINFO, previous.sa_sigaction).unwrap();
+        assert!(signal_is_ignored(-1).is_err());
+    }
 
     #[test]
     fn a_hang_up_wins_over_readable_and_nothing_is_idle()

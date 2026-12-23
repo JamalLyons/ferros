@@ -173,7 +173,7 @@ Some commands wait for the program, and some work without one:
 
 A terminal stop (`exited` or `killed`) ends the program. From then on, commands that need a live process are skipped and reported together in one `not_attached` error line: `error.detail.skipped` lists them and `error.detail.reason` gives the stop reason. Relaunching with `run` or `start` makes later commands run normally again.
 
-The exit status is `0` if every command succeeded and `1` otherwise.
+The exit status is `0` if every command succeeded and `1` otherwise. `SIGTERM` and `SIGHUP` release the program first and give 143 and 129; see [Ending the session](/docs/processes/#ending-the-session).
 
 ### Interactive JSON-lines (`--json` without `--batch`/`--command`)
 

@@ -9,7 +9,7 @@
 //! - `---- Entry point and dispatch ----`: `choose_ui`, `QUICKSTART`, `parse_cli`, `main`, `build_cargo_target`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
 //! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resigned_copy_notice`, `prepare_launch_options`, `LogSetup`, `opens_tui`, `Notices`.
 //! - `---- Subcommand runners ----`: `run_tui_command`, `run_tui_launcher`, `start_launcher_choice`, `run_dap`, `print_log_directory`, `start_error_hint`.
-//! - `---- Session execution ----`: `Mode`, `debuggee_stdin`, `Start`, `run_session`.
+//! - `---- Session execution ----`: `Mode`, `debuggee_stdin`, `Start`, `run_session`, `start_debugger`.
 
 #![cfg_attr(
     test,
@@ -28,6 +28,7 @@ mod report;
 mod rpc;
 mod setup;
 mod slow_start;
+mod termination;
 mod tui;
 
 use std::collections::VecDeque;
@@ -1299,6 +1300,8 @@ fn run_session(
     start: Start,
 ) -> bool
 {
+    // Before the program is started, and before the line editor changes the terminal.
+    let termination = termination::Watch::start();
     let stdout = io::stdout();
     let stderr = io::stderr();
     let mut out = stdout.lock();
@@ -1338,10 +1341,7 @@ fn run_session(
     }
     // The reminder thread writes to stderr, so this thread must not hold its lock meanwhile.
     drop(err);
-    let reminder = slow_start_reminder(wire.is_some());
-    let started = create_session()
-        .and_then(|session| Debugger::start_with(session, target, platform::terminal_signals(), capture, start.defaults));
-    drop(reminder);
+    let started = start_debugger(target, capture, start.defaults, wire.is_some());
     let mut err = stderr.lock();
     let (mut debugger, message) = match started {
         Ok(started) => started,
@@ -1365,7 +1365,8 @@ fn run_session(
     };
     info!("{message}");
     if let Some((startup, mut settings)) = tui {
-        drop((input, out, err));
+        // The TUI turns the signals into messages of its own.
+        drop((input, out, err, termination));
         settings.notices = notices.take();
         return tui::run(debugger, &message, startup, *settings);
     }
@@ -1409,6 +1410,23 @@ fn run_session(
         return rpc::run(&mut debugger, framing, io::BufReader::new(stdin), &mut out, &interrupt);
     }
     repl::run_json(&mut debugger, input, &mut out, &mut err, &interrupt, jobs)
+}
+
+/// Create the session and launch or attach to `target`, with the slow-start reminder armed
+/// meanwhile ([`slow_start_reminder`], which `wire` is for). Does not return when a signal
+/// ended the session as it started.
+fn start_debugger(
+    target: Target,
+    capture: Option<Box<dyn ferros_controller::StdioCapture>>,
+    defaults: SessionDefaults,
+    wire: bool,
+) -> ferros_core::Result<(Debugger, String)>
+{
+    let _reminder = slow_start_reminder(wire);
+    let started = create_session()
+        .and_then(|session| Debugger::start_with(session, target, platform::terminal_signals(), capture, defaults));
+    termination::hold();
+    started
 }
 
 /// Arm the stderr reminder about the macOS Developer Tools Access dialog for a session

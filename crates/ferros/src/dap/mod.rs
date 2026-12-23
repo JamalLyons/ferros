@@ -88,6 +88,7 @@ fn platform_engine() -> Engine
 /// A transport error (an unreadable frame, a closed output), or the listener's error.
 pub fn run(port: Option<u16>) -> io::Result<()>
 {
+    let _termination = crate::termination::Watch::start();
     match port {
         None => {
             let server = Server::new(Box::new(io::stdout()), platform_engine());
@@ -358,6 +359,7 @@ impl Server
             ProtocolMessage::Event(event) => event.seq = self.next_seq(),
             ProtocolMessage::Response(_) | ProtocolMessage::Request(_) => {}
         }
+        crate::termination::hold();
         transport::write_frame(&mut self.writer, &message.to_bytes())
     }
 

@@ -96,6 +96,8 @@
 //! launched process is killed, a stopped attached one is detached; a running attached
 //! one is left to the session's drop, which interrupts and detaches it), then ends and
 //! joins the worker. [`Interrupter`]s that outlive the handle report an error.
+//! [`Requester::shutdown`] does the same from another thread (a signal watcher) while the
+//! thread that holds the [`Controller`] is blocked.
 //!
 //! ## Example
 //!

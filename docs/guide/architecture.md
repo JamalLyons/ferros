@@ -151,7 +151,7 @@ Interrupter         ── Request ──▶   requests are served between slice
 - While the program runs, the worker waits in short slices and serves requests between them, so an `Interrupter` on any thread can stop the program.
 - Adding, removing, enabling, or disabling a breakpoint while the program runs interrupts it, applies the change, and resumes; that internal stop is not published.
 - Concurrency uses plain `std::thread` and `std::sync::mpsc`, with no async runtime.
-- Dropping a `Controller` kills a launched process and detaches a stopped attached process (a running attach is interrupted and detached by `Session`'s drop).
+- Dropping a `Controller` kills a launched process and detaches a stopped attached process (a running attach is interrupted and detached by `Session`'s drop). `Requester::shutdown` does the same from another thread; the CLI's signal watcher (`crates/ferros/src/termination.rs`) uses it on `SIGTERM` and `SIGHUP`.
 - `ferros-controller` depends on `ferros-core` only and is held to core's boundary rules: no OS API, no object-file format, no `unsafe`.
 - The output-capture traits, `StdioCapture` and `StreamProbe`, live in the engine (`ferros-core::backend::capture`), so `ferros-macos` does not depend on the controller crate.
 - Its clients are every front end in `ferros` (the REPL, the terminal UI, JSON-lines, JSON-RPC and DAP), plus the `ferros-protocol`, `ferros-sdk` and `ferros-tests` crates.
@@ -307,7 +307,7 @@ The macOS arm64 platform crate, and the only workspace crate permitted to use `u
 
 1. Every front end starts the same way: it creates a `Session` via `platform::create_session()` and wraps it in a `Controller`.
 2. `launch` spawns the target suspended at entry (`posix_spawn` on macOS) and publishes `Launched`; `attach` acquires the task port, stops the process, and publishes `Attached`.
-3. Commands run against the stopped target through `Controller` requests until `quit`, `disconnect`, or EOF.
+3. Commands run against the stopped target through `Controller` requests until `quit`, `disconnect`, EOF, or a `SIGTERM` or `SIGHUP`.
 4. On exit, a launched process is killed (`Session::kill`); an attached process is released with `Session::detach` (resumed by default, or left suspended with `DetachMode::LeaveSuspended`).
 
 ### Breakpoint flow

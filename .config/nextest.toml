@@ -43,10 +43,7 @@ timing = { max-threads = 1 }
 spinners = { max-threads = 4 }
 
 [[profile.default.overrides]]
-filter = """
-(binary(exceptions) & test(=exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry))
-| (binary(native) & test(=code_writes::planted_trap_is_executed_once_the_target_runs))
-"""
+filter = "binary(native) & test(=code_writes::planted_trap_is_executed_once_the_target_runs)"
 threads-required = 4
 
 [[profile.default.overrides]]

@@ -1546,7 +1546,8 @@ fn backoff_attempts_allowed(took: Duration) -> u32
 /// Exceptions that arrive while a batch is held behind failing `task_suspend`s do not
 /// cut the backoff short (#198): the next attempt stays due one delay after the last.
 /// Each thread of `hot_loop` gets a thread-directed SIGUSR1 in turn, a fresh exception
-/// every ~140 ms, while the delay is 500 ms. Retrying at each arrival would make an
+/// every ~140 ms, while the delay is 500 ms. The threads nap (`--nap`): the signal wakes
+/// its thread, and eight spinning ones cost 10 CPU seconds (#1384). Retrying at each arrival would make an
 /// attempt per signal. Each signal's thread is still held at once, its own
 /// `thread_suspend` holding it and its exception answered, so an external SIGKILL ends
 /// the target.
@@ -1560,7 +1561,7 @@ fn exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry()
         let fixture = fixture!("hot_loop");
         let backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
-        let mut d = t.launch_with_backend(&fixture, &[&BACKOFF_THREADS.to_string()], backend);
+        let mut d = t.launch_with_backend(&fixture, &[&BACKOFF_THREADS.to_string(), "--nap"], backend);
         let pid = d.pid();
         d.resume().expect("resume");
         wait_for_threads(pid, BACKOFF_THREADS);

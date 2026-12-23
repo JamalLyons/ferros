@@ -8,6 +8,9 @@
 //! second argument, workers call `counted_site` through `counted_site_alternate`
 //! instead, and `calls` points to one counter per worker (main included).
 //!
+//! With `--nap` as the second argument, every thread sleeps 10 ms between calls, for a test
+//! that needs live threads at the same function but not busy ones.
+//!
 //! With the first argument `one-line`, only the main thread runs, in a loop written on a
 //! single source line (`spin_line`), so a source `next` there never reaches another line.
 //!
@@ -34,6 +37,14 @@ fn spin() -> !
 {
     loop {
         spin_site();
+    }
+}
+
+fn nap() -> !
+{
+    loop {
+        spin_site();
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
@@ -88,10 +99,15 @@ fn main()
     if std::env::args().nth(2).as_deref() == Some("--code-writes") {
         run_code_writes(threads);
     }
+    let body = if std::env::args().nth(2).as_deref() == Some("--nap") {
+        nap
+    } else {
+        spin
+    };
     println!("calls={:p}", &raw const CALLS);
     std::io::stdout().flush().expect("flush stdout");
     for _ in 1..threads {
-        std::thread::spawn(|| spin());
+        std::thread::spawn(move || body());
     }
-    spin();
+    body();
 }

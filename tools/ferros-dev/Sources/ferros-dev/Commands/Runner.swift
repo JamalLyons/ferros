@@ -460,7 +460,7 @@ enum Runner {
         return nil
     }
 
-    private static func currentExecutablePath() -> String? {
+    static func currentExecutablePath() -> String? {
         var size: UInt32 = 0
         _NSGetExecutablePath(nil, &size)
         guard size > 0 else { return nil }

@@ -226,8 +226,9 @@ test FILTER="":
     filter={{quote(FILTER)}}
     # These tests need no debugger entitlement: skip the runner's signature checks.
     # `env` replaces the runner script: its shell costs about 5 ms of CPU for each of the ~1,500 tests.
+    # `just test-times` sets the variable to its own runner.
     FERROS_RUNNER_SKIP=1
-    CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER=/usr/bin/env
+    : "${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER:=/usr/bin/env}"
     export FERROS_RUNNER_SKIP CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER
     # A new or changed insta snapshot fails instead of being written; review with `cargo insta review`.
     INSTA_UPDATE=no
@@ -645,6 +646,15 @@ bench *ARGS:
 [positional-arguments]
 bench-agents *ARGS:
     @sh tools/ferros-dev/run.sh bench-agents "$@"
+
+# Per-test CPU and waiting time of `just test` and `just test-integration`: the areas and the
+# 50 tests that use the most CPU, and the 50 that wait longest. Not a CI gate; run it on an
+# idle machine. `ferros-dev test-times`;
+# usage: just test-times [--suite RECIPE] [--filter FILTERSET] [--runs R] [--top N] [--out FILE]
+# List the tests that use the most CPU and the ones that wait longest
+[positional-arguments]
+test-times *ARGS:
+    @sh tools/ferros-dev/run.sh test-times "$@"
 
 # divan microbenchmarks of ferros-core hot paths (DWARF load and index builds, line
 # lookup, stack unwinding, value formatting) over the checked-in sample image

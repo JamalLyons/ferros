@@ -384,6 +384,7 @@ Adding a subcommand: shared helpers (process running, terminal output and tables
 | `oracle` | `just oracle` | Cross-check Ferros's backtraces and images against LLDB. |
 | `bench` | `just bench` | Measure Ferros's own memory and CPU use on fixed scenarios. |
 | `bench-agents` | `just bench-agents` | Measure what N worktrees running the test loop at once cost; see [`bench-agents`](#bench-agents). |
+| `test-times` | `just test-times` | List the tests that use the most CPU and the ones that wait longest; see [`test-times`](#test-times). |
 | `jobserver` | most build and test recipes, through `scripts/permits.sh` | Share one pool of compile permits between all worktrees; see [Compile permits](#compile-permits). |
 | `signed-ferros` | | Build `ferros` (`--release` for a release build) and print the path of a signed copy. |
 | `runner` | `.cargo/config.toml` via `scripts/cargo-test-runner.sh` | Cargo target runner: ad-hoc sign each executable Cargo runs with the debugger entitlement, then exec it; see [`runner`](#runner). |
@@ -480,6 +481,20 @@ It prints one row per worktree and one for all together, and writes JSON with ev
 The exit status is 0 even when tests failed. It is 1 when a phase failed for another reason (a build error, a failed doctest, a leaked fixture), 2 on a setup error, and 128 plus the signal number when interrupted. Ctrl-C (or SIGQUIT, SIGTERM or SIGHUP, as when the terminal closes) kills the loops and their fixtures and removes the temporary worktrees. Only SIGKILL leaves them behind: `git worktree list` shows them under a `ferros-bench-agents-` directory, and `git worktree remove --force` removes them.
 
 It is not a CI gate and has no checked-in baseline.
+
+<a id="test-times"></a>
+### `test-times`
+
+`just test-times` shows which tests are worth making cheaper. It runs `just test` (without doctests) and `just test-integration` once each and prints the areas and the 50 tests that use the most CPU, then the 50 tests that wait longest.
+
+```
+ferros-dev test-times [--suite test|test-integration] [--filter FILTERSET] [--runs R] [--top N] [--out FILE]
+```
+
+- **CPU** is the user plus system time of the test process and every descendant that was waited for: `ferros`, fixtures, a compiler. It limits how many agents fit on one Mac.
+- **Waiting** is wall time minus CPU: sleeps, timeouts, settle windows. It only makes one run longer. On a busy machine it includes time spent queued for a core, so use an idle one. A test that keeps several cores busy can hide its waiting.
+
+Every test's times go to `target/test-times/test-times.json`. With `--runs`, times are medians. The exit status is 0 even when tests failed (they are named on stderr), 1 when a suite failed for another reason, and 2 on a usage or setup error. Use [`bench-agents`](#bench-agents) for the before-and-after numbers of a change to the whole loop.
 
 <a id="signed-ferros"></a>
 ### `signed-ferros`

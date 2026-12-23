@@ -542,6 +542,13 @@ To update the pin, run `git submodule update --remote vendor/agent-skills` and c
 
 `just skills-sync` (run by the Claude Code `SessionStart` hook in `.claude/settings.json`) moves the primary checkout's submodule to the latest `origin/trunk` and runs its `install.sh --replace-links`, which links every skill into `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/config/skills` for any agent. It never changes the committed pin, so the primary checkout shows `M vendor/agent-skills` while it is ahead. Do not commit that by accident. Agents without the hook still read the global links from the last sync.
 
+**Claude Code hooks.** `.claude/settings.json` also runs, from `scripts/hooks/` (tests: `scripts/tests/hooks.sh`):
+
+- `session-env.sh` at session start: in zsh, an unquoted glob that matches nothing no longer aborts the command.
+- `rustfmt-edited.sh` after every Edit, Write and Bash call: formats the `.rs` files that call changed. It skips files whose committed version is not rustfmt-clean, because `cargo fmt` never reaches those (modules declared by a macro, `tools/agent-eval` cases).
+
+Each crate with an `AGENTS.md` has a one-line `CLAUDE.md` that imports it. Claude Code loads the file when it opens something in that crate; without it a nested `AGENTS.md` is ignored, because the root has a `CLAUDE.md`. Edit the `AGENTS.md`.
+
 Repo-local skills are not part of the submodule. They live in `.agents/skills/<name>/SKILL.md` (provider-neutral; Codex reads this directory). `.claude/skills/<name>` and `.cursor/skills/<name>` are relative symlinks to that directory, so Claude Code and Cursor load the same file. Invoke a skill by its `name`.
 
 <a id="troubleshooting"></a>

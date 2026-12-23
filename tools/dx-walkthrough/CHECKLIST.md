@@ -265,7 +265,7 @@ Build an out-of-tree program (a fresh `cargo new` outside the repository, depend
 | S5 | Repo example runs | crates/ferros-sdk/README.md (`examples/inspect_locals.rs`) | `cargo run -p ferros-sdk --example inspect_locals -- $BIN dx_demo::describe` | Prints `describe`'s locals | | |
 | S6 | `native_capturing` output events | rustdoc `ferros_sdk::native_capturing`, `ControllerEvent::Output` | capture `$BIN`'s stdout | `[dx-demo]` lines arrive as `ControllerEvent::Output` | | |
 | S7 | Typed errors | rustdoc `ferros_controller::Error` | `set_breakpoint(BreakpointLocation::Function("nope".into()))`; `start` with a missing path | Errors are typed and their `Display` is actionable | | |
-| S8 | Controller drop cleans up | AGENTS.md "Key interfaces" (`Controller` drop kills a launch) | drop the controller mid-session | `pgrep -fl dx-demo` prints nothing afterwards | | |
+| S8 | Controller drop cleans up | crates/ferros-controller/AGENTS.md (`Controller` drop kills a launch) | drop the controller mid-session | `pgrep -fl dx-demo` prints nothing afterwards | | |
 | S9 | Leftover processes | AGENTS.md | after S1-S8 | `pgrep -fl dx-demo` prints nothing | | |
 
 ## 10. Terminal UI (epic #803 C4, C12; epic #845 C1-C7, C9; epic #864 C1-C6)

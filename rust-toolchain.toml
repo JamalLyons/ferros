@@ -2,4 +2,4 @@
 channel = "1.100.0"
 components = ["clippy", "rust-analyzer"]
 profile = "minimal"
-# Formatting uses `cargo +nightly fmt` for the options in rustfmt.toml.
+# Formatting uses nightly rustfmt (`just fmt`) for the options in rustfmt.toml.

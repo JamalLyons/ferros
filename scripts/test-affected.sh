@@ -76,7 +76,7 @@ map_path() {
 
         # Docs: link and structure lints, the generated pages, the error-code page.
         docs/* | website/* | AGENTS.md | CLAUDE.md | CONTRIBUTING.md | README.md | ROADMAP.md | \
-            crates/*/AGENTS.md | crates/ferros-tests/README.md)
+            crates/*/AGENTS.md | crates/*/CLAUDE.md | crates/ferros-tests/README.md)
             units "package(=ferros-lints)"
             units "package(=ferros)"
             case "$1" in

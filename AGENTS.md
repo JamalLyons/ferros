@@ -23,42 +23,21 @@ Cargo workspace members under `crates/`, one purpose each:
 
 There is no `ferros-linux` or `ferros-windows` crate.
 
-Per-crate module maps (where each file is, which to open first): [`crates/ferros-core/AGENTS.md`](crates/ferros-core/AGENTS.md), [`crates/ferros-controller/AGENTS.md`](crates/ferros-controller/AGENTS.md), [`crates/ferros-macos/AGENTS.md`](crates/ferros-macos/AGENTS.md), [`crates/ferros-tests/AGENTS.md`](crates/ferros-tests/AGENTS.md). They add no rules; Conventions below stay the contract.
+Per-crate module maps (where each file is, which to open first): [`crates/ferros-core/AGENTS.md`](crates/ferros-core/AGENTS.md), [`crates/ferros-controller/AGENTS.md`](crates/ferros-controller/AGENTS.md), [`crates/ferros-macos/AGENTS.md`](crates/ferros-macos/AGENTS.md), [`crates/ferros-tests/AGENTS.md`](crates/ferros-tests/AGENTS.md). They add no rules; Conventions below stay the contract. Claude Code loads a crate's map when it opens a file there with Read, `cat` or `head` (not `sed` or `rg`); otherwise read the map yourself before working in that crate.
 
 ## Key interfaces
-Read before changing engine behavior; module docs carry the contracts. One line each. File maps: [`crates/ferros-core/AGENTS.md`](crates/ferros-core/AGENTS.md), [`crates/ferros-controller/AGENTS.md`](crates/ferros-controller/AGENTS.md), [`crates/ferros-macos/AGENTS.md`](crates/ferros-macos/AGENTS.md). Paths under `crates/`.
+Read the module docs before changing engine behavior; they carry the contracts. Start from the crate's map above, or here:
 
-| Interface | Path | What it is |
-|---|---|---|
-| `Backend` | `ferros-core/src/backend/` | Mechanism trait; `MockBackend` is `test-util`, `RecordingBackend` (`record` / `test-util`) writes JSONL traces (enabled in `ferros` via `FERROS_RECORD_TRACE=<path>`; saved by a failing harness test), `ReplayBackend` replays one on any OS. |
-| `Session` | `ferros-core/src/session/mod.rs` | Policy engine over `Box<dyn Backend>`. |
-| `session::lifecycle` | `ferros-core/src/session/lifecycle.rs` | `launch`, `attach`, `detach`, `resume`, `kill`, `wait`. |
-| `session::breakpoints` | `ferros-core/src/session/breakpoints.rs` | Software breakpoints (file, function, address). |
-| `session::stepping` | `ferros-core/src/session/stepping.rs` | Serial step-over of software breakpoints. |
-| `session::line_stepping` | `ferros-core/src/session/line_stepping.rs` | Source-line step over, into, out. |
-| `session::location` | `ferros-core/src/session/location.rs` | `BreakpointLocation` to sites in the main executable and loaded libraries with debug info. |
-| `session::stack` | `ferros-core/src/session/stack.rs` | `Session::stack_trace_with_registers`. |
-| `session::variables` and `values` | `ferros-core/src/session/variables.rs`, `ferros-core/src/values/` | Arguments, locals, typed values, value trees. |
-| `Controller` | `ferros-controller/src/` | Worker owns `Session`. Drop kills a launch and detaches a stopped attach; a running attach is interrupted and detached by `Session`'s drop. |
-| Output capture | `ferros-core/src/backend/capture.rs` | `StdioCapture` and `StreamProbe`: a platform's per-launch output endpoints, read by `ferros-controller`. |
-| `ferros-protocol` | `ferros-protocol/src/` | JSON contract v1 and hand-written DAP types. |
-| `ferros-sdk` | `ferros-sdk/src/lib.rs` | Host-native embedder facade (`native`, `native_with`, `native_capturing`, `native_session`, `native_stdio_capture`). |
-| `ferros::rpc` | `ferros/src/rpc/` | JSON-lines and `ferros rpc` over `Controller`. |
-| `ferros::dap` | `ferros/src/dap/` | DAP server (`ferros dap`) over `Controller`. |
-| `ObjectFormat` | `ferros-core/src/objfile/` | Format-neutral image trait (ADR 0001); Mach-O paired by `new_session`. |
-| `session::images` | `ferros-core/src/session/images.rs` | `Backend::images` into the symbol cache. `objfile::same_build`: distinct known ids are a new build; `Unknown` is no evidence; `Absent` never matches. |
-| `session::exits` | `ferros-core/src/session/exits.rs` | Non-local exits so step-out sees a frame leave (`TargetRuntime`). |
-| `AsyncRuntime` | `ferros-core/src/async_rt/` | An executor's live tasks from target memory and DWARF (`Tokio`, stable 1.x; spawn locations when built with `tokio_unstable`); `Session::async_tasks`, `Session::async_backtrace` (cached per stop). No runtime linked is an empty list with a diagnostic. |
-| `TargetRuntime` | `ferros-core/src/runtime/` | Exits, signal saved state, mutex lock state. Without one, nothing is trapped. |
-| Stop channel | `ferros-core/src/backend/types.rs` | `Session::wait` returns `StopEvent`. |
-| `MacOSBackend` | `ferros-macos/src/task/` | Mach task ports. Map: [`crates/ferros-macos/AGENTS.md`](crates/ferros-macos/AGENTS.md). |
-| Test harness | `ferros-tests` | `harness::run`, `fixture!`. [Minimal example](crates/ferros-tests/README.md#minimal-example). |
+- `Backend` (`crates/ferros-core/src/backend/`): mechanism trait a platform implements. `Session` (`crates/ferros-core/src/session/mod.rs`): policy engine over `Box<dyn Backend>`.
+- `ObjectFormat` (`crates/ferros-core/src/objfile/`), `TargetRuntime` (`crates/ferros-core/src/runtime/`) and `AsyncRuntime` (`crates/ferros-core/src/async_rt/`): what core knows of image formats, system libraries and executors.
+- `Controller` (`crates/ferros-controller/src/`): what every front end holds. Front ends: `crates/ferros/src/{repl,rpc,dap,tui}/`.
+- `MacOSBackend` (`crates/ferros-macos/src/task/`): the one real `Backend`.
 
 ## Architecture decisions
 [`docs/adr/README.md`](docs/adr/README.md) indexes the records. An accepted record is an owner decision, restated in Conventions when it binds day-to-day work; a proposed record is not a rule. [ADR 0001](docs/adr/0001-object-file-boundary.md), [ADR 0002](docs/adr/0002-host-controller-facade.md), [ADR 0003](docs/adr/0003-disassembler.md), and [ADR 0004](docs/adr/0004-delta-identity.md) are accepted.
 
 ## Toolchain
-Rust/Cargo 1.100.0 with `clippy` and `rust-analyzer`, pinned by `rust-toolchain.toml`. Claude Code sessions get rust-analyzer diagnostics and navigation through the repo-local plugin `.claude/skills/ferros-rust-analyzer`, enabled in `.claude/settings.json`; it builds in `target/rust-analyzer` and does not run `cargo check` on save, so compile errors come from your own build. Formatting: `cargo +nightly fmt` (unstable options in `rustfmt.toml`). Task runner: `just`.
+Rust/Cargo 1.100.0 with `clippy` and `rust-analyzer`, pinned by `rust-toolchain.toml`. Claude Code sessions get rust-analyzer diagnostics and navigation through the repo-local plugin `.claude/skills/ferros-rust-analyzer`, enabled in `.claude/settings.json`; it builds in `target/rust-analyzer` and does not run `cargo check` on save, so compile errors come from your own build. Formatting: `just fmt` (nightly rustfmt, for the unstable options in `rustfmt.toml`); not `cargo +nightly fmt`, which fails when a Homebrew `cargo` comes first in `PATH`. In Claude Code a hook formats the `.rs` files each Edit, Write or Bash call changes, so re-read a file before an exact-match edit of lines you just wrote. Task runner: `just`.
 
 ## Code navigation
 In Claude Code, use the `LSP` tool (rust-analyzer) for semantic questions about Rust code. It is deferred: load it first with `ToolSearch` query `select:LSP`. Use `rg` for text, comments, and non-Rust files. `line` and `character` are 1-based and must point at the symbol's name. Right after a session starts, rust-analyzer is still indexing: an empty `workspaceSymbol` or `findReferences` result means "not indexed yet", not "unused". Retry, or confirm with `rg`, before deleting or renaming anything. Other agents (Codex, Cursor) have no `LSP` tool; use `rg` and the per-crate `AGENTS.md` maps. Operation names: [Code navigation](CONTRIBUTING.md#code-navigation).
@@ -140,6 +119,7 @@ Shared skills are the `vendor/agent-skills` submodule (`.claude/skills/<name>` s
 - Platform and format boundary: `crates/ferros-core`, `crates/ferros-controller`, and `crates/ferros-protocol` are platform-neutral and format-neutral (the rules below name core; `platform_boundary.rs` applies each to all three): no OS dependency (`mach2`, `libproc`, `libc`), no OS `cfg` (`target_os`, `target_family`, `target_vendor`, `target_env`, a `unix`/`windows` predicate in `cfg`, `cfg!` or `cfg_attr`, or `std::os::unix` / `std::os::windows`), no `unsafe`, no object-file format knowledge. All macOS code, including Mach-O (`MH_MAGIC` scanning, `LC_SYMTAB`, compact unwind, `LC_UUID`), lives only in `crates/ferros-macos`. A future `ferros-linux` (ELF) or `ferros-windows` (PE/COFF) crate keeps its own OS and format code; it never enters `ferros-core` or the other platform crate. DWARF consumption stays in `ferros-core` behind a format-neutral trait. `ferros-core` sees images only through `objfile::ObjectFormat` and does not depend on the `object` crate. `just check-boundary` and `crates/ferros-lints/tests/platform_boundary.rs` enforce both halves per accepted [ADR 0001](docs/adr/0001-object-file-boundary.md): no OS crate, no OS `cfg`, no `unsafe`, no object-file parser dependency, no Mach-O text in core sources, comments included (`MH_MAGIC`, `LC_*`, `macho`/`Mach-O`, `nlist`, `__LINKEDIT`, `__unwind_info`, compact unwind, `dSYM`, and similar), and no macOS runtime text (`dylib`, `dyld`, `libunwind`, `libsystem_`, `unw_resume`, `__longjmp`, `xnu`, `_sigtramp`, `ucontext`, `mcontext`, `sigframe`, `uc_mcsize`): system libraries and signal frames come from `runtime::TargetRuntime`. The only `cfg(target_os)` switches outside the platform and test crates are `crates/ferros/src/platform.rs` (CLI) and `crates/ferros-sdk` (library host-selection facade, ADR 0002; still `unsafe_code = "forbid"` with no OS API or format-parser dependencies).
 - `unsafe`: forbidden workspace-wide via `unsafe_code = "forbid"` in the root `Cargo.toml`. Only `crates/ferros-macos` permits it, for raw Mach FFI bindings.
 - Changelog: a PR that changes anything a user, embedder or contributor would notice adds one fragment per entry, `changelog.d/<PR-or-issue>.<type>.md`, naming its issues in a `closes:` / `part-of:` header, never as links in the text (format in [`changelog.d/README.md`](changelog.d/README.md)); never edit `CHANGELOG.md`'s `[Unreleased]` directly. Otherwise label the PR `no-changelog`. CI (`.github/workflows/changelog.yml`) and `score-pr` R11 enforce it; a release adds `changelog.d/_release.md` (title, summary, highlights) and runs `just changelog release <version>`.
+- Pull requests: the base branch is `trunk`; pass it explicitly (a tool that guesses the base fails with `base invalid`).
 - Release: follow every step of [Releasing](CONTRIBUTING.md#releasing), including the last one after publishing: set `release` in `website/src/data/site.ts`, record the website sessions again from the Homebrew build, and remove docs notes that call the released features unreleased.
 - Formatting: Governed by `rustfmt.toml`. Format all code with `just fmt`.
 - File maps: an implementation file under `crates/*/src/` longer than 1,000 lines (unit-test modules excepted) has a `Map of this file` heading (any level) in its leading `//!` docs. Any file with that heading lists `---- <section> ----` markers and their items in source order, matched by `// ---- <section> ----` lines in the file; `just check-boundary` fails otherwise.

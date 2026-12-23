@@ -4,6 +4,13 @@ Portable engine. Root [`AGENTS.md`](../../AGENTS.md) Conventions bind here (plat
 
 Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backend`).
 
+## Contracts that are easy to miss
+- `RecordingBackend` writes JSONL traces: the CLI enables it with `FERROS_RECORD_TRACE=<path>`, and a failing harness test saves one. `ReplayBackend` replays a trace on any OS.
+- `objfile::same_build`: two distinct known ids are a new build; `Unknown` is no evidence; `Absent` never matches.
+- `TargetRuntime` supplies non-local exits, signal saved state and mutex lock state. Without one, nothing is trapped.
+- `AsyncRuntime`: a program with no known executor linked gives an empty task list with a diagnostic, not an error.
+- `Session::wait` returns every stop as a `StopEvent`.
+
 ## `src/`
 - `error.rs`: `DebuggerError`, `BackendError` (public as `backend::BackendError`), and `SourceLookupError` (public as `symbols::SourceLookupError`); both kept here so `error` names no module above it.
 - `lib.rs`: module list, root re-exports, `spi` (the traits a platform crate implements: `Backend`, `ObjectFormat`, `TargetRuntime`, `Arch`, `StdioCapture`; not re-exported at the root), and `test_util` (`test-util` only): the type table, value formatter, printer trait, release window and stack unwinder that tests in other crates drive directly. `symbols/` and `values/` export only their `mod.rs` re-exports; their files are crate-internal.

@@ -5,6 +5,7 @@
       "Bash(just test)",
       "Bash(just test-integration)",
       "Bash(just test-crate:*)",
+      "Bash(just test-affected:*)",
       "Bash(just lint)",
       "Bash(just fmt)",
       "Bash(just fmt-check)",
@@ -18,6 +19,7 @@
       "Bash(just test-scripts)",
       "Bash(just test-tools)",
       "Bash(just doctor)",
+      "Bash(just sign-debugger:*)",
       "Bash(just dwarfdump:*)",
       "Bash(just changelog:*)",
       "Bash(just score-pr:*)",
@@ -51,6 +53,10 @@
         "hooks": [
           {
             "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/session-env.sh\""
+          },
+          {
+            "type": "command",
             "command": "cd \"$CLAUDE_PROJECT_DIR\" && log=\"$(git rev-parse --path-format=absolute --git-common-dir)/skills-sync.log\" && if just skills-sync >\"$log\" 2>&1; then grep -E '^(skills-sync|Summary)' \"$log\"; else echo \"skills-sync failed; agent skills may be stale. Log: $log\"; tail -n 5 \"$log\"; fi",
             "timeout": 60
           }
@@ -59,7 +65,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit",
+        "matcher": "Edit|Write|Bash",
         "hooks": [
           {
             "type": "command",

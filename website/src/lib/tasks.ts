@@ -49,14 +49,14 @@ export const lines = ids.map((id) => {
 
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
-/** What the chart opens on: the first stop where a task that waited at the start is running. */
+/** What the chart opens on: the first stop where a task that waited at the start runs, deep in its await chain. */
 export const picked = (() => {
   const waited = stops[0].tasks.filter((t) => t.worker === undefined).map((t) => t.id);
   for (let stop = 1; stop < stops.length; stop++) {
-    const task = stops[stop].tasks.find((t) => waited.includes(t.id) && t.worker !== undefined && t.chain.length > 1);
+    const task = stops[stop].tasks.find((t) => waited.includes(t.id) && t.worker !== undefined && t.chain.length > 2);
     if (task) return { id: task.id, stop };
   }
-  throw new Error('No task in the dispatch recording waits and then runs. Record again: tools/demo/capture/README.md');
+  throw new Error('No task in the dispatch recording waits and then runs three calls deep. Record again: tools/demo/capture/README.md');
 })();
 
 /** What ferros says about one task at one stop: `tasks`, then `bt --async <id>`. */

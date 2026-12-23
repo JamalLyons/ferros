@@ -1,11 +1,16 @@
 #!/bin/sh
 # Run only the tests that the changes since BASE can affect: committed, staged, unstaged and
-# untracked paths, mapped to nextest filtersets by the table in `map_path`. A path the table
-# does not list runs both full suites. This is the inner loop; `just check` stays full.
+# untracked paths, mapped to nextest filtersets by the table in `map_path`. For the engine
+# crates, scripts/test-affected-engine.sh reads the map `just test-affected-map` recorded. A
+# path the table does not list, or an engine change the map cannot answer for, runs both full
+# suites. This is the inner loop; `just check` stays full.
 # Usage: just test-affected [BASE]
 #        sh scripts/test-affected.sh [--plan] [BASE]
+#        sh scripts/test-affected.sh --missed LOG...
 #
 #   --plan  print the filtersets and run nothing
+#   --missed  read nextest output (`just check` passes a failed step's log) and name each
+#           failed test that the current plan would have skipped
 #   BASE    diff against the merge base with BASE (default: the newer of the merge bases
 #           with `trunk` and `origin/trunk`)
 #
@@ -31,9 +36,6 @@ dap_areas="dap|dap_async|dap_breakpoints|dap_inspect|dap_panics|dap_zed|dlopen_b
 # Areas that use `ferros rpc`, the interactive JSON-lines loop, or its error lines.
 rpc_areas="backtrace|cargo_targets|cli|cli_json|cli_rpc|error_remedies|harness|lifecycle|mcp|setup|stop_at_main"
 rpc_areas="$rpc_areas|values_maps|values_tree"
-
-# Areas that list async tasks or walk async call chains.
-async_areas="async_futures|async_stepping|async_tokio|async_tokio_unstable|cli|cli_rpc|dap_async|token_budget"
 
 # ---- Filterset builders ----
 
@@ -70,7 +72,9 @@ map_path() {
         # Editor and agent files, release notes, CI: no Cargo test reads them.
         vendor/* | .agents/* | .claude/* | .cursor/* | .github/* | changelog.d/* | CHANGELOG.md) ;;
         # Shell scripts that no Cargo test runs; scripts/tests covers them.
-        scripts/tests/* | scripts/test-affected.sh | scripts/score-pr.sh | scripts/changelog.sh | scripts/docs-drift.sh)
+        scripts/tests/* | scripts/test-affected*.sh | scripts/test-affected-sample/* | scripts/rust-lines.awk | \
+            scripts/rust-uses.awk | \
+            scripts/score-pr.sh | scripts/changelog.sh | scripts/docs-drift.sh)
             shell=1
             ;;
 
@@ -102,11 +106,10 @@ map_path() {
             integrations "binary(portable)"
             ;;
 
-        # The engine: only the async runtime reader is narrow enough to scope.
-        crates/ferros-core/src/async_rt/*)
-            units "rdeps(=ferros-core)"
-            areas "$async_areas"
-            areas "tui::async_tasks"
+        # The engine: scripts/test-affected-engine.sh picks the areas from the recorded map.
+        crates/ferros-core/src/*.rs | crates/ferros-macos/src/*.rs | crates/ferros-controller/src/*.rs | \
+            crates/ferros-sdk/src/*.rs | crates/ferros-utils/src/*.rs)
+            engine_paths="$engine_paths $1"
             ;;
 
         # Integration tests: the edited area. A helper shared between areas runs its users.
@@ -136,9 +139,8 @@ map_path() {
             areas "${area%%/*}"
             ;;
 
-        # Everything else runs both suites: ferros-core/src/session and the rest of the
-        # engine, ferros-macos, ferros-controller, ferros-sdk, ferros-utils, the harness and
-        # fixtures, Cargo files, the JustFile, and any path nobody has mapped.
+        # Everything else runs both suites: the harness and fixtures, Cargo files, the
+        # JustFile, and any path nobody has mapped.
         *) everything ;;
     esac
 }
@@ -153,7 +155,13 @@ native_area() {
 
 # ---- Changed paths ----
 
-plan_only=0 base=""
+plan_only=0 base="" missed=0 logs=""
+if [ "${1:-}" = --missed ]; then
+    shift
+    missed=1
+    logs=$(cat -- "$@")
+    set --
+fi
 for arg; do
     case "$arg" in
         --plan) plan_only=1 ;;
@@ -192,7 +200,7 @@ staged=$(git diff --cached --name-only --no-renames "$merge_base" --)
 untracked=$(git ls-files --others --exclude-standard)
 paths=$(printf '%s\n' "$changed" "$staged" "$untracked" | sed '/^$/d' | LC_ALL=C sort -u)
 
-shell=0 rust=0 full_path=""
+shell=0 rust=0 full_path="" engine_paths=""
 while IFS= read -r path; do
     [ -n "$path" ] || continue
     map_path "$path"
@@ -204,7 +212,55 @@ done <<PATHS
 $paths
 PATHS
 
+if [ -z "$full_path" ] && [ -n "$engine_paths" ]; then
+    # shellcheck disable=SC2086 # the table takes only crates/*.rs paths; one with a space is unknown to git
+    found=$(sh "$script_dir/test-affected-engine.sh" "$merge_base" $engine_paths)
+    native=""
+    for area in $found; do
+        case "$area" in
+            all)
+                full_path=${found#all }
+                everything
+                break
+                ;;
+            native:*) native="$native${native:+|}${area#native:}" ;;
+            ferros-tests | ferros-tests::*) integrations "binary_id(=$area)" ;;
+            *) units "binary_id(=$area)" ;;
+        esac
+    done
+    [ -n "$full_path" ] || [ -z "$native" ] || areas "$native"
+fi
+
 # ---- Plan and run ----
+
+# selected FILTERSET SELECTION...: `<binary id> <test>` for each test it matches, among the
+# packages SELECTION names as `just test` or `just test-integration` does.
+selected() {
+    set=$1
+    shift
+    cargo nextest list --cargo-quiet "$@" --message-format json -E "$set" 2>/dev/null |
+        jq -r '."rust-suites"[] | ."binary-id" as $b | .testcases | to_entries[]
+            | select(.value."filter-match".status == "matches") | "\($b) \(.key)"'
+}
+
+if [ "$missed" = 1 ]; then
+    # ferros-lints is `just check-boundary`, which test-affected never claims to cover.
+    # A status line is `FAIL [ 0.1s] (1/2) <binary id> <test>`; the counter is optional.
+    failed=$(printf '%s\n' "$logs" | sed "s/$(printf '\033')\\[[0-9;]*m//g" |
+        sed -nE 's/^ *(TRY [0-9]+ )?(FAIL|TIMEOUT|TMT|LEAK-FAIL|LKFAIL|ABORT|SIG[A-Z0-9]+)( +\+ [A-Z]+)? +\[[^]]*\] +(\([^)]*\) +)?([^ ]+ [^ ]+)$/\5/p' |
+        grep -v '^ferros-lints' | LC_ALL=C sort -u)
+    [ -n "$failed" ] || exit 0
+    [ "$unit" != all ] || exit 0
+    chosen=$(
+        [ -z "$unit" ] || selected "$unit" --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features
+        [ -z "$integration" ] || selected "$integration" -p ferros-tests
+    )
+    printf '%s\n' "$failed" | while IFS= read -r test; do
+        printf '%s\n' "$chosen" | grep -qxF -- "$test" ||
+            echo "test-affected would have skipped this failing test: $test"
+    done
+    exit 0
+fi
 
 count=$(printf '%s\n' "$paths" | sed '/^$/d' | wc -l | tr -d ' ')
 echo "test-affected: $count changed path(s) since $(git rev-parse --short "$merge_base")"

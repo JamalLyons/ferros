@@ -264,12 +264,31 @@ test FILTER="":
 
 # The inner loop while iterating: maps the paths changed since BASE (default: the merge base
 # with trunk), uncommitted and untracked ones included, to nextest filtersets, prints them and
-# runs only those tests. Shared engine code and any unmapped path run both full suites. The
-# table is in scripts/test-affected.sh; `sh scripts/test-affected.sh --plan` runs nothing.
+# runs only those tests. The table is in scripts/test-affected.sh; for the engine crates it
+# asks the map `just test-affected-map` recorded. An unmapped path, no map or an outdated one
+# runs both full suites. `sh scripts/test-affected.sh --plan` runs nothing.
 # Skips doctests unless the unit suite is full. `just check` stays full: run it before a PR.
 # Run the unit and integration tests that changed paths can affect
 test-affected BASE="":
     @sh scripts/test-affected.sh {{quote(BASE)}}
+
+# Runs every test once with coverage (target/coverage-map) and saves which test areas reach
+# each engine function to <git common dir>/ferros/test-affected/, shared by all worktrees.
+# Run it on an up-to-date trunk when `just test-affected` says the map is missing or old.
+# Details: scripts/test-affected-map.sh.
+# Record which tests reach which engine function, for `just test-affected` (macOS)
+[positional-arguments]
+test-affected-map *ARGS:
+    @sh scripts/test-affected-map.sh "$@"
+
+# Replays changes known to make tests fail (scripts/test-affected-sample/) and reports the
+# failures `just test-affected` would have missed and the share of test CPU it skips; exits 1
+# on a miss. Runs no test. Needs a map and `just test-times` once. `--verbose` lists each
+# change, `--map` and `--table` compare other versions. Details: scripts/test-affected-replay.sh.
+# Check the choices of `just test-affected` against changes known to break tests
+[positional-arguments]
+test-affected-replay *ARGS:
+    @sh scripts/test-affected-replay.sh "$@"
 
 # Fuzz one cargo-fuzz target in fuzz/ (dap_frame, rpc_line, dwarf_symbols, dwarf_types,
 # dwarf_locations, unwind_eh_frame, macho_header, macho_symtab, macho_compact_unwind) on nightly until stopped or a crash; extra ARGS go to
@@ -856,6 +875,10 @@ check:
             echo "FAIL: $step (exit $status, log: $log)" >&2
             echo "--- tail of $log ---" >&2
             tail -n 80 "$log" >&2
+            case "$step" in
+                # A miss is a bug in the selection: report it (scripts/test-affected-sample/).
+                test | test-integration) sh scripts/test-affected.sh --missed "$log" >&2 || true ;;
+            esac
             exit "$status"
         fi
         echo "ok: $step"

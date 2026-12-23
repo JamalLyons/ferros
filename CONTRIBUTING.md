@@ -16,7 +16,7 @@ Ferros is a debugger for Rust programs on macOS arm64. It launches and attaches 
   - [Checks before a pull request](#checks-before-a-pull-request)
   - [Commits and pull requests](#commits-and-pull-requests)
 - [Part 2: Tooling reference](#part-2-tooling-reference)
-  - [Off macOS](#off-macos), [Mutation testing](#mutation-testing), [Fuzzing](#fuzzing), [Microbenchmarks](#microbenchmarks)
+  - [Off macOS](#off-macos), [Mutation testing](#mutation-testing), [Choosing engine tests](#test-affected-engine), [Fuzzing](#fuzzing), [Microbenchmarks](#microbenchmarks)
   - [Parallel worktrees](#parallel-worktrees) and [Disk usage](#disk-usage)
   - [Developer tools (`ferros-dev`)](#developer-tools)
   - [Website and docs site](#website-and-docs-site)
@@ -111,7 +111,7 @@ Tests run under [cargo-nextest](https://nexte.st), configured in `.config/nextes
 
 Both `just test` and `just test-integration` print nothing for passing tests. Set `VERBOSE=1` to see every test.
 
-While you work, run `just test-affected`. It looks at every path you changed since the merge base with `trunk`, uncommitted and untracked files included, prints the nextest filtersets it chose, and runs only those tests. A change under `crates/ferros/src/tui/`, for example, runs the CLI's unit tests and the `tui::` integration tests. Shared engine code, Cargo files and any path without a row in the table run both full suites. The table is in `scripts/test-affected.sh`; `sh scripts/test-affected.sh --plan` prints the choice without running anything. A scoped run leaves out doctests, Clippy and the source checks in `just check-boundary`, so run `just check` before you open a pull request.
+While you work, run `just test-affected`. It looks at every path you changed since the merge base with `trunk`, uncommitted and untracked files included, prints the nextest filtersets it chose, and runs only those tests. A change under `crates/ferros/src/tui/`, for example, runs the CLI's unit tests and the `tui::` integration tests. Cargo files, the test harness and any path without a row in the table run both full suites. The table is in `scripts/test-affected.sh`; `sh scripts/test-affected.sh --plan` prints the choice without running anything. Changes to the engine crates are narrowed with a recorded map, described in [How `just test-affected` chooses engine tests](#test-affected-engine). A scoped run leaves out doctests, Clippy and the source checks in `just check-boundary`, so run `just check` before you open a pull request.
 
 You can also pick the tests yourself. A bare filter matches any test whose name contains it:
 
@@ -254,6 +254,37 @@ How it works:
 - The unmutated baseline runs only the mutated package's tests. An integration test that already fails on the base therefore shows up as caught mutants rather than as a baseline failure, so run `just test-integration` first.
 
 Extra arguments are passed to cargo-mutants. If you find surviving mutants outside the scope of your PR, file an issue rather than fixing them in the same PR.
+
+<a id="test-affected-engine"></a>
+## How `just test-affected` chooses engine tests
+
+For `ferros-core`, `ferros-macos`, `ferros-controller`, `ferros-sdk` and `ferros-utils`, `just test-affected` reads a map of which test areas reached each function. `just test-affected-map` records it: it runs every test once with coverage and saves the map under `ferros/test-affected/` in the shared Git directory, so all worktrees use the same one. The map belongs to a commit, so record it on an up-to-date `trunk`:
+
+```bash
+rustup component add llvm-tools   # once, for llvm-cov and llvm-profdata
+just test-affected-map
+```
+
+Without a map, or when more than 20 merges have changed the engine, the harness or the fixtures since the newest usable one, an engine change runs both full suites, and the first lines of output say so.
+
+With a map, a changed function selects the areas that reached it. Coverage cannot see everything, so these changes still run both full suites:
+
+- editing an existing type, constant, attribute, macro or `const fn` (`allow`, `expect`, `must_use` and `doc` attributes do not count)
+- taking a trait out of an existing type's `derive`, since a hand-written impl may replace it
+- adding a method to an existing trait impl, or removing one, and any change to which `Drop` or `Deref` impls exist
+- changing a function the map does not know
+
+A new item, field or variant selects nothing by itself, because code that compiled without it cannot use it. The changed lines that do use it count as usual. One rare case is missed: a new method that is not `pub` and has the name of a trait method the type already had, because unchanged calls switch to it. The full rules are at the top of `scripts/test-affected-engine.sh`.
+
+The replay's results when this was introduced (December 2026, #1383), over 86 merged pull requests that changed the engine and added integration tests, and 7 single-function mutations run against both suites (at most 4 minutes each, so one that breaks nearly everything may list fewer failures than it causes):
+
+| Method | Missed failures | Test CPU skipped, pull requests | Test CPU skipped, mutations |
+| --- | --- | --- | --- |
+| Earlier table by directory | 0 | 0.8% (85 of 86 ran everything) | 9.8% (6 of 7 ran everything) |
+| Map by file | 0 | 9.8% (40 ran everything) | 28.9% (0 ran everything) |
+| Map by function (in use) | 0 | 13.5% (40 ran everything) | 69.9% (0 ran everything) |
+
+Two checks watch for wrong choices. When `just check` fails, it names each failed test that `just test-affected` would have skipped. `just test-affected-replay` replays changes that are known to make tests fail, from `scripts/test-affected-sample/`, and reports how many failures the current rules would miss and how much test CPU they skip. It runs no tests, but it needs one `just test-times` run for the CPU numbers. If you find a miss, add it to the sample with the fix. Run the replay after any change to the rules.
 
 <a id="fuzzing"></a>
 ## Fuzzing

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Renders the terminal captures of the docs and the landing page: tools/demo/capture/screens/
 # <name>.tape -> docs/guide/images/<name>.webp. Needs vhs and cwebp (brew install vhs webp)
-# and the released ferros on PATH. `sh tools/demo/capture/screens.sh [name...]`
+# and a release build of ferros on PATH (README.md). `sh tools/demo/capture/screens.sh [name...]`
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 demo=$(dirname "$here")

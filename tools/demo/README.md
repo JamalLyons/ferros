@@ -78,7 +78,7 @@ ffmpeg -y -ss 15.2 -i target/demo/demo.webm -t 19.8 -an \
 
 ### Async clip
 
-`assets/async-clip.mp4` is the same kind of silent clip for async: on [`dispatch`](capture/dispatch/src/main.rs), one `n` crosses a pending `.await`, then the Async Tasks view shows an order still waiting for a bench and its await chain. Like the website captures, it uses the released `ferros` on `PATH`:
+`assets/async-clip.mp4` is the same kind of silent clip for async: on [`dispatch`](capture/dispatch/src/main.rs), one `n` crosses a pending `.await`, then the Async Tasks view shows an order still waiting for a bench and its await chain. Like the website captures, it uses a release build of `ferros` on `PATH` ([how](capture/README.md#record-again)):
 
 ```sh
 mkdir -p target/demo

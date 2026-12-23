@@ -415,7 +415,7 @@ mod tests
     use gimli::constants::{
         DW_AT_byte_size, DW_AT_data_member_location, DW_AT_discr, DW_AT_discr_value, DW_AT_encoding, DW_AT_name, DW_AT_type,
         DW_ATE_unsigned, DW_TAG_base_type, DW_TAG_member, DW_TAG_namespace, DW_TAG_pointer_type, DW_TAG_structure_type,
-        DW_TAG_template_type_parameter, DW_TAG_variant, DW_TAG_variant_part,
+        DW_TAG_template_type_parameter, DW_TAG_typedef, DW_TAG_variant, DW_TAG_variant_part,
     };
     use gimli::write::{AttributeValue as W, DwarfUnit, UnitEntryId};
 
@@ -424,8 +424,9 @@ mod tests
 
     /// Build a synthetic DWARF `TypeTable` with `&str`, `alloc::string::String`
     /// (`(cap, ptr, len)` matching Rust's layout), and `core::option::Option<alloc::string::String>`
-    /// (niche `cap == u64::MAX` for `None`).
-    fn string_type_table() -> (TypeTable, TypeId, TypeId, TypeId)
+    /// (niche `cap == u64::MAX` for `None`). `typedef_usize` describes `usize` as Rust 1.101
+    /// and newer do, as a typedef of `u64` (#1387), instead of a base type.
+    fn string_type_table(typedef_usize: bool) -> (TypeTable, TypeId, TypeId, TypeId)
     {
         let endian = RunTimeEndian::Little;
         let mut unit = DwarfUnit::new(encoding(4));
@@ -448,13 +449,22 @@ mod tests
             e.set(DW_AT_byte_size, W::Data1(1));
         }
 
-        let usize_ty = unit.unit.add(root, DW_TAG_base_type);
+        let word = unit.unit.add(root, DW_TAG_base_type);
         {
-            let e = unit.unit.get_mut(usize_ty);
-            e.set(DW_AT_name, W::String(b"usize".to_vec()));
+            let e = unit.unit.get_mut(word);
+            e.set(DW_AT_name, W::String(if typedef_usize { "u64" } else { "usize" }.into()));
             e.set(DW_AT_encoding, W::Encoding(DW_ATE_unsigned));
             e.set(DW_AT_byte_size, W::Data1(8));
         }
+        let usize_ty = if typedef_usize {
+            let id = unit.unit.add(root, DW_TAG_typedef);
+            let e = unit.unit.get_mut(id);
+            e.set(DW_AT_name, W::String(b"usize".to_vec()));
+            e.set(DW_AT_type, W::UnitRef(word));
+            id
+        } else {
+            word
+        };
 
         let ptr_u8 = unit.unit.add(root, DW_TAG_pointer_type);
         {
@@ -584,7 +594,14 @@ mod tests
     #[test]
     fn decode_string_handles_option_empty_truncation_and_invalid_inputs()
     {
-        let (types, str_id, string_id, opt_id) = string_type_table();
+        for typedef_usize in [false, true] {
+            check_decode_string(typedef_usize);
+        }
+    }
+
+    fn check_decode_string(typedef_usize: bool)
+    {
+        let (types, str_id, string_id, opt_id) = string_type_table(typedef_usize);
         let endian = RunTimeEndian::Little;
         let base = Address::new(0x10_0000);
 
@@ -691,7 +708,7 @@ mod tests
         use crate::values::path::{Place, Storage};
         use crate::values::tree::describe;
 
-        let (types, _, string_id, _) = string_type_table();
+        let (types, _, string_id, _) = string_type_table(false);
         let header = Address::new(0x20_0000);
         let data = Address::new(0x10_0000);
         let string = string_bytes(16, data.value(), 6);
@@ -724,7 +741,7 @@ mod tests
         use crate::values::path::{Place, Storage};
         use crate::values::tree::{children, describe, page};
 
-        let (types, _, _, _) = string_type_table();
+        let (types, _, _, _) = string_type_table(false);
         let vec_id = types.type_named("alloc::vec::Vec<u8>").expect("Vec<u8>");
         let header = Address::new(0x20_0000);
         let data = Address::new(0x10_0000);

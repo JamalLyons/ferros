@@ -780,6 +780,18 @@ fn candidate_short_path<'a>(path: &'a str, crate_prefix: Option<&str>) -> &'a st
     path
 }
 
+/// `Rc`, `Arc` or `Weak` when `path`, without generic arguments, names that standard library
+/// type. Any module of `alloc` counts: Rust 1.101 moved them from `alloc::rc` and
+/// `alloc::sync` to `alloc::rcs::rc` and `alloc::rcs::arc`.
+pub(in crate::values) fn shared_pointer_name(path: &str) -> Option<&str>
+{
+    let (module, name) = path.strip_prefix("alloc::")?.rsplit_once("::")?;
+    let in_module = module
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':'));
+    (in_module && matches!(name, "Rc" | "Arc" | "Weak")).then_some(name)
+}
+
 fn well_known_short_path(path: &str) -> Option<&str>
 {
     let exact = match path {
@@ -816,9 +828,6 @@ fn well_known_short_path(path: &str) -> Option<&str>
         "alloc::collections::linked_list::LinkedList" => "LinkedList",
         "alloc::collections::binary_heap::BinaryHeap" => "BinaryHeap",
         "alloc::borrow::Cow" => "Cow",
-        "alloc::rc::Rc" => "Rc",
-        "alloc::sync::Arc" => "Arc",
-        "alloc::rc::Weak" | "alloc::sync::Weak" => "Weak",
         "alloc::ffi::c_str::CString" => "CString",
         "core::ffi::c_str::CStr" => "CStr",
         "std::ffi::os_str::OsString" => "OsString",
@@ -858,7 +867,7 @@ fn well_known_short_path(path: &str) -> Option<&str>
             {
                 return Some(atomic);
             }
-            return None;
+            return shared_pointer_name(path);
         }
     };
     Some(exact)
@@ -1157,6 +1166,15 @@ mod tests
             ),
             "BTreeMap<String, Arc<State>>"
         );
+        // Rust 1.101 moved the shared pointers to `alloc::rcs`.
+        for (full, short) in [
+            ("alloc::rcs::rc::Rc<my_app::State, alloc::alloc::Global>", "Rc<State>"),
+            ("alloc::rcs::arc::Arc<str, alloc::alloc::Global>", "Arc<str>"),
+            ("alloc::rcs::arc::Weak<u8, alloc::alloc::Global>", "Weak<u8>"),
+            ("alloc::rcs::rc::RcInner<u8>", "alloc::rcs::rc::RcInner<u8>"),
+        ] {
+            assert_eq!(format_rust_type_name(full, Some("my_app")), short);
+        }
     }
 
     #[test]

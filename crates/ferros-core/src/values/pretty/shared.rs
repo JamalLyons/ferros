@@ -3,17 +3,13 @@
 
 use gimli::RunTimeEndian;
 
-use super::{PrettyPrinter, fat_pointer, field, raw_layout, strings, thin_pointer, usize_value, word};
+use super::{PrettyPrinter, fat_pointer, field, is_integer_named, raw_layout, strings, thin_pointer, usize_value, word};
 use crate::types::Address;
 use crate::values::format::{ValueFormatter, ValueView};
 use crate::values::location::Unavailable;
 use crate::values::tree::{Children, children_of};
-use crate::values::types::{BaseEncoding, Member, Type, TypeId, TypeKind, TypeTable};
+use crate::values::types::{BaseEncoding, Member, Type, TypeId, TypeKind, TypeTable, shared_pointer_name};
 
-const RC_NAME: &str = "alloc::rc::Rc<";
-const ARC_NAME: &str = "alloc::sync::Arc<";
-const RC_WEAK_NAME: &str = "alloc::rc::Weak<";
-const ARC_WEAK_NAME: &str = "alloc::sync::Weak<";
 // Payload wrappers such as `Path` nest single `inner` fields around a byte slice.
 const MAX_WRAPPERS: usize = 8;
 const CELL_NAME: &str = "core::cell::Cell<";
@@ -26,19 +22,31 @@ enum SharedKind
     Arc,
 }
 
+/// Whether the type named `name` is a `Weak`, when it is an `Rc`, `Arc` or `Weak`.
+pub(in crate::values) fn is_weak_pointer(name: &str) -> Option<bool>
+{
+    split_name(name).map(|(is_weak, _)| is_weak)
+}
+
+/// Whether the `Rc`, `Arc` or `Weak` named `name` is a `Weak`, and its generic arguments.
+fn split_name(name: &str) -> Option<(bool, &str)>
+{
+    let (path, args) = name.split_once('<')?;
+    Some((shared_pointer_name(path)? == "Weak", args))
+}
+
 impl SharedKind
 {
-    /// The allocation kind, whether the pointer is a `Weak`, and the generic arguments.
-    fn from_name(name: &str) -> Option<(Self, bool, &str)>
+    /// The kind of an allocation, and its payload: an `RcInner` holds it in `value`, an
+    /// `ArcInner` in `data`. This tells an `Rc`'s `Weak` from an `Arc`'s wherever the standard
+    /// library defines them.
+    fn from_payload<'m>(value: Option<&'m Member>, data: Option<&'m Member>) -> Option<(Self, &'m Member)>
     {
-        [
-            (RC_NAME, Self::Rc, false),
-            (ARC_NAME, Self::Arc, false),
-            (RC_WEAK_NAME, Self::Rc, true),
-            (ARC_WEAK_NAME, Self::Arc, true),
-        ]
-        .into_iter()
-        .find_map(|(prefix, kind, weak)| Some((kind, weak, name.strip_prefix(prefix)?)))
+        match (value, data) {
+            (Some(payload), None) => Some((Self::Rc, payload)),
+            (None, Some(payload)) => Some((Self::Arc, payload)),
+            _ => None,
+        }
     }
 
     fn read_counter(self, value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<Count>
@@ -70,7 +78,7 @@ impl PrettyPrinter for SharedPrinter
 
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
-        ty.name.as_deref().and_then(SharedKind::from_name).is_some()
+        ty.name.as_deref().and_then(split_name).is_some()
     }
 
     fn format(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> String
@@ -132,7 +140,7 @@ impl PrettyPrinter for SharedPrinter
     fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
     {
         let types = formatter.types();
-        let (_, is_weak, _) = SharedKind::from_name(types.get(value.ty)?.name.as_deref()?)?;
+        let (is_weak, _) = split_name(types.get(value.ty)?.name.as_deref()?)?;
         if is_weak {
             return None;
         }
@@ -172,7 +180,7 @@ pub(in crate::values) enum Pointee
 fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<SharedLayout>
 {
     let ty = types.get(value.ty)?;
-    let (kind, is_weak, args) = SharedKind::from_name(ty.name.as_deref()?)?;
+    let (is_weak, args) = split_name(ty.name.as_deref()?)?;
     let non_null = field(value, "ptr", types)?;
     let pointer = field(non_null, "pointer", types)?;
     let (base, inner, len, pointer_size) = match thin_pointer(pointer, types, endian) {
@@ -187,10 +195,7 @@ fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian)
     let TypeKind::Struct(fields) = &inner.kind else {
         return None;
     };
-    let payload = fields.member(match kind {
-        SharedKind::Rc => "value",
-        SharedKind::Arc => "data",
-    })?;
+    let (kind, payload) = SharedKind::from_payload(fields.member("value"), fields.member("data"))?;
     if payload.bit_size.is_some() {
         return None;
     }
@@ -438,8 +443,7 @@ fn cell_value<'a>(cell: ValueView<'a>, types: &TypeTable) -> Option<ValueView<'a
 fn borrow_state(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<String>
 {
     let flag = cell_value(field(value, "borrow", types)?, types)?;
-    let ty = types.get(types.strip_aliases(flag.ty))?;
-    if ty.name.as_deref() != Some("isize") || !matches!(ty.kind, TypeKind::Base(BaseEncoding::Signed)) {
+    if !is_integer_named(flag.ty, "isize", BaseEncoding::Signed, types) {
         return None;
     }
     let raw = word(flag.bytes, endian)?;
@@ -450,3 +454,6 @@ fn borrow_state(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) 
         raw => format!("shared borrows: {raw}"),
     })
 }
+
+#[cfg(test)]
+mod tests;

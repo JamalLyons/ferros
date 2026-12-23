@@ -16,8 +16,8 @@ use crate::types::Address;
 use crate::values::format::{FormatOptions, ValueFormatter, ValueView, unsigned};
 use crate::values::location::value_size;
 use crate::values::pretty::{
-    CollectionKind, MapKind, SharedPointee, SharedTarget, fat_pointer, follow_shared, heap_layout, list_layout, ring_layout,
-    variant_for_tag, variant_label, variant_payload, vec_layout,
+    CollectionKind, MapKind, SharedPointee, SharedTarget, fat_pointer, follow_shared, heap_layout, is_weak_pointer,
+    list_layout, ring_layout, variant_for_tag, variant_label, variant_payload, vec_layout,
 };
 use crate::values::types::{Member, PointerKind, RustEnum, TypeId, TypeKind, TypeTable, Variant};
 
@@ -117,8 +117,6 @@ enum Shape
 }
 
 const STRING_NAME: &str = "alloc::string::String";
-const SHARED_NAMES: &[&str] = &["alloc::rc::Rc<", "alloc::sync::Arc<"];
-const WEAK_NAMES: &[&str] = &["alloc::rc::Weak<", "alloc::sync::Weak<"];
 const CELL_NAMES: &[&str] = &["core::cell::Cell<", "core::cell::RefCell<"];
 const RAW_SLICE_NAMES: &[&str] = &["*const [", "*mut [", "*const str", "*mut str"];
 const PIN_NAME: &str = "core::pin::Pin<";
@@ -200,8 +198,7 @@ impl Evaluator<'_>
                 Shape::Elements
             }
             TypeKind::Struct(_) if starts_with_any(name, RAW_SLICE_NAMES) => Shape::RawSlice,
-            TypeKind::Struct(_) if starts_with_any(name, SHARED_NAMES) => Shape::Shared { weak: false },
-            TypeKind::Struct(_) if starts_with_any(name, WEAK_NAMES) => Shape::Shared { weak: true },
+            TypeKind::Struct(_) if let Some(weak) = is_weak_pointer(name) => Shape::Shared { weak },
             TypeKind::Struct(_) if name.starts_with(PIN_NAME) => Shape::Pin,
             TypeKind::Struct(_) if starts_with_any(name, CELL_NAMES) => Shape::Cell,
             TypeKind::Struct(_) | TypeKind::Tuple(_) | TypeKind::Union(_) if !ty.declaration => Shape::Members,

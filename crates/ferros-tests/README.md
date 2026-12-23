@@ -437,7 +437,14 @@ The filter is `values_release::` for `older` and `values` for the other entries.
 You can also pass a rustup toolchain name such as `just test-values 1.95`. Fixtures
 require Rust 1.85 or newer.
 
-The CI jobs compile only the value fixtures. `integration-macos` packs its test binary, the
+`.github/workflows/values-watch.yml` runs the same areas every night with Rust `beta` and
+`nightly`, about six weeks before a std change is stable. `scripts/values-watch.sh run DIR beta
+nightly` compares each with the pinned toolchain: a test counts only when it fails with the
+upcoming one and passes with the pinned one, three attempts each. `scripts/values-watch.sh issue
+DIR` then opens one issue labelled `values-watch`, or rewrites the open one. A toolchain that
+could not be tested fails the job, and that night's report does not replace an open issue.
+
+The CI jobs in `rust.yml` compile only the value fixtures. `integration-macos` packs its test binary, the
 other fixtures and signed `ferros` with `just values-bundle`, and `just test-values` unpacks
 that file over `target/` when `FERROS_VALUES_BUNDLE` names it. The test binary holds absolute
 paths, so a bundle works only in a checkout at the path it was built in. In a fresh
@@ -463,7 +470,8 @@ raw too and carry no note of their own. The command still succeeds. The release 
 each compilation unit's `DW_AT_producer`. Units that name no rustc release (C code) and
 layouts rustc itself defines (enums, references, slices, `str`, boxes, trait objects) are
 not limited. A layout no probe recognises inside the window prints raw fields and
-`<unrecognized layout>`. `just test-values older` checks the fallback, and so does the
+`<unrecognized layout>`, and `query` on it is an error, as it is on a value older than the
+window. `just test-values older` checks the fallback, and so does the
 mock test `std_values_older_than_the_window_show_raw_fields_and_one_note` in
 `tests/portable/backend_mock/values.rs`, which runs everywhere.
 

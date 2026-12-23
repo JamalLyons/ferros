@@ -88,6 +88,30 @@ fn std_values_follow_the_debuggee_release()
     });
 }
 
+/// `query` lists the elements of a standard library value only when its layout is known. For
+/// an older release it is an error, not a length read from the raw fields (#1387).
+#[test]
+fn query_needs_a_layout_the_printers_know()
+{
+    let release = RustRelease::parse(fixture_rustc()).expect("a fixture release");
+    let _ = transcript::ferros_bin();
+    harness::run(move |t| {
+        let fixture = fixture!("values_shared");
+        let break_at = format!("break values_shared.rs:{}", fixture.marker_line("inspect"));
+        let commands = vec![break_at.as_str(), "continue", "query rc_slice | len", "quit"];
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let context = format!("rustc {release}\nstdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
+        if release.is_supported() {
+            assert!(run.stdout.lines().any(|line| line.trim_end() == "2"), "{context}");
+            assert!(!run.stderr.contains("error:"), "{context}");
+        } else {
+            let note = older_release_note(release);
+            let reason = format!("`rc_slice`: {}", note.trim_matches(['<', '>']));
+            assert!(run.stderr.contains(&reason), "{context}");
+        }
+    });
+}
+
 /// The window in the `JustFile` agrees with `OLDEST_SUPPORTED`: `fixture_oldest` is that
 /// release, `fixture_older` the one before it, and `fixture_middle` lies inside. This test
 /// launches nothing: it reads the `JustFile`.

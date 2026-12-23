@@ -232,20 +232,24 @@ impl TypeTable
     #[must_use]
     pub fn strip_aliases(&self, id: TypeId) -> TypeId
     {
-        let mut current = id;
-        for _ in 0..ALIAS_DEPTH {
-            let Some(ty) = self.get(current) else {
-                break;
-            };
-            match ty.kind {
-                TypeKind::Typedef(Some(target))
-                | TypeKind::Qualified {
-                    target: Some(target), ..
-                } => current = target,
-                _ => break,
-            }
-        }
-        current
+        self.alias_chain(id).last().unwrap_or(id)
+    }
+
+    /// Whether `id` is named `name`, or is an alias of a type that is.
+    pub(in crate::values) fn is_named(&self, id: TypeId, name: &str) -> bool
+    {
+        self.alias_chain(id)
+            .any(|id| self.get(id).is_some_and(|ty| ty.name.as_deref() == Some(name)))
+    }
+
+    /// `id`, then each type its typedefs and qualifiers lead to.
+    fn alias_chain(&self, id: TypeId) -> impl Iterator<Item = TypeId>
+    {
+        std::iter::successors(Some(id), |&id| match self.get(id)?.kind {
+            TypeKind::Typedef(target) | TypeKind::Qualified { target, .. } => target,
+            _ => None,
+        })
+        .take(ALIAS_DEPTH + 1)
     }
 
     fn unit_at(&self, offset: usize) -> Option<&IndexedUnit>

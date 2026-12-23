@@ -1,0 +1,80 @@
+name: Values on upcoming Rust
+
+# Prints values from programs built with Rust beta and nightly, and keeps one issue up to
+# date when the text differs from the pinned toolchain's. A std layout change then shows up
+# about six weeks before it reaches a stable release (#1387); the values-toolchains job in
+# rust.yml covers released toolchains. The logic is in scripts/values-watch.sh.
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: values-watch
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Runs code built by unreleased compilers, so it gets no write permission.
+  values:
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      report: ${{ steps.report.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    # Restores the cache integration-macos in rust.yml saves on trunk; saves none of its own.
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        # `key` of that job plus its id, as rust-cache joins them.
+        shared-key: integration-macos-integration-macos
+        save-if: false
+    - name: Install just
+      run: brew install just
+    # Same runner setup as integration-macos in rust.yml; the tests still run without sudo.
+    - name: Allow task_for_pid without a dialog (runner setup)
+      run: sudo security authorizationdb write system.privilege.taskport allow
+    - name: Install cargo-nextest
+      uses: taiki-e/install-action@v2.90.5
+      with:
+        tool: nextest
+    - name: Value areas
+      env:
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        sh scripts/values-watch.sh run target/values-watch beta nightly
+    # Also after a failure: one toolchain that did not build does not hide the other's result.
+    - name: Upload the report
+      id: report
+      if: ${{ !cancelled() && hashFiles('target/values-watch/status') != '' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: values-watch
+        path: |
+          target/values-watch/report.md
+          target/values-watch/status
+
+  issue:
+    needs: values
+    if: ${{ !cancelled() && needs.values.outputs.report != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/download-artifact@v4
+      with:
+        name: values-watch
+        path: values-watch
+    - name: Open or update the issue
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: sh scripts/values-watch.sh issue values-watch

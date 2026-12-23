@@ -21,7 +21,7 @@ pub(crate) use self::futures::{
     survives_move,
 };
 pub(super) use self::maps::{MapKind, map_entries};
-pub(super) use self::shared::{Pointee as SharedPointee, SharedTarget, follow_shared};
+pub(super) use self::shared::{Pointee as SharedPointee, SharedTarget, follow_shared, is_weak_pointer};
 pub(crate) use self::strings::decode_string;
 pub(super) use self::strings::{is_text, text_data};
 pub(crate) use self::sync::LockPrinter;
@@ -137,11 +137,20 @@ fn word(bytes: &[u8], endian: RunTimeEndian) -> Option<u64>
 
 fn usize_value(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<u64>
 {
-    let ty = types.get(types.strip_aliases(value.ty))?;
-    if ty.name.as_deref() != Some("usize") || !matches!(ty.kind, TypeKind::Base(BaseEncoding::Unsigned)) {
+    if !is_integer_named(value.ty, "usize", BaseEncoding::Unsigned, types) {
         return None;
     }
     word(value.bytes, endian)
+}
+
+/// Whether `ty` is the integer type `name`. Before Rust 1.101 `usize` and `isize` are base
+/// types; since then they are typedefs of `u64` and `i64`.
+fn is_integer_named(ty: TypeId, name: &str, encoding: BaseEncoding, types: &TypeTable) -> bool
+{
+    types.is_named(ty, name)
+        && types
+            .get(types.strip_aliases(ty))
+            .is_some_and(|base| matches!(base.kind, TypeKind::Base(found) if found == encoding))
 }
 
 fn thin_pointer(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<(Address, TypeId)>
@@ -167,6 +176,7 @@ pub(in crate::values) fn fat_pointer(
 
 fn raw_layout(value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> String
 {
+    formatter.note_unrecognized_layout(value.ty);
     let types = formatter.types();
     let fields = types.get(types.strip_aliases(value.ty)).and_then(|ty| {
         let TypeKind::Struct(layout) = &ty.kind else {

@@ -48,6 +48,8 @@
 //! Elements are what a value tree expands the value to (see `values/tree`): a sequence's
 //! elements, a map's values named by key, a set's keys, a struct's fields. A reference,
 //! `Box`, `Rc` or `Arc` to a collection is followed first.
+//! A standard library value whose layout the printers do not know is an error: its raw
+//! fields are not its elements.
 //!
 //! A query only reads memory: it calls no target function and does no arithmetic. Every
 //! walk is held to a [`QueryBudget`] (by default 100,000 elements visited, 16 MiB read and

@@ -366,6 +366,24 @@ pub(crate) fn summary(place: &Place, formatter: &mut ValueFormatter<'_>) -> Stri
     }
 }
 
+/// Why the elements of `place`, which expands to `children`, are not known: a release older
+/// than the printers know compiled it, or it is a leaf because it is unavailable or its
+/// layout is not recognized. `None` for any other leaf, such as an empty collection.
+pub(crate) fn unreadable_elements(
+    place: &Place,
+    children: Option<&Children>,
+    formatter: &mut ValueFormatter<'_>,
+) -> Option<String>
+{
+    let older = formatter.older_release_reason(place.ty);
+    if older.is_some() || children.is_some() {
+        return older;
+    }
+    formatter.unreadable_reason(|formatter| {
+        summary(place, formatter);
+    })
+}
+
 /// What `place` expands to, or `None` for a leaf.
 pub(crate) fn children(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<Children>
 {

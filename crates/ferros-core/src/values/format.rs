@@ -158,6 +158,9 @@ pub struct ValueFormatter<'a>
     last_unavailable: Option<String>,
     // Why the latest top-level value is unavailable as a whole.
     whole_unavailable: Option<String>,
+    // The type of the first value in this top-level value whose layout its printer does not
+    // know.
+    unrecognized_layout: Option<String>,
     // Target ranges read ahead of use, served to `read_memory`. A formatter lives within
     // one stop and never writes, so the bytes stay current.
     cache: BTreeMap<Address, Vec<u8>>,
@@ -216,6 +219,7 @@ impl<'a> ValueFormatter<'a>
             in_older_release: false,
             last_unavailable: None,
             whole_unavailable: None,
+            unrecognized_layout: None,
             cache: BTreeMap::new(),
             cached_bytes: 0,
             bytes_read: 0,
@@ -406,6 +410,7 @@ impl<'a> ValueFormatter<'a>
             self.remaining = MAX_NODES;
             self.last_unavailable = None;
             self.whole_unavailable = None;
+            self.unrecognized_layout = None;
         }
         if self.remaining == 0 {
             return ELLIPSIS.to_owned();
@@ -439,6 +444,38 @@ impl<'a> ValueFormatter<'a>
     pub(crate) fn whole_unavailable(&mut self) -> Option<String>
     {
         self.whole_unavailable.take()
+    }
+
+    /// Record that a printer matched a value whose layout it does not know.
+    pub(super) fn note_unrecognized_layout(&mut self, ty: TypeId)
+    {
+        if self.unrecognized_layout.is_none() {
+            let name = self.types().get(ty).and_then(|ty| ty.name.clone());
+            self.unrecognized_layout = Some(name.unwrap_or_else(|| "the value".to_owned()));
+        }
+    }
+
+    /// Why the value `render` renders does not show what it holds: it is unavailable as a
+    /// whole, or its layout, or that of a value in it, is not one the printers know.
+    pub(super) fn unreadable_reason(&mut self, render: impl FnOnce(&mut Self)) -> Option<String>
+    {
+        // The caller's limits may hide the part that is not recognized.
+        let options = std::mem::take(&mut self.options);
+        render(self);
+        self.options = options;
+        self.whole_unavailable()
+            .or_else(|| Some(format!("unrecognized layout of {}", self.unrecognized_layout.take()?)))
+    }
+
+    /// The note for a standard library value from a release older than the printers know.
+    pub(super) fn older_release_reason(&self, id: TypeId) -> Option<String>
+    {
+        let types = self.types();
+        let ty = types.get(types.strip_aliases(id))?;
+        let release = types.release(id).filter(|release| !release.is_supported())?;
+        self.printer(&ty)?
+            .reads_std_layout(&ty)
+            .then(|| older_release_note(release).trim_matches(['<', '>']).to_owned())
     }
 
     /// The text of a value that cannot be read, kept as the latest unavailable reason.

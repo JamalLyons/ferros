@@ -1365,10 +1365,9 @@ fn run_session(
     };
     info!("{message}");
     if let Some((startup, mut settings)) = tui {
-        // The TUI turns the signals into messages of its own.
-        drop((input, out, err, termination));
+        drop((input, out, err));
         settings.notices = notices.take();
-        return tui::run(debugger, &message, startup, *settings);
+        return tui::run(debugger, &message, startup, *settings, termination);
     }
     let Some(framing) = wire else {
         let _ = writeln!(out, "{message}");

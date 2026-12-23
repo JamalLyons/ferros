@@ -52,9 +52,8 @@ static ENDING: AtomicBool = AtomicBool::new(false);
 /// [module documentation](self). Only one should be alive at a time.
 pub struct Watch
 {
-    /// Dropping it joins the watcher thread, so a front end that returns while a signal is
-    /// being served waits here for the exit.
-    _signals: SignalWatch,
+    /// `None` only while dropping.
+    signals: Option<SignalWatch>,
 }
 
 impl Watch
@@ -66,7 +65,7 @@ impl Watch
     {
         CURRENT.lock().unwrap_or_else(PoisonError::into_inner).watching = true;
         match platform::watch_termination_signals(end) {
-            Ok(signals) => Some(Self { _signals: signals }),
+            Ok(signals) => Some(Self { signals: Some(signals) }),
             Err(error) => {
                 warn!("cannot catch SIGTERM and SIGHUP: {error}");
                 *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = Current::default();
@@ -80,7 +79,9 @@ impl Drop for Watch
 {
     fn drop(&mut self)
     {
-        // While a signal is being served its thread keeps the lock until the process exits.
+        // First end and join the watcher thread: a signal it is serving still needs the
+        // controller, and a front end that returns meanwhile waits here for the exit.
+        drop(self.signals.take());
         *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = Current::default();
     }
 }

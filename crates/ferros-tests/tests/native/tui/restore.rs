@@ -45,6 +45,23 @@ fn wait_for_state(pid: u32, letter: char, tui: &TuiScreen)
     }
 }
 
+/// The first child of `parent`, as soon as there is one.
+fn first_child(parent: u32) -> u32
+{
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let children = Command::new("/usr/bin/pgrep")
+            .args(["-P", &parent.to_string()])
+            .output()
+            .expect("run pgrep");
+        let children = String::from_utf8_lossy(&children.stdout).into_owned();
+        if let Some(child) = children.lines().next().and_then(|line| line.trim().parse().ok()) {
+            return child;
+        }
+        assert!(Instant::now() < deadline, "process {parent} has no child");
+    }
+}
+
 /// Every flag of a cooked terminal with echo is set in `modes`.
 fn assert_cooked(modes: &TerminalModes, when: &str, tui: &TuiScreen)
 {
@@ -167,6 +184,31 @@ fn sigterm_detaches_an_attached_program_and_leaves_it_running()
             "the attached program exited\n{}",
             tui.dump()
         );
+    });
+}
+
+/// `SIGTERM` at any point of the start, from before the attach to the first screen, ends
+/// ferros and leaves the program alive: no moment between the watcher that covers the start
+/// and the TUI's own is uncovered (#1389).
+#[test]
+fn sigterm_while_the_tui_starts_never_kills_an_attached_program()
+{
+    run(|t| {
+        for delay in (0..=140).step_by(20) {
+            let mut target = t.spawn(&fixture!("loop_counter"), &["1000000"]);
+            let tag = t.tag();
+            let mut tui = TuiScreen::attach(&tag, target.pid().raw());
+            let ferros = first_child(tui.wrapper_pid());
+            std::thread::sleep(Duration::from_millis(delay));
+
+            kill("TERM", &ferros.to_string());
+            let _ = tui.wait_exit();
+            assert!(
+                matches!(target.try_wait(), Ok(None)),
+                "SIGTERM {delay} ms into the start killed the program\n{}",
+                tui.dump()
+            );
+        }
     });
 }
 

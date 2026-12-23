@@ -227,11 +227,12 @@ fn attached_program_survives(front_end: FrontEnd)
                 let what = format!("{front_end:?}, {name}, stopped: {stopped}");
                 let (mut target, gate) = spawn_gated(t, &fixture);
                 let mut ferros = Ferros::attach(t, front_end, target.pid().raw(), &fixture);
+                // The gate opens only now: a program let go before the attach could end first.
+                wait_for_continue(&mut ferros);
                 if stopped {
                     std::fs::write(&gate, b"exit\n").expect("open exit gate");
                     ferros.wait_stopped();
                 } else {
-                    wait_for_continue(&mut ferros);
                     wait_running(target.pid());
                 }
 
@@ -321,6 +322,25 @@ fn attached_program_survives_sigterm_while_it_hits_a_conditional_breakpoint()
 
             signal(session.pid(), "-TERM");
             assert_eq!(session.wait_exit().0.code(), Some(143), "after {delay} ms");
+            assert_runs_to_its_end(&mut target, &gate, &format!("after {delay} ms"));
+        }
+    });
+}
+
+/// The signal arrives before, during or just after the attach.
+#[test]
+fn attached_program_survives_sigterm_during_the_attach()
+{
+    run(|t| {
+        let fixture = fixture!("loop_counter");
+        for delay in (0..=70).step_by(10) {
+            let (mut target, gate) = spawn_gated(t, &fixture);
+            let session = JsonSession::attach(t.tag(), &["attach", "--json"], target.pid().raw());
+            std::thread::sleep(Duration::from_millis(delay));
+
+            signal(session.pid(), "-TERM");
+            let (status, _) = session.wait_exit();
+            assert!(!status.success(), "after {delay} ms: {status}");
             assert_runs_to_its_end(&mut target, &gate, &format!("after {delay} ms"));
         }
     });

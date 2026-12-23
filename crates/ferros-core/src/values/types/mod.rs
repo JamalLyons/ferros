@@ -57,6 +57,7 @@ use std::sync::{Arc, RwLock};
 
 use gimli::{DebuggingInformationEntry, EntriesTreeNode, RunTimeEndian};
 
+pub(in crate::values) use self::display::shared_pointer_name;
 // Used only by `crate::test_util`; gated so a default build does not warn on them.
 #[cfg(any(test, feature = "test-util"))]
 pub use self::display::{display_type_name, rust_type_name, rust_type_names};

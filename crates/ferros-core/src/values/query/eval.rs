@@ -371,7 +371,8 @@ fn test(filter: &Filter, place: &Place, types: &TypeTable, formatter: &mut Value
 const MAX_DEREFS: usize = 8;
 
 /// The collection `place` is, after following references and owning pointers to it.
-/// `None` for an empty collection, which has no children.
+/// `None` for an empty collection, which has no children. A value whose layout the printers
+/// do not know is an error, not an empty collection.
 fn collection(mut place: Place, types: &TypeTable, formatter: &mut ValueFormatter<'_>) -> Result<Option<Place>, String>
 {
     for _ in 0..MAX_DEREFS {
@@ -382,7 +383,11 @@ fn collection(mut place: Place, types: &TypeTable, formatter: &mut ValueFormatte
             let name = types.get(place.ty).and_then(|ty| ty.name.clone());
             return Err(format!("{} has no elements", name.as_deref().unwrap_or("the value")));
         }
-        let Some(children) = tree::children(&place, formatter) else {
+        let children = tree::children(&place, formatter);
+        if let Some(reason) = tree::unreadable_elements(&place, children.as_ref(), formatter) {
+            return Err(reason);
+        }
+        let Some(children) = children else {
             return Ok(None);
         };
         if children.kind() != ChildKind::Pointee {

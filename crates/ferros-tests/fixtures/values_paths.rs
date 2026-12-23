@@ -1,6 +1,7 @@
 //! Values reached by `print <path>`: fields, tuple fields, indexes and dereferences,
 //! through smart pointers, cells and containers. `value_tree` holds values the value-tree
-//! test expands. `--overflow` panics on a subtraction whose operands the stop evaluates.
+//! test expands. `--overflow` panics on a subtraction whose operands the stop evaluates;
+//! `--unwrap-err` and `--bad-index` panic with a message the standard library formats.
 #![expect(dead_code, reason = "the debugger reads these fields; the program does not")]
 
 use std::borrow::Cow;
@@ -108,8 +109,26 @@ fn subtract(c: &Pair) -> u32
     a.b - c.d // BREAK: subtract_overflow
 }
 
+/// Panics with a message formatted from the error or the index (`black_box` hides both).
+#[inline(never)]
+fn formatted_panic(unwrap: bool) -> u32
+{
+    if unwrap {
+        return black_box(Err::<u32, String>("no such job".to_owned())).unwrap();
+    }
+    let values = black_box([10_u32, 20, 30]);
+    values[black_box(7)]
+}
+
 fn main()
 {
+    for (mode, unwrap) in [("--unwrap-err", true), ("--bad-index", false)] {
+        if std::env::args().any(|arg| arg == mode) {
+            std::panic::set_hook(Box::new(|_| {}));
+            black_box(formatted_panic(unwrap));
+            return;
+        }
+    }
     if std::env::args().any(|arg| arg == "--overflow") {
         std::panic::set_hook(Box::new(|_| {}));
         black_box(subtract(&Pair { b: 0, d: black_box(5) }));

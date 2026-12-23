@@ -145,21 +145,29 @@ fn vec_deque_head() -> &'static str
     }
 }
 
+/// The error for a field only `weak`'s payload has. Rust 1.101 moved `Weak` to `alloc::rcs`.
+fn weak_field_error() -> &'static str
+{
+    if fixture_rustc_at_least(101) {
+        "cannot evaluate 'weak.id': `weak.id`: no field `id` in alloc::rcs::rc::Weak<ferros_fixture_values_paths::Named, \
+         alloc::alloc::Global>; dereference the Weak first, as in `(*weak).id`"
+    } else {
+        "cannot evaluate 'weak.id': `weak.id`: no field `id` in alloc::rc::Weak<ferros_fixture_values_paths::Named, \
+         alloc::alloc::Global>; dereference the Weak first, as in `(*weak).id`"
+    }
+}
+
 #[test]
 fn print_follows_smart_pointers_and_indexes_more_containers()
 {
-    const FAILURES: &[(&str, &str)] = &[
+    let failures = vec![
         ("*dangling", "cannot evaluate '*dangling': `*dangling`: dangling Weak"),
         ("*empty_weak", "cannot evaluate '*empty_weak': `*empty_weak`: dangling Weak"),
         (
             "vd[4]",
             "cannot evaluate 'vd[4]': `vd[4]`: index 4 is out of bounds for length 4",
         ),
-        (
-            "weak.id",
-            "cannot evaluate 'weak.id': `weak.id`: no field `id` in alloc::rc::Weak<ferros_fixture_values_paths::Named, \
-             alloc::alloc::Global>; dereference the Weak first, as in `(*weak).id`",
-        ),
+        ("weak.id", weak_field_error()),
         (
             "raw_slice[1]",
             "cannot evaluate 'raw_slice[1]': `raw_slice[1]`: cannot index *const [u16]; dereference the raw pointer first, \
@@ -223,7 +231,7 @@ fn print_follows_smart_pointers_and_indexes_more_containers()
         ("v[0o2]", "u32 = 30"),
         ("v[0_0]", "u32 = 10"),
     ];
-    print_paths("inspect", samples, FAILURES);
+    print_paths("inspect", samples, failures);
 }
 
 #[test]
@@ -369,19 +377,42 @@ fn source_line_operands_at_a_subtract_overflow_panic()
     });
 }
 
+/// The stop line of `catch panic` shows a message the standard library formatted. The payload
+/// is decoded through the debuggee's `String` type, so it follows the debuggee toolchain (#1387).
+#[test]
+fn catch_panic_shows_the_message_of_an_unwrap_and_a_failed_index()
+{
+    const COMMANDS: &[&str] = &["catch panic", "continue", "kill", "quit"];
+    const CASES: &[(&str, &str)] = &[
+        (
+            "--unwrap-err",
+            r#"called `Result::unwrap()` on an `Err` value: "no such job""#,
+        ),
+        ("--bad-index", "index out of bounds: the len is 3 but the index is 7"),
+    ];
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("values_paths");
+        for &(mode, message) in CASES {
+            let run = transcript::launch_batch(&t.tag(), &fixture, &[mode], COMMANDS);
+            assert!(run.stdout.contains(message), "{mode}\n{}\n{}", run.stdout, run.stderr);
+        }
+    });
+}
+
 /// Print every path at the given fixture marker. Each sample renders as
 /// `<path>: <expected>`; the failures print exactly the expected errors, in order.
 fn print_paths(
     marker: &'static str,
     samples: impl AsRef<[(&'static str, &'static str)]> + Send + 'static,
-    failures: &'static [(&'static str, &'static str)],
+    failures: impl AsRef<[(&'static str, &'static str)]> + Send + 'static,
 )
 {
     let _ = transcript::ferros_bin();
     harness::run(move |t| {
         let fixture = fixture!("values_paths");
         let break_at = format!("break values_paths.rs:{}", fixture.marker_line(marker));
-        let samples = samples.as_ref();
+        let (samples, failures) = (samples.as_ref(), failures.as_ref());
         let prints: Vec<_> = samples
             .iter()
             .chain(failures)

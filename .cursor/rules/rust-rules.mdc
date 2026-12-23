@@ -1,8 +1,0 @@
----
-alwaysApply: false
-description: Points Ferros work at AGENTS.md, which is the source of truth
----
-
-# Ferros
-
-[`AGENTS.md`](../../AGENTS.md) is the source of truth for what this repository is, how it is built and tested, and which crates may contain operating-system code. Read it before editing. This rule is not applied automatically.

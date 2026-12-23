@@ -1,5 +1,0 @@
-{
-  "name": "ferros-rust-analyzer",
-  "description": "rust-analyzer for this repository, with its own target directory",
-  "version": "1.0.0"
-}

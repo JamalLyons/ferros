@@ -494,7 +494,7 @@ ferros-dev test-times [--suite test|test-integration] [--filter FILTERSET] [--ru
 - **CPU** is the user plus system time of the test process and every descendant that was waited for: `ferros`, fixtures, a compiler. It limits how many agents fit on one Mac.
 - **Waiting** is wall time minus CPU: sleeps, timeouts, settle windows. It only makes one run longer. On a busy machine it includes time spent queued for a core, so use an idle one. A test that keeps several cores busy can hide its waiting.
 
-Every test's times go to `target/test-times/test-times.json`. With `--runs`, times are medians. The exit status is 0 even when tests failed (they are named on stderr), 1 when a suite failed for another reason, and 2 on a usage or setup error. Use [`bench-agents`](#bench-agents) for the before-and-after numbers of a change to the whole loop.
+Every test's times go to `target/test-times/test-times.json`. With `--runs`, times are medians. The exit status is 0 even when tests failed (they are named on stderr), 1 when a suite failed for another reason or no test ran, and 2 on a usage or setup error. Use [`bench-agents`](#bench-agents) for the before-and-after numbers of a change to the whole loop.
 
 <a id="signed-ferros"></a>
 ### `signed-ferros`

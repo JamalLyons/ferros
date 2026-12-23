@@ -47,7 +47,8 @@ enum TestTimes {
         for a core.
 
         Exit status: 0 measured (test failures are reported, not an error), 1 a suite failed
-        for another reason (a build error, a leaked fixture), 2 usage or setup error.
+        for another reason (a build error, a leaked fixture) or no test ran, 2 usage or
+        setup error.
         """
 
     // MARK: - Arguments (pure)

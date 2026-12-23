@@ -384,7 +384,7 @@ warm-seed:
     if [ "$(uname -s)" = Darwin ]; then
         echo "warm-seed: [3/$steps] signed ferros (tools/ferros-dev/run.sh signed-ferros)"
         nice -n 10 sh tools/ferros-dev/run.sh signed-ferros >/dev/null
-        # The flags and target directory of ferros_macos_test_hooks_are_unreachable_without_test_util
+        # The target directory and flags (plus `-A warnings`) of ferros_macos_test_hooks_are_unreachable_without_test_util
         # (crates/ferros-lints/tests/platform_boundary.rs): cold, that test takes 45 CPU seconds.
         echo "warm-seed: [4/$steps] rustdoc JSON of ferros-macos (just check-boundary)"
         # shellcheck disable=SC2086 # $cargo_quiet is empty or one word

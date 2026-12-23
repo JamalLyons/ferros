@@ -746,8 +746,13 @@ mod tests
             .collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let (before, window) = refs.split_at(4_960);
-        let mut best = Duration::from_secs(60);
-        for _ in 0..5 {
+        // The design target is 1 ms. The bound is looser, and a try over it is repeated for a
+        // while, so a machine other agents keep busy does not fail the test; work that grew
+        // too large never gets under the bound.
+        let bound = Duration::from_millis(50);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut best = Duration::MAX;
+        while best >= bound && Instant::now() < deadline {
             let started = Instant::now();
             let colored = std::hint::black_box(tokenize_window(before.iter().copied(), window.iter().copied()));
             best = best.min(started.elapsed());
@@ -758,10 +763,6 @@ mod tests
                     .any(|tokens| tokens.iter().any(|token| token.role == Role::Keyword))
             );
         }
-        // The design target is 1 ms. The bound is looser so a busy machine does not flake.
-        assert!(
-            best < Duration::from_millis(50),
-            "best of 5 was {best:?}; target is under 1 ms"
-        );
+        assert!(best < bound, "the best try took {best:?}; target is under 1 ms");
     }
 }

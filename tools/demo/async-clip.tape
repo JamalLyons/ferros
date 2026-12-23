@@ -3,7 +3,7 @@
 # view shows a task that is still waiting for a bench, and where.
 #
 # How to render it and cut assets/async-clip.mp4: README.md, "Async clip". It uses the
-# released `ferros` on PATH, like the captures.
+# `ferros` on PATH, a release build like the one for the captures.
 
 Output target/demo/async-clip.webm
 Output target/demo/async-clip.txt

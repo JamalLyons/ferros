@@ -1,6 +1,6 @@
 # Website recordings
 
-Every debugger session the website shows was recorded here, from a released `ferros`. Nothing in the results is edited by hand: to change what the site shows, change the program, the tape or the script and record again.
+Every debugger session the website shows was recorded here, from a release build of the version the site names. Nothing in the results is edited by hand: to change what the site shows, change the program, the tape or the script and record again.
 
 | Recording | Program | Written to |
 | --- | --- | --- |
@@ -11,15 +11,20 @@ Every debugger session the website shows was recorded here, from a released `fer
 
 ## Record again
 
-After a release, set `release` in `website/src/data/site.ts`, install that version, then:
+This is part of the release PR ([Releasing](../../../CONTRIBUTING.md#releasing)), before the version is published. Set the version in the root `Cargo.toml` and `Cargo.lock`, and `release` in `website/src/data/site.ts`. Then build that version and record with it first on `PATH`:
 
 ```sh
-brew upgrade ferros                                   # `ferros` and `ferros-mcp` on PATH
+sh scripts/permits.sh cargo build --release --locked -p ferros -p ferros-mcp
+just sign-debugger target/release/ferros
+target/release/ferros --version                       # the new version
 cargo build --manifest-path tools/demo/Cargo.toml
 cargo build --manifest-path tools/demo/capture/dispatch/Cargo.toml
-node tools/demo/capture/capture.mjs                   # or name some: shipyard dispatch agent
-sh tools/demo/capture/screens.sh                      # needs: brew install vhs webp
+# `capture.mjs` takes names (shipyard dispatch agent); `screens.sh` needs `brew install vhs webp`.
+PATH="$PWD/target/release:$PATH" node tools/demo/capture/capture.mjs
+PATH="$PWD/target/release:$PATH" sh tools/demo/capture/screens.sh
 ```
+
+To record the published version again later, use the one from Homebrew: leave out the `PATH` part.
 
 `capture.mjs` refuses to run if `ferros --version` is not the release the site names, and refuses to write a file that holds a home path or a memory address. `FERROS_BIN` and `FERROS_MCP_BIN` point it at other binaries.
 

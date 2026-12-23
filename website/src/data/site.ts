@@ -1,5 +1,5 @@
-// Facts every page repeats. The release is the newest published tag; the install command
-// and the recordings in `recordings/` belong to it.
+// Facts every page repeats. The release is the newest published tag, or in a release PR the one
+// about to be published; the install command and the recordings in `recordings/` belong to it.
 export const site = 'https://ferros.jamallyons.com';
 export const repo = 'https://github.com/JamalLyons/ferros';
 export const discord = 'https://discord.gg/THJnqmUSuC';

@@ -57,6 +57,18 @@ opt-level = 3
 [profile.dev.package.bstr]
 opt-level = 3
 
+# What the TUI draws and measures text with: its tests render thousands of frames.
+[profile.dev.package.ratatui-core]
+opt-level = 3
+[profile.dev.package.ratatui-widgets]
+opt-level = 3
+[profile.dev.package.unicode-segmentation]
+opt-level = 3
+[profile.dev.package.unicode-width]
+opt-level = 3
+[profile.dev.package.compact_str]
+opt-level = 3
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 # `cfg(fuzzing)`: set by cargo-fuzz for the check functions its targets call.

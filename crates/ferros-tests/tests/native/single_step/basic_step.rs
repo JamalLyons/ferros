@@ -199,11 +199,12 @@ fn stepping_an_exited_thread_is_not_found()
 #[test]
 fn detach_after_a_step_leaves_the_process_running()
 {
-    const SHORT_LOOP: &str = "300";
     const EXIT_TIMEOUT: Duration = Duration::from_secs(20);
 
     harness::run_with_timeout(Duration::from_secs(60), |t| {
-        let target = t.spawn(&fixture!("loop_counter"), &[SHORT_LOOP]);
+        let (_, gate) = t.scratch_file("ferros-detach-after-step", ".gate");
+        let gate_arg = gate.to_str().expect("UTF-8 gate path");
+        let target = t.spawn(&fixture!("loop_counter"), &["1", "--exit-gate", gate_arg]);
         let pid = target.pid();
         let mut session = ferros_macos::new_session().expect("MacOSBackend::new");
         session.attach(pid).expect("attach");
@@ -225,6 +226,7 @@ fn detach_after_a_step_leaves_the_process_running()
             );
             std::thread::sleep(Duration::from_millis(50));
         }
+        std::fs::write(&gate, b"exit\n").expect("open exit gate");
         // It is still this test's child: collect its status once it exits by itself, and
         // require a clean exit (a crash or kill would also leave a zombie).
         let mut target = target;

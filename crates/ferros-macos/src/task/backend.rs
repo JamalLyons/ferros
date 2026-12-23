@@ -539,7 +539,7 @@ impl Backend for MacOSBackend
             }
             let replied = if sent {
                 ack_rx
-                    .recv_timeout(EXCEPTION_REPLY_TIMEOUT)
+                    .recv_timeout(self.reply_faults.take_continue_ack_timeout(EXCEPTION_REPLY_TIMEOUT))
                     .map_err(|_| "the exception handler did not answer")
             } else {
                 Err("the exception handler is not running")

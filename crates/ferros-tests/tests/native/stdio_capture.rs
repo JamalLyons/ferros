@@ -5,6 +5,7 @@
 #![cfg(target_os = "macos")]
 
 use std::io::Read;
+use std::process::Command;
 use std::time::Duration;
 
 use ferros_controller::{
@@ -466,8 +467,10 @@ fn a_detached_captured_program_keeps_writing()
     harness::run(|t| {
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
+        let backend = ferros_macos::MacOSBackend::new().expect("backend");
+        let child = backend.child_cleanup();
         let controller = Controller::spawn_capturing(
-            ferros_macos::new_session().expect("session"),
+            ferros_macos::session_with(backend),
             ControllerOptions::default(),
             Box::new(PipeCapture::new()),
         )
@@ -482,14 +485,20 @@ fn a_detached_captured_program_keeps_writing()
             .raw();
         controller.detach().expect("detach");
 
-        // Dozens of lines are written in this time; the first after the reader closed
-        // would end the program.
+        // This wait is needed: nothing reports the lines the debugger discards. Dozens are
+        // written in this time; the first after the reader closed would end the program.
         std::thread::sleep(Duration::from_millis(500));
         let state = harness::process_state(pid);
         assert!(
             !state.is_empty() && !state.starts_with('Z'),
             "the detached program died writing to its captured stdout (state {state:?})"
         );
+
+        // The program is this test's child: collect it here, or the tag's cleanup waits its
+        // whole settle window for a zombie to go away.
+        let killed = Command::new("/bin/kill").args(["-9", &pid.to_string()]).status();
+        assert!(killed.expect("run kill").success());
+        assert!(child.reap().expect("collect the detached program"));
     });
 }
 

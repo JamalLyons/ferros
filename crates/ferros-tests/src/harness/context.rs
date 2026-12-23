@@ -4,6 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ferros_core::backend::StdioSpec;
 use ferros_core::{DebuggerError, LaunchSpec, ProcessId, Session};
@@ -315,6 +316,15 @@ impl TestContext
         let (file, path) = scratch::create_file(stem, suffix);
         self.remove_on_cleanup(path.clone());
         (file, path)
+    }
+
+    /// Moves the test's deadline to `rest` from now, unless it is nearer already.
+    ///
+    /// For the harness's tests of its own deadline: the body first starts what the deadline
+    /// must clean up, however long that takes on a busy machine, and then has little to wait.
+    pub fn expire_in(&self, rest: Duration)
+    {
+        let _ = self.events.send(Event::ExpireIn(rest));
     }
 
     /// Reserves a fresh identifying argument (see [`TEST_ID_ARG_PREFIX`]) for processes the

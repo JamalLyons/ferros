@@ -126,7 +126,7 @@ in its own directory, so the table does not list it).
 - `ferros-fixture-hello`: Prints a greeting line and exits normally with status 0.
 - `ferros-fixture-launch_env`: Prints its working directory (`cwd=<dir>`) and requested environment variables (`env:<key>=<value>`).
 - `ferros-fixture-exit_code`: Exits immediately with non-zero exit status 7.
-- `ferros-fixture-loop_counter`: Iterates a counter in a loop with small sleeps, printing the final count.
+- `ferros-fixture-loop_counter`: Iterates a counter in a loop with small sleeps, printing the final count. With `--exit-gate <file>` it waits for the test to write to the file first; with `--tick-gate <file>` it also calls `tick` while it waits.
 - `ferros-fixture-inlined_calls`: Built by `build.rs` at `opt-level = 1` (#586), so every pc of
   `caller` is in an inlined `black_box`, and the call at marker `call_scaled` also in the
   `#[inline(always)]` `scaled` (marker `in_scaled`). Its markers' own lines can have no line rows.
@@ -553,6 +553,8 @@ fn resume_runs_hello()
   Process-gone assertions reject zombies.
 - When the deadline passes, the harness kills that test's processes and fails the test with a
   "timed out" message. Permission failures fail within a few seconds with signing guidance.
+  A test of that deadline calls `t.expire_in(...)` once its processes are up, instead of waiting out
+  a deadline long enough to start them on a busy machine.
 - Use the `// BREAK: <name>` markers through `fixture.marker_line("<name>")` rather than
   hard-coding line numbers.
 - `fixture!("name")` returns a private copy of the built executable and its dSYM, taken once per

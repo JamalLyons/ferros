@@ -410,6 +410,10 @@ fn refused_step_out_continue_on_a_dying_target_reports_its_death()
     assert_eq!(session.last_stop(), Some(&killed));
 }
 
+/// When the terminal event of a dying target would come by itself: far beyond the budget of
+/// the zero-timeout waits below, which publish it once they have checked that budget.
+const LATE_DEATH: Duration = Duration::from_secs(5);
+
 /// #155: `wait(Some(Duration::ZERO))` takes the completion of `resume`'s step off the
 /// breakpoint at the pc, and the backend refuses the final continue; the target died, and
 /// its terminal event comes later. The wait keeps to its budget: it returns `None` at
@@ -419,7 +423,7 @@ fn zero_timeout_wait_does_not_block_on_a_dying_targets_refused_continue()
 {
     let (mock, mut session) = step_over_process(false, PeerTrap::Stale);
     let exited = StopEvent::Exited { code: 0 };
-    mock.die_refusing_nth_resume(2, exited.clone(), Duration::from_millis(1500));
+    mock.die_refusing_nth_resume(2, exited.clone(), LATE_DEATH);
     // No completion is scripted yet, so `resume` leaves the step to `wait`.
     session.resume().expect("resume");
     assert_eq!(resumes(&mock), vec![ResumeRequest::step(THREAD)]);
@@ -445,6 +449,7 @@ fn zero_timeout_wait_does_not_block_on_a_dying_targets_refused_continue()
     );
     assert_eq!(mock.peek_memory(BREAKPOINT, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
     assert_eq!(session.state(), SessionState::Running);
+    mock.publish_death();
     assert_eq!(session.wait(None).expect("wait"), Some(exited.clone()));
     assert_eq!(session.state(), SessionState::Exited);
     assert_eq!(session.last_stop(), Some(&exited));
@@ -466,7 +471,7 @@ fn zero_timeout_wait_reports_a_dying_targets_refused_handler_continue_later()
 
     session.resume().expect("let the handler return");
     let exited = StopEvent::Exited { code: 5 };
-    mock.die_refusing_nth_resume(1, exited.clone(), Duration::from_millis(1500));
+    mock.die_refusing_nth_resume(1, exited.clone(), LATE_DEATH);
     mock.script(
         MockStop::new(StopEvent::Breakpoint {
             thread: HANDLER,
@@ -489,6 +494,7 @@ fn zero_timeout_wait_reports_a_dying_targets_refused_handler_continue_later()
         "the step off the rendezvous trap was the refused resume"
     );
     assert_eq!(session.state(), SessionState::Running);
+    mock.publish_death();
     assert_eq!(session.wait(None).expect("wait"), Some(exited.clone()));
     assert_eq!(session.state(), SessionState::Exited);
     assert_eq!(session.last_stop(), Some(&exited));

@@ -137,6 +137,9 @@ check "selections are united without repeats" \
 plan docs/guide/error-codes.md
 check "docs run the doc tests" \
     '[ "$unit" = "package(=ferros-lints) | package(=ferros)" ] && [ "$integration" = "(binary(portable) & test(/^error_code_page::/))" ]'
+plan crates/ferros-core/CLAUDE.md
+check "a crate's CLAUDE.md counts as a doc" \
+    '[ "$unit" = "package(=ferros-lints) | package(=ferros)" ] && [ "$integration" = none ]'
 plan changelog.d/1.added.md
 check "a changelog fragment runs nothing" '[ "$rc" = 0 ] && [ "$unit" = none ] && [ "$integration" = none ]'
 plan scripts/tests/new.sh

@@ -6,7 +6,6 @@
       "Bash(just test-integration)",
       "Bash(just test-crate:*)",
       "Bash(just test-affected:*)",
-      "Bash(just test-values:*)",
       "Bash(just lint)",
       "Bash(just fmt)",
       "Bash(just fmt-check)",

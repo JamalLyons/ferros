@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Records the debugger sessions the website shows, from a released ferros, as static JSON in
+// Records the debugger sessions the website shows, from a release build, as static JSON in
 // website/src/data/recordings/. See README.md next to this file.
 //
 //   node tools/demo/capture/capture.mjs [shipyard] [dispatch] [agent]

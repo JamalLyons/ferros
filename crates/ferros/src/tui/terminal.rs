@@ -22,6 +22,9 @@ use crossterm::terminal::{Clear, ClearType};
 use ratatui::DefaultTerminal;
 use ratatui::layout::Rect;
 
+use super::marks::{self, Marks};
+use super::signals;
+
 /// The terminal while the TUI owns it.
 pub struct Tui
 {
@@ -31,6 +34,8 @@ pub struct Tui
     active: bool,
     /// Mouse capture is on (it is taken again after a suspend).
     mouse: bool,
+    /// Tells a real-process test when the screen has settled; off in normal use.
+    marks: Marks,
 }
 
 impl Tui
@@ -54,6 +59,7 @@ impl Tui
             terminal: ManuallyDrop::new(terminal),
             active: true,
             mouse: false,
+            marks: Marks::new(signals::debug_switch(marks::TEST_MARKS_ENV)),
         };
         // On an error, `tui`'s drop restores everything.
         // A plain clear: `Terminal::clear` asks the terminal for the cursor position, which
@@ -72,6 +78,7 @@ impl Tui
     pub fn set_mouse(&mut self, on: bool) -> io::Result<()>
     {
         if on != self.mouse {
+            self.marks.written();
             if on {
                 execute!(io::stdout(), EnableMouseCapture)?;
             } else {
@@ -91,7 +98,24 @@ impl Tui
     /// The terminal to draw on.
     pub fn terminal(&mut self) -> &mut DefaultTerminal
     {
+        self.marks.written();
         &mut self.terminal
+    }
+
+    /// The test marks ([`super::marks`]).
+    pub const fn marks(&mut self) -> &mut Marks
+    {
+        &mut self.marks
+    }
+
+    /// The loop is about to sleep with the screen up to date ([`Marks::sleeping`]).
+    ///
+    /// # Errors
+    ///
+    /// The mark could not be written.
+    pub fn sleeping(&mut self, idle: bool) -> io::Result<()>
+    {
+        self.marks.sleeping(&mut io::stdout(), idle)
     }
 
     /// Clear the screen and draw everything again on the next draw (`Ctrl-L`).
@@ -105,6 +129,7 @@ impl Tui
     /// The size could not be read or the screen could not be cleared.
     pub fn clear(&mut self) -> io::Result<()>
     {
+        self.marks.written();
         let size = self.terminal.size()?;
         self.terminal.resize(Rect::from(size))
     }

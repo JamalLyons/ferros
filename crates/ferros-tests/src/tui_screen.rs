@@ -8,6 +8,13 @@
 //! grid ([`TuiScreen::dump`]). Tests assert on regions (a row, a match), never on whole
 //! screens, and never on pids, thread ids, addresses or times.
 //!
+//! A wait returns on an event, not after a pause: `ferros` runs with
+//! `FERROS_TUI_TEST_MARKS=1`, so a debug build writes a mark each time its UI loop goes to
+//! sleep with the screen up to date, saying how many keys it has handled and whether the
+//! engine still works on a request. [`TuiScreen::wait_for`] looks at the screen only at a
+//! mark that counts every key sent and has nothing pending. A `FERROS_BIN` built with
+//! `--release` writes no marks and fails every such wait.
+//!
 //! [`TuiScreen::attach`] starts `ferros attach --tui <pid>` instead,
 //! [`TuiScreen::launch_env`] sets environment variables for `ferros`, and
 //! [`TuiScreen::launch_plain`] starts `ferros` with other flags in place of `launch --tui`.
@@ -62,8 +69,18 @@ pub const COLS: u16 = 120;
 /// How long a wait gives `ferros` by default: a launch, a key's effect, an exit.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How long the output must be quiet before [`TuiScreen::wait_for`] trusts a matched row.
-const SETTLE: Duration = Duration::from_millis(100);
+/// Makes a debug build of `ferros` mark when its screen has settled
+/// (`crates/ferros/src/tui/marks.rs`).
+const MARKS_ENV: &str = "FERROS_TUI_TEST_MARKS";
+
+/// How a mark starts; `<keys handled>;<idle|busy>` and [`MARK_END`] follow.
+const MARK_START: &str = "\x1b]7770;ferros;";
+
+/// How a mark ends.
+const MARK_END: &str = "\x1b\\";
+
+/// The longest mark: its start, a 20-digit count, `;idle` and its end.
+const MARK_MAX: usize = MARK_START.len() + 20 + 5 + MARK_END.len();
 
 /// What the wrapper prints, followed by `ferros`'s exit status, before `stty -a`.
 const EXIT_MARKER: &str = "ferros-tui-exit=";
@@ -152,6 +169,8 @@ pub struct TuiScreen
     /// The slave's device path, for `stty -f` while `ferros` is stopped.
     tty: Option<PathBuf>,
     status: Option<ExitStatus>,
+    /// How many key and mouse events [`TuiScreen::send_keys`] typed.
+    typed: u64,
 }
 
 impl std::fmt::Debug for TuiScreen
@@ -353,6 +372,7 @@ impl TuiScreen
             command.env(name, value);
         }
         command.env("FERROS_LOG_FILE", &log_path);
+        command.env(MARKS_ENV, "1");
         command.env(
             "FERROS_TUI_STDOUT",
             match stdout {
@@ -406,6 +426,7 @@ impl TuiScreen
             master: Some(pair.master),
             tty,
             status: None,
+            typed: 0,
         }
     }
 
@@ -414,7 +435,9 @@ impl TuiScreen
         self.output.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Type `bytes` as keys (`b"q"`, `b"\t"`, `b"\x1b[A"` for Up).
+    /// Type `bytes` as keys (`b"q"`, `b"\t"`, `b"\x1b[A"` for Up) or SGR mouse events. The
+    /// next wait looks at the screen only once `ferros` has handled all of them. Bracketed
+    /// paste is not supported, and an Esc on its own must be the last key of a call.
     ///
     /// # Panics
     ///
@@ -427,6 +450,7 @@ impl TuiScreen
         if let Err(err) = writer.write_all(bytes).and_then(|()| writer.flush()) {
             panic!("write {bytes:?} to the pty: {err}\n{}", self.dump());
         }
+        self.typed += count_events(bytes);
     }
 
     /// Close the pty's master, as closing the terminal window does: the slave hangs up, its
@@ -434,20 +458,22 @@ impl TuiScreen
     ///
     /// The reader thread holds its own copy of the master, blocked in a read. One byte written
     /// to the slave (by a `/bin/sh` that does not take the pty as its controlling terminal)
-    /// ends that read, and the thread closes its copy. After this the screen no longer
-    /// changes, and [`TuiScreen::wait_exit`] is not available (the wrapper dies with the
-    /// hang-up before it reports).
+    /// ends that read, and the thread closes its copy. The shell is done before the last
+    /// copy closes: opening the slave while the pty is torn down can block in the kernel, and
+    /// with it every other pty on the Mac. After this the screen no longer changes, and
+    /// [`TuiScreen::wait_exit`] is not available (the wrapper dies with the hang-up before it
+    /// reports).
     ///
     /// # Panics
     ///
-    /// Panics when the pty has no device name or the byte cannot be written.
+    /// Panics when the pty has no device name, the byte cannot be written, or the reader does
+    /// not end.
     pub fn hang_up(&mut self)
     {
-        self.lock().hang_up = true;
-        self.writer = None;
-        if self.master.take().is_none() {
+        let Some(master) = self.master.take() else {
             return;
-        }
+        };
+        self.lock().hang_up = true;
         let tty = self.tty.as_ref().expect("the pty's device path");
         let status = Command::new("/bin/sh")
             .args(["-c", r#"printf . >"$1""#, "ferros-hang-up"])
@@ -456,6 +482,16 @@ impl TuiScreen
             .status()
             .expect("run /bin/sh");
         assert!(status.success(), "write to {}: {status}", tty.display());
+        let (state, _) = self
+            .output
+            .1
+            .wait_timeout_while(self.lock(), TIMEOUT, |state| !state.ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        let ended = state.ended;
+        drop(state);
+        assert!(ended, "the pty reader did not end\n{}", self.dump());
+        self.writer = None;
+        drop(master);
     }
 
     /// Row `n` (0 is the top) as it is on the screen now, trailing blanks removed.
@@ -489,15 +525,40 @@ impl TuiScreen
         })
     }
 
-    /// Wait until a row of the screen matches `pattern` and return that row's index (from
-    /// 0) and text. Each row is matched on its own. Once a row matches, it waits for the output to
-    /// stop for 100 ms so the row is not read from a half-drawn frame.
+    /// Wait until a row of the settled screen matches `pattern` and return that row's index
+    /// (from 0) and text. Each row is matched on its own.
+    ///
+    /// The screen has settled when `ferros` has handled every key sent, drawn what they
+    /// changed, and has no request or stop left to serve, so everything else a test reads
+    /// next ([`row`](Self::row), [`find`](Self::find)) is up to date too, and a row that
+    /// matched before the keys counts only if it still matches after them. Outside the TUI
+    /// (the line REPL, what `ferros` prints after the TUI closed) nothing marks that, and the
+    /// first match counts.
     ///
     /// # Panics
     ///
     /// Panics with the whole screen when `pattern` is not a regex, or no row matches it
     /// within `timeout` or before every process on the pty is gone.
+    #[expect(clippy::must_use_candidate, reason = "most callers only wait")]
     pub fn wait_for(&self, pattern: &str, timeout: Duration) -> (u16, String)
+    {
+        self.wait_until(pattern, timeout, false)
+    }
+
+    /// [`wait_for`](Self::wait_for) for a screen shown while the engine works on a request
+    /// (`STARTING` during a startup `continue`): the keys are handled and the frame is whole,
+    /// but answers may still change it.
+    ///
+    /// # Panics
+    ///
+    /// As for [`wait_for`](Self::wait_for).
+    #[expect(clippy::must_use_candidate, reason = "most callers only wait")]
+    pub fn wait_for_busy(&self, pattern: &str, timeout: Duration) -> (u16, String)
+    {
+        self.wait_until(pattern, timeout, true)
+    }
+
+    fn wait_until(&self, pattern: &str, timeout: Duration, busy_too: bool) -> (u16, String)
     {
         let regex = Regex::new(pattern).unwrap_or_else(|err| panic!("bad pattern {pattern:?}: {err}"));
         let deadline = Instant::now() + timeout;
@@ -508,37 +569,24 @@ impl TuiScreen
                 .into_iter()
                 .enumerate()
                 .find(|(_, line)| regex.is_match(line));
-            if let Some((row, _)) = found {
-                // A frame can span several reads; wait for the output to go quiet so the
-                // returned row is the whole frame, not the first chunk of it.
-                let mut seen = state.raw.len();
-                loop {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if state.ended || remaining.is_zero() {
-                        break;
-                    }
-                    state = ready
-                        .wait_timeout(state, remaining.min(SETTLE))
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .0;
-                    if state.raw.len() == seen {
-                        break;
-                    }
-                    seen = state.raw.len();
-                }
-                let line = rows(&state.parser).swap_remove(row);
-                if regex.is_match(&line) {
-                    return (u16::try_from(row).expect("row in range"), line);
-                }
-                continue;
+            let mark = last_mark(&state.raw);
+            let settled = state.ended
+                || !state.parser.screen().alternate_screen()
+                || mark.is_some_and(|mark| mark.keys >= self.typed && (mark.idle || busy_too));
+            if settled && let Some((row, line)) = found {
+                return (u16::try_from(row).expect("row in range"), line);
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if state.ended || remaining.is_zero() {
                 let why = if state.ended { "before the pty closed" } else { "in time" };
+                let unsettled = found.map_or_else(String::new, |(row, _)| {
+                    let typed = self.typed;
+                    format!("; row {row} matches, but the screen did not settle ({typed} keys sent, last output {mark:?})")
+                });
                 let screen = dump_parser(&state.parser);
                 drop(state);
                 let message = format!("no row matched /{pattern}/ {why} (waited up to {timeout:?})");
-                panic!("{message}\n{screen}");
+                panic!("{message}{unsettled}\n{screen}");
             }
             state = ready.wait_timeout(state, remaining).unwrap_or_else(PoisonError::into_inner).0;
         }
@@ -712,6 +760,58 @@ impl TerminalModes
     }
 }
 
+/// What a mark says ([`MARKS_ENV`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Mark
+{
+    /// Key, mouse and paste events handled since `ferros` started.
+    keys: u64,
+    /// No request or stop is left to serve.
+    idle: bool,
+}
+
+/// The mark `raw` ends with; `None` when anything was written after the last one.
+fn last_mark(raw: &[u8]) -> Option<Mark>
+{
+    let tail = String::from_utf8_lossy(&raw[raw.len().saturating_sub(MARK_MAX)..]);
+    let (_, mark) = tail.strip_suffix(MARK_END)?.rsplit_once(MARK_START)?;
+    let (keys, state) = mark.split_once(';')?;
+    Some(Mark {
+        keys: keys.parse().ok()?,
+        idle: match state {
+            "idle" => true,
+            "busy" => false,
+            _ => return None,
+        },
+    })
+}
+
+/// How many key and mouse events a terminal reads from `bytes`: an escape sequence
+/// (`ESC [ ... <final byte>`, `ESC O <byte>`), an Alt key (`ESC <char>`), and any other
+/// character is one each.
+fn count_events(bytes: &[u8]) -> u64
+{
+    let text = String::from_utf8_lossy(bytes);
+    let mut chars = text.chars();
+    let mut events = 0;
+    while let Some(first) = chars.next() {
+        events += 1;
+        if first != '\x1b' {
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                let _ = chars.find(|c| ('@'..='~').contains(c));
+            }
+            Some('O') => {
+                let _ = chars.next();
+            }
+            _ => {}
+        }
+    }
+    events
+}
+
 /// `n` as a parser dimension.
 fn nonzero(n: u16) -> NonZeroU16
 {
@@ -735,4 +835,47 @@ fn dump_parser(parser: &vt100::Parser) -> String
     }
     let _ = write!(out, "    +{rule}+");
     out
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn a_mark_counts_only_as_the_last_output()
+    {
+        let mark = b"frame\x1b]7770;ferros;12;idle\x1b\\";
+        assert_eq!(last_mark(mark), Some(Mark { keys: 12, idle: true }));
+        assert_eq!(
+            last_mark(b"\x1b]7770;ferros;3;busy\x1b\\"),
+            Some(Mark { keys: 3, idle: false })
+        );
+        assert_eq!(last_mark(&[mark.as_slice(), b"next frame"].concat()), None);
+        assert_eq!(last_mark(&mark[..mark.len() - 1]), None, "half a mark");
+        assert_eq!(last_mark(b""), None);
+        let longest = format!("{MARK_START}{};idle{MARK_END}", u64::MAX);
+        assert_eq!(longest.len(), MARK_MAX);
+        assert_eq!(last_mark(longest.as_bytes()).map(|mark| mark.keys), Some(u64::MAX));
+    }
+
+    #[test]
+    fn typed_bytes_count_as_the_events_the_terminal_reads()
+    {
+        let cases = vec![
+            (b"qy".as_slice(), 2),
+            (b":c\r", 3),
+            (b"\x1b", 1),
+            (b"\x1b2", 1),
+            (b"\x1b[B\x1b[A", 2),
+            (b"\x1b[17~n", 2),
+            (b"\x1bOP", 1),
+            (b"\x1b[<0;12;3M", 1),
+            ("é→".as_bytes(), 2),
+            (b"\x7f\x03", 2),
+        ];
+        for (bytes, events) in cases {
+            assert_eq!(count_events(bytes), events, "{bytes:?}");
+        }
+    }
 }

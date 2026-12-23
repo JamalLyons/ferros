@@ -596,7 +596,8 @@ fn resume_runs_hello()
   harness kills every process carrying it on the deadline and when the `Tag` is dropped.
 - `tests/native/tui/` drives `ferros launch --tui` on a 120x34 pseudo-terminal (issue #813) with
   `ferros_tests::tui_screen::TuiScreen`: `launch(&tag, &fixture)`, `send_keys(bytes)`,
-  `wait_for(regex, timeout)` (the first matching row), `row(n)`, `find(text)`, and `dump()`, the whole
+  `wait_for(regex, timeout)` (the first matching row once every key sent is handled, drawn and
+  answered by the engine; `wait_for_busy` for a screen shown while a request runs), `row(n)`, `find(text)`, and `dump()`, the whole
   screen grid that every failure message carries. `wait_exit()` returns the status and
   `terminal_modes()` the `stty -a` of the pty as `ferros` left it (a `/bin/sh` wrapper runs it on the
   same terminal). Assert on a row or a match, never a whole screen, pid, thread id, address or time.

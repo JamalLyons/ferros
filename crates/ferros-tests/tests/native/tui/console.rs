@@ -46,6 +46,24 @@ fn print_shows_the_repl_line_in_console_and_continue_updates_the_panes()
     });
 }
 
+/// A wait returns once the keys typed before it had their whole effect, engine reads
+/// included, even when its pattern was on the screen all along.
+#[test]
+fn a_wait_sees_what_the_keys_before_it_did_even_if_its_row_already_matched()
+{
+    run(|t| {
+        let tag = t.tag();
+        let mut tui = in_tick(&tag);
+
+        tui.send_keys(b":print counter\r");
+        tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
+        assert!(tui.find("counter: u64 = 0").is_some(), "no answer yet\n{}", tui.dump());
+
+        tui.send_keys(b"qy");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}
+
 #[test]
 fn frame_1_selects_the_caller_in_the_stack_and_an_error_shows_on_the_message_line()
 {

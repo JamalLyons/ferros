@@ -13,9 +13,10 @@
 //!   stop ferros, and on `fg` re-enter raw mode and redraw everything.
 //! - `SIGCONT` redraws everything, for a stop ferros did not ask for (`kill -STOP`).
 //!
-//! [`test_panic_requested`] is the switch behind `FERROS_TUI_TEST_PANIC=1`, which makes the UI
-//! loop panic so a real-process test can prove the panic hooks restore the terminal. Only a
-//! debug build honors it.
+//! [`debug_switch`] reads the variables real-process tests set, which only a debug build
+//! honors: `FERROS_TUI_TEST_PANIC=1` makes the UI loop panic, to prove the panic hooks restore
+//! the terminal, and `FERROS_TUI_TEST_MARKS=1` marks when the screen has settled
+//! ([`super::marks`]).
 
 use std::ffi::OsStr;
 
@@ -40,19 +41,20 @@ pub enum Signal
     Continue,
 }
 
-/// Whether the UI loop should panic on purpose: `value` (of [`TEST_PANIC_ENV`]) is `1` and
-/// this is a debug build (`debug_build`). A release build never panics on request.
+/// Whether a test switch is on: its variable's `value` is `1` and this is a debug build
+/// (`debug_build`). A release build ignores every switch.
 #[must_use]
-pub fn test_panic_requested(value: Option<&OsStr>, debug_build: bool) -> bool
+fn switched_on(value: Option<&OsStr>, debug_build: bool) -> bool
 {
     debug_build && value == Some(OsStr::new("1"))
 }
 
-/// [`test_panic_requested`] for this process and build.
+/// Whether the test switch `variable` ([`TEST_PANIC_ENV`],
+/// [`TEST_MARKS_ENV`](super::marks::TEST_MARKS_ENV)) is on for this process and build.
 #[must_use]
-pub fn test_panic_from_env() -> bool
+pub fn debug_switch(variable: &str) -> bool
 {
-    test_panic_requested(std::env::var_os(TEST_PANIC_ENV).as_deref(), cfg!(debug_assertions))
+    switched_on(std::env::var_os(variable).as_deref(), cfg!(debug_assertions))
 }
 
 #[cfg(test)]
@@ -61,13 +63,13 @@ mod tests
     use super::*;
 
     #[test]
-    fn only_a_debug_build_with_the_variable_set_to_1_panics_on_request()
+    fn only_a_debug_build_with_the_variable_set_to_1_turns_a_switch_on()
     {
         let one = Some(OsStr::new("1"));
-        assert!(test_panic_requested(one, true));
-        assert!(!test_panic_requested(one, false), "a release build ignores the variable");
-        assert!(!test_panic_requested(None, true));
-        assert!(!test_panic_requested(Some(OsStr::new("0")), true));
-        assert!(!test_panic_requested(Some(OsStr::new("")), true));
+        assert!(switched_on(one, true));
+        assert!(!switched_on(one, false), "a release build ignores the variable");
+        assert!(!switched_on(None, true));
+        assert!(!switched_on(Some(OsStr::new("0")), true));
+        assert!(!switched_on(Some(OsStr::new("")), true));
     }
 }

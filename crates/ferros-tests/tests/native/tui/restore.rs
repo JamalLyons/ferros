@@ -243,7 +243,7 @@ fn ctrl_z_interrupts_the_program_restores_the_terminal_and_fg_redraws()
     run(|t| {
         let tag = t.tag();
         let mut tui = TuiScreen::launch_running(&tag, &fixture!("loop_counter"), &["continue"]);
-        tui.wait_for(r"STARTING", TIMEOUT);
+        tui.wait_for_busy(r"STARTING", TIMEOUT);
         let ferros = tui.ferros_pid();
 
         tui.send_keys(CTRL_Z);

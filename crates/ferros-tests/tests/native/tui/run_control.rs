@@ -103,7 +103,7 @@ fn ctrl_c_interrupts_while_the_driver_is_blocked_in_a_long_request()
     run(|t| {
         let tag = t.tag();
         let mut tui = TuiScreen::launch_args(&tag, &fixture!("hot_loop"), &["continue"], &["2"]);
-        tui.wait_for(r"■ STARTING", TIMEOUT);
+        tui.wait_for_busy(r"■ STARTING", TIMEOUT);
         // Let the request settle into its wait.
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(
@@ -114,6 +114,27 @@ fn ctrl_c_interrupts_while_the_driver_is_blocked_in_a_long_request()
 
         tui.send_keys(CTRL_C);
         tui.wait_for(r"■ STOPPED  interrupted", TIMEOUT);
+
+        tui.send_keys(b"qy");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}
+
+/// The startup `continue` runs for some 400 ms (40 iterations of 10 ms) before its condition
+/// holds, and the screen says `STARTING` with no output for longer than any short pause.
+/// `wait_for` does not take that for the result: it returns once the request is served.
+#[test]
+fn a_wait_does_not_return_while_a_silent_request_runs()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("loop_counter");
+        let tick = fixture.marker_line("tick_body");
+        let break_at = format!("break loop_counter.rs:{tick} if counter == 40");
+        let mut tui = TuiScreen::launch_running(&tag, &fixture, &[&break_at, "continue"]);
+
+        let (_, bar) = tui.wait_for(r"■ (STARTING|STOPPED)", TIMEOUT);
+        assert!(bar.contains("STOPPED  breakpoint 1"), "{bar:?}\n{}", tui.dump());
 
         tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());

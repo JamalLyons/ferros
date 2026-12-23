@@ -565,6 +565,7 @@ fn a_slow_request_does_not_block_the_ui_channel()
     is_busy.recv_timeout(TIMEOUT).expect("the worker is held");
     assert!(driver.send(Cmd::SelectFrame(0)), "queued without blocking");
     assert!(driver.send(Cmd::RunCommand("status".to_owned())));
+    assert!(!driver.settled(), "two requests wait");
 
     // The input thread's messages still reach the UI thread at once.
     tx.send(Msg::Input(Event::Resize(80, 24))).expect("send input");
@@ -577,6 +578,11 @@ fn a_slow_request_does_not_block_the_ui_channel()
     blocker.join().expect("blocker");
     assert_eq!(label(&next(&rx)), "frame", "the slow request is answered after the hold");
     assert_eq!(label(&next(&rx)), "console");
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while !driver.settled() {
+        assert!(std::time::Instant::now() < deadline, "never settled after the answers");
+        std::thread::yield_now();
+    }
     driver.quit().expect("release");
 }
 

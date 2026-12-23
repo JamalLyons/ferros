@@ -1,5 +1,5 @@
 {
- "ferros": "0.1.0-beta.3",
+ "ferros": "0.1.0-beta.4",
  "program": "tools/demo (shipyard)",
  "command": "ferros-mcp",
  "calls": [
@@ -38,7 +38,7 @@
        "name": "prices",
        "scope": "argument",
        "type_name": "&std::collections::hash::map::HashMap<alloc::string::String, i64, std::hash::random::RandomState, alloc::alloc::Global>",
-       "value": "{\"BOLT-M6\": 120, \"WASHER-10\": 50, \"VALVE-BR\": 3200, \"GASKET-4\": 640, \"NUT-M6\": 80, \"CABLE-2M\": 1450}"
+       "value": "{\"NUT-M6\": 80, \"BOLT-M6\": 120, \"CABLE-2M\": 1450, \"WASHER-10\": 50, \"VALVE-BR\": 3200, \"GASKET-4\": 640}"
       },
       {
        "available": true,

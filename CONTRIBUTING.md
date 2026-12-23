@@ -304,7 +304,7 @@ Contributors and agents often work in several git worktrees at once. [Worktrunk]
 
 - `wt switch -c <branch>` creates a worktree. Its `pre-start` hook clones the primary worktree's `target/` directory (the only path in `.worktreeinclude`) as an APFS reflink. That takes about 3 seconds, uses no extra disk, and lets the first build reuse compiled dependencies. `tools/ferros-dev/run.sh` reuses a content-hashed `ferros-dev` binary from the shared cache when that tree is unchanged, so a new worktree does not rebuild the Swift tool.
 - A worktree made by another tool starts with an empty `target/`. Warm it once with `wt step copy-ignored` before the first build.
-- **Keeping the clone source warm (optional):** After updating `trunk` in the primary checkout and before creating new worktrees, run `just warm-seed` in the primary checkout. It pre-builds the unit test targets, `ferros-tests` (with `--no-run`), and the signed `ferros` binary at `nice -n 10` without running tests or launching fixtures. New worktrees cloned from a warm primary `target/` reuse the compiled registry dependencies, avoiding a cold dependency build (over 120 CPU-s saved vs an empty `target/`; workspace crates and `build.rs` scripts still rebuild with the new worktree's paths, which is expected).
+- **Keeping the clone source warm (optional):** After updating `trunk` in the primary checkout and before creating new worktrees, run `just warm-seed` in the primary checkout. It pre-builds the unit test targets, `ferros-tests` (with `--no-run`), the signed `ferros` binary, and the rustdoc JSON a `ferros-lints` test reads (45 CPU-s when cold) at `nice -n 10` without running tests or launching fixtures. New worktrees cloned from a warm primary `target/` reuse the compiled registry dependencies, avoiding a cold dependency build (over 120 CPU-s saved vs an empty `target/`; workspace crates and `build.rs` scripts still rebuild with the new worktree's paths, which is expected).
 - `wt merge` rebases, then runs the pre-PR checks as its `pre-merge` hook. `wt hook pre-merge` runs them on their own.
 - `wt remove` kills the worktree's leaked fixtures (`pre-remove`) before deleting it.
 
@@ -494,7 +494,7 @@ ferros-dev test-times [--suite test|test-integration] [--filter FILTERSET] [--ru
 - **CPU** is the user plus system time of the test process and every descendant that was waited for: `ferros`, fixtures, a compiler. It limits how many agents fit on one Mac.
 - **Waiting** is wall time minus CPU: sleeps, timeouts, settle windows. It only makes one run longer. On a busy machine it includes time spent queued for a core, so use an idle one. A test that keeps several cores busy can hide its waiting.
 
-Every test's times go to `target/test-times/test-times.json`. With `--runs`, times are medians. The exit status is 0 even when tests failed (they are named on stderr), 1 when a suite failed for another reason, and 2 on a usage or setup error. Use [`bench-agents`](#bench-agents) for the before-and-after numbers of a change to the whole loop.
+Every test's times go to `target/test-times/test-times.json`. With `--runs`, times are medians. The exit status is 0 even when tests failed (they are named on stderr), 1 when a suite failed for another reason or no test ran, and 2 on a usage or setup error. Use [`bench-agents`](#bench-agents) for the before-and-after numbers of a change to the whole loop.
 
 <a id="signed-ferros"></a>
 ### `signed-ferros`

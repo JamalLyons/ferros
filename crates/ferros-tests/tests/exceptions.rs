@@ -1583,7 +1583,7 @@ fn exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry()
         let before = faults.exception_suspend_attempts();
         let spacing = BACKOFF_WINDOW / u32::try_from(BACKOFF_THREADS).expect("thread count");
         for index in 1..BACKOFF_THREADS {
-            diagnostics::send_sigusr1_to_thread(pid, index).expect("SIGUSR1 to a spinning thread");
+            diagnostics::send_sigusr1_to_thread(pid, index).expect("SIGUSR1 to a later thread");
             std::thread::sleep(spacing);
         }
         let attempts = faults.exception_suspend_attempts() - before;

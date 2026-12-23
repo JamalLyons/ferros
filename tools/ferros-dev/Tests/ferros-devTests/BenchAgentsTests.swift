@@ -160,7 +160,7 @@ final class BenchAgentsTests: XCTestCase {
         for loop in runs.flatMap(\.loops) {
             XCTAssertEqual(loop.phases.map(\.name), BenchAgents.phases)
             XCTAssertEqual(loop.failures, 2)
-            XCTAssertNil(loop.phases.compactMap(\.problem).first)
+            XCTAssertEqual(loop.phases.compactMap(\.problem), [])
         }
         XCTAssertEqual(worktreeCount(repo), 1)
         let log = try String(contentsOfFile: "\(repo)/target/bench-agents/logs/run1-wt2-test.log", encoding: .utf8)

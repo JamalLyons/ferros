@@ -49,6 +49,16 @@ export const lines = ids.map((id) => {
 
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
+/** What the chart opens on: the first stop where a task that waited at the start is running. */
+export const picked = (() => {
+  const waited = stops[0].tasks.filter((t) => t.worker === undefined).map((t) => t.id);
+  for (let stop = 1; stop < stops.length; stop++) {
+    const task = stops[stop].tasks.find((t) => waited.includes(t.id) && t.worker !== undefined && t.chain.length > 1);
+    if (task) return { id: task.id, stop };
+  }
+  throw new Error('No task in the dispatch recording waits and then runs. Record again: tools/demo/capture/README.md');
+})();
+
 /** What ferros says about one task at one stop: `tasks`, then `bt --async <id>`. */
 export function describe(id: number, stop: number): string {
   const task = at(id, stop);

@@ -2,7 +2,7 @@
 
 Internal. Not published on the site. Every cell of `compareRows` in `compare.ts` is backed by an entry here. When you change a cell, update its entry and the date.
 
-Last reviewed: 2026-12-03 (Ferros watchpoints row: 2026-12-17; Expressions recheck and the Terminal UI, Stop on panic and Coding agents rows: 2026-12-18; Ferros coding agents cell: 2026-12-21). Versions checked: LLDB from Xcode (`lldb-2103.0.34.407`) and LLVM 23.1.7 docs, GDB 18.1 (2026-09-25), CodeLLDB v1.12.3 (2026-08-23), RustRover 2026.3, Rust 1.100.0.
+Last reviewed: 2026-12-03 (Ferros watchpoints row: 2026-12-17; Expressions recheck and the Terminal UI, Stop on panic and Coding agents rows: 2026-12-18; Ferros coding agents cell: 2026-12-23). Versions checked: LLDB from Xcode (`lldb-2103.0.34.407`) and LLVM 23.1.7 docs, GDB 18.1 (2026-09-25), CodeLLDB v1.12.3 (2026-08-23), RustRover 2026.3, Rust 1.100.0.
 
 LLDB and GDB were tested by hand on an Apple Silicon Mac against the `docs/guide/walkthrough.md` program. CodeLLDB and RustRover were checked from their documentation only, as agreed with the maintainer.
 

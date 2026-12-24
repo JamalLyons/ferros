@@ -107,6 +107,7 @@ impl Session
     {
         let registers = self.backend.read_registers(thread)?;
         let pc = self.arch()?.pc(&registers);
+        self.passing.known_pc = Some((thread, pc));
         let entry = self
             .breakpoints
             .id_for_kind(pc, BreakpointKind::Software)
@@ -217,6 +218,7 @@ impl Session
             final_request.signals.retain(|(thread, _)| *thread != site.thread);
         } else {
             plan.signal_return_sp = None;
+            self.passing.known_pc = Some((site.thread, site.address));
             // Removing the trap gives up a stopped handler's rendezvous there (see
             // `restore_original`), but only once the step really runs.
             rendezvous = self.handler_return.take_if(|pending| pending.address == site.address);

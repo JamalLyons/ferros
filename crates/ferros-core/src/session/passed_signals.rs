@@ -31,7 +31,10 @@ pub(super) struct Passing
     pub(super) taken: u64,
     /// The last resume the backend started, without its signals, until a stop ends it.
     run: Option<ResumeRequest>,
-    /// The thread `run` steps and its pc before the step.
+    /// The last pc read for a thread about to resume, until a resume starts. Kept rather
+    /// than read again, so passing signals adds no backend call to a step.
+    pub(super) known_pc: Option<(ThreadId, Address)>,
+    /// The thread `run` steps and its pc before the step, when it was known.
     stepping: Option<(ThreadId, Address)>,
     /// A passed signal stopped `run`, which must be started again.
     pub(super) rerun: bool,
@@ -67,6 +70,7 @@ impl Passing
     pub(super) fn clear_process(&mut self)
     {
         self.waiting.clear();
+        self.known_pc = None;
         self.clear_run();
     }
 }
@@ -187,18 +191,14 @@ impl Session
             .into_iter()
             .filter(|(thread, signal)| request.signal_for(*thread) != Some(*signal))
             .collect();
-        let stepped = request
-            .thread_actions
-            .iter()
-            .map(|(thread, _)| *thread)
-            .find(|thread| self.passing.any() && request.action_for(*thread) == ThreadAction::Step);
-        let stepping = match stepped {
-            Some(thread) => Some((thread, self.backend.read_registers(thread)?.pc)),
-            None => None,
-        };
+        let stepping = self
+            .passing
+            .known_pc
+            .filter(|(thread, _)| request.action_for(*thread) == ThreadAction::Step);
         self.backend.resume(&request)?;
         self.passing.waiting = keep;
         self.passing.stepping = stepping;
+        self.passing.known_pc = None;
         request.signals.clear();
         request.raised.clear();
         self.passing.run = Some(request);
@@ -233,6 +233,8 @@ impl Session
                 .thread_actions
                 .retain(|(thread, action)| *action != ThreadAction::Suspend || threads.contains(thread));
         }
+        // The step did not run (`finished_step`), so its pc is still the one before it.
+        self.passing.known_pc = self.passing.stepping;
         match self.resume_with_passed(&request) {
             Ok(()) => Ok(true),
             Err(BackendError::StopPending | BackendError::InvalidState(_)) => Ok(false),

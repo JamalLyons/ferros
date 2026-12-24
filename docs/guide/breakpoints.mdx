@@ -215,6 +215,8 @@ You can set a breakpoint in a library before it loads. While the program is stop
 
 It resolves when a library that has it loads, whether a linked library dyld has not mapped yet at the entry stop or one the program `dlopen`s later. Resolving does not stop the program; it stops when a thread reaches the breakpoint. `breakpoints` then names the library after the location (`... in libferros_plugin.dylib`). The [walkthrough](/docs/walkthrough/#break-in-a-library-that-loads-later) has an example.
 
+The program itself does not need debug information. You can break in a Rust library that has it under a host that does not, such as a Python extension module or a procedural macro under `rustc`. Until such a library loads, the pending reason names the host and says how to rebuild it (`No debug information for <program>: ...; it may resolve when a library loads`). If the breakpoint is in the host's own code, rebuild the host: see [Fixing `no_debug_info`](/docs/object-files/#fixing-no_debug_info).
+
 ## Memory reads hide traps
 
 While a breakpoint is enabled, the program's code contains a trap instruction. `memory` and every other read Ferros makes show the original bytes instead, so a hexdump or the unwinder's instruction decoding never sees the trap.

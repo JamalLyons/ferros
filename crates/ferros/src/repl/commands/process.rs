@@ -167,7 +167,11 @@ pub fn main_location_in(controller: &Controller) -> Result<BreakpointLocation, C
     let location = BreakpointLocation::Function(MAIN.to_owned());
     match controller.resolve_location(location.clone()) {
         Ok(ResolvedLocation::Sites(sites)) if !sites.is_empty() => Ok(location),
-        Ok(_) => Err(no_main(None)),
+        // No image has it. When none has debug info at all, a listing says so.
+        Ok(_) => {
+            let missing = controller.functions(Some(MAIN.to_owned()), 0, 0).err();
+            Err(no_main(missing.map(|error| error.to_string()).as_deref()))
+        }
         Err(error) => Err(no_main(Some(&error.to_string()))),
     }
 }

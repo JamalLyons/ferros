@@ -3,13 +3,15 @@
 //! (issue #848).
 //!
 //! The images are the ones a `file:line` or function breakpoint searches: the main
-//! executable, then every loaded library with source debug information, in list order.
+//! executable, then every loaded library with source debug information, in list order. A
+//! main executable without any is left out, unless no image has some.
 //! Each entry's [`FrameOrigin`](crate::types::FrameOrigin) says whether it is the
 //! program's own, the standard library's or a dependency's.
 
 use std::collections::HashSet;
 
 use super::Session;
+use super::location::{SearchedImage, SearchedImages};
 use crate::error::Result;
 use crate::symbols::{FunctionSymbol, SourceFile};
 use crate::types::Address;
@@ -24,20 +26,22 @@ impl Session
     /// # Errors
     ///
     /// A state error unless stopped, as for [`Self::images`]; the main image's symbol
-    /// loading error; or [`DebuggerError::SourceLookup`](crate::DebuggerError::SourceLookup)
-    /// when its debug information cannot be read. A library's errors are never reported:
-    /// the library is skipped.
+    /// loading error ([`DebuggerError::NoDebugInfo`](crate::DebuggerError::NoDebugInfo) only
+    /// when no library has debug information either); or
+    /// [`DebuggerError::SourceLookup`](crate::DebuggerError::SourceLookup) when its debug
+    /// information cannot be read. A library's errors are never reported: the library is
+    /// skipped.
     pub fn source_files(&mut self, filter: Option<&str>, start: usize, count: usize) -> Result<(usize, Vec<SourceFile>)>
     {
         self.require_stopped()?;
         let filter = Filter::new(filter);
-        let images = self.searched_images()?;
+        let images = self.listed_images()?;
         let mut seen = HashSet::new();
         let mut paths = Vec::new();
-        for (index, image) in images.iter().enumerate() {
+        for image in &images {
             let found = match image.symbols.source_file_paths() {
                 Ok(found) => found,
-                Err(error) if index == 0 => return Err(error.into()),
+                Err(error) if image.library.is_none() => return Err(error.into()),
                 Err(_) => continue,
             };
             for path in found {
@@ -66,13 +70,13 @@ impl Session
     {
         self.require_stopped()?;
         let filter = Filter::new(filter);
-        let images = self.searched_images()?;
+        let images = self.listed_images()?;
         let mut seen = HashSet::new();
         let mut functions = Vec::new();
-        for (index, image) in images.iter().enumerate() {
+        for image in &images {
             let found = match image.symbols.function_symbols(image.library.as_ref()) {
                 Ok(found) => found,
-                Err(error) if index == 0 => return Err(error.into()),
+                Err(error) if image.library.is_none() => return Err(error.into()),
                 Err(_) => continue,
             };
             for function in found {
@@ -87,6 +91,17 @@ impl Session
         let total = functions.len();
         let page = functions.into_iter().skip(start).take(count).collect();
         Ok((total, page))
+    }
+
+    /// The images a listing reads: the searched ones, or the main executable's missing debug
+    /// information when there are none.
+    fn listed_images(&mut self) -> Result<Vec<SearchedImage>>
+    {
+        let SearchedImages { images, main_missing } = self.searched_images()?;
+        match main_missing {
+            Some(missing) if images.is_empty() => Err(missing),
+            _ => Ok(images),
+        }
     }
 
     /// The load addresses of the loaded images that have source debug information: the

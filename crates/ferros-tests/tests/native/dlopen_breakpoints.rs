@@ -6,13 +6,15 @@
 //! `dlopen_lib_entry` -> `dlopen_lib::loaded_fn`.
 #![cfg(target_os = "macos")]
 
+use std::path::Path;
 use std::time::Duration;
 
 use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::backend::LaunchSpec;
-use ferros_core::{BreakpointLocation, StopEvent};
+use ferros_core::{BreakpointLocation, DebuggerError, Session, StopEvent};
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::{fixture, transcript};
 use serde_json::{Value, json};
 
@@ -595,6 +597,148 @@ fn images_with_debug_info_lists_a_dlopened_library_once_it_loads()
         assert!(with_debug_info.contains(&library), "{with_debug_info:?}");
         assert!(!with_debug_info.contains(&system), "{with_debug_info:?}");
 
+        session.kill().expect("kill");
+    });
+}
+
+/// `dlopen_lib` without debug info in the program itself; the library it loads keeps its
+/// own (issue #1390).
+fn stripped_host() -> StrippedFixture
+{
+    StrippedFixture::new(&fixture!("dlopen_lib"), Path::new(env!("CARGO_TARGET_TMPDIR")))
+}
+
+/// The library's `in_loaded` line.
+fn library_line() -> BreakpointLocation
+{
+    BreakpointLocation::Line {
+        file: "dlopen_lib/lib.rs".into(),
+        line: marker("lib.rs", "in_loaded"),
+    }
+}
+
+/// The library's function holding `in_loaded`.
+fn library_function() -> BreakpointLocation
+{
+    BreakpointLocation::Function("dlopen_lib::loaded_fn".into())
+}
+
+/// Every breakpoint of `session` is pending, and says that `host` has no debug info, how to
+/// get it, and that a library may still have the location.
+fn assert_pending_for_host(session: &Session, host: &StrippedFixture)
+{
+    let missing = format!("No debug information for {}: ", host.fixture.path().display());
+    for breakpoint in session.breakpoints() {
+        let reason = breakpoint.pending.as_deref().expect("pending until the library loads");
+        assert!(reason.starts_with(&missing), "{breakpoint:?}");
+        assert!(reason.contains("Build with debug symbols"), "{breakpoint:?}");
+        assert!(reason.contains("when a library loads"), "{breakpoint:?}");
+        assert!(breakpoint.sites.is_empty(), "{breakpoint:?}");
+    }
+}
+
+/// Resume to the library's `in_loaded` line, where every breakpoint resolved and was hit.
+fn continue_into_library(session: &mut Session)
+{
+    session.resume().expect("resume");
+    let (stop, changes) = wait_for_stop(session);
+    assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+    assert_eq!(changes.len(), session.breakpoints().len(), "{changes:#?}");
+    let in_loaded = marker("lib.rs", "in_loaded");
+    for breakpoint in session.breakpoints() {
+        assert_eq!(breakpoint.pending, None, "{breakpoint:?}");
+        assert_eq!(breakpoint.hit_count, 1, "{breakpoint:?}");
+        let [site] = breakpoint.sites.as_slice() else {
+            panic!("expected one site: {breakpoint:?}");
+        };
+        assert_eq!(site.position.line, Some(in_loaded), "{site:?}");
+        assert_eq!(site.position.function.as_deref(), Some("dlopen_lib::loaded_fn"), "{site:?}");
+        assert!(
+            site.image.as_deref().is_some_and(|image| image.ends_with(LIBRARY_FILE)),
+            "{site:?}"
+        );
+    }
+}
+
+/// Issue #1390: with a program that has no debug info, a line and a function breakpoint in
+/// a library it loads later are pending, set at the entry stop or before launch, and both
+/// stop there once the library loads.
+#[test]
+fn breakpoints_under_a_stripped_host_resolve_on_dlopen()
+{
+    harness::run(|t: &TestContext| {
+        let host = stripped_host();
+        for before_launch in [false, true] {
+            let tag = t.tag();
+            let mut session = ferros_macos::new_session().expect("session");
+            if !before_launch {
+                session.launch(&launch_spec(&host.fixture, tag.as_str())).expect("launch");
+            }
+            session.set_breakpoint(library_line()).expect("pending line breakpoint");
+            session
+                .set_breakpoint(library_function())
+                .expect("pending function breakpoint");
+            if before_launch {
+                session.launch(&launch_spec(&host.fixture, tag.as_str())).expect("launch");
+            }
+            assert_eq!(session.breakpoints().len(), 2);
+            assert_pending_for_host(&session, &host);
+
+            continue_into_library(&mut session);
+
+            // With the library loaded, a breakpoint in it is set at once.
+            let id = session
+                .set_breakpoint(library_line())
+                .expect("breakpoint in the loaded library");
+            assert_eq!(session.breakpoint(id).expect("listed").pending, None);
+            session.kill().expect("kill");
+        }
+    });
+}
+
+/// Issue #1390: a hardware breakpoint resolves the same way as a software one.
+#[test]
+fn hardware_breakpoint_under_a_stripped_host_resolves_on_dlopen()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let host = stripped_host();
+        let mut session = ferros_macos::new_session().expect("session");
+        session.launch(&launch_spec(&host.fixture, tag.as_str())).expect("launch");
+        session
+            .set_hardware_breakpoint(library_line(), None)
+            .expect("pending breakpoint");
+        assert_pending_for_host(&session, &host);
+        continue_into_library(&mut session);
+        session.kill().expect("kill");
+    });
+}
+
+/// Issue #1390: the source files and functions of a program without debug info are its
+/// libraries'; while no image has any, the missing debug info is reported.
+#[test]
+fn listing_under_a_stripped_host_has_the_loaded_library()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let host = stripped_host();
+        let mut session = ferros_macos::new_session().expect("session");
+        session.launch(&launch_spec(&host.fixture, tag.as_str())).expect("launch");
+        let names_host =
+            |error: &DebuggerError| matches!(error, DebuggerError::NoDebugInfo { path, .. } if path == host.fixture.path());
+        let error = session.source_files(None, 0, 1).expect_err("no image has source files");
+        assert!(names_host(&error), "{error}");
+        let error = session.functions(None, 0, 1).expect_err("no image has functions");
+        assert!(names_host(&error), "{error}");
+
+        session.set_breakpoint(library_function()).expect("pending breakpoint");
+        continue_into_library(&mut session);
+        let (total, files) = session
+            .source_files(Some("dlopen_lib/lib.rs"), 0, 10)
+            .expect("the library's files");
+        assert_eq!((total, files.len()), (1, 1), "{files:?}");
+        let (total, functions) = session.functions(Some("loaded_fn"), 0, 10).expect("the library's functions");
+        assert_eq!((total, functions.len()), (1, 1), "{functions:?}");
         session.kill().expect("kill");
     });
 }

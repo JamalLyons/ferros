@@ -480,6 +480,37 @@ fn the_reference_page_example_is_a_valid_file_that_sets_every_key()
     }
 }
 
+/// `[session.signals]` takes names and numbers; a wrong name or action is named in full and
+/// resets only `[session]`.
+#[test]
+#[cfg(not(windows))]
+fn session_signals_are_read_by_name()
+{
+    let number = |name| crate::platform::parse_signal(name).expect("known signal");
+    let config = parse_ok("[session.signals]\nSIGCHLD = \"stop\"\nusr1 = \"pass\"\n");
+    let mut signals = config.session.signals;
+    signals.sort_unstable();
+    let mut expected = vec![(number("SIGCHLD"), false), (number("SIGUSR1"), true)];
+    expected.sort_unstable();
+    assert_eq!(signals, expected);
+
+    let (config, errors) = parse(
+        "[session.signals]\nSIGFOO = \"stop\"\nSIGCHLD = \"nostop\"\nSIGURG = \"stop\"\n",
+        Some(Path::new(HOME)),
+    );
+    assert_eq!(config.session, Session::default());
+    assert!(
+        errors.contains(&"session.signals.SIGCHLD: unknown value 'nostop': use stop or pass".to_owned()),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.starts_with("session.signals.SIGFOO: unknown signal 'SIGFOO'")),
+        "{errors:?}"
+    );
+}
+
 // ---- `ferros config path|init|check` ----
 
 /// Run a `config::cli` command: its exit code, stdout and stderr.
@@ -528,7 +559,7 @@ fn config_template_sets_nothing_and_names_every_key()
     for key in keys() {
         let name = key.rsplit('.').next().expect("key name");
         let header = key.rsplit_once('.').map(|(table, _)| format!("[{table}]"));
-        let named = matches!(name, "keys" | "theme") && cli::TEMPLATE.contains(&format!("[{key}]"))
+        let named = matches!(name, "keys" | "theme" | "signals") && cli::TEMPLATE.contains(&format!("[{key}]"))
             || cli::TEMPLATE.contains(&format!("# {name} = "));
         assert!(named, "template is missing `{key}`");
         if let Some(header) = header {

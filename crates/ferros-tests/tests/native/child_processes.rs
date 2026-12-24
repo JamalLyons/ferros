@@ -17,6 +17,9 @@ use ferros_tests::{Fixture, fixture};
 /// How long a test waits for one stop or for output.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// `SIGCHLD` on macOS. The session passes it on; the backend alone reports it.
+const SIGCHLD: i32 = 20;
+
 /// The next stop within [`STOP_TIMEOUT`]; panics on a timeout.
 fn next_stop(session: &mut Session) -> StopEvent
 {
@@ -165,7 +168,7 @@ fn stepping_over_a_fork_stays_in_the_parent()
 {
     harness::run(|t| {
         let fixture = fixture!("forked_child");
-        // The child ends only after the step: the parent's SIGCHLD would interrupt it.
+        // The child ends only after the step, so its SIGCHLD plays no part in it.
         let control = ControlDir::new();
         let gate = control.path().join("gate");
         let mut d = t.launch_with_args(&fixture, &["fork-gated", gate.to_str().expect("a UTF-8 path")]);

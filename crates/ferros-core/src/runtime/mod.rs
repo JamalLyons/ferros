@@ -112,6 +112,15 @@ pub trait TargetRuntime: Send + Sync
         None
     }
 
+    /// Signals that say nothing is wrong and that programs get all the time (a child
+    /// exited, the terminal was resized): a session passes them on without a stop until
+    /// [`Session::set_signal_pass`](crate::Session::set_signal_pass) says otherwise. The
+    /// default is none: every signal stops the program.
+    fn passed_signals(&self) -> &[i32]
+    {
+        &[]
+    }
+
     /// Whether this runtime names any panic entry symbols. The default is `false`, so a
     /// runtime with no panic entries (such as [`NoRuntime`]) skips scanning image symbol
     /// tables.

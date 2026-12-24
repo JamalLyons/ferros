@@ -267,6 +267,7 @@ macro_rules! registry {
     };
 }
 
+pub use handle::handle as handle_signals;
 pub use process::{main_location_in, run_to_main};
 
 registry! {
@@ -276,6 +277,7 @@ registry! {
     watchpoints: [Watch, Unwatch, Watchpoints],
     pins: [Pin, Unpin, Pins],
     catch: [Catch],
+    handle: [Handle],
     inspect: [Registers, Memory],
     disassemble: [Disassemble],
     threads: [Threads, Thread],

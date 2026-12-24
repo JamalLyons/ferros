@@ -63,6 +63,13 @@ pub const TEMPLATE: &str = r#"# Ferros config file. Every key is optional; a key
 # Stop when the program panics.
 # catch_panic = false
 
+[session.signals]
+# What a signal the program gets does: "stop", or "pass" to deliver it without a stop.
+# These are passed by default; every other signal stops.
+# SIGCHLD = "pass"
+# SIGURG = "pass"
+# SIGWINCH = "pass"
+
 [values]
 # Levels of a value shown, the root included (1 or more).
 # max_depth = 8

@@ -1186,6 +1186,31 @@ impl Requester
         }
     }
 
+    /// Pass `signal` (the platform's number) on to the program without a stop, or stop for
+    /// it ([`Request::SetSignalPass`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn set_signal_pass(&self, signal: i32, pass: bool) -> Result<()>
+    {
+        self.done(Request::SetSignalPass { signal, pass })
+    }
+
+    /// The signals passed on without a stop, in ascending order
+    /// ([`Request::PassedSignals`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn passed_signals(&self) -> Result<Vec<i32>>
+    {
+        match self.request(Request::PassedSignals)? {
+            Response::PassedSignals(signals) => Ok(signals),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// The symbols at `address` ([`Request::Symbolicate`]).
     ///
     /// # Errors

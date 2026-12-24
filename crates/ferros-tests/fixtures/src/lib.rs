@@ -164,6 +164,61 @@ pub mod diagnostics
         }
     }
 
+    /// SIGCHLD, SIGURG and SIGWINCH handled since [`count_harmless_signals`].
+    static HARMLESS: [std::sync::atomic::AtomicU32; 3] = [const { std::sync::atomic::AtomicU32::new(0) }; 3];
+
+    extern "C" fn count_harmless(signal: libc::c_int)
+    {
+        let slot = match signal {
+            libc::SIGCHLD => 0,
+            libc::SIGURG => 1,
+            _ => 2,
+        };
+        HARMLESS[slot].fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Count every SIGCHLD, SIGURG and SIGWINCH the calling process gets.
+    ///
+    /// # Errors
+    /// Returns the OS error if a handler could not be installed.
+    #[allow(
+        clippy::fn_to_numeric_cast_any,
+        reason = "libc::sighandler_t is an integer typedef for a C function pointer"
+    )]
+    pub fn count_harmless_signals() -> std::io::Result<()>
+    {
+        for signal in [libc::SIGCHLD, libc::SIGURG, libc::SIGWINCH] {
+            // SAFETY: the handler only touches atomics; installing it changes only this
+            // process's disposition for the signal.
+            if unsafe { libc::signal(signal, count_harmless as *const () as libc::sighandler_t) } == libc::SIG_ERR {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
+    /// How many SIGCHLD, SIGURG and SIGWINCH the handlers of [`count_harmless_signals`] got.
+    #[must_use]
+    pub fn harmless_signals() -> [u32; 3]
+    {
+        [0, 1, 2].map(|slot| HARMLESS[slot].load(Ordering::Relaxed))
+    }
+
+    /// Raise SIGURG, then SIGWINCH, at the calling thread.
+    ///
+    /// # Errors
+    /// Returns the OS error if a signal could not be raised.
+    pub fn raise_sigurg_and_sigwinch() -> std::io::Result<()>
+    {
+        for signal in [libc::SIGURG, libc::SIGWINCH] {
+            // SAFETY: raising a signal whose default action is to ignore it.
+            if unsafe { libc::raise(signal) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
     /// Install `handler` for SIGUSR1 to run on an alternate signal stack (`sigaltstack` and
     /// `SA_ONSTACK`), then call `run`.
     #[inline(never)]

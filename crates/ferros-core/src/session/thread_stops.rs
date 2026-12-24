@@ -42,7 +42,8 @@ impl Session
     /// report the queued stops as before.
     ///
     /// A queued completion of an abandoned internal step, which `wait` drops, is left
-    /// out.
+    /// out, and so is a signal passed on without a stop
+    /// ([`set_signal_pass`](Self::set_signal_pass)).
     ///
     /// # Errors
     ///
@@ -70,6 +71,10 @@ impl Session
         let arch = self.arch()?;
         let mut stale_step = self.stale_step;
         for event in pending {
+            // `backend_wait` passes it on without a stop.
+            if self.passing.passes(&event) {
+                continue;
+            }
             let event = match event {
                 StopEvent::SingleStep { thread } if stale_step == Some(thread) => {
                     // `backend_wait` drops only the first one.

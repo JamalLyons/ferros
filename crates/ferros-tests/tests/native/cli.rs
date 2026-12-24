@@ -943,6 +943,30 @@ fn config_session_sets_the_starting_step_filter_and_catch_panic()
     });
 }
 
+/// `[session.signals]` sets what a signal does at the start, and `handle` shows and changes
+/// it (issue #1391).
+#[test]
+fn config_session_signals_and_the_handle_command_change_a_signal()
+{
+    run(|t| {
+        let (stdout, stderr) = launch_configured(t, "", &[], &["handle", "handle USR1", "handle sigusr1 pass"]);
+        assert_eq!(stderr, "", "no config errors");
+        assert!(
+            stdout.contains("SIGURG (16): pass\nSIGCHLD (20): pass\nSIGWINCH (28): pass\n"),
+            "{stdout}"
+        );
+        assert!(stdout.contains("SIGUSR1 (30): stop\n"), "{stdout}");
+        assert!(stdout.contains("SIGUSR1 (30): pass\n"), "{stdout}");
+
+        let config = "[session.signals]\nSIGCHLD = \"stop\"\nSIGUSR1 = \"pass\"\n";
+        let (stdout, _) = launch_configured(t, config, &[], &["handle"]);
+        assert!(
+            stdout.contains("SIGURG (16): pass\nSIGWINCH (28): pass\nSIGUSR1 (30): pass\n"),
+            "{stdout}"
+        );
+    });
+}
+
 /// `[launch] capture_output = true` captures the program's output onto ferros's stderr, as
 /// `--capture-output` does; `--no-capture-output` beats it.
 #[test]

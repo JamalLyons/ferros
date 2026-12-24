@@ -31,7 +31,7 @@ For example, these settings lose to these flags and variables:
 | `tui.mouse = true` | `--no-mouse` |
 | `log.level` | `--log-level`, `RUST_LOG` |
 
-A session command such as `step-filter` or `catch panic` still changes its setting for that session; the file only sets where it starts.
+A session command such as `step-filter`, `catch panic` or `handle` still changes its setting for that session; the file only sets where it starts.
 
 ## Errors
 
@@ -80,6 +80,11 @@ terminal = false
 [session]
 step_filter = "std"
 catch_panic = false
+
+[session.signals]
+SIGCHLD = "pass"
+SIGURG = "pass"
+SIGWINCH = "pass"
 
 [values]
 max_depth = 8
@@ -246,6 +251,7 @@ The starting values of settings that session commands change.
 | --- | --- | --- | --- | --- |
 | `session.step_filter` | `"off"`, `"std"` or `"deps"` | `"std"` | `step-filter` | Which calls `step` runs over instead of entering. |
 | `session.catch_panic` | boolean | `false` | `catch panic on\|off` | Stop when the program panics. |
+| `session.signals` | table: signal = `"stop"` or `"pass"` | `SIGCHLD`, `SIGURG` and `SIGWINCH` pass, every other signal stops | `handle` | What a signal the program gets does: `stop` stops the program, `pass` delivers the signal without a stop. A signal is a name, with or without `SIG`, or a number; one you leave out keeps its default. See [Signals](/docs/processes/#signals). |
 
 ### `[values]`
 

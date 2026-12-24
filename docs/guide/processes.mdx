@@ -74,7 +74,26 @@ stopped: watchpoint 1: counter (thread 8963)
 
 ### Signals
 
-A signal the program stopped for is passed on to it by the next `continue`, except `SIGINT` and `SIGTSTP`, which are suppressed.
+A signal sent to the program stops it, and the next `continue` passes the signal on, except `SIGINT` and `SIGTSTP`, which are suppressed.
+
+`SIGCHLD` (a child process exited), `SIGURG` and `SIGWINCH` are different: programs get them all the time and nothing is wrong, so Ferros passes them on without a stop. The program's own handler still runs, and a step in progress goes on.
+
+`handle` shows and changes this for each signal:
+
+```ferros
+(ferros) handle
+SIGURG (16): pass
+SIGCHLD (20): pass
+SIGWINCH (28): pass
+(ferros) handle SIGCHLD stop
+SIGCHLD (20): stop
+(ferros) handle SIGUSR1 pass
+SIGUSR1 (30): pass
+```
+
+`handle` alone lists the signals that pass; every other signal stops. A signal is a name, with or without `SIG`, or a number. The setting lasts for the session, relaunches included. To start every session with it, set [`[session.signals]`](/docs/configuration/#session) in the config file. In an editor, set `signals` in the launch configuration, for example `"signals": {"SIGCHLD": "stop"}`, or type `handle SIGCHLD stop` in the debug console.
+
+A signal that arrives while its thread runs a single instruction, as in `stepi` and parts of `next`, is delivered when the thread next runs on.
 
 ### Child processes
 

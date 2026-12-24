@@ -1248,3 +1248,34 @@ fn json_lines_delta_and_pins()
 {
     run(|t| delta_and_pins_scenario(t, Framing::Lines));
 }
+
+/// Both framings run a program with children to its exit with no stop, and stop at SIGCHLD
+/// after `handle SIGCHLD stop` (issue #1391).
+#[test]
+fn child_exits_stop_only_after_handle_says_so()
+{
+    run(|t| {
+        for framing in [Framing::JsonRpc, Framing::Lines] {
+            let mut client = Client::launch(t, framing, &fixture!("child_processes"), &[]);
+            client.expect_event("launched");
+            client.request("continue", "");
+            let exited = client.expect_event("exited");
+            assert_eq!(exited["exit_code"], 0, "{framing:?}: {exited}");
+            client.request("quit", "");
+
+            let mut client = Client::launch(t, framing, &fixture!("child_processes"), &[]);
+            client.expect_event("launched");
+            let (kind, data) = client.request("handle", "SIGCHLD stop");
+            assert_eq!(kind, "signals");
+            assert_eq!(
+                data["signals"],
+                json!([{"signal": 20, "name": "SIGCHLD", "action": "stop"}]),
+                "{data}"
+            );
+            client.request("continue", "");
+            let stop = client.expect_event("stopped");
+            assert_eq!((&stop["reason"], &stop["signal"]), (&json!("signal"), &json!(20)), "{stop}");
+            client.request("quit", "");
+        }
+    });
+}

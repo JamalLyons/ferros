@@ -27,7 +27,9 @@
 //!   ([`Status::at_entry`]); never for an attached one.
 //! - **Signals on continue**: [`ResumeMode::Continue`] passes a held signal back to the
 //!   program, except the ones in [`ControllerOptions::suppress_on_continue`]. The
-//!   numbers are data from the platform; this crate names none.
+//!   numbers are data from the platform; this crate names none. A signal the session
+//!   passes on without a stop ([`Request::SetSignalPass`]) never gets here: no event is
+//!   published for it.
 //! - **Inspection**: front ends read and edit the stopped program only through typed
 //!   requests (breakpoints, threads, frames, registers, memory, images, values, async
 //!   tasks, stop details), so the worker can check what each does and a wire protocol can build each

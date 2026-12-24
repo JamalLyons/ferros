@@ -747,6 +747,19 @@ pub enum Request
     /// Which callees `step` runs over ([`Session::step_filter`]). Answered with
     /// [`Response::StepFilter`].
     StepFilter,
+    /// Pass a signal on to the program without a stop, or stop for it
+    /// ([`Session::set_signal_pass`]). Served while the program runs too. Answered with
+    /// [`Response::Done`].
+    SetSignalPass
+    {
+        /// The platform's number of the signal.
+        signal: i32,
+        /// Pass it on without a stop.
+        pass: bool,
+    },
+    /// The signals passed on without a stop ([`Session::passed_signals`]). Answered with
+    /// [`Response::PassedSignals`].
+    PassedSignals,
     /// The symbols at an address ([`Session::symbolicate`]). Answered with
     /// [`Response::Symbolication`].
     Symbolicate(Address),
@@ -1131,6 +1144,8 @@ pub enum Response
     SchedulerLocking(bool),
     /// Which callees `step` runs over.
     StepFilter(StepFilter),
+    /// The numbers of the signals passed on without a stop, in ascending order.
+    PassedSignals(Vec<i32>),
     /// The symbols at an address, or `None` when no loaded image has any there.
     Symbolication(Option<Symbolication>),
     /// The function and source line of an address.

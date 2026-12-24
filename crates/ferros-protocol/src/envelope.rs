@@ -17,7 +17,7 @@ use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
     FrameSelected, Globals, Help, ImagesList, Locals, Log, LogReport, Memory, Output, OutputDropped, Pin, PinDeleted,
-    PinsList, Print, QueryResult, Quit, RegisterSet, Started, Status, StepFilter, ThreadSelected, ThreadsList,
+    PinsList, Print, QueryResult, Quit, RegisterSet, Signals, Started, Status, StepFilter, ThreadSelected, ThreadsList,
     ValueChildrenPage,
 };
 use crate::stop::Stop;
@@ -188,6 +188,8 @@ pub enum ResponseData
     Catch(Catch),
     /// The step filter.
     StepFilter(StepFilter),
+    /// What signals do (added after v1 shipped).
+    Signals(Signals),
     /// A thread's registers.
     Registers(RegisterSet),
     /// Bytes read.

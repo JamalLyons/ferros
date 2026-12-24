@@ -208,7 +208,8 @@ impl ReplCommand for Continue
          stopped: breakpoint <id> at <address> (thread <tid>), then '<function> at <file>:<line>' and the \
          source line when known\n  stopped: signal <number> (thread <tid>)\n  \
          stopped: interrupted\n  process exited with status <code>\n  process killed by signal <number>\nA \
-         signal the program stopped for is passed on to it, except SIGINT and SIGTSTP. Ctrl-C while the program \
+         signal the program stopped for is passed on to it, except SIGINT and SIGTSTP ('help handle': signals that \
+         do not stop). Ctrl-C while the program \
          runs interrupts it and returns to the prompt; Ctrl-Z interrupts it, then suspends ferros.\n\n--show \
          <items> adds to the stop, as one record, any of: 'operands' (the stopped line's variables and paths with \
          their values), 'locals' (the selected frame's arguments and locals), 'bt' or 'bt:<n>' (at most n, default 8, \

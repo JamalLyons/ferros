@@ -163,7 +163,9 @@ impl Session
     /// instruction there yet.
     ///
     /// Once the stopped-state check passes, all held signals are discarded, even if
-    /// another stop defers the resume or the backend cannot start it. Use
+    /// another stop defers the resume or the backend cannot start it. A signal passed on
+    /// without a stop ([`set_signal_pass`](Self::set_signal_pass)) is not held and is
+    /// delivered all the same. Use
     /// [`resume_with_signal`](Self::resume_with_signal) to pass held signals on.
     ///
     /// Every thread whose pc is at an enabled software breakpoint is stepped over,
@@ -298,7 +300,8 @@ impl Session
                     || self.line_plan.is_some()
                     || self.handler_return.is_some()
                     || self.has_conditional_breakpoints()
-                    || self.image_load_hook.is_some();
+                    || self.image_load_hook.is_some()
+                    || self.passing.any();
                 Ok(())
             }
             SessionState::NotStarted | SessionState::Exited => Err(DebuggerError::NotAttached),

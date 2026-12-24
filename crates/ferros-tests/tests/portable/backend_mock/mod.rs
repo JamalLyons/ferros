@@ -19,6 +19,7 @@ mod line_breakpoints;
 mod live_breakpoints;
 mod logical_breakpoints;
 mod panics;
+mod passed_signals;
 mod replay;
 mod run_over;
 mod stale_return_traps;

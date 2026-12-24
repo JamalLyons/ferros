@@ -180,7 +180,7 @@ impl Backend for MockBackend
         {
             return Err(unknown_thread(*thread));
         }
-        for (thread, signal) in &request.signals {
+        for (thread, signal) in request.signals.iter().chain(&request.raised) {
             if !inner.threads.contains_key(&thread.raw()) {
                 return Err(unknown_thread(*thread));
             }

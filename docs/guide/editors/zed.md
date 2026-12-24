@@ -58,7 +58,7 @@ The `args` setting replaces the arguments Zed would pass to CodeLLDB, so Zed run
 
 Zed still adjusts the request before sending it. It adds `name` from the label, may fill in `cwd` with the project root, and adds `sourceLanguages` for programs under `target/debug` or `target/release`.
 
-Ferros ignores keys it does not know. From a launch configuration it reads `program`, `args`, `cwd`, `env` and `stopOnEntry`; from an attach configuration it reads `pid`.
+Ferros ignores keys it does not know. From a launch configuration it reads `program`, `args`, `cwd`, `env`, `stopOnEntry` and `signals`; from an attach configuration it reads `pid` and `signals`.
 
 Zed's `tcp_connection` option does not work for connecting to `ferros dap --port`, because Zed's CodeLLDB adapter ignores it and always starts its binary on stdio.
 

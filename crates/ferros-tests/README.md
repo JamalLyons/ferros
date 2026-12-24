@@ -112,7 +112,7 @@ integration tests to verify debugger functionality against real processes.
 ## Fixtures
 
 The separate `ferros-fixtures` package (`crates/ferros-tests/fixtures/Cargo.toml`) defines the
-48 Cargo-built fixture binaries as `[[bin]]` targets with `[profile.dev.package.ferros-fixtures]`
+49 Cargo-built fixture binaries as `[[bin]]` targets with `[profile.dev.package.ferros-fixtures]`
 (`debug = "full"`, `split-debuginfo = "packed"`), so `ferros-tests` test binaries skip `dsymutil`
 and editing `ferros-core` or `ferros-macos` relinks no fixture. `crates/ferros-tests/build.rs`
 also compiles `values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`, `async_dylib`, and
@@ -190,6 +190,9 @@ in its own directory, so the table does not list it).
   and `finish` over calls that wait on another thread (issue #585).
 - `ferros-fixture-recursion`: `descend` recurses to the depth given by the first argument (default 60);
   marker `bottom` is reached at the deepest call. Used for deep backtraces.
+- `ferros-fixture-child_processes`: Runs three children in turn (the last on marker `spawn_child`,
+  followed by plain arithmetic at `after_child` and `arithmetic`), then raises SIGURG and SIGWINCH.
+  With `--count`, prints how many of each signal its handlers got (macOS, issue #1391).
 - `ferros-fixture-signal_handler`: Installs a SIGCONT observer and reports when it runs (macOS).
   With `--step-resume`, raises SIGUSR1 at itself and stops after the handler (marker `after_signal`).
   With `--interrupt`, `main` (marker `call_spin`) calls `spin`, which loops forever on marker
@@ -198,7 +201,7 @@ in its own directory, so the table does not list it).
 - `ferros-fixture-signal_tracing`: Keeps two threads alive and acknowledges SIGUSR1 through
   files in a test-owned directory (macOS). `--own-group` moves it into its own process group so
   job-control stop signals reach it; `--catch-tstp` handles SIGTSTP and writes `tstp`.
-- `ferros-fixture-child_process`: Starts a child that reaches code the parent has breakpoints in
+- `ferros-fixture-forked_child`: Starts a child that reaches code the parent has breakpoints in
   (`hit_me`, marker `in_hit_me`), prints its status and calls `hit_me("parent")` (macOS). The
   first argument picks the child: `fork` (the fork is on marker `call_fork`, the next line on
   `after_fork`), `fork-peer`, `fork-gated <file>`, `fork-thread`,

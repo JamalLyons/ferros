@@ -4,6 +4,7 @@
 mod conversions;
 mod envelopes;
 mod objects;
+mod open;
 mod params;
 mod payloads;
 

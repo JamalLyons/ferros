@@ -153,7 +153,7 @@ impl Framing
             Self::JsonRpc => {
                 let data = RpcErrorData {
                     version: PROTOCOL_VERSION,
-                    code: error.code,
+                    code: &error.code,
                     detail: &error.detail,
                 };
                 let object = RpcError {
@@ -195,7 +195,7 @@ struct RpcError<'a>
 struct RpcErrorData<'a>
 {
     version: u32,
-    code: ErrorCode,
+    code: &'a ErrorCode,
     detail: &'a Option<Box<ferros_protocol::ErrorDetail>>,
 }
 

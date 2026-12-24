@@ -5,13 +5,34 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::payloads::SignalAction;
 
 const fn yes() -> bool
 {
     true
+}
+
+/// Read `signals`. [`SignalAction`] accepts an action it does not know, for contract v1
+/// responses; a request refuses one.
+fn strict_signals<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<String, SignalAction>, D::Error>
+{
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case", expecting = "enum SignalAction")]
+    enum Known
+    {
+        Stop,
+        Pass,
+    }
+    let signals = BTreeMap::<String, Known>::deserialize(deserializer)?;
+    Ok(signals
+        .into_iter()
+        .map(|(name, action)| match action {
+            Known::Stop => (name, SignalAction::Stop),
+            Known::Pass => (name, SignalAction::Pass),
+        })
+        .collect())
 }
 
 /// `initialize` arguments: who the client is and how it counts lines and columns.
@@ -59,7 +80,7 @@ pub struct LaunchArguments
     pub stop_on_entry: bool,
     /// What signals do, by name (`SIGCHLD`): `stop` or `pass`. A signal left out keeps the
     /// debugger's default.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, deserialize_with = "strict_signals", skip_serializing_if = "BTreeMap::is_empty")]
     pub signals: BTreeMap<String, SignalAction>,
 }
 
@@ -71,7 +92,7 @@ pub struct AttachArguments
     /// The process id.
     pub pid: u32,
     /// As [`LaunchArguments::signals`].
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, deserialize_with = "strict_signals", skip_serializing_if = "BTreeMap::is_empty")]
     pub signals: BTreeMap<String, SignalAction>,
 }
 

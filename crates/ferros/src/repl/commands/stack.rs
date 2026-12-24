@@ -103,7 +103,7 @@ fn backtrace(ctx: &mut Ctx<'_>, params: BacktraceParams) -> CommandResult
                 .filter(|frame| {
                     let keep = frame.origin == origin;
                     if !keep {
-                        hidden.add(frame.origin);
+                        hidden.add(&frame.origin);
                     }
                     keep
                 })

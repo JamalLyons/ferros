@@ -78,7 +78,7 @@ fn lookup_name(error: &SourceLookupError) -> &'static str
     }
 }
 
-fn stop_reason_name(reason: StopReason) -> &'static str
+fn stop_reason_name(reason: &StopReason) -> &'static str
 {
     match reason {
         StopReason::Breakpoint => "breakpoint",
@@ -94,7 +94,7 @@ fn stop_reason_name(reason: StopReason) -> &'static str
     }
 }
 
-fn error_code_known(code: ErrorCode) -> bool
+fn error_code_known(code: &ErrorCode) -> bool
 {
     match code {
         ErrorCode::ParseError
@@ -181,8 +181,8 @@ fn public_enums_need_a_wildcard_arm()
     assert_eq!(debugger_name(&DebuggerError::NotAttached), "not_attached");
     assert_eq!(backend_name(&BackendError::StopPending), "stop_pending");
     assert_eq!(lookup_name(&SourceLookupError::InvalidLine { line: 0 }), "invalid_line");
-    assert_eq!(stop_reason_name(StopReason::Killed), "killed");
-    assert!(ErrorCode::ALL.into_iter().all(error_code_known));
+    assert_eq!(stop_reason_name(&StopReason::Killed), "killed");
+    assert!(ErrorCode::ALL.iter().all(error_code_known));
     // Referenced so the two payload matches are compiled and checked.
     let _: [fn(&ResponseData) -> bool; 1] = [response_known];
     let _: [fn(&EventData) -> bool; 1] = [event_known];

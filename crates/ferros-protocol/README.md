@@ -17,6 +17,8 @@ The contract is specified in [`docs/design/interface-layer.md`](../../docs/desig
   `StackFrame` and the controller's `RenderedValue`.
 - `payloads`: every other response and event payload (`status`, `registers`, `threads_list`,
   `continued`, `exited`, `output`, ...).
+- `open`: how these types read a message from a newer ferros: unknown fields are ignored, and an
+  unknown reason, event, error code or other listed value becomes `Unrecognized` with its text.
 - `hex`: addresses and frame ids as `0x`-prefixed lowercase hex, never padded.
 - `dap`: hand-written Debug Adapter Protocol serde types (`message`, `requests`, `events`, `breakpoints`, `inspect`) served by `ferros dap` (`crates/ferros/src/dap/`).
 

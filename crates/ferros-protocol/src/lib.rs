@@ -18,15 +18,17 @@
 //! - [`payloads`]: every other response and event payload.
 //! - [`params`]: the structured request arguments commands take in place of their CLI
 //!   argument string.
+//! - [`open`]: how the client types read a value or field this build does not know.
 //! - [`hex`]: address and frame-id encoding (`0x`-prefixed lowercase hex, never padded).
 //! - [`dap`]: the Debug Adapter Protocol messages of `ferros dap`, a separate protocol
 //!   with its own framing and field names (not contract v1).
 //!
 //! ## Versioning
 //!
-//! Every envelope carries `"version": 1`. Additive optional fields keep the version;
-//! a removal, rename or change of meaning increments [`PROTOCOL_VERSION`]. The golden JSON
-//! tests in this crate pin every field name.
+//! Every envelope carries `"version": 1`. New fields and new string values in responses and
+//! events keep the version, and these types read both (see [`open`]); a removal, rename or
+//! change of meaning increments [`PROTOCOL_VERSION`]. The golden JSON tests in this crate
+//! pin every field name.
 //!
 //! ## Example
 //!
@@ -82,6 +84,7 @@ pub mod envelope;
 pub mod error;
 pub mod frame;
 pub mod hex;
+pub mod open;
 pub mod params;
 pub mod payloads;
 pub mod stop;

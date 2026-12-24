@@ -30,7 +30,7 @@ use std::fmt::Write as _;
 use ferros_protocol::payloads::{
     Backtrace, BreakpointToggled, Catch, Globals, Help, HiddenFrames, ImagesList, Locals, Memory, Ownership, Print,
     QueryAnswer, QueryResult, Quit, QuitAction, RegisterSet, SignalAction, Signals, Started, State, Status, StepFilter,
-    ThreadSelected, ThreadsList,
+    StepFilterLevel, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
     AsyncBacktrace, AsyncFrame, AsyncTaskChains, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation,
@@ -122,7 +122,10 @@ impl Text<'_>
                 line(&mut text, format_args!("catch panic: {state}"));
             }
             ResponseData::StepFilter(StepFilter { step_filter }) => {
-                let level: ferros_controller::StepFilter = (*step_filter).into();
+                let level = match step_filter {
+                    StepFilterLevel::Unrecognized(level) => level.clone(),
+                    known => ferros_core::StepFilter::try_from(known).map_or_default(|level| level.to_string()),
+                };
                 line(&mut text, format_args!("step filter: {level}"));
             }
             ResponseData::Signals(list) => text.push_str(&signals(list)),
@@ -189,7 +192,7 @@ impl Text<'_>
     #[allow(clippy::unused_self, reason = "a method like its siblings in the renderer")]
     fn status(&self, text: &mut String, status: &Status)
     {
-        let (head, detail) = match status.state {
+        let (head, detail) = match &status.state {
             State::Stopped => {
                 let pid = status.pid.unwrap_or(0);
                 let head = match status.selected_thread {
@@ -207,6 +210,7 @@ impl Text<'_>
             State::Running => ("status: running".to_owned(), None),
             State::Exited => ("status: exited".to_owned(), status.last_stop.as_ref().map(describe_stop)),
             State::NotStarted => ("status: no process".to_owned(), None),
+            State::Unrecognized(state) => (format!("status: {state}"), None),
         };
         line(text, format_args!("{head}"));
         if let Some(detail) = detail {
@@ -230,9 +234,10 @@ pub fn signals(list: &Signals) -> String
 {
     let mut text = String::new();
     for rule in &list.signals {
-        let action = match rule.action {
+        let action = match &rule.action {
             SignalAction::Stop => "stop",
             SignalAction::Pass => "pass",
+            SignalAction::Unrecognized(action) => action,
         };
         match &rule.name {
             Some(name) => line(&mut text, format_args!("{name} ({}): {action}", rule.signal)),
@@ -251,12 +256,13 @@ pub fn signals(list: &Signals) -> String
 pub fn released(quit: &Quit) -> Option<String>
 {
     let pid = quit.pid?;
-    match quit.action {
+    match &quit.action {
         QuitAction::Killed => Some(format!("killed process {pid}")),
         QuitAction::Detached => Some(format!("detached from process {pid}")),
         QuitAction::DetachedSuspended => {
             Some(format!("detached from process {pid}; it stays stopped until it gets SIGCONT"))
         }
+        QuitAction::Unrecognized(action) => Some(format!("released process {pid}: {action}")),
         QuitAction::None => None,
     }
 }
@@ -286,14 +292,17 @@ fn relaunched(text: &mut String, started: &Started)
 /// The location as the user wrote it: `<file>:<line>`, `<function>` or `*<address>`.
 fn requested(location: &BreakpointLocation) -> String
 {
-    ferros_core::BreakpointLocation::from(location).to_string()
+    match location {
+        BreakpointLocation::Unrecognized { kind, .. } => kind.clone(),
+        known => ferros_core::BreakpointLocation::try_from(known).map_or_default(|location| location.to_string()),
+    }
 }
 
 /// `condition`: the conditions a breakpoint now has.
 fn condition_updated(text: &mut String, breakpoint: &Breakpoint)
 {
     let id = breakpoint.id;
-    match breakpoint.hit_condition {
+    match &breakpoint.hit_condition {
         Some(condition) => line(text, format_args!("breakpoint {id} hit condition: {condition}")),
         None => line(text, format_args!("breakpoint {id} hit condition cleared")),
     }
@@ -320,7 +329,7 @@ fn conditions_suffix(breakpoint: &Breakpoint) -> String
     if breakpoint.hardware {
         suffix.push_str(" (hardware)");
     }
-    if let Some(condition) = breakpoint.hit_condition {
+    if let Some(condition) = &breakpoint.hit_condition {
         let _ = write!(suffix, " (if hits {condition})");
     }
     if let Some(condition) = &breakpoint.condition {
@@ -389,7 +398,7 @@ fn breakpoints(text: &mut String, breakpoints: &[Breakpoint])
         if breakpoint.hardware {
             text.push_str(" hardware");
         }
-        if let Some(condition) = breakpoint.hit_condition {
+        if let Some(condition) = &breakpoint.hit_condition {
             let _ = write!(text, " if hits {condition}");
         }
         if let Some(condition) = &breakpoint.condition {
@@ -562,7 +571,7 @@ pub fn describe_stop(stop: &Stop) -> String
         }
         StopReason::Signal => on_thread(format!("stopped: signal {}", stop.signal.unwrap_or(0))),
         StopReason::Fault => {
-            let kind = fault_name(stop.fault_kind);
+            let kind = fault_name(stop.fault_kind.as_ref());
             match stop.pc {
                 Some(pc) => on_thread(format!("stopped: {kind} at {pc}")),
                 None => on_thread(format!("stopped: {kind}")),
@@ -593,14 +602,14 @@ fn watchpoints(text: &mut String, watchpoints: &[Watchpoint])
 }
 
 /// A fault kind as `ferros_core::FaultKind` displays it.
-fn fault_name(kind: Option<ferros_protocol::FaultKind>) -> &'static str
+fn fault_name(kind: Option<&ferros_protocol::FaultKind>) -> &'static str
 {
     use ferros_protocol::FaultKind;
     match kind {
         Some(FaultKind::MemoryAccess) => "memory access fault",
         Some(FaultKind::IllegalInstruction) => "illegal instruction",
         Some(FaultKind::Arithmetic) => "arithmetic fault",
-        Some(FaultKind::Other) | None => "fault",
+        Some(FaultKind::Other | FaultKind::Unrecognized(_)) | None => "fault",
     }
 }
 
@@ -784,7 +793,7 @@ fn thread(text: &mut String, shown: bool, selected: &ThreadSelected)
 }
 
 /// Display name of an [`AsyncTaskState`].
-fn async_task_state_name(state: AsyncTaskState) -> &'static str
+fn async_task_state_name(state: &AsyncTaskState) -> &'static str
 {
     match state {
         AsyncTaskState::Running => "running",
@@ -808,7 +817,7 @@ fn async_tasks(text: &mut String, list: &AsyncTasksList, async_ctx: &AsyncRender
     let selected_task = async_ctx.selected_async_frame.map(|(task_id, _)| task_id);
     for task in &list.tasks {
         let marker = if selected_task == Some(task.id) { '*' } else { ' ' };
-        let state = async_task_state_name(task.state);
+        let state = async_task_state_name(&task.state);
         let _ = write!(text, "{marker} task {} {state}", task.id);
         if let Some(tid) = task.thread_id {
             let _ = write!(text, " (thread {tid})");
@@ -857,7 +866,7 @@ fn async_task_chains(text: &mut String, chains: &AsyncTaskChains)
     for group in &chains.groups {
         let plural = if group.ids.len() == 1 { "" } else { "s" };
         let ids = group.ids.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
-        let _ = write!(text, "{}: task{plural} {ids}", async_task_state_name(group.state));
+        let _ = write!(text, "{}: task{plural} {ids}", async_task_state_name(&group.state));
         if let Some(function) = &group.function {
             let _ = write!(text, " {function}");
         }
@@ -1030,7 +1039,7 @@ fn stop_bundle(text: &mut String, stop: &Stop)
             line(text, format_args!("  {}", hidden_frames(&hidden)));
         }
     }
-    if let Some(reason) = bundle.delta_fallback {
+    if let Some(reason) = &bundle.delta_fallback {
         line(text, format_args!("delta: full ({reason})"));
     }
     if let Some(delta) = &bundle.delta {
@@ -1164,6 +1173,7 @@ fn query(text: &mut String, result: &QueryResult)
             variable: Some(variable),
         } => variable_line(text, &variable.name, variable),
         QueryAnswer::Extreme { variable: None } => text.push_str("none\n"),
+        QueryAnswer::Unrecognized { kind, .. } => line(text, format_args!("unknown answer: {kind}")),
         QueryAnswer::Variants { counts, other } => {
             for count in counts {
                 line(text, format_args!("{}: {}", count.name, count.count));

@@ -27,7 +27,7 @@ where
 }
 
 /// `code`'s remedy; every code these tests use has one.
-fn remedy(code: ErrorCode) -> &'static str
+fn remedy(code: &ErrorCode) -> &'static str
 {
     code.remedy().unwrap_or_else(|| panic!("{code} has no remedy"))
 }
@@ -43,7 +43,7 @@ fn json_lines(stdout: &str) -> Vec<Value>
 }
 
 /// The `error` object of the `--json` error line with `code`.
-fn json_error(lines: &[Value], code: ErrorCode) -> &Value
+fn json_error<'a>(lines: &'a [Value], code: &ErrorCode) -> &'a Value
 {
     lines
         .iter()
@@ -63,12 +63,15 @@ fn unknown_command_and_missing_breakpoint_carry_their_remedy_in_repl_and_json()
 
         let text = transcript::launch_batch(&tag, &fixture, &[], &commands);
         for code in [ErrorCode::UnknownCommand, ErrorCode::BreakpointNotFound] {
-            assert!(text.stderr.contains(&format!("hint: {}\n", remedy(code))), "{code}: {text:?}");
+            assert!(
+                text.stderr.contains(&format!("hint: {}\n", remedy(&code))),
+                "{code}: {text:?}"
+            );
         }
         assert!(
             text.stderr.starts_with(&format!(
                 "error: unknown command 'frobnicate' (try 'help')\nhint: {}\n",
-                remedy(ErrorCode::UnknownCommand)
+                remedy(&ErrorCode::UnknownCommand)
             )),
             "{text:?}"
         );
@@ -76,11 +79,11 @@ fn unknown_command_and_missing_breakpoint_carry_their_remedy_in_repl_and_json()
         let json = transcript::launch_batch_with(&tag, &fixture, &["--json"], &[], &commands, None);
         let lines = json_lines(&json.stdout);
         for code in [ErrorCode::UnknownCommand, ErrorCode::BreakpointNotFound] {
-            assert_eq!(json_error(&lines, code)["detail"]["remedy"], remedy(code), "{lines:#?}");
+            assert_eq!(json_error(&lines, &code)["detail"]["remedy"], remedy(&code), "{lines:#?}");
         }
         // The remedy joins the detail the error already had.
         assert_eq!(
-            json_error(&lines, ErrorCode::BreakpointNotFound)["detail"]["breakpoint_id"],
+            json_error(&lines, &ErrorCode::BreakpointNotFound)["detail"]["breakpoint_id"],
             99,
             "{lines:#?}"
         );
@@ -95,14 +98,14 @@ fn no_debug_info_carries_its_remedy_in_repl_and_json()
     run(|t| {
         let tag = t.tag();
         let stripped = StrippedFixture::new(&fixture!("frameless_stack"), Path::new(env!("CARGO_TARGET_TMPDIR")));
-        let hint = remedy(ErrorCode::NoDebugInfo);
+        let hint = remedy(&ErrorCode::NoDebugInfo);
 
         let text = transcript::launch_batch(&tag, &stripped.fixture, &[], &["globals"]);
         assert!(text.stderr.contains(&format!("hint: {hint}\n")), "{text:?}");
 
         let json = transcript::launch_batch_with(&tag, &stripped.fixture, &["--json"], &[], &["globals"], None);
         let lines = json_lines(&json.stdout);
-        let error = json_error(&lines, ErrorCode::NoDebugInfo);
+        let error = json_error(&lines, &ErrorCode::NoDebugInfo);
         assert_eq!(error["detail"]["remedy"], hint, "{error}");
         assert!(error["detail"]["path"].is_string(), "{error}");
     });
@@ -130,7 +133,7 @@ fn not_stopped_carries_its_remedy_over_rpc()
         assert_eq!(reply["error"]["data"]["code"], "not_stopped", "{reply}");
         assert_eq!(
             reply["error"]["data"]["detail"]["remedy"],
-            remedy(ErrorCode::NotStopped),
+            remedy(&ErrorCode::NotStopped),
             "{reply}"
         );
 
@@ -146,7 +149,7 @@ fn not_stopped_carries_its_remedy_over_rpc()
 fn permission_denied_carries_its_remedy_in_repl_json_and_rpc()
 {
     run(|_| {
-        let hint = remedy(ErrorCode::PermissionDenied);
+        let hint = remedy(&ErrorCode::PermissionDenied);
 
         let text = transcript::ferros_command()
             .arg("attach")
@@ -164,7 +167,7 @@ fn permission_denied_carries_its_remedy_in_repl_json_and_rpc()
             .expect("run ferros attach --json 1");
         let lines = json_lines(&String::from_utf8_lossy(&json.stdout));
         assert_eq!(
-            json_error(&lines, ErrorCode::PermissionDenied)["detail"]["remedy"],
+            json_error(&lines, &ErrorCode::PermissionDenied)["detail"]["remedy"],
             hint,
             "{lines:#?}"
         );

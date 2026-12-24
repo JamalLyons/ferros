@@ -42,8 +42,8 @@ fn parse_args(args: &str) -> Result<HandleArgs, CommandError>
 pub fn handle(controller: &Controller, args: &str) -> Result<Signals, CommandError>
 {
     let request = parse_args(args)?;
-    if let Some((signal, Some(action))) = request {
-        controller.set_signal_pass(signal, action == SignalAction::Pass)?;
+    if let Some((signal, Some(action))) = &request {
+        controller.set_signal_pass(*signal, *action == SignalAction::Pass)?;
     }
     let passed = controller.passed_signals()?;
     let rule = |signal: i32| SignalRule {

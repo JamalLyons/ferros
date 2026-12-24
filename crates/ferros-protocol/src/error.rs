@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::stop::StopReason;
 
 /// A stable, machine-readable error code (`code`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ErrorCode
@@ -76,11 +76,14 @@ pub enum ErrorCode
     StaleHandle,
     /// An unexpected internal failure.
     InternalError,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl ErrorCode
 {
-    /// Every code, in contract order.
+    /// Every code this build knows, in contract order.
     pub const ALL: [Self; 28] = [
         Self::ParseError,
         Self::InvalidRequest,
@@ -114,7 +117,7 @@ impl ErrorCode
 
     /// The code's wire string.
     #[must_use]
-    pub fn as_str(self) -> &'static str
+    pub fn as_str(&self) -> &str
     {
         match self {
             Self::ParseError => "parse_error",
@@ -145,14 +148,16 @@ impl ErrorCode
             Self::InvalidState => "invalid_state",
             Self::StaleHandle => "stale_handle",
             Self::InternalError => "internal_error",
+            Self::Unrecognized(code) => code,
         }
     }
 
     /// The JSON-RPC 2.0 error code the `ferros rpc` loop reports.
     ///
-    /// `unsupported_version` shares `-32602` (invalid params) with `invalid_argument`.
+    /// `unsupported_version` shares `-32602` (invalid params) with `invalid_argument`. An
+    /// unrecognized code has no known number, so it gets that of `internal_error`.
     #[must_use]
-    pub fn json_rpc_code(self) -> i32
+    pub fn json_rpc_code(&self) -> i32
     {
         match self {
             Self::ParseError => -32700,
@@ -181,7 +186,7 @@ impl ErrorCode
             Self::InvalidState => -32020,
             Self::StaleHandle => -32021,
             Self::NotFound => -32022,
-            Self::InternalError => -32603,
+            Self::InternalError | Self::Unrecognized(_) => -32603,
         }
     }
 
@@ -191,7 +196,7 @@ impl ErrorCode
     /// [`ErrorObject::new`] copies it into `detail.remedy`. The text may change between
     /// releases; the code does not.
     #[must_use]
-    pub fn remedy(self) -> Option<&'static str>
+    pub fn remedy(&self) -> Option<&'static str>
     {
         Some(match self {
             Self::ParseError => "Send one complete JSON object per line.",
@@ -241,7 +246,8 @@ impl ErrorCode
             | Self::OsError
             | Self::IoError
             | Self::InvalidState
-            | Self::InternalError => return None,
+            | Self::InternalError
+            | Self::Unrecognized(_) => return None,
         })
     }
 }

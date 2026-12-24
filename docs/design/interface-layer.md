@@ -219,7 +219,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 
 **Requests are not open.** A server may refuse a request with a field or value it does not know (`invalid_argument`, `unknown_command` for a command, or `unsupported_version`). It may also ignore an unknown field beside `command`, so a success does not prove that the field was understood. A client that uses a newer request field must handle both from an older ferros.
 
-`ferros-protocol`'s own client types do not follow these rules yet: they fail on an unknown value, and on an unknown field in the agent view ([#1444](https://github.com/JamalLyons/ferros/issues/1444)).
+`ferros-protocol`'s client types follow these rules: an unknown field is ignored, and an unknown value is an `Unrecognized` variant that keeps its text and writes it out again (`crates/ferros-protocol/src/open.rs`). A known event or response `type` with a malformed payload is still an error. A stop is read by its `terminal` field: a v1 stop always has one, an agent record never does.
 
 ### One Session, One Process
 

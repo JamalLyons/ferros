@@ -53,6 +53,7 @@ use ferros_core::{BackendError, BackendResult};
 use libc::{mach_port_t, thread_act_t};
 
 use crate::error::reword;
+use crate::exception::PlantedTraps;
 use crate::memory::write_memory_all_or_nothing;
 #[cfg(target_arch = "aarch64")]
 use crate::memory::{read_memory_into, restore_failed_write, write_memory};
@@ -66,7 +67,7 @@ use sites::{read_word, resolve_main_entry, resolve_sites};
 
 // ---- Constants ----
 /// `brk #0`, the same trap the engine plants for software breakpoints.
-const BRK: [u8; 4] = [0x00, 0x00, 0x20, 0xD4];
+pub(crate) const BRK: [u8; 4] = [0x00, 0x00, 0x20, 0xD4];
 
 /// `stp xzr, xzr, [sp, #-16]!`, the first instruction of both pthread entries.
 const STP_XZR_XZR_PREDEC: [u8; 4] = [0xff, 0x7f, 0xbf, 0xa9];
@@ -153,10 +154,18 @@ pub(crate) struct BirthPolicy
     /// Threads that existed before this resume and were told to `Continue`. One of
     /// them at an entry is a reused workqueue thread, not a newborn.
     running: Vec<thread_act_t>,
+    /// What every trap this policy planted replaced, removed ones included.
+    planted: PlantedTraps,
 }
 
 impl BirthPolicy
 {
+    /// The instructions under the traps, for children forked with them.
+    pub(crate) fn planted(&self) -> &PlantedTraps
+    {
+        &self.planted
+    }
+
     pub(crate) fn is_active(&self) -> bool
     {
         self.active
@@ -470,6 +479,7 @@ impl BirthPolicy
                 self.sites[index].client_breakpoint = false;
                 self.sites[index].original = live;
             }
+            self.planted.note(self.sites[index].address, live);
             if let Err(err) = patch(task, self.sites[index].address, &BRK) {
                 self.restore_newly_armed(task, &newly_armed);
                 return Err(BirthInstallError::Os(err));
@@ -517,6 +527,7 @@ impl BirthPolicy
             if self.sites[index].entry || self.sites[index].armed {
                 continue;
             }
+            self.planted.note(self.sites[index].address, self.sites[index].original);
             patch(task, self.sites[index].address, &BRK).map_err(BirthInstallError::Os)?;
             self.sites[index].armed = true;
         }

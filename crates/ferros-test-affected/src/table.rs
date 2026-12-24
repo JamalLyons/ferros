@@ -12,6 +12,7 @@ const ENGINE_ONLY_AREAS: &[&str] = &[
     "async_futures",
     "async_stepping",
     "breakpoints",
+    "child_processes",
     "code_writes",
     "debuginfo",
     "disassemble",

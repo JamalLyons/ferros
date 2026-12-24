@@ -33,7 +33,7 @@ const areas: { label: string; match: RegExp }[] = [
     label: 'Processes, signals, memory',
     match: files(
       'native/lifecycle/[a-z_]+',
-      'native/(?:signal_tracing|stdio_capture|stdio_pty|smoke|exit_watcher|process_group|process_list)',
+      'native/(?:signal_tracing|stdio_capture|stdio_pty|smoke|exit_watcher|process_group|process_list|child_processes)',
       'native/(?:macos_crate|memory_reads|code_writes|launch_errors|resign|threads_names|threads_stops)',
       'exceptions',
     ),

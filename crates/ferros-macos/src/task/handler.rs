@@ -186,6 +186,8 @@ impl MacOSBackend
             };
             // From here on, `stop_exception_handler` restores the saved ports and destroys
             // the port, including when spawning the thread fails.
+            let saved = Arc::new(saved);
+            let loop_saved = Arc::clone(&saved);
             self.saved_exception_ports = Some(saved);
             self.exception_port = port;
 
@@ -210,6 +212,7 @@ impl MacOSBackend
                         architecture,
                         loop_events,
                         faults,
+                        loop_saved,
                     );
                 })
                 .map_err(DebuggerError::Io)?;

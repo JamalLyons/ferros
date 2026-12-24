@@ -292,6 +292,7 @@ impl MacOSBackend
 
     /// An engine write. A write over a birth trap updates the instruction that trap
     /// stands for and keeps the trap, but only once the target has accepted the bytes.
+    /// What a planted trap replaces is noted first, for children forked with it (#1392).
     ///
     /// The shared state stays locked from the plan to the commit, so the exception loop
     /// cannot arm, disarm or rewrite a birth site in between.
@@ -299,6 +300,7 @@ impl MacOSBackend
     {
         let shared = Arc::clone(&self.exception_state);
         let mut state = lock_shared(&shared);
+        state.planted.note_write(self.task, address.value(), data);
         let Some(write) = state.birth.plan_engine_write(address.value(), data) else {
             drop(state);
             return self.write_target_memory(address, data);

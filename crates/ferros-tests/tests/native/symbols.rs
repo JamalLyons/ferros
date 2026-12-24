@@ -28,6 +28,7 @@ fn all_fixtures() -> Vec<Fixture>
         fixture!("child_processes"),
         fixture!("dyld_aliases"),
         fixture!("exit_code"),
+        fixture!("forked_child"),
         fixture!("frameless_stack"),
         fixture!("hello"),
         fixture!("hot_loop"),

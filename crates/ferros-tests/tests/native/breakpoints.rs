@@ -677,3 +677,32 @@ fn marker_lookup_after_a_breakpoint_write_scans_every_text_region()
         assert_eq!(scan_marker_address(&mut d, &fixture, "past_header"), site);
     });
 }
+
+/// Issue #1392: a forked child inherits the traps and the exception port. It runs to its end
+/// without stopping, with its own exit status, and the breakpoint still stops the parent.
+#[test]
+fn forked_child_ignores_parent_breakpoints()
+{
+    harness::run(|t| {
+        let fixture = fixture!("forked_child");
+        let mut d = t.launch_with_args(&fixture, &["fork"]);
+        let hit_me = function_address(&mut d, &fixture, "hit_me");
+        let id = add(&mut d, hit_me);
+
+        let thread = run_to(&mut d, hit_me);
+        assert!(
+            d.threads().expect("threads").contains(&thread),
+            "the stop names thread {thread}, which is not the parent's"
+        );
+        for expected in ["hit_me: child", "child status: exit status: 7"] {
+            assert!(
+                d.wait_for_stdout(expected, STOP_TIMEOUT),
+                "the first stop came before {expected:?}, stdout: {}",
+                d.stdout()
+            );
+        }
+        assert_eq!(raw(&mut d, hit_me), TRAP, "the parent lost its trap");
+        assert_eq!(hits(&d, id), 1);
+        run_to_exit(&mut d);
+    });
+}

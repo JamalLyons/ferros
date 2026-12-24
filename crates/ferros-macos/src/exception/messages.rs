@@ -213,7 +213,6 @@ impl ExceptionPortArrays
     }
 }
 
-#[cfg(any(test, feature = "test-util"))]
 /// Read the exception ports of `task` for the types in `mask`.
 ///
 /// The returned handlers are send rights the caller now owns (release them with
@@ -289,20 +288,52 @@ impl SavedExceptionPorts
         }
     }
 
+    /// Set the saved exception ports on `child`, for the exception types whose handler there
+    /// is still `port`: handlers the program installed itself stay. Returns what failed.
+    pub(super) fn replace(&self, child: mach_port_t, port: mach_port_t) -> Vec<String>
+    {
+        let all = self.entries.iter().fold(0, |mask, entry| mask | entry.mask);
+        let inherited = match get_exception_ports(child, all) {
+            Ok(current) => current.into_iter().fold(0, |mask, entry| {
+                deallocate_right(entry.handler);
+                if entry.handler == port { mask | entry.mask } else { mask }
+            }),
+            // Unknown: losing a handler of its own is better than a child that keeps `port`.
+            Err(_) => all,
+        };
+        self.put_back(child, inherited)
+    }
+
+    /// Set the saved exception ports on `task` for the exception types in `mask`. Every
+    /// group is attempted; returns what failed.
+    fn put_back(&self, task: mach_port_t, mask: exception_mask_t) -> Vec<String>
+    {
+        let mut failures = Vec::new();
+        for entry in &self.entries {
+            let mask = entry.mask & mask;
+            if mask == 0 {
+                continue;
+            }
+            // SAFETY: `task` is a valid task send right and `entry.handler` a send right
+            // this value owns (or NULL/DEAD); the call copies the right.
+            let kr = unsafe { task_set_exception_ports(task, mask, entry.handler, entry.behavior, entry.flavor) };
+            if kr != KERN_SUCCESS {
+                failures.push(format!("mask {mask:#x}: task_set_exception_ports returned {kr}"));
+            }
+        }
+        failures
+    }
+
     /// Put the saved exception ports back on `task` with `task_set_exception_ports`,
     /// one call per saved group. Every group is attempted even if an earlier one fails;
     /// the rights are released on drop. The test hook still restores the real handlers.
     pub(crate) fn restore(&self, task: mach_port_t, faults: &ReplyFaultInjector) -> BackendResult<()>
     {
-        let mut failures = Vec::new();
-        for entry in &self.entries {
-            // SAFETY: `task` is a valid task send right and `entry.handler` a send right
-            // this value owns (or NULL/DEAD); the call copies the right.
-            let kr = unsafe { task_set_exception_ports(task, entry.mask, entry.handler, entry.behavior, entry.flavor) };
-            if kr != KERN_SUCCESS {
-                failures.push(format!("mask {:#x}: task_set_exception_ports returned {kr}", entry.mask));
-            }
-        }
+        #[cfg_attr(
+            not(any(test, feature = "test-util")),
+            allow(unused_mut, reason = "only the test hook adds a failure")
+        )]
+        let mut failures = self.put_back(task, exception_mask_t::MAX);
         #[cfg(any(test, feature = "test-util"))]
         if faults.restore.swap(false, Ordering::SeqCst) {
             failures.push("exception-port restore failed (injected)".into());
@@ -447,15 +478,18 @@ pub(super) fn deallocate_right(name: mach_port_t)
 /// port's queue. On shutdown they must be answered too: destroying the port with a
 /// message queued makes the kernel treat the exception as unhandled, which would kill a
 /// target that a detach is supposed to leave running. The rights each message carries
-/// are released.
+/// are released. `release` first gets each request and returns whether it consumed it
+/// (see [`release_child`]).
 #[cfg(target_os = "macos")]
-pub(super) fn reply_to_queued_exceptions(exception_port: mach_port_t)
+pub(super) fn reply_to_queued_exceptions(exception_port: mach_port_t, release: impl Fn(&MachExceptionRaiseRequest) -> bool)
 {
     while let Ok(buffer) = receive_exception(exception_port, true) {
         let Some(request) = decode_request(&buffer) else {
             continue;
         };
-        reply_to_request(&request);
+        if !release(&request) {
+            reply_to_request(&request);
+        }
     }
 }
 

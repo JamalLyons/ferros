@@ -32,7 +32,7 @@ use crate::{constants, ffi};
 
 #[cfg(target_arch = "aarch64")]
 #[repr(C)]
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct ArmDebugState64
 {
     bvr: [u64; 16],
@@ -46,14 +46,28 @@ struct ArmDebugState64
 #[cfg(target_arch = "aarch64")]
 const MDSCR_EL1_SS: u64 = 1;
 
+#[cfg(target_arch = "aarch64")]
+impl ArmDebugState64
+{
+    /// Whether the state steps, or enables a watchpoint or breakpoint. XNU keeps no debug
+    /// state for a thread otherwise.
+    fn enables_anything(&self) -> bool
+    {
+        self.mdscr_el1 & MDSCR_EL1_SS != 0
+            || self.bcr.iter().any(|control| control & BCR_ENABLE != 0)
+            || self.wcr.iter().any(|control| control & WCR_ENABLE != 0)
+    }
+}
+
 /// Set (`enabled`) or clear the hardware single-step bit of `thread`.
 ///
 /// On arm64 this reads `ARM_DEBUG_STATE64` (flavor 15) with `thread_get_state`, sets or
 /// clears `MDSCR_EL1.SS` (bit 0) and writes the state back with `thread_set_state`,
-/// keeping the rest of the debug state unchanged. XNU also sets or clears
-/// `PSTATE.SS` in the thread's saved user state, so once the thread next returns to
-/// user mode it executes exactly one instruction and then takes a software-step
-/// exception. The kernel (`handle_sw_step_debug` in `osfmk/arm64/sleh.c`) clears the bit
+/// keeping the rest of the debug state unchanged; a thread that already has a debug state
+/// (a watchpoint is set) gets an empty one first, so that the CPU loads the new one (see
+/// `replace_debug_state`). Loading it, XNU also sets `PSTATE.SS` in the thread's saved user
+/// state, so once the thread next returns to user mode it executes exactly one instruction
+/// and then takes a software-step exception. The kernel (`handle_sw_step_debug` in `osfmk/arm64/sleh.c`) clears the bit
 /// again before it raises `EXC_BREAKPOINT` with codes `[EXC_ARM_BREAKPOINT, 0]`, which
 /// the exception loop reports as `StopEvent::SingleStep`.
 ///
@@ -78,51 +92,95 @@ pub fn set_single_step(thread: thread_act_t, enabled: bool) -> Result<()>
     }
     #[cfg(target_arch = "aarch64")]
     {
-        let mut state = ArmDebugState64::default();
-        let mut count = constants::ARM_DEBUG_STATE64_COUNT;
-        super::note_get_state();
-        // SAFETY: `state` is a correctly sized, writable `ARM_DEBUG_STATE64` buffer of
-        // `count` natural_t words that outlives the call; `thread` is a thread send right
-        // the caller holds, and the kernel validates it.
-        let kr = unsafe {
-            ffi::thread_get_state(
-                thread,
-                constants::ARM_DEBUG_STATE64,
-                (&raw mut state).cast::<natural_t>(),
-                &raw mut count,
-            )
-        };
-        if kr != KERN_SUCCESS {
-            return Err(mach_failure("thread_get_state", kr).into());
-        }
-        super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
-
-        // Written back even when `MDSCR_EL1.SS` already has the wanted value: the write
-        // also resets XNU's step state for the thread (it sets or clears the saved
-        // `PSTATE.SS`, and reloads the debug state). Skipping the write when clearing a bit
-        // the kernel already cleared let a later line step end early (#992).
+        let current = read_debug_state(thread)?;
+        let mut state = current;
+        // Written back even when `MDSCR_EL1.SS` already has the wanted value: the kernel
+        // clears the bit of a completed step only in memory, and the write is what makes
+        // it load the cleared bit (#992, and `replace_debug_state`).
         if enabled {
             state.mdscr_el1 |= MDSCR_EL1_SS;
         } else {
             state.mdscr_el1 &= !MDSCR_EL1_SS;
         }
-
-        super::note_set_state();
-        // SAFETY: `state` is the `ARM_DEBUG_STATE64` buffer read above, readable for the
-        // call; `thread` is the same thread send right.
-        let kr = unsafe {
-            ffi::thread_set_state(
-                thread,
-                constants::ARM_DEBUG_STATE64,
-                (&raw const state).cast::<natural_t>(),
-                constants::ARM_DEBUG_STATE64_COUNT,
-            )
-        };
-        if kr != KERN_SUCCESS {
-            return Err(mach_failure("thread_set_state", kr).into());
-        }
-        Ok(())
+        replace_debug_state(thread, &current, &state)
     }
+}
+
+/// `thread`'s `ARM_DEBUG_STATE64`: all zero if the kernel holds no debug state for it.
+#[cfg(target_arch = "aarch64")]
+fn read_debug_state(thread: thread_act_t) -> Result<ArmDebugState64>
+{
+    let mut state = ArmDebugState64::default();
+    let mut count = constants::ARM_DEBUG_STATE64_COUNT;
+    super::note_get_state();
+    // SAFETY: `state` is a correctly sized, writable `ARM_DEBUG_STATE64` buffer of
+    // `count` natural_t words that outlives the call; `thread` is a thread send right
+    // the caller holds, and the kernel validates it.
+    let kr = unsafe {
+        ffi::thread_get_state(
+            thread,
+            constants::ARM_DEBUG_STATE64,
+            (&raw mut state).cast::<natural_t>(),
+            &raw mut count,
+        )
+    };
+    if kr != KERN_SUCCESS {
+        return Err(mach_failure("thread_get_state", kr).into());
+    }
+    super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
+    Ok(state)
+}
+
+/// Give the stopped `thread`, whose debug state is `current`, the debug state `wanted`, so
+/// that the CPU it runs on next loads it.
+///
+/// On the way back to user mode XNU loads a thread's debug state into the CPU only if the
+/// thread's `DebugData` pointer differs from the one that CPU loaded last
+/// (`return_to_user` in `osfmk/arm64/locore.s`); it does not compare the contents. Writing
+/// a new state over an old one changes `DebugData` in place, so a thread that returns to
+/// the CPU it last ran on keeps the old registers: a step that never traps, a completed
+/// step that traps again, a watchpoint that is missed or still stops after its removal
+/// (#1430).
+///
+/// So a thread that has a debug state is given an empty one first, which makes the kernel
+/// free `DebugData` (`machine_thread_set_state` in `osfmk/arm64/status.c`), and the wanted
+/// one then allocates another. A CPU holds a reference to the one it loaded, so the new one
+/// cannot get the same address while any CPU could take it for loaded.
+///
+/// If the second write fails, the thread is left without a debug state. The kernel refuses
+/// it only for a thread that has ended or a state this module does not write.
+#[cfg(target_arch = "aarch64")]
+fn replace_debug_state(thread: thread_act_t, current: &ArmDebugState64, wanted: &ArmDebugState64) -> Result<()>
+{
+    // Not whether anything is enabled: a completed step leaves its `DebugData` in place
+    // with the bit cleared, and the mode bits XNU sets in every control register show it.
+    let has_debug_data = *current != ArmDebugState64::default();
+    if has_debug_data && wanted.enables_anything() {
+        write_debug_state(thread, &ArmDebugState64::default())?;
+    }
+    write_debug_state(thread, wanted)
+}
+
+/// `thread_set_state` of `ARM_DEBUG_STATE64`. Only [`replace_debug_state`] may call it.
+#[cfg(target_arch = "aarch64")]
+fn write_debug_state(thread: thread_act_t, state: &ArmDebugState64) -> Result<()>
+{
+    super::note_set_state();
+    // SAFETY: `state` is a correctly sized, readable `ARM_DEBUG_STATE64` buffer that
+    // outlives the call; `thread` is a thread send right the caller holds, and the kernel
+    // validates it.
+    let kr = unsafe {
+        ffi::thread_set_state(
+            thread,
+            constants::ARM_DEBUG_STATE64,
+            std::ptr::from_ref(state).cast::<natural_t>(),
+            constants::ARM_DEBUG_STATE64_COUNT,
+        )
+    };
+    if kr != KERN_SUCCESS {
+        return Err(mach_failure("thread_set_state", kr).into());
+    }
+    Ok(())
 }
 
 /// Most watchpoints `ARM_DEBUG_STATE64` holds; the hardware may have fewer
@@ -312,35 +370,10 @@ pub(crate) fn set_thread_debug(thread: thread_act_t, registers: &DebugRegisters)
     }
     #[cfg(target_arch = "aarch64")]
     {
-        // SAFETY: as in `set_single_step`: a correctly sized `ARM_DEBUG_STATE64` buffer and
-        // a thread send right the caller holds.
-        unsafe {
-            let mut state = ArmDebugState64::default();
-            let mut count = constants::ARM_DEBUG_STATE64_COUNT;
-            super::note_get_state();
-            let kr = ffi::thread_get_state(
-                thread,
-                constants::ARM_DEBUG_STATE64,
-                (&raw mut state).cast::<natural_t>(),
-                &raw mut count,
-            );
-            if kr != KERN_SUCCESS {
-                return Err(mach_failure("thread_get_state", kr).into());
-            }
-            super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
-            fill(&mut state, registers);
-            super::note_set_state();
-            let kr = ffi::thread_set_state(
-                thread,
-                constants::ARM_DEBUG_STATE64,
-                (&raw const state).cast::<natural_t>(),
-                constants::ARM_DEBUG_STATE64_COUNT,
-            );
-            if kr != KERN_SUCCESS {
-                return Err(mach_failure("thread_set_state", kr).into());
-            }
-        }
-        Ok(())
+        let current = read_debug_state(thread)?;
+        let mut state = current;
+        fill(&mut state, registers);
+        replace_debug_state(thread, &current, &state)
     }
 }
 
@@ -401,21 +434,7 @@ fn fill(state: &mut ArmDebugState64, registers: &DebugRegisters)
 #[cfg(all(target_arch = "aarch64", any(test, feature = "test-util")))]
 pub(crate) fn single_step_enabled(thread: thread_act_t) -> Result<bool>
 {
-    let mut state = ArmDebugState64::default();
-    let mut count = constants::ARM_DEBUG_STATE64_COUNT;
-    // SAFETY: the buffer has the ARM_DEBUG_STATE64 layout and `count` words.
-    let kr = unsafe {
-        ffi::thread_get_state(
-            thread,
-            constants::ARM_DEBUG_STATE64,
-            (&raw mut state).cast::<natural_t>(),
-            &raw mut count,
-        )
-    };
-    if kr != KERN_SUCCESS {
-        return Err(mach_failure("thread_get_state", kr).into());
-    }
-    super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
+    let state = read_debug_state(thread)?;
     Ok(state.mdscr_el1 & MDSCR_EL1_SS != 0)
 }
 
@@ -612,6 +631,38 @@ mod tests
             assert!(sets >= 1, "{what}: no thread_set_state");
             assert_eq!(super::single_step_enabled(port).expect("SS"), enabled, "{what}");
         }
+    }
+
+    /// A debug state written over another one replaces it: an empty state in between makes
+    /// the kernel allocate a new one, which the CPU loads (#1430).
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn a_debug_state_is_replaced_and_not_changed_in_place()
+    {
+        let thread = SuspendedThread::new();
+        let port = thread.port;
+        let registers = |address| super::DebugRegisters {
+            watchpoints: encode_watchpoints(&[watch(address, 8, WatchAccess::Write)], 4).expect("encodable"),
+            breakpoints: Vec::new(),
+        };
+        let watched = || super::read_debug_state(port).expect("debug state").wvr[0];
+
+        super::set_thread_debug(port, &registers(0x1000)).expect("first watchpoint");
+        let (_, sets) = calls_during(|| super::set_thread_debug(port, &registers(0x2000)).expect("change it"));
+        assert!(sets >= 2, "the watchpoint was changed in place");
+        assert_eq!(watched(), 0x2000);
+        for enabled in [true, false] {
+            let (_, sets) = calls_during(|| super::set_single_step(port, enabled).expect("step bit"));
+            assert!(sets >= 2, "the step bit was changed in place");
+            assert_eq!(super::single_step_enabled(port).expect("SS"), enabled);
+            assert_eq!(watched(), 0x2000, "the step bit write dropped the watchpoint");
+        }
+
+        super::set_thread_debug(port, &super::DebugRegisters::default()).expect("clear");
+        assert_eq!(
+            super::read_debug_state(port).expect("debug state"),
+            super::ArmDebugState64::default()
+        );
     }
 
     /// A port that is not a thread fails in `thread_get_state`, the first call.

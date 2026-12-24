@@ -101,13 +101,15 @@ impl MacOSBackend
     /// Whether `event` is a stray step: a [`StopEvent::SingleStep`] of a thread the last
     /// resume did not ask to step.
     ///
-    /// While a hardware watchpoint or breakpoint is set, XNU can raise a thread's
-    /// completed single-step exception again after the next resume, although the step bit
-    /// was cleared when the step was delivered. Usually the thread has not executed an
-    /// instruction since (#1009: a step over a breakpoint, then a continue, stopped as a
-    /// step), but it can also have run on and trap anywhere later, as when it wakes from a
-    /// sleep (#1361). So the request decides, not the pc. Such a stop answers no request:
-    /// `wait` resumes past it.
+    /// A CPU that keeps a cleared step bit loaded raises a completed step again after the
+    /// next resume. Usually the thread has not executed an instruction since (#1009: a
+    /// step over a breakpoint, then a continue, stopped as a step), but it can also have
+    /// run on and trap anywhere later, as when it wakes from a sleep (#1361). So the
+    /// request decides, not the pc. Such a stop answers no request: `wait` resumes past it.
+    ///
+    /// The known cause, a debug state changed in place while a hardware watchpoint or
+    /// breakpoint is set, is gone since #1430 (see `replace_debug_state` in
+    /// `registers/debug.rs`); this stays for a step bit set or kept in any other way.
     ///
     /// The request, not `stepping_threads`: that list is emptied when the first stop of a
     /// batch is delivered, and a requested step can be a later one of that batch.
@@ -164,9 +166,9 @@ impl MacOSBackend
     /// Returns whether the target runs again, or a stop that came meanwhile is queued for
     /// `wait`; on any other failure the stray step is reported as it is.
     ///
-    /// Resumed at once, the thread takes the same exception again, often several times in
-    /// a row; after a pause of a millisecond it ran on every time (#1009), so the pause
-    /// starts there and doubles with each repeat.
+    /// Resumed at once, a thread whose CPU kept the step bit loaded took the same exception
+    /// again, often several times in a row; after a pause of a millisecond it ran on every
+    /// time (#1009), so the pause starts there and doubles with each repeat.
     pub(super) fn resume_past_stray_step(&mut self, pause: Duration) -> bool
     {
         let Some(mut request) = self.last_resume.clone() else {

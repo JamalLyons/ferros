@@ -49,8 +49,8 @@ fn interrupt(d: &mut Debuggee)
     }
 }
 
-/// The address `hot_loop` printed for its array of worker counters.
-fn calls_address(d: &Debuggee) -> Address
+/// The address `hot_loop` printed: its call counter, or its array of worker counters.
+pub(crate) fn calls_address(d: &Debuggee) -> Address
 {
     let deadline = Instant::now() + STOP_TIMEOUT;
     loop {

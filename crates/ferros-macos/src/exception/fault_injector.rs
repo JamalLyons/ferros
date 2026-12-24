@@ -896,7 +896,8 @@ pub(crate) fn set_single_step_while_suspended(thread: thread_act_t, enabled: boo
 ///
 /// XNU clears the bit of a completed step in the thread's saved debug state (it reads
 /// back clear), yet a thread answered at once can take the same step exception again,
-/// as in #1009; an explicit `thread_set_state` of the cleared bit stops that. The
+/// as in #1009, because the CPU keeps the set bit loaded (#1430); an explicit
+/// `thread_set_state` of the cleared bit stops that. The
 /// teardown answers this exception after the target's exception ports are restored,
 /// so such a repeat would reach the previous handler (another debugger, as a spurious
 /// `SingleStep`). A standalone probe that set, took and answered 3,000 steps of a

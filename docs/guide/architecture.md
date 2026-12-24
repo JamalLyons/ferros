@@ -185,7 +185,7 @@ The portable debugging engine splits policy from mechanism:
 | `Session` | **Policy.** Process state machine, thread and frame selection, software breakpoint table, stepping, stack traces, symbolication, and value inspection. Owns a `Box<dyn Backend>`. | [`ferros-core/src/session/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/session) |
 | `Arch` | **CPU knowledge** independent of the OS: trap bytes, which register is the pc, how to adjust the pc after a trap. | [`ferros-core/src/arch/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/arch) |
 | `ObjectFormat` | **Format-neutral image trait** (ADR 0001): segments, build identity, symbol tables, DWARF sections, per-function unwind hints. | [`ferros-core/src/objfile/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/objfile) |
-| `TargetRuntime` | **Runtime knowledge:** non-local exit hooks (unwinder resumes, `longjmp`), signal trampoline saved state, system mutex lock state. | [`ferros-core/src/runtime/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/runtime) |
+| `TargetRuntime` | **Runtime knowledge:** non-local exit hooks (unwinder resumes, `longjmp`), signal trampoline saved state, system mutex lock state, signals passed on without a stop. | [`ferros-core/src/runtime/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/runtime) |
 | `AsyncRuntime` | **Executor knowledge:** an async runtime's live tasks, read from target memory and DWARF types (today Tokio). | [`ferros-core/src/async_rt/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/async_rt) |
 
 A backend never interprets what it is asked to do. Software breakpoints show the split:
@@ -209,7 +209,7 @@ A stop is synchronous. `Session::wait` returns a [`StopEvent`](https://github.co
 | --- | --- |
 | `Breakpoint` | A thread hit a trap. |
 | `SingleStep` | A hardware single-step completed. |
-| `Signal` | A signal is about to be delivered. The backend holds it; the engine decides whether the program sees it. |
+| `Signal` | A signal is about to be delivered. The backend holds it; the engine decides whether the program sees it, and passes `SIGCHLD`, `SIGURG` and `SIGWINCH` on without reporting a stop. |
 | `Fault` | A thread raised a synchronous fault, such as a bad memory access. |
 | `Interrupted` | The debugger asked the process to stop. |
 | `Exited` | The process exited with a status. |

@@ -67,7 +67,7 @@ const REPL_KEYS: &[&str] = &["history"];
 /// The keys of `[launch]`.
 const LAUNCH_KEYS: &[&str] = &["capture_output", "terminal"];
 /// The keys of `[session]`.
-const SESSION_KEYS: &[&str] = &["step_filter", "catch_panic"];
+const SESSION_KEYS: &[&str] = &["step_filter", "catch_panic", "signals"];
 /// The keys of `[values]`.
 const VALUES_KEYS: &[&str] = &["max_depth", "max_elements"];
 
@@ -112,13 +112,16 @@ pub struct Launch
 }
 
 /// `[session]`: the starting values of settings a session command changes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Session
 {
     /// `step_filter`: as `step-filter off|std|deps`.
     pub step_filter: Option<StepFilter>,
     /// `catch_panic`: as `catch panic on|off`.
     pub catch_panic: Option<bool>,
+    /// `[session.signals]`, as `handle <signal> stop|pass`: each signal's number and
+    /// whether it is passed on without a stop.
+    pub signals: Vec<(i32, bool)>,
 }
 
 /// `[values]`: how much of a value is rendered.
@@ -444,10 +447,30 @@ fn session(table: &Table, errors: &mut Vec<String>) -> Session
                 });
             }
             "catch_panic" => session.catch_panic = boolean("session.catch_panic", value, errors),
+            "signals" => session.signals = signals(value, errors),
             other => unknown(&format!("session.{other}"), "the keys of [session] are", SESSION_KEYS, errors),
         }
     }
     session
+}
+
+/// `[session.signals]`: signal = `"stop"` or `"pass"`.
+fn signals(value: &Value, errors: &mut Vec<String>) -> Vec<(i32, bool)>
+{
+    let mut signals = Vec::new();
+    for (name, value) in table("session.signals", value, errors).into_iter().flatten() {
+        let path = format!("session.signals.{name}");
+        let pass = word(&path, value, errors, "stop or pass", |word| match word {
+            "stop" => Some(false),
+            "pass" => Some(true),
+            _ => None,
+        });
+        match crate::platform::parse_signal(name) {
+            Ok(signal) => signals.extend(pass.map(|pass| (signal, pass))),
+            Err(error) => errors.push(format!("{path}: {error}")),
+        }
+    }
+    signals
 }
 
 /// `[values]`.

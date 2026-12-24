@@ -781,6 +781,7 @@ fn session_defaults(config: &config::Config) -> SessionDefaults
     SessionDefaults {
         step_filter: config.session.step_filter.unwrap_or_default(),
         catch_panic: config.session.catch_panic.unwrap_or(false),
+        signals: config.session.signals.clone(),
         format: config.values.format(),
     }
 }
@@ -1098,7 +1099,7 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: N
     let started = tui::launcher::run(
         &settings,
         recent_path,
-        |choice| start_launcher_choice(choice, defaults),
+        |choice| start_launcher_choice(choice, defaults.clone()),
         platform::list_processes,
     );
     match started {

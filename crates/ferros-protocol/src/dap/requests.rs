@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::payloads::SignalAction;
+
 const fn yes() -> bool
 {
     true
@@ -55,6 +57,10 @@ pub struct LaunchArguments
     /// running the program.
     #[serde(default)]
     pub stop_on_entry: bool,
+    /// What signals do, by name (`SIGCHLD`): `stop` or `pass`. A signal left out keeps the
+    /// debugger's default.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub signals: BTreeMap<String, SignalAction>,
 }
 
 /// `attach` arguments: the process to attach to.
@@ -64,6 +70,9 @@ pub struct AttachArguments
 {
     /// The process id.
     pub pid: u32,
+    /// As [`LaunchArguments::signals`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub signals: BTreeMap<String, SignalAction>,
 }
 
 /// `disconnect` arguments.

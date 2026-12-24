@@ -926,6 +926,21 @@ fn every_command_returns_its_structured_payload()
         run("step-filter all").map_err(|error| error.0.code),
         Err(ErrorCode::InvalidArgument)
     );
+    let signals = |data| match data {
+        Data::Signals(list) => list.signals,
+        other => panic!("not signals: {other:?}"),
+    };
+    assert_eq!(signals(ok(run("handle"))), []);
+    let rule = signals(ok(run("handle 20 pass"))).remove(0);
+    assert_eq!(
+        (rule.signal, rule.action),
+        (20, ferros_protocol::payloads::SignalAction::Pass)
+    );
+    assert_eq!(signals(ok(run("handle"))), [rule]);
+    assert_eq!(
+        run("handle 20 ignore").map_err(|error| error.0.code),
+        Err(ErrorCode::InvalidArgument)
+    );
     assert_eq!(
         run("delete 1").map_err(|error| error.0.code),
         Err(ErrorCode::BreakpointNotFound)
@@ -1046,6 +1061,7 @@ fn start_with_sets_the_configured_step_filter_and_break_on_panic()
     let defaults = SessionDefaults {
         step_filter: ferros_controller::StepFilter::Deps,
         catch_panic: true,
+        signals: vec![(20, true), (16, true), (16, false)],
         format: ferros_controller::FormatOptions::default(),
     };
     let (debugger, _) = Debugger::start_with(session(&mock), target, TEST_TERMINAL_SIGNALS, None, defaults).expect("start");
@@ -1053,6 +1069,7 @@ fn start_with_sets_the_configured_step_filter_and_break_on_panic()
         debugger.controller.step_filter().expect("step filter"),
         ferros_controller::StepFilter::Deps
     );
+    assert_eq!(debugger.controller.passed_signals().expect("signals"), [20]);
     assert!(debugger.controller.break_on_panic().expect("break on panic"));
 
     let target = Target::Launch(LaunchSpec::new("/bin/prog"));

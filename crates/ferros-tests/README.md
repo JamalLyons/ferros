@@ -190,6 +190,9 @@ in its own directory, so the table does not list it).
   and `finish` over calls that wait on another thread (issue #585).
 - `ferros-fixture-recursion`: `descend` recurses to the depth given by the first argument (default 60);
   marker `bottom` is reached at the deepest call. Used for deep backtraces.
+- `ferros-fixture-child_processes`: Runs three children in turn (the last on marker `spawn_child`,
+  followed by plain arithmetic at `after_child` and `arithmetic`), then raises SIGURG and SIGWINCH.
+  With `--count`, prints how many of each signal its handlers got (macOS, issue #1391).
 - `ferros-fixture-signal_handler`: Installs a SIGCONT observer and reports when it runs (macOS).
   With `--step-resume`, raises SIGUSR1 at itself and stops after the handler (marker `after_signal`).
   With `--interrupt`, `main` (marker `call_spin`) calls `spin`, which loops forever on marker

@@ -509,6 +509,14 @@ pub struct ResumeRequest
     /// also return `Unsupported` for a signal it is not holding for that thread, if the
     /// OS cannot inject new signals.
     pub signals: Vec<(ThreadId, i32)>,
+    /// Signals to send afresh, each to one thread, whether or not the backend holds one
+    /// for it. Every entry is sent, several to the same thread included, and none is
+    /// reported as a stop. The engine uses it for signals it took without reporting a stop
+    /// ([`Session::set_signal_pass`](crate::session::Session::set_signal_pass)): such a
+    /// signal may have been discarded meanwhile by a resume that only stepped its thread.
+    ///
+    /// Naming a thread whose action is `Suspend` is an error, as for [`signals`](Self::signals).
+    pub raised: Vec<(ThreadId, i32)>,
 }
 
 impl ResumeRequest
@@ -521,6 +529,7 @@ impl ResumeRequest
             default_action: action,
             thread_actions: Vec::new(),
             signals: Vec::new(),
+            raised: Vec::new(),
         }
     }
 
@@ -551,6 +560,14 @@ impl ResumeRequest
     pub fn with_signal(mut self, thread: ThreadId, signal: i32) -> Self
     {
         self.signals.push((thread, signal));
+        self
+    }
+
+    /// Send `signal` afresh to `thread` when it resumes; see [`raised`](Self::raised).
+    #[must_use]
+    pub fn with_raised(mut self, thread: ThreadId, signal: i32) -> Self
+    {
+        self.raised.push((thread, signal));
         self
     }
 

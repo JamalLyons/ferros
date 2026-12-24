@@ -253,11 +253,6 @@ impl MacOSBackend
         }
         let reply_pending = shared.has_signal_reply(port);
         let requeue = signal != 0 && (!reply_pending || signal != original);
-        let queued = if requeue {
-            Some(exception::RequeuedSignal::new(port, signal)?)
-        } else {
-            None
-        };
         if reply_pending {
             // Private handshakes and failed early suppressions still own a reply. Update
             // it before queuing a new signal, so a failed update never leaves a signal
@@ -276,16 +271,27 @@ impl MacOSBackend
             // writes it under `proc_lock`.
             self.ptrace(ffi::ptrace_requests::PT_THUPDATE, port, if requeue { 0 } else { signal })?;
         }
-        if let Some(queued) = queued {
+        if requeue {
             // The original was suppressed before its early reply. Queue the chosen
             // signal on the same thread so XNU evaluates its properties afresh.
-            // Track SIGKILL too: thread-directed delivery can raise a soft exception.
-            // SAFETY: the stop record retains a thread right belonging to our tracee.
-            if unsafe { ffi::__pthread_kill(port, signal) } != 0 {
-                return Err(backend_error(DebuggerError::Io(std::io::Error::last_os_error())));
-            }
-            shared.requeued_signals.push(queued);
+            Self::raise_signal(shared, port, signal)?;
         }
+        Ok(())
+    }
+
+    /// Send `signal` to the thread `port`, which must not run until this returns, and
+    /// record it so the exception loop answers its stop without reporting one. The caller
+    /// holds a right to the thread.
+    pub(super) fn raise_signal(shared: &mut ExceptionSharedState, port: thread_act_t, signal: c_int) -> BackendResult<()>
+    {
+        let queued = exception::RequeuedSignal::new(port, signal)?;
+        // Track SIGKILL too: thread-directed delivery can raise a soft exception.
+        // SAFETY: the caller's right names a live thread of our tracee, and `queued`
+        // retains another.
+        if unsafe { ffi::__pthread_kill(port, signal) } != 0 {
+            return Err(backend_error(DebuggerError::Io(std::io::Error::last_os_error())));
+        }
+        shared.requeued_signals.push(queued);
         Ok(())
     }
 

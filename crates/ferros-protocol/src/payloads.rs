@@ -14,7 +14,8 @@
 //!   `OutputDropped`, `BreakpointEventReason`, `BreakpointEvent`, `State`, `Status`,
 //!   `Ownership`, `QuitAction`, `Quit`.
 //! - `---- Breakpoints and execution settings ----`: `BreakpointDeleted`, `BreakpointToggled`,
-//!   `BreakpointsList`, `Catch`, `StepFilterLevel`, `StepFilter`.
+//!   `BreakpointsList`, `Catch`, `StepFilterLevel`, `StepFilter`,
+//!   `SignalAction`, `SignalRule`, `Signals`.
 //! - `---- Target state ----`: `RegisterValue`, `RegisterSet`, `Memory`, `ThreadEntry`,
 //!   `ThreadStop`, `ThreadsList`, `ThreadSelected`, `Backtrace`, `FrameSelected`, `ImageRole`,
 //!   `BuildIdInfo`, `Image`, `ImagesList`, `HelpEntry`, `Help`.
@@ -591,6 +592,38 @@ impl From<StepFilterLevel> for ferros_core::StepFilter
             StepFilterLevel::Deps => Self::Deps,
         }
     }
+}
+
+/// What a signal the program gets does (`action` of `handle`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalAction
+{
+    /// Stop the program; the next continue passes the signal on.
+    Stop,
+    /// Pass the signal on without a stop.
+    Pass,
+}
+
+/// One signal and what it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignalRule
+{
+    /// The signal's number on the target.
+    pub signal: i32,
+    /// Its name (`SIGCHLD`), or `null` when the platform's table has none.
+    pub name: Option<String>,
+    /// What it does.
+    pub action: SignalAction,
+}
+
+/// What signals do (`handle`): the signal the command named or, without one, every signal
+/// passed on without a stop (any other signal stops the program).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signals
+{
+    /// The signals, in ascending order.
+    pub signals: Vec<SignalRule>,
 }
 
 /// The step filter (`step-filter`): its level after the command.

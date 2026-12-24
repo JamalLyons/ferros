@@ -287,8 +287,8 @@ It takes no program argument, because the editor's first request names the targe
 
 | Request | Fields |
 | --- | --- |
-| `launch` | `program`, `args`, `cwd`, `env` and `stopOnEntry` |
-| `attach` | `pid` |
+| `launch` | `program`, `args`, `cwd`, `env`, `stopOnEntry` and `signals` |
+| `attach` | `pid` and `signals` |
 
 [Editor integrations](/docs/editors/) has setups for VS Code, Zed and Neovim and lists the supported requests.
 
@@ -327,6 +327,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | `unpin` |  | remove a pinned expression: unpin &lt;id \| path&gt; |
 | `pins` |  | list the pinned expressions |
 | `catch` |  | stop on Rust panics: catch [panic [on\|off]] |
+| `handle` |  | choose which signals stop the program: handle [&lt;signal&gt; [stop \| pass]] |
 | `registers` | `regs` | show the selected thread's registers |
 | `memory` | `x` | hexdump memory: memory &lt;address&gt; [len] |
 | `disassemble` | `dis` | list instructions: disassemble [address \| function] [count] |

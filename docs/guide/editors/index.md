@@ -52,15 +52,15 @@ The panic filter catches panics whether or not `catch_unwind` later recovers the
 | Request | Details |
 | --- | --- |
 | `initialize`, `configurationDone` | Session setup |
-| `launch` | Takes `program`, `args`, `cwd`, `env` and `stopOnEntry` |
-| `attach` | Takes `pid` |
+| `launch` | Takes `program`, `args`, `cwd`, `env`, `stopOnEntry` and `signals` ([what each signal does](/docs/processes/#signals)) |
+| `attach` | Takes `pid` and `signals` |
 | `setBreakpoints`, `setFunctionBreakpoints` | Line and function breakpoints |
 | `setExceptionBreakpoints`, `exceptionInfo` | Panic stops |
 | `continue`, `next`, `stepIn`, `stepOut`, `pause` | Running and stepping |
 | `threads`, `scopes` | The threads, and a frame's scopes |
 | `stackTrace` | Supports `startFrame` and `levels` |
 | `variables` | Supports `start` and `count` |
-| `evaluate` | Supports the `hover`, `watch` and `repl` contexts |
+| `evaluate` | Supports the `hover`, `watch` and `repl` contexts; also runs the command `handle <signal> [stop \| pass]` |
 | `disassemble` | A negative `instructionOffset` lists the instructions before the address; unreadable memory is padded with `invalid` rows |
 | `disconnect` | Ends the session |
 | `terminate` | Sends `SIGKILL` |

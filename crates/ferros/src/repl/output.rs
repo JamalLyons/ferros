@@ -29,8 +29,8 @@ use std::fmt::Write as _;
 
 use ferros_protocol::payloads::{
     Backtrace, BreakpointToggled, Catch, Globals, Help, HiddenFrames, ImagesList, Locals, Memory, Ownership, Print,
-    QueryAnswer, QueryResult, Quit, QuitAction, RegisterSet, Started, State, Status, StepFilter, ThreadSelected,
-    ThreadsList,
+    QueryAnswer, QueryResult, Quit, QuitAction, RegisterSet, SignalAction, Signals, Started, State, Status, StepFilter,
+    ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
     AsyncBacktrace, AsyncFrame, AsyncTaskChains, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation,
@@ -125,6 +125,7 @@ impl Text<'_>
                 let level: ferros_controller::StepFilter = (*step_filter).into();
                 line(&mut text, format_args!("step filter: {level}"));
             }
+            ResponseData::Signals(list) => text.push_str(&signals(list)),
             ResponseData::Registers(registers) => text.push_str(&format_registers(registers)),
             ResponseData::Memory(memory) => text.push_str(&hexdump_memory(memory)),
             ResponseData::Disassembly(disassembly) => self::disassembly(&mut text, disassembly),
@@ -221,6 +222,27 @@ fn line(text: &mut String, args: std::fmt::Arguments<'_>)
 {
     let _ = text.write_fmt(args);
     text.push('\n');
+}
+
+/// What `handle` prints: `<name> (<number>): stop|pass` per signal.
+#[must_use]
+pub fn signals(list: &Signals) -> String
+{
+    let mut text = String::new();
+    for rule in &list.signals {
+        let action = match rule.action {
+            SignalAction::Stop => "stop",
+            SignalAction::Pass => "pass",
+        };
+        match &rule.name {
+            Some(name) => line(&mut text, format_args!("{name} ({}): {action}", rule.signal)),
+            None => line(&mut text, format_args!("signal {}: {action}", rule.signal)),
+        }
+    }
+    if list.signals.is_empty() {
+        text.push_str("every signal stops the program\n");
+    }
+    text
 }
 
 /// The line for a released process: `killed process <pid>` or `detached from process

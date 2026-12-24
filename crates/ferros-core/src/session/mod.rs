@@ -93,6 +93,7 @@ mod line_stepping;
 mod listing;
 mod location;
 mod panics;
+mod passed_signals;
 mod stack;
 mod statics;
 mod step_closures;
@@ -208,6 +209,9 @@ pub struct Session
     /// Latest held signals carried over from reported stops. They remain available
     /// until their threads resume, a user request suppresses them, or their threads exit.
     carried_signals: Vec<(ThreadId, i32)>,
+    /// Signals passed on without a stop, those waiting for delivery and the run they cut
+    /// short (see `passed_signals`).
+    passing: passed_signals::Passing,
     /// A failure to put back what a resume the backend refused had changed, kept until the
     /// refused stop is taken (see `Session::refusal`).
     refusal_cleanup: Option<DebuggerError>,
@@ -374,6 +378,12 @@ impl Session
         // An event drained by `resume` means the backend never resumed: it is stopped.
         let event = if let Some(event) = self.deferred.take() {
             event
+        } else if self.passing.rerun {
+            // Stopped at a passed signal whose resume was refused: a stop is queued.
+            self.state = SessionState::Stopped;
+            self.passing.clear_run();
+            self.drain_for_release();
+            return;
         } else {
             let _ = self.backend.interrupt();
             let deadline = Instant::now() + DROP_STOP_TIMEOUT;
@@ -394,6 +404,12 @@ impl Session
             return;
         }
         self.state = SessionState::Stopped;
+        self.drain_for_release();
+    }
+
+    /// Discard the stops still queued before a release, noting the process's end.
+    fn drain_for_release(&mut self)
+    {
         while let Ok(Some(event)) = self.backend.wait(Some(Duration::ZERO)) {
             if event.is_terminal() {
                 self.state = SessionState::Exited;
@@ -401,6 +417,7 @@ impl Session
             }
         }
     }
+
     /// A session with no process, driving `backend`, whose images are in `format`.
     ///
     /// The backend should have no process either; the session starts in
@@ -439,6 +456,7 @@ impl Session
             deferred_error: None,
             stale_step: None,
             carried_signals: Vec::new(),
+            passing: passed_signals::Passing::default(),
             refusal_cleanup: None,
             wait_deadline: None,
             breakpoints: BreakpointStore::new(),
@@ -468,11 +486,15 @@ impl Session
     /// thread leaves frames without returning, and the signal trampoline (see
     /// [`runtime`](crate::runtime)). Without one ([`NoRuntime`]) no non-local exit is
     /// trapped and a backtrace through a signal handler follows the trampoline's frame
-    /// record. A platform crate pairs its runtime with its backend
+    /// record. The session then passes the runtime's
+    /// [`passed_signals`](TargetRuntime::passed_signals) on without a stop, replacing any
+    /// earlier choice ([`set_signal_pass`](Self::set_signal_pass)). A platform crate pairs its runtime with its backend
     /// (`ferros_macos::new_session` on macOS).
     #[must_use]
     pub fn with_runtime(mut self, runtime: Arc<dyn TargetRuntime>) -> Self
     {
+        self.passing.signals = runtime.passed_signals().to_vec();
+        self.passing.signals.sort_unstable();
         self.runtime = runtime;
         self.exit_images.clear();
         self.panic_hooks.clear_cache();
@@ -660,6 +682,7 @@ impl Session
     pub(super) fn update_threads(&mut self, threads: Vec<ThreadId>)
     {
         self.carried_signals.retain(|(thread, _)| threads.contains(thread));
+        self.passing.waiting.retain(|(thread, _)| threads.contains(thread));
         self.stack_cache.retain(|thread, _| threads.contains(thread));
         if let Some(StopEvent::Signal { thread, .. }) = self.last_stop
             && !threads.contains(&thread)
@@ -706,6 +729,7 @@ impl Session
         self.deferred_error = None;
         self.stale_step = None;
         self.carried_signals.clear();
+        self.passing.clear_process();
         self.last_signal_taken = false;
         self.refusal_cleanup = None;
         self.detach_intent = None;

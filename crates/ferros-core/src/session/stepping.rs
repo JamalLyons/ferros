@@ -134,7 +134,7 @@ impl Session
     pub(super) fn resume_backend(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
         tracing::trace!(?request, "backend resume");
-        self.backend.resume(request)?;
+        self.resume_with_passed(request)?;
         self.carried_signals
             .retain(|(thread, _)| request.action_for(*thread) == ThreadAction::Suspend);
         self.state = SessionState::Running;
@@ -354,18 +354,20 @@ impl Session
     }
 
     /// Take the stop a resume was refused for. The backend has it queued, so a
-    /// zero-timeout wait returns it, except in two cases. It may be an abandoned step's
-    /// late completion, which `backend_wait` drops: `Retry`. Or the target died after the
+    /// zero-timeout wait returns it, except in these cases. It may be an abandoned step's
+    /// late completion, which `backend_wait` drops, or a signal it passes on without a
+    /// stop: `Retry`. Or the target died after the
     /// refusal: the macOS backend then drops the dead task's nonterminal events and its
     /// terminal event may still be on its way, so the wait goes on for at most `limit`,
     /// and `Pending` when nothing came.
     fn refused_wait(&mut self, limit: std::time::Duration) -> Result<Refusal>
     {
         let stale = self.stale_step;
+        let passed = self.passing.taken;
         if let Some(event) = self.backend_wait(Some(std::time::Duration::ZERO))? {
             return Ok(Refusal::Stop(event));
         }
-        if stale.is_some() && self.stale_step.is_none() {
+        if (stale.is_some() && self.stale_step.is_none()) || self.passing.taken != passed {
             return Ok(Refusal::Retry);
         }
         if limit.is_zero() {
@@ -577,11 +579,13 @@ impl Session
     }
 
     /// `Backend::wait`, minus the `SingleStep` of an abandoned internal step (see
-    /// `stale_step`), which belongs to no request of the caller. A finite timeout
-    /// covers both the discarded stop and the next wait.
+    /// `stale_step`), which belongs to no request of the caller, and minus the signals
+    /// passed on without a stop: the run such a signal cut short goes on (see
+    /// `passed_signals`). A finite timeout covers the discarded stops and the next wait.
     pub(super) fn backend_wait(&mut self, timeout: Option<std::time::Duration>) -> Result<Option<StopEvent>>
     {
         let started = std::time::Instant::now();
+        let left = || timeout.map(|limit| limit.saturating_sub(started.elapsed()));
         let mut remaining = timeout;
         loop {
             let event = self.backend.wait(remaining)?;
@@ -594,9 +598,38 @@ impl Session
                 (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {
                     tracing::debug!(thread = thread.raw(), "dropping an abandoned step's completion");
                     self.stale_step = None;
-                    remaining = timeout.map(|limit| limit.saturating_sub(started.elapsed()));
+                    remaining = left();
+                    continue;
                 }
-                _ => return Ok(event),
+                _ => {}
+            }
+            match event {
+                Some(StopEvent::Signal { thread, signal }) if self.passing.passes_signal(signal) => {
+                    self.take_passed_signal(thread, signal);
+                    // Other threads' stops come first; `rerun` once none is queued.
+                    remaining = if self.passing.rerun {
+                        Some(std::time::Duration::ZERO)
+                    } else {
+                        left()
+                    };
+                }
+                None if self.passing.rerun => {
+                    if self.interrupt_requested {
+                        self.passing.clear_run();
+                        return Ok(Some(StopEvent::Interrupted { thread: None }));
+                    }
+                    let restarted = self.rerun_after_passed()?;
+                    remaining = left();
+                    if !restarted && remaining.is_some_and(|remaining| remaining.is_zero()) {
+                        return Ok(None);
+                    }
+                }
+                event => {
+                    if event.is_some() {
+                        self.passing.clear_run();
+                    }
+                    return Ok(event);
+                }
             }
         }
     }

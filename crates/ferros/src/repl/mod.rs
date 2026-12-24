@@ -124,14 +124,17 @@ impl Default for ValueHandles
     }
 }
 
-/// A session's starting settings, which `step-filter` and `catch` change later.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// A session's starting settings, which `step-filter`, `catch` and `handle` change later.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionDefaults
 {
     /// Which callees `step` runs over.
     pub step_filter: StepFilter,
     /// Whether a panic stops the program (`catch panic`).
     pub catch_panic: bool,
+    /// Signals to pass on without a stop (`true`) or stop for (`false`); any other keeps
+    /// the platform's default (`handle`).
+    pub signals: Vec<(i32, bool)>,
     /// The depth and width limits of rendered values.
     pub format: FormatOptions,
 }
@@ -195,7 +198,7 @@ impl Debugger
     /// captured ([`Controller::spawn_capturing`]) and printed by the loop.
     ///
     /// `defaults` are the session's starting settings (the config file's `[session]` and
-    /// `[values]`): the step filter and value limits are set on the controller before the
+    /// `[values]`): the step filter, value limits and signals are set on the controller before the
     /// start, break-on-panic right after it.
     ///
     /// Returns the debugger and the line to print (`launched process <pid>` or
@@ -227,6 +230,9 @@ impl Debugger
             Some(capture) => Controller::spawn_capturing(session, options, capture)?,
             None => Controller::spawn(session, options)?,
         };
+        for &(signal, pass) in &defaults.signals {
+            controller.set_signal_pass(signal, pass)?;
+        }
         let launched = matches!(target, Target::Launch(_));
         termination::session_starts(&controller);
         let pid = controller.start(target)?;

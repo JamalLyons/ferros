@@ -267,6 +267,7 @@ pub ferros_core::backend::LoadedImage::path: std::path::PathBuf
 pub ferros_core::backend::LoadedImage::role: ferros_core::ImageRole
 pub struct ferros_core::backend::ResumeRequest
 pub ferros_core::backend::ResumeRequest::default_action: ferros_core::ThreadAction
+pub ferros_core::backend::ResumeRequest::raised: alloc::vec::Vec<(ferros_core::ThreadId, i32)>
 pub ferros_core::backend::ResumeRequest::signals: alloc::vec::Vec<(ferros_core::ThreadId, i32)>
 pub ferros_core::backend::ResumeRequest::thread_actions: alloc::vec::Vec<(ferros_core::ThreadId, ferros_core::ThreadAction)>
 impl ferros_core::ResumeRequest
@@ -275,6 +276,7 @@ pub fn ferros_core::ResumeRequest::all(ferros_core::ThreadAction) -> Self
 pub fn ferros_core::ResumeRequest::continue_all() -> Self
 pub fn ferros_core::ResumeRequest::signal_for(&self, ferros_core::ThreadId) -> core::option::Option<i32>
 pub fn ferros_core::ResumeRequest::step(ferros_core::ThreadId) -> Self
+pub fn ferros_core::ResumeRequest::with_raised(self, ferros_core::ThreadId, i32) -> Self
 pub fn ferros_core::ResumeRequest::with_signal(self, ferros_core::ThreadId, i32) -> Self
 pub fn ferros_core::ResumeRequest::with_thread(self, ferros_core::ThreadId, ferros_core::ThreadAction) -> Self
 pub trait ferros_core::backend::Backend: core::marker::Send
@@ -591,6 +593,7 @@ pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::ru
 pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
+pub fn ferros_core::runtime::NoRuntime::passed_signals(&self) -> &[i32]
 pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 pub struct ferros_core::runtime::SignalContext
@@ -614,6 +617,7 @@ pub fn ferros_core::runtime::TargetRuntime::exit_sources(&self) -> &[ferros_core
 pub fn ferros_core::runtime::TargetRuntime::has_panic_entries(&self) -> bool
 pub fn ferros_core::runtime::TargetRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::TargetRuntime::is_panic_entry(&self, &str) -> bool
+pub fn ferros_core::runtime::TargetRuntime::passed_signals(&self) -> &[i32]
 pub fn ferros_core::runtime::TargetRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::TargetRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
@@ -621,6 +625,7 @@ pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::ru
 pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
+pub fn ferros_core::runtime::NoRuntime::passed_signals(&self) -> &[i32]
 pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 pub mod ferros_core::session
@@ -846,6 +851,9 @@ pub fn ferros_core::session::Session::inline_step_position(&self, ferros_core::T
 pub fn ferros_core::session::Session::preview_location(&mut self, &ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::ResolvedLocation>
 pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::passed_signals(&self) -> &[i32]
+pub fn ferros_core::session::Session::set_signal_pass(&mut self, i32, bool)
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::select_frame(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackFrame>
 pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::SourcePosition) -> ferros_core::error::Result<usize>
 pub fn ferros_core::session::Session::selected_frame(&self) -> usize
@@ -1014,6 +1022,7 @@ pub fn ferros_core::spi::TargetRuntime::exit_sources(&self) -> &[ferros_core::ru
 pub fn ferros_core::spi::TargetRuntime::has_panic_entries(&self) -> bool
 pub fn ferros_core::spi::TargetRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::spi::TargetRuntime::is_panic_entry(&self, &str) -> bool
+pub fn ferros_core::spi::TargetRuntime::passed_signals(&self) -> &[i32]
 pub fn ferros_core::spi::TargetRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::spi::TargetRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
@@ -1021,6 +1030,7 @@ pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::ru
 pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
+pub fn ferros_core::runtime::NoRuntime::passed_signals(&self) -> &[i32]
 pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 pub trait ferros_core::spi::UnwindHints: core::marker::Send + core::marker::Sync
@@ -2228,6 +2238,7 @@ pub fn ferros_core::report::ReportCheck::new(impl core::convert::Into<alloc::str
 pub fn ferros_core::report::ReportCheck::with_fix(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ferros_core::ResumeRequest
 pub ferros_core::ResumeRequest::default_action: ferros_core::ThreadAction
+pub ferros_core::ResumeRequest::raised: alloc::vec::Vec<(ferros_core::ThreadId, i32)>
 pub ferros_core::ResumeRequest::signals: alloc::vec::Vec<(ferros_core::ThreadId, i32)>
 pub ferros_core::ResumeRequest::thread_actions: alloc::vec::Vec<(ferros_core::ThreadId, ferros_core::ThreadAction)>
 impl ferros_core::ResumeRequest
@@ -2236,6 +2247,7 @@ pub fn ferros_core::ResumeRequest::all(ferros_core::ThreadAction) -> Self
 pub fn ferros_core::ResumeRequest::continue_all() -> Self
 pub fn ferros_core::ResumeRequest::signal_for(&self, ferros_core::ThreadId) -> core::option::Option<i32>
 pub fn ferros_core::ResumeRequest::step(ferros_core::ThreadId) -> Self
+pub fn ferros_core::ResumeRequest::with_raised(self, ferros_core::ThreadId, i32) -> Self
 pub fn ferros_core::ResumeRequest::with_signal(self, ferros_core::ThreadId, i32) -> Self
 pub fn ferros_core::ResumeRequest::with_thread(self, ferros_core::ThreadId, ferros_core::ThreadAction) -> Self
 pub struct ferros_core::Session
@@ -2338,6 +2350,9 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::inline_step_position(&self, ferros_core::ThreadId) -> core::option::Option<ferros_core::SourcePosition>
 pub fn ferros_core::session::Session::preview_location(&mut self, &ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::ResolvedLocation>
 pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
+impl ferros_core::session::Session
+pub fn ferros_core::session::Session::passed_signals(&self) -> &[i32]
+pub fn ferros_core::session::Session::set_signal_pass(&mut self, i32, bool)
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::select_frame(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackFrame>
 pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::SourcePosition) -> ferros_core::error::Result<usize>

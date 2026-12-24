@@ -75,6 +75,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
   | Area | Commands |
   | --- | --- |
   | Breakpoints and watchpoints | `break`, `condition`, `catch`, `watch` |
+  | Signals | `handle` |
   | Process control | `run`, `continue`, `detach` |
   | Stepping | `step`, `next`, `finish`, `stepi`, `step-filter` |
   | Stack | `backtrace` (`bt --async`), `frame`, `up`, `down` |

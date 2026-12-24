@@ -260,10 +260,18 @@ struct StopV1
     pub watchpoint: Option<WatchpointHit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<u64>,
-    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, deserialize_with = "read_bundle", skip_serializing_if = "Option::is_none")]
     pub bundle: Option<Box<StopBundle>>,
     #[serde(skip)]
     pub agent: Option<Box<AgentStop>>,
+}
+
+/// Read the bundle fields among a v1 stop's own; `None` without any. serde reads a flattened
+/// `Option` with a malformed field as `None`, which would drop the whole bundle silently.
+fn read_bundle<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Box<StopBundle>>, D::Error>
+{
+    let bundle = StopBundle::deserialize(deserializer)?;
+    Ok((!bundle.is_empty()).then(|| Box::new(bundle)))
 }
 
 impl Serialize for Stop
@@ -306,13 +314,7 @@ impl<'de> Deserialize<'de> for Stop
 
         Ok(match Wire::deserialize(deserializer)? {
             Wire::Agent { record, .. } => Stop::from(&*record),
-            Wire::V1(mut stop) => {
-                // A flattened optional bundle reads as present but empty without its fields.
-                if stop.bundle.as_deref().is_some_and(StopBundle::is_empty) {
-                    stop.bundle = None;
-                }
-                stop
-            }
+            Wire::V1(stop) => stop,
         })
     }
 }

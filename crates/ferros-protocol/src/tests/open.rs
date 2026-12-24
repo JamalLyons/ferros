@@ -11,6 +11,7 @@ use super::golden;
 use crate::agent::AgentStop;
 use crate::async_task::{AsyncTaskState, CoroutineState};
 use crate::breakpoint::{BreakpointLocation, HitCondition};
+use crate::dap::requests::{AttachArguments, LaunchArguments};
 use crate::envelope::{ErrorEnvelope, Event, EventData, Message, Response, ResponseData};
 use crate::error::ErrorCode;
 use crate::frame::{FrameKind, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
@@ -118,7 +119,12 @@ fn an_agent_record_keeps_the_order_of_its_operands()
 #[test]
 fn a_malformed_v1_stop_is_not_an_agent_record()
 {
-    for (field, bad) in [("terminal", json!("no")), ("terminal", Value::Null), ("location", json!(3))] {
+    for (field, bad) in [
+        ("terminal", json!("no")),
+        ("terminal", Value::Null),
+        ("location", json!(3)),
+        ("locals", json!(3)),
+    ] {
         let mut stop = v1_stop();
         stop[field] = bad;
         assert!(read::<Stop>(&stop).is_err(), "{stop}");
@@ -370,6 +376,10 @@ fn requests_stay_strict()
             json!({"function": "f", "hit_condition": {"op": "equal"}}),
             "missing field `count`",
         ),
+        (
+            json!({"function": "f", "hit_condition": "equal"}),
+            "expected internally tagged enum HitCondition",
+        ),
         (json!({"function": "f", "added_later": 1}), "unknown field `added_later`"),
     ] {
         let error = decode::<BreakParams>(args.as_object().unwrap()).unwrap_err();
@@ -380,6 +390,18 @@ fn requests_stay_strict()
         error.contains("unknown variant `generated`, expected one of `user`, `std`, `dependency`, `unknown`"),
         "{error}"
     );
+    for action in ["ignore", "Pass"] {
+        let signals = json!({"SIGCHLD": action});
+        let launch = read::<LaunchArguments>(&json!({"program": "p", "signals": signals})).unwrap_err();
+        let attach = read::<AttachArguments>(&json!({"pid": 1, "signals": signals})).unwrap_err();
+        for error in [launch, attach] {
+            let expected = format!("unknown variant `{action}`, expected `stop` or `pass`");
+            assert!(error.to_string().contains(&expected), "{error}");
+        }
+    }
+    let launch: LaunchArguments = read(&json!({"program": "p", "signals": {"SIGCHLD": "stop", "SIGUSR1": "pass"}})).unwrap();
+    assert_eq!(launch.signals["SIGCHLD"], SignalAction::Stop);
+    assert_eq!(launch.signals["SIGUSR1"], SignalAction::Pass);
     for (name, origin) in [
         ("user", FrameOrigin::User),
         ("std", FrameOrigin::Std),

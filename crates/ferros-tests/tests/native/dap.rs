@@ -410,6 +410,15 @@ fn child_exits_stop_only_when_the_launch_asks()
             launch["message"].as_str().is_some_and(|text| text.contains("SIGFOO")),
             "{launch}"
         );
+        // Requests are strict: a misspelled action is refused, not read as `stop` (issue #1444).
+        let launch = dap.request("launch", json!({"program": "/usr/bin/true", "signals": {"SIGCHLD": "Pass"}}));
+        assert_eq!(launch["success"], false, "{launch}");
+        assert!(
+            launch["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("unknown variant `Pass`")),
+            "{launch}"
+        );
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }

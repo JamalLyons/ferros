@@ -66,7 +66,7 @@ pub fn decode<T: DeserializeOwned>(object: &Map<String, Value>) -> Result<T, Str
 fn strict_hit_condition<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<HitCondition>, D::Error>
 {
     #[derive(Deserialize)]
-    #[serde(tag = "op", rename_all = "snake_case")]
+    #[serde(tag = "op", rename_all = "snake_case", expecting = "internally tagged enum HitCondition")]
     enum Known
     {
         Equal
@@ -94,7 +94,7 @@ fn strict_hit_condition<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Op
 fn strict_origin<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<FrameOrigin>, D::Error>
 {
     #[derive(Deserialize)]
-    #[serde(rename_all = "snake_case")]
+    #[serde(rename_all = "snake_case", expecting = "enum FrameOrigin")]
     enum Known
     {
         User,

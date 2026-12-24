@@ -522,9 +522,10 @@ impl Requester
     ///
     /// # Errors
     ///
-    /// [`DebuggerError::InvalidArgument`] when no loaded image has `location`, the
-    /// lookup error for it, or the session's resume error; the program stays stopped and
-    /// nothing is published then.
+    /// [`DebuggerError::InvalidArgument`] when no loaded image has `location` (also because
+    /// the main executable has no debug information, which it then says), the lookup error
+    /// for it, or the session's resume error; the program stays stopped and nothing is
+    /// published then.
     pub fn run_to(&self, location: BreakpointLocation) -> Result<()>
     {
         match self.request(Request::RunTo(location))? {

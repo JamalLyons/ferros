@@ -919,16 +919,18 @@ impl Worker
     }
 
     /// [`Request::RunTo`]: a breakpoint at `location`, then a continue. The breakpoint is
-    /// deleted again when the location is in no loaded image or the resume fails.
+    /// deleted again when the resume fails. A location in no loaded image is an error: it
+    /// does not wait for a library, so that part of the reason is left out.
     fn run_to(&mut self, location: BreakpointLocation) -> Result<()>
     {
         if self.running {
             return Err(DebuggerError::NotStopped);
         }
         if let ResolvedLocation::Pending(reason) = self.session.preview_location(&location)? {
+            let missing = reason.split("; it may resolve when").next().unwrap_or(&reason);
             return Err(DebuggerError::InvalidArgument(format!(
                 "cannot run to {location}: {}",
-                reason.split(" in the loaded images").next().unwrap_or(&reason)
+                missing.strip_suffix(" in the loaded images").unwrap_or(missing)
             )));
         }
         let id = self.session.set_breakpoint(location)?;

@@ -9,11 +9,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use ferros_controller::{Controller, ControllerOptions};
 use ferros_core::backend::StdioSpec;
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat};
 use ferros_core::objfile::{ImageContents, ImageSlice, MappedImage, MappedSymbols, ObjectFormat, TargetMemory};
-use ferros_core::symbols::ImageDescriptor;
-use ferros_core::{Address, BreakpointLocation, DebuggerError, LaunchSpec, Session, StopEvent, SymbolCache, ThreadId};
+use ferros_core::symbols::{ImageDescriptor, SourceLookupError};
+use ferros_core::{
+    Address, BreakpointLocation, DebuggerError, LaunchSpec, ResolvedLocation, Session, SessionState, StopEvent, SymbolCache,
+    ThreadId,
+};
 use ferros_macos::{DebugInfoOptions, MacOSBackend, MacOSRuntime, MachOFormat};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::{Fixture, fixture, harness, scratch};
@@ -202,8 +206,10 @@ fn stop_in_stripped_code(d: &mut Session, fixture: &Fixture) -> (Address, Thread
     (stop, thread)
 }
 
-/// A line breakpoint in an executable without source debug information reports
-/// [`DebuggerError::NoDebugInfo`] and adds nothing, repeatedly.
+/// A line breakpoint in an executable without source debug information, with no library that
+/// has the file, says that the executable has none and how to rebuild it. It is pending, not
+/// an error: a library loaded later may have the file (issue #1390). A location no library
+/// can have is still an error and adds nothing.
 #[test]
 fn line_breakpoint_in_an_image_without_debug_info_reports_no_debug_info()
 {
@@ -214,18 +220,78 @@ fn line_breakpoint_in_an_image_without_debug_info_reports_no_debug_info()
         let mut d = launch(&stripped.fixture, tag.as_str(), &cache);
         let line = fixture!("frameless_stack").marker_line("frameless_done");
         for _ in 0..2 {
-            let error = d
+            let id = d
                 .set_breakpoint(BreakpointLocation::Line {
                     file: "frameless_stack.rs".into(),
                     line,
                 })
-                .expect_err("no line table to resolve the breakpoint");
-            assert!(
-                matches!(&error, DebuggerError::NoDebugInfo { path, .. } if path == stripped.fixture.path()),
-                "{error}"
+                .expect("pending until a library has the file");
+            let breakpoint = d.breakpoint(id).expect("listed").clone();
+            assert!(breakpoint.sites.is_empty(), "{breakpoint:?}");
+            let reason = breakpoint.pending.clone().expect("no line table to resolve the breakpoint");
+            let missing = format!("No debug information for {}: ", stripped.fixture.path().display());
+            assert!(reason.starts_with(&missing), "{reason}");
+            assert!(reason.contains("Build with debug symbols"), "{reason}");
+            assert_eq!(
+                d.preview_location(&breakpoint.location).expect("preview"),
+                ResolvedLocation::Pending(reason.clone())
             );
-            assert!(d.breakpoints().is_empty(), "a failed breakpoint was added");
+
+            d.disable_breakpoint(id).expect("disable");
+            d.enable_breakpoint(id).expect("a pending breakpoint is enabled again");
+            assert_eq!(d.breakpoint(id).expect("listed").pending.as_ref(), Some(&reason));
+            d.delete_breakpoint(id).expect("delete");
         }
+
+        let error = d
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "frameless_stack.rs".into(),
+                line: 0,
+            })
+            .expect_err("line 0 is in no file");
+        assert!(
+            matches!(error, DebuggerError::SourceLookup(SourceLookupError::InvalidLine { line: 0 })),
+            "{error}"
+        );
+        let error = d
+            .set_breakpoint(BreakpointLocation::Function("a::".into()))
+            .expect_err("a malformed name is in no image");
+        assert!(
+            matches!(
+                error,
+                DebuggerError::SourceLookup(SourceLookupError::InvalidFunctionName { .. })
+            ),
+            "{error}"
+        );
+        assert!(d.breakpoints().is_empty(), "a failed breakpoint was added");
+    });
+}
+
+/// Running to a function of a program without debug information fails at once, naming the
+/// program and how to rebuild it, and leaves it stopped: it does not run on, waiting for a
+/// library (issue #1390).
+#[test]
+fn run_to_in_a_program_without_debug_info_says_why_and_stays_stopped()
+{
+    harness::run(|t| {
+        let tag = t.tag();
+        let stripped = stripped_frameless_stack();
+        let d = launch(&stripped.fixture, tag.as_str(), &stripped.directory.join("cache"));
+        let controller = Controller::spawn(d, ControllerOptions::default()).expect("spawn");
+        let error = controller
+            .run_to(BreakpointLocation::Function("main".into()))
+            .expect_err("no main to run to")
+            .to_string();
+        let missing = format!(
+            "cannot run to main: No debug information for {}: ",
+            stripped.fixture.path().display()
+        );
+        assert!(error.contains(&missing), "{error}");
+        assert!(error.contains("Build with debug symbols"), "{error}");
+        assert!(!error.contains("library"), "running to it does not wait for one: {error}");
+        assert_eq!(controller.status().expect("status").state, SessionState::Stopped);
+        assert_eq!(controller.breakpoints().expect("breakpoints"), []);
+        controller.kill().expect("kill");
     });
 }
 

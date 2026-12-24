@@ -87,7 +87,7 @@ fn unknown_command_and_missing_breakpoint_carry_their_remedy_in_repl_and_json()
     });
 }
 
-/// A line breakpoint in a stripped executable is `no_debug_info` with the rebuild hint,
+/// `globals` in a stripped executable is `no_debug_info` with the rebuild hint,
 /// next to the image's path, in the REPL and over `--json`.
 #[test]
 fn no_debug_info_carries_its_remedy_in_repl_and_json()
@@ -95,14 +95,12 @@ fn no_debug_info_carries_its_remedy_in_repl_and_json()
     run(|t| {
         let tag = t.tag();
         let stripped = StrippedFixture::new(&fixture!("frameless_stack"), Path::new(env!("CARGO_TARGET_TMPDIR")));
-        let line = fixture!("frameless_stack").marker_line("frameless_done");
-        let command = format!("break frameless_stack.rs:{line}");
         let hint = remedy(ErrorCode::NoDebugInfo);
 
-        let text = transcript::launch_batch(&tag, &stripped.fixture, &[], &[command.as_str()]);
+        let text = transcript::launch_batch(&tag, &stripped.fixture, &[], &["globals"]);
         assert!(text.stderr.contains(&format!("hint: {hint}\n")), "{text:?}");
 
-        let json = transcript::launch_batch_with(&tag, &stripped.fixture, &["--json"], &[], &[command.as_str()], None);
+        let json = transcript::launch_batch_with(&tag, &stripped.fixture, &["--json"], &[], &["globals"], None);
         let lines = json_lines(&json.stdout);
         let error = json_error(&lines, ErrorCode::NoDebugInfo);
         assert_eq!(error["detail"]["remedy"], hint, "{error}");

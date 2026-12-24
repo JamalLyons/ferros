@@ -38,6 +38,12 @@
 //! the format could not map (system libraries in a shared region) is never read. The
 //! search is per image, so it can be repeated for one image the loader adds later.
 //!
+//! A main executable without source debug information has nothing to search, and the
+//! libraries are searched all the same (issue #1390): a Rust library under a host built
+//! without it, such as an interpreter. When no library has the location either, the error is
+//! the main executable's [`DebuggerError::NoDebugInfo`], which names it and how to rebuild
+//! it, not an unknown file or function. Any other error loading its symbols ends the search.
+//!
 //! A list that marks no image as the main executable resolves no file or function
 //! location: a library is never searched in its place.
 //!
@@ -128,6 +134,7 @@ pub enum ResolvedLocation
     Sites(Vec<BreakpointSite>),
     /// A breakpoint there would be kept pending, for this reason: there is no process, or
     /// no loaded image has the file or function yet (a library loaded later may have it).
+    /// When the main executable has no debug information, the reason says so.
     /// The same reason [`LogicalBreakpoint::pending`](super::LogicalBreakpoint::pending)
     /// would carry.
     Pending(String),
@@ -139,6 +146,34 @@ pub(super) struct SearchedImage
 {
     pub(super) library: Option<PathBuf>,
     pub(super) symbols: Arc<BinaryImage>,
+}
+
+/// What [`Session::searched_images`] found.
+pub(super) struct SearchedImages
+{
+    /// The images with source debug information, the main executable first when it has some.
+    pub(super) images: Vec<SearchedImage>,
+    /// The [`DebuggerError::NoDebugInfo`] of a main executable that has none.
+    pub(super) main_missing: Option<DebuggerError>,
+}
+
+impl SearchedImages
+{
+    /// The error to report for a search of these images that failed with `error`: when no
+    /// image has the file or function and the main executable has no debug information,
+    /// that is why.
+    fn explain(self, error: DebuggerError) -> DebuggerError
+    {
+        match (error, self.main_missing) {
+            (
+                DebuggerError::SourceLookup(
+                    SourceLookupError::UnknownFile { .. } | SourceLookupError::UnknownFunction { .. },
+                ),
+                Some(missing),
+            ) => missing,
+            (error, _) => error,
+        }
+    }
 }
 
 impl Session
@@ -179,8 +214,9 @@ impl Session
     ///
     /// [`DebuggerError::SourceLookup`] for an unknown or ambiguous file or function (in
     /// one image or across images), a line past the file's last line with code, or the main
-    /// image's unreadable debug info; the main image's symbol-loading error
-    /// ([`DebuggerError::NoDebugInfo`], [`DebuggerError::SymbolLoad`],
+    /// image's unreadable debug info; [`DebuggerError::NoDebugInfo`] in place of an unknown
+    /// file or function when the main image has no debug info; the main image's other
+    /// symbol-loading errors ([`DebuggerError::SymbolLoad`],
     /// [`DebuggerError::ImageMapping`]); or [`DebuggerError::InvalidArgument`] when the
     /// process marks no image as its main executable. A library's errors are never
     /// reported: the library is skipped.
@@ -197,7 +233,10 @@ impl Session
             }
             BreakpointLocation::Line { file, line } => {
                 let images = self.searched_images()?;
-                let found = line_addresses(&images, file, *line)?;
+                let found = match line_addresses(&images.images, file, *line) {
+                    Ok(found) => found,
+                    Err(error) => return Err(images.explain(error)),
+                };
                 let mut sites = Vec::new();
                 for (symbols, library, found) in found {
                     for &address in &found.addresses {
@@ -214,7 +253,10 @@ impl Session
             }
             BreakpointLocation::Function(name) => {
                 let images = self.searched_images()?;
-                let mut addresses = function_addresses(&images, name)?;
+                let mut addresses = match function_addresses(&images.images, name) {
+                    Ok(addresses) => addresses,
+                    Err(error) => return Err(images.explain(error)),
+                };
                 addresses.sort_unstable();
                 addresses.dedup();
                 addresses
@@ -239,15 +281,24 @@ impl Session
     }
 
     /// The images a file or function location is searched in: the main executable
-    /// ([`main_image`](Self::main_image), whose errors are the caller's), then every
-    /// library with a mapped header and source debug information, in list order. All in
-    /// the one symbol request `main_image` starts.
-    pub(super) fn searched_images(&mut self) -> Result<Vec<SearchedImage>>
+    /// ([`main_image`](Self::main_image)), then every library with a mapped header and
+    /// source debug information, in list order. All in the one symbol request `main_image`
+    /// starts.
+    ///
+    /// # Errors
+    ///
+    /// As for [`main_image`](Self::main_image), except [`DebuggerError::NoDebugInfo`]: a main
+    /// executable without debug information is left out, and that error is kept in
+    /// [`SearchedImages::main_missing`].
+    pub(super) fn searched_images(&mut self) -> Result<SearchedImages>
     {
-        let mut images = vec![SearchedImage {
-            library: None,
-            symbols: self.main_image()?,
-        }];
+        let mut images = Vec::new();
+        let mut main_missing = None;
+        match self.main_image() {
+            Ok(symbols) => images.push(SearchedImage { library: None, symbols }),
+            Err(error @ DebuggerError::NoDebugInfo { .. }) => main_missing = Some(error),
+            Err(error) => return Err(error),
+        }
         for (load_address, path) in self.library_images() {
             if let Some(symbols) = self.library_debug_info(load_address, &path) {
                 images.push(SearchedImage {
@@ -256,7 +307,7 @@ impl Session
                 });
             }
         }
-        Ok(images)
+        Ok(SearchedImages { images, main_missing })
     }
 
     /// The symbols of the library whose header is mapped at `load_address`, when its file
@@ -375,9 +426,9 @@ type FoundFunction = (Address, Option<PathBuf>, Option<String>);
 /// (`None` for the main executable), and the matching line addresses.
 type FoundLine = (Arc<BinaryImage>, Option<PathBuf>, LineAddresses);
 
-/// Every statement address of `file:line` in `images` (the main executable first), per
-/// image with its symbols and library path, as [`BinaryImage::line_addresses`] finds them
-/// in one.
+/// Every statement address of `file:line` in `images` (the main executable first, if it is
+/// there), per image with its symbols and library path, as [`BinaryImage::line_addresses`]
+/// finds them in one.
 ///
 /// The images are one search: `file` must name one source path across them all; two
 /// different paths are [`SourceLookupError::AmbiguousFile`], like two in one image, except
@@ -390,6 +441,10 @@ type FoundLine = (Arc<BinaryImage>, Option<PathBuf>, LineAddresses);
 /// [`SourceLookupError::NoCodeInEnclosingFunction`] is returned.
 fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec<FoundLine>>
 {
+    // Checked here too: `images` may be empty, and a library's error only skips it.
+    if line == 0 {
+        return Err(SourceLookupError::InvalidLine { line }.into());
+    }
     let mut found = Vec::new();
     let mut paths = BTreeSet::new();
     let mut no_code = None;
@@ -473,6 +528,10 @@ fn advance_past_prologue<'a>(
 /// nothing matches is skipped, and so is a library whose debug info cannot be read.
 fn function_addresses(images: &[SearchedImage], name: &str) -> Result<Vec<FoundFunction>>
 {
+    // As for line 0 in `line_addresses`.
+    let Some(wanted) = normalized_path(name) else {
+        return Err(SourceLookupError::InvalidFunctionName { query: name.to_owned() }.into());
+    };
     let mut found = Vec::new();
     let mut paths = BTreeSet::new();
     for image in images {
@@ -490,14 +549,13 @@ fn function_addresses(images: &[SearchedImage], name: &str) -> Result<Vec<FoundF
         }
     }
     if paths.len() > 1 {
-        let wanted = normalized_path(name).filter(|wanted| paths.contains(wanted));
-        let Some(wanted) = wanted else {
+        if !paths.contains(&wanted) {
             return Err(SourceLookupError::AmbiguousFunction {
                 query: name.to_owned(),
                 candidates: paths.into_iter().collect(),
             }
             .into());
-        };
+        }
         found.retain(|(function, _)| function.path == wanted);
     }
     if found.is_empty() {

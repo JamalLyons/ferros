@@ -19,6 +19,17 @@
 # A marker may appear more than once (different arguments reach it on different paths).
 # A marker missing here still runs with `just oracle <fixture> <marker>`, without arguments.
 
+# A program that runs children (#1391): their SIGCHLD stops neither debugger.
+child_processes after_child
+child_processes arithmetic
+child_processes raise_signals
+child_processes spawn_child
+
+# A program that forks (#1392): both debuggers stay with the parent.
+forked_child after_fork -- fork
+forked_child call_fork -- fork
+forked_child in_hit_me -- fork
+
 # A library a dlopen call loads: markers in fixtures/dlopen_lib/main.rs and lib.rs.
 dlopen_lib after_dlopen
 dlopen_lib before_dlopen

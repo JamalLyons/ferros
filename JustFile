@@ -800,7 +800,7 @@ test-scripts:
 # Run the pre-commit checks from AGENTS.md (changes no tracked file; step logs
 # go to target/check-logs/; use `just fmt` to format). `test` skips the
 # `ferros-lints` integration test binaries that `check-boundary` already ran,
-# and `test-tools` (macOS only) is skipped when `tools/ferros-dev` is unchanged
+# and `test-tools` (macOS only) is skipped when `tools/ferros-dev` and the fixtures are unchanged
 # since `trunk` (set FERROS_CHECK_ALL=1 to run it anyway).
 check:
     #!/usr/bin/env sh
@@ -837,16 +837,16 @@ check:
         if [ -z "$merge_base" ]; then
             return 0
         fi
-        if ! git diff --quiet "$merge_base" -- tools/ferros-dev; then
+        if ! git diff --quiet "$merge_base" -- tools/ferros-dev crates/ferros-tests/fixtures; then
             return 0
         fi
-        if ! git diff --cached --quiet "$merge_base" -- tools/ferros-dev; then
+        if ! git diff --cached --quiet "$merge_base" -- tools/ferros-dev crates/ferros-tests/fixtures; then
             return 0
         fi
-        if [ -n "$(git ls-files --others --exclude-standard -- tools/ferros-dev)" ]; then
+        if [ -n "$(git ls-files --others --exclude-standard -- tools/ferros-dev crates/ferros-tests/fixtures)" ]; then
             return 0
         fi
-        test_tools_skip_reason="tools/ferros-dev unchanged since $base_ref; set FERROS_CHECK_ALL=1 to run"
+        test_tools_skip_reason="tools/ferros-dev and the fixtures unchanged since $base_ref; set FERROS_CHECK_ALL=1 to run"
         return 1
     }
 

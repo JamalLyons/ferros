@@ -331,7 +331,8 @@ impl Backend for MacOSBackend
     /// Held Unix signals are suppressed unless named in `request.signals`; the ones in
     /// `request.raised` are sent with `__pthread_kill`, held or not, and their stops are
     /// answered unreported. A signal named for a thread whose action is `Suspend`, or in
-    /// `signals` for a thread without a held soft-signal exception, returns [`BackendError::Unsupported`]; so does `Step` on x86-64.
+    /// `signals` for a thread without a held soft-signal exception, returns
+    /// [`BackendError::Unsupported`]; so does `Step` on x86-64.
     ///
     /// A stop the exception loop received but could not publish because its own
     /// `task_suspend` failed (#191) is a pending stop too: the resume is refused with
@@ -518,7 +519,8 @@ impl Backend for MacOSBackend
                 }
             }
             for (thread, signal) in &request.raised {
-                // `raised` only makes the resume a forwarding one: the task may run.
+                // A raised signal makes this a forwarding resume: the task already runs
+                // (only these threads are still held), so a failure is reported by `wait`.
                 if let Err(err) = self
                     .thread_port(*thread)
                     .and_then(|port| Self::raise_signal(&mut shared, port, *signal))

@@ -356,10 +356,9 @@ impl Session
     /// Take the stop a resume was refused for. The backend has it queued, so a
     /// zero-timeout wait returns it, except in these cases. It may be an abandoned step's
     /// late completion, which `backend_wait` drops, or a signal it passes on without a
-    /// stop: `Retry`. Or the target died after the
-    /// refusal: the macOS backend then drops the dead task's nonterminal events and its
-    /// terminal event may still be on its way, so the wait goes on for at most `limit`,
-    /// and `Pending` when nothing came.
+    /// stop: `Retry`. Or the target died after the refusal: the macOS backend then drops
+    /// the dead task's nonterminal events and its terminal event may still be on its way,
+    /// so the wait goes on for at most `limit`, and `Pending` when nothing came.
     fn refused_wait(&mut self, limit: std::time::Duration) -> Result<Refusal>
     {
         let stale = self.stale_step;

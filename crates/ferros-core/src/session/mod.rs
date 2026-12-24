@@ -488,8 +488,8 @@ impl Session
     /// trapped and a backtrace through a signal handler follows the trampoline's frame
     /// record. The session then passes the runtime's
     /// [`passed_signals`](TargetRuntime::passed_signals) on without a stop, replacing any
-    /// earlier choice ([`set_signal_pass`](Self::set_signal_pass)). A platform crate pairs its runtime with its backend
-    /// (`ferros_macos::new_session` on macOS).
+    /// earlier choice ([`set_signal_pass`](Self::set_signal_pass)). A platform crate pairs
+    /// its runtime with its backend (`ferros_macos::new_session` on macOS).
     #[must_use]
     pub fn with_runtime(mut self, runtime: Arc<dyn TargetRuntime>) -> Self
     {

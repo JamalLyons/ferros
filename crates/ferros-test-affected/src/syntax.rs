@@ -1,18 +1,48 @@
 //! What a choice needs to know about one Rust source: its tokens, its items, the names it
-//! imports, and, for a function body, which parts run only under a condition.
+//! imports. [`crate::scopes`] looks inside a function's body.
 //!
 //! Everything is a byte offset into the text, never a line: two versions compare by tokens, so
 //! comments, layout and the attributes that change no behavior do not count.
 
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::spanned::Spanned;
-use syn::visit::{self, Visit};
+use syn::visit::Visit;
 
 use crate::Result;
+pub use crate::uses::{Binding, PathUse};
+use crate::uses::{Paths, expand};
 
 /// Attributes that change neither what an item does nor who can call it.
 const INERT_ATTRIBUTES: &[&str] = &[
-    "doc", "allow", "expect", "warn", "deny", "forbid", "must_use", "inline", "cold", "rustfmt", "clippy",
+    "doc",
+    "allow",
+    "expect",
+    "warn",
+    "deny",
+    "forbid",
+    "must_use",
+    "inline",
+    "cold",
+    "rustfmt",
+    "clippy",
+    // Which code outside the crate compiles.
+    "non_exhaustive",
+];
+
+/// Derives that never look at doc comments.
+const BLIND_DERIVES: &[&str] = &[
+    "Debug",
+    "Clone",
+    "Copy",
+    "PartialEq",
+    "Eq",
+    "PartialOrd",
+    "Ord",
+    "Hash",
+    "Default",
+    "Serialize",
+    "Deserialize",
+    "Error",
 ];
 
 /// Byte offsets `start..end`.
@@ -30,7 +60,7 @@ impl Range
         self.start <= at && at < self.end
     }
 
-    fn of(span: Span) -> Self
+    pub fn of(span: Span) -> Self
     {
         let range = span.byte_range();
         Self {
@@ -39,7 +69,7 @@ impl Range
         }
     }
 
-    const fn shifted(self, by: u32) -> Self
+    pub const fn shifted(self, by: u32) -> Self
     {
         Self {
             start: self.start + by,
@@ -131,6 +161,14 @@ impl Item
                 .any(|text| text.contains("test") && !text.contains("cfg"))
     }
 
+    /// Only its header, which ends where a brace opens.
+    fn up_to(mut self, brace: Span) -> Self
+    {
+        self.range.end = Range::of(brace).start;
+        self.code.end = self.range.end;
+        self
+    }
+
     /// The trait an `impl` around it is of.
     pub fn of_trait(&self) -> Option<&str>
     {
@@ -164,26 +202,21 @@ pub struct Shape
     pub is_union: bool,
     /// An enum whose variants hold nothing, which `as` can turn into a number.
     pub fieldless: bool,
+    /// The parts without their attributes.
+    pub types: Vec<String>,
+    /// The variants that say their number, and the number.
+    pub numbers: Vec<(String, String)>,
+    /// Its doc comments and those of its parts, when a derive can read them: clap prints them.
+    pub docs: Vec<String>,
 }
 
-/// One name a `use` brings in.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Binding
+impl Shape
 {
-    /// `*` for a glob.
-    pub name: String,
-    pub path: String,
-    pub public: bool,
-    pub modules: Vec<String>,
-}
-
-/// A path where an expression may stand, by the ranges of its last two names. In a macro call
-/// every name counts.
-#[derive(Clone, Copy, Debug)]
-pub struct PathUse
-{
-    pub qualifier: Option<Range>,
-    pub name: Range,
+    /// What decides its size and layout: its generics, and its parts without their attributes.
+    pub fn layout(&self) -> (&str, &[String])
+    {
+        (&self.generics, &self.types)
+    }
 }
 
 /// One parsed source.
@@ -195,6 +228,8 @@ pub struct Source
     /// By where they start; they do not overlap.
     pub items: Vec<Item>,
     pub bindings: Vec<Binding>,
+    /// The same and those inside functions, without their modules.
+    pub uses: Vec<Binding>,
     pub expressions: Vec<PathUse>,
     /// Attributes of the file itself that can change behavior.
     pub attributes: Vec<String>,
@@ -206,13 +241,14 @@ impl Source
     {
         let stream: TokenStream = text.parse().map_err(|error| format!("not Rust tokens: {error}"))?;
         let mut tokens = Vec::new();
-        flatten(stream.clone(), &mut tokens);
+        flatten(stream.clone(), &mut tokens, false);
         let file: syn::File = syn::parse2(stream)?;
         let mut source = Self {
             text: text.to_owned(),
             tokens,
             items: Vec::new(),
             bindings: Vec::new(),
+            uses: Vec::new(),
             expressions: Vec::new(),
             attributes: Vec::new(),
         };
@@ -222,6 +258,7 @@ impl Source
         let mut paths = Paths::default();
         paths.visit_file(&file);
         source.expressions = paths.found;
+        source.uses = paths.uses;
         Ok(source)
     }
 
@@ -251,14 +288,172 @@ impl Source
         words.join(" ")
     }
 
-    /// Every place that names `name`: the indexes of its tokens.
+    /// Every place that names `name`, other than a call of a macro of that name: the indexes of
+    /// its tokens.
     pub fn mentions<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a
     {
-        self.tokens
-            .iter()
-            .enumerate()
+        let words = self.words(name).filter(|index| !self.is_macro_call(*index));
+        words.chain(self.format_strings(name))
+    }
+
+    /// The strings that say a constant as `{NAME}`, as a format string may.
+    fn format_strings<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a
+    {
+        // The last is a width or precision.
+        let ways = [format!("{{{name}}}"), format!("{{{name}:"), format!("{name}$")];
+        let tokens = self.tokens.iter().enumerate();
+        tokens
+            .filter(move |(_, token)| {
+                !token.ident && name.starts_with(char::is_uppercase) && {
+                    let text = self.text(token.range);
+                    text.len() > name.len() && (ways.iter().any(|way| text.contains(way)))
+                }
+            })
+            .map(|(index, _)| index)
+    }
+
+    /// Every place that calls the macro `name`.
+    pub fn macro_calls<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a
+    {
+        self.words(name).filter(|index| self.is_macro_call(*index))
+    }
+
+    fn is_macro_call(&self, index: usize) -> bool
+    {
+        self.neighbor(index, 1) == "!" && matches!(self.neighbor(index, 2), "(" | "[" | "{")
+    }
+
+    fn words<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a
+    {
+        let tokens = self.tokens.iter().enumerate();
+        tokens
             .filter(move |(_, token)| token.ident && self.text(token.range) == name)
             .map(|(index, _)| index)
+    }
+
+    /// Whether a token of a function is in a constant it defines, or in a `const` block.
+    pub fn is_in_constant(&self, item: &Item, index: usize) -> bool
+    {
+        let first = self.tokens.partition_point(|token| token.range.start < item.code.start);
+        let mut open = first;
+        while open < index {
+            // Not `*const T` and not the function's own.
+            if self.neighbor(open, 0) != "const" || self.neighbor(open, -1) == "*" || self.neighbor(open, 1) == "fn" {
+                open += 1;
+                continue;
+            }
+            let block = self.neighbor(open, 1) == "{";
+            let mut depth = 0_usize;
+            let mut end = open + 1;
+            while end < self.tokens.len() {
+                match self.neighbor(end, 0) {
+                    "{" | "(" | "[" => depth += 1,
+                    "}" | ")" | "]" => depth = depth.saturating_sub(1),
+                    ";" if depth == 0 => break,
+                    _ => {}
+                }
+                if block && depth == 0 {
+                    break;
+                }
+                end += 1;
+            }
+            if index < end {
+                return true;
+            }
+            open = end;
+        }
+        false
+    }
+
+    /// Whether a token is in the length of an array, as in `[0; LENGTH]`.
+    pub fn is_in_length(&self, index: usize) -> bool
+    {
+        let mut depth = 0_usize;
+        for at in (0..index).rev() {
+            match self.neighbor(at, 0) {
+                "}" | ")" | "]" => depth += 1,
+                "{" | "(" | "[" if depth == 0 => return false,
+                "{" | "(" | "[" => depth -= 1,
+                ";" if depth == 0 => {
+                    // In a block a `;` ends a statement.
+                    let mut depth = 0_usize;
+                    for at in (0..at).rev() {
+                        match self.neighbor(at, 0) {
+                            "}" | ")" | "]" => depth += 1,
+                            open @ ("{" | "(" | "[") if depth == 0 => return open == "[",
+                            "{" | "(" | "[" => depth -= 1,
+                            _ => {}
+                        }
+                    }
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// A range of tokens without the `pub` or `pub(...)` it starts with.
+    pub fn without_visibility(&self, range: Range) -> Range
+    {
+        let first = self.tokens.partition_point(|token| token.range.start < range.start);
+        if self.neighbor(first, 0) != "pub" {
+            return range;
+        }
+        let is_scoped =
+            self.neighbor(first, 1) == "(" && matches!(self.neighbor(first, 2), "crate" | "super" | "self" | "in");
+        let mut next = first + 1;
+        if is_scoped {
+            while !matches!(self.neighbor(next, 0), ")" | "") {
+                next += 1;
+            }
+            next += 1;
+        }
+        let next = self.tokens.get(next);
+        Range {
+            start: next.map_or(range.start, |token| token.range.start),
+            end: range.end,
+        }
+    }
+
+    /// A function's tokens before its body, found without parsing it.
+    pub fn signature(&self, item: &Item) -> &[Token]
+    {
+        let tokens = self.tokens_in(item.code);
+        let mut depth = 0_usize;
+        let end = tokens.iter().position(|token| {
+            match self.text(token.range) {
+                "(" | "[" => depth += 1,
+                ")" | "]" => depth = depth.saturating_sub(1),
+                "{" => return depth == 0,
+                _ => {}
+            }
+            false
+        });
+        tokens.get(..end.unwrap_or(tokens.len())).unwrap_or_default()
+    }
+
+    /// A range of tokens without what only decides which code compiles: its visibility and the
+    /// `const` of a function.
+    pub fn without_qualifiers(&self, range: Range) -> Range
+    {
+        let range = self.without_visibility(range);
+        let first = self.tokens.partition_point(|token| token.range.start < range.start);
+        let is_function = matches!(self.neighbor(first, 1), "fn" | "unsafe" | "extern" | "async");
+        match self.tokens.get(first + 1) {
+            Some(next) if self.neighbor(first, 0) == "const" && is_function => Range {
+                start: next.range.start,
+                end: range.end,
+            },
+            _ => range,
+        }
+    }
+
+    /// The first token at or after a byte offset.
+    fn next_token(&self, at: u32) -> u32
+    {
+        let next = self.tokens.partition_point(|token| token.range.start < at);
+        self.tokens.get(next).map_or(at, |token| token.range.start)
     }
 
     /// The text of the token `by` places from `index`.
@@ -268,17 +463,6 @@ impl Source
             .checked_add_signed(by)
             .and_then(|at| self.tokens.get(at))
             .map_or("", |token| self.text(token.range))
-    }
-
-    /// The parts of a function's body, or `None` when it has none.
-    pub fn body(&self, item: &Item) -> Option<Scope>
-    {
-        let text = self.text(item.code);
-        let function: syn::ItemFn = syn::parse_str(text.strip_prefix("default ").unwrap_or(text)).ok()?;
-        let mut scope = block(&function.block);
-        let skipped = if text.starts_with("default ") { 8 } else { 0 };
-        scope.shift(item.code.start + skipped);
-        Some(scope)
     }
 
     fn live_attributes(&self, attributes: &[syn::Attribute]) -> Vec<String>
@@ -297,6 +481,7 @@ impl Source
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of item")]
     fn add_item(&mut self, item: &syn::Item, modules: &[String])
     {
         let new = |source: &Self, kind, name: String, attributes: &[syn::Attribute], span| {
@@ -313,7 +498,15 @@ impl Source
             syn::Item::Struct(item) => {
                 let mut new = new(self, Kind::Type, item.ident.to_string(), &item.attrs, item.span());
                 let parts = self.fields(item.fields.iter());
-                new.shape = Some(self.shape(&item.attrs, &item.generics, parts));
+                let mut shape = self.shape(&item.attrs, &item.generics, parts);
+                shape.types = item
+                    .fields
+                    .iter()
+                    .map(|field| self.bare(&field.attrs, field.span()))
+                    .collect();
+                let inner = item.fields.iter().flat_map(|field| &field.attrs);
+                shape.docs = self.docs(&shape, item.attrs.iter().chain(inner));
+                new.shape = Some(shape);
                 new.public = public(&item.vis);
                 self.items.push(new);
             }
@@ -322,6 +515,12 @@ impl Source
                 let parts = self.fields(item.fields.named.iter());
                 new.shape = Some(Shape {
                     is_union: true,
+                    types: item
+                        .fields
+                        .named
+                        .iter()
+                        .map(|field| self.bare(&field.attrs, field.span()))
+                        .collect(),
                     ..self.shape(&item.attrs, &item.generics, parts)
                 });
                 new.public = public(&item.vis);
@@ -334,37 +533,48 @@ impl Source
                     .iter()
                     .map(|variant| (variant.ident.to_string(), self.spaced(Range::of(variant.span()))))
                     .collect();
-                new.shape = Some(Shape {
-                    is_enum: true,
-                    fieldless: item.variants.iter().all(|variant| variant.fields.is_empty()),
-                    ..self.shape(&item.attrs, &item.generics, parts)
+                let mut shape = self.shape(&item.attrs, &item.generics, parts);
+                let inner = item.variants.iter().flat_map(|variant| {
+                    variant
+                        .attrs
+                        .iter()
+                        .chain(variant.fields.iter().flat_map(|field| &field.attrs))
                 });
+                shape.docs = self.docs(&shape, item.attrs.iter().chain(inner));
+                shape.is_enum = true;
+                shape.types = item
+                    .variants
+                    .iter()
+                    .map(|variant| self.bare(&variant.attrs, variant.span()))
+                    .collect();
+                shape.fieldless = item.variants.iter().all(|variant| variant.fields.is_empty());
+                let numbered = item.variants.iter().filter_map(|variant| {
+                    let (_, number) = variant.discriminant.as_ref()?;
+                    Some((variant.ident.to_string(), self.spaced(Range::of(number.span()))))
+                });
+                shape.numbers = numbered.collect();
+                new.shape = Some(shape);
                 new.public = public(&item.vis);
                 self.items.push(new);
             }
             syn::Item::Type(item) => {
                 self.items
-                    .push(new(self, Kind::Alias, item.ident.to_string(), &item.attrs, item.span()))
+                    .push(new(self, Kind::Alias, item.ident.to_string(), &item.attrs, item.span()));
             }
             syn::Item::Const(item) => {
                 self.items
-                    .push(new(self, Kind::Const, item.ident.to_string(), &item.attrs, item.span()))
+                    .push(new(self, Kind::Const, item.ident.to_string(), &item.attrs, item.span()));
             }
             syn::Item::Static(item) => {
                 self.items
-                    .push(new(self, Kind::Const, item.ident.to_string(), &item.attrs, item.span()))
+                    .push(new(self, Kind::Const, item.ident.to_string(), &item.attrs, item.span()));
             }
             syn::Item::Macro(item) => {
                 let (kind, name) = item.ident.as_ref().map_or_else(
                     || {
                         (
                             Kind::MacroCall,
-                            item.mac
-                                .path
-                                .segments
-                                .last()
-                                .map(|last| last.ident.to_string())
-                                .unwrap_or_default(),
+                            item.mac.path.segments.last().map_or_default(|last| last.ident.to_string()),
                         )
                     },
                     |ident| (Kind::Macro, ident.to_string()),
@@ -392,6 +602,10 @@ impl Source
                 };
                 let mut path = modules.to_vec();
                 path.push(module.ident.to_string());
+                if let Some((brace, _)) = &module.content {
+                    let header = new(self, Kind::Import, module.ident.to_string(), &module.attrs, module.span());
+                    self.items.push(header.up_to(brace.span.open()));
+                }
                 self.add_items(items, &path);
             }
             syn::Item::Impl(item) => {
@@ -434,6 +648,12 @@ impl Source
             }
             // A foreign item runs no code here: what names it matters, as for a constant.
             syn::Item::ForeignMod(foreign) => {
+                let first = foreign
+                    .items
+                    .first()
+                    .map_or_default(|item| self.spaced(Range::of(item.span())));
+                let header = new(self, Kind::Other, format!("extern {first}"), &foreign.attrs, foreign.span());
+                self.items.push(header.up_to(foreign.brace_token.span.open()));
                 for item in &foreign.items {
                     let (name, attributes) = match item {
                         syn::ForeignItem::Fn(item) => (item.sig.ident.to_string(), &item.attrs),
@@ -455,7 +675,7 @@ impl Source
         let mut item = self.item(kind, owner.type_name.clone(), attributes, Span::call_site(), modules, None);
         item.range = header;
         item.code = Range {
-            start: after(attributes, header.start),
+            start: self.next_token(after(attributes, header.start)),
             end: header.end,
         };
         owner.header = self.spaced(item.code);
@@ -562,7 +782,7 @@ impl Source
             owner,
             range,
             code: Range {
-                start: after(attributes, range.start),
+                start: self.next_token(after(attributes, range.start)),
                 end: range.end,
             },
             attributes: self.live_attributes(attributes),
@@ -579,7 +799,15 @@ impl Source
             |index: usize, field: &syn::Field| field.ident.as_ref().map_or_else(|| index.to_string(), ToString::to_string);
         fields
             .enumerate()
-            .map(|(index, field)| (name(index, field), self.spaced(Range::of(field.span()))))
+            .map(|(index, field)| {
+                let range = Range::of(field.span());
+                let attributes = Range {
+                    start: range.start,
+                    end: after(&field.attrs, range.start),
+                };
+                let text = [self.spaced(attributes), self.bare(&field.attrs, field.span())].join(" ");
+                (name(index, field), text)
+            })
             .collect()
     }
 
@@ -598,8 +826,7 @@ impl Source
             &generics
                 .where_clause
                 .as_ref()
-                .map(|clause| self.spaced(Range::of(clause.span())))
-                .unwrap_or_default(),
+                .map_or_default(|clause| self.spaced(Range::of(clause.span()))),
         );
         Shape {
             generics: text,
@@ -608,7 +835,32 @@ impl Source
             is_enum: false,
             is_union: false,
             fieldless: false,
+            types: Vec::new(),
+            numbers: Vec::new(),
+            docs: Vec::new(),
         }
+    }
+
+    /// The tokens of something after its attributes and visibility.
+    fn bare(&self, attributes: &[syn::Attribute], span: Span) -> String
+    {
+        let range = Range::of(span);
+        self.spaced(self.without_visibility(Range {
+            start: after(attributes, range.start),
+            end: range.end,
+        }))
+    }
+
+    /// The doc comments among `attributes`, when the type has a derive that may read them.
+    fn docs<'a>(&self, shape: &Shape, attributes: impl Iterator<Item = &'a syn::Attribute>) -> Vec<String>
+    {
+        if shape.derives.iter().all(|name| BLIND_DERIVES.contains(&name.as_str())) {
+            return Vec::new();
+        }
+        attributes
+            .filter(|attribute| attribute.path().is_ident("doc"))
+            .map(|attribute| self.text(Range::of(attribute.span())).to_owned())
+            .collect()
     }
 }
 
@@ -636,29 +888,13 @@ fn last_name(ty: &syn::Type) -> Option<String>
     }
 }
 
-/// `<name it binds>` and `<full path>` of every leaf of a `use` tree.
-fn expand(tree: &syn::UseTree, prefix: &str, leaves: &mut Vec<(String, String)>)
-{
-    match tree {
-        syn::UseTree::Path(path) => expand(&path.tree, &format!("{prefix}{}::", path.ident), leaves),
-        syn::UseTree::Name(name) if name.ident == "self" => {
-            let path = prefix.trim_end_matches("::");
-            leaves.push((path.rsplit("::").next().unwrap_or(path).to_owned(), path.to_owned()));
-        }
-        syn::UseTree::Name(name) => leaves.push((name.ident.to_string(), format!("{prefix}{}", name.ident))),
-        syn::UseTree::Rename(rename) => {
-            let path = format!("{prefix}{}", rename.ident);
-            leaves.push((rename.rename.to_string(), path.trim_end_matches("::self").to_owned()));
-        }
-        syn::UseTree::Glob(_) => leaves.push(("*".to_owned(), format!("{prefix}*"))),
-        syn::UseTree::Group(group) => group.items.iter().for_each(|tree| expand(tree, prefix, leaves)),
-    }
-}
-
 /// The tokens of a stream in order, without inert attributes and without the comma rustfmt
-/// adds when it wraps a list.
-fn flatten(stream: TokenStream, tokens: &mut Vec<Token>)
+/// adds when it wraps a list. `in_macro`: in a call or definition of a macro, which may read a
+/// doc comment, so there it is a token.
+pub fn flatten(stream: TokenStream, tokens: &mut Vec<Token>, in_macro: bool)
 {
+    // After `name!` or `name! other`, the next group is the macro's.
+    let mut called = false;
     let mut trees = stream.into_iter().peekable();
     while let Some(tree) = trees.next() {
         match tree {
@@ -671,7 +907,8 @@ fn flatten(stream: TokenStream, tokens: &mut Vec<Token>)
                 let from = tokens.len();
                 let commas = group.stream().into_iter().filter(|tree| is_punct(tree, ',')).count();
                 let trailing = group.stream().into_iter().last().is_some_and(|tree| is_punct(&tree, ','));
-                flatten(group.stream(), tokens);
+                flatten(group.stream(), tokens, in_macro || called);
+                called = false;
                 // `(a,)` is a tuple.
                 if trailing && tokens.len() > from && (commas > 1 || group.delimiter() != Delimiter::Parenthesis) {
                     tokens.pop();
@@ -687,7 +924,16 @@ fn flatten(stream: TokenStream, tokens: &mut Vec<Token>)
                 if bang {
                     rest.next();
                 }
-                if rest.next().is_some_and(|tree| is_inert(&tree)) {
+                let attribute = rest.next();
+                if let Some(TokenTree::Group(group)) = attribute.as_ref().filter(|tree| is_inert(tree)) {
+                    if in_macro && group.stream().to_string().starts_with("doc") {
+                        let end = Range::of(group.span()).end;
+                        let start = Range::of(punct.span()).start;
+                        tokens.push(Token {
+                            range: Range { start, end },
+                            ident: false,
+                        });
+                    }
                     trees.next();
                     if bang {
                         trees.next();
@@ -711,10 +957,13 @@ fn flatten(stream: TokenStream, tokens: &mut Vec<Token>)
                 range: Range::of(ident.span()),
                 ident: true,
             }),
-            other => tokens.push(Token {
-                range: Range::of(other.span()),
-                ident: false,
-            }),
+            other => {
+                called = is_punct(&other, '!') && tokens.last().is_some_and(|last| last.ident);
+                tokens.push(Token {
+                    range: Range::of(other.span()),
+                    ident: false,
+                });
+            }
         }
     }
 }
@@ -730,271 +979,4 @@ fn is_inert(tree: &TokenTree) -> bool
     let first = group.stream().into_iter().next();
     group.delimiter() == Delimiter::Bracket
         && matches!(first, Some(TokenTree::Ident(name)) if INERT_ATTRIBUTES.iter().any(|inert| name == inert))
-}
-
-/// Collects the paths where an expression may stand.
-#[derive(Default)]
-struct Paths
-{
-    found: Vec<PathUse>,
-}
-
-impl Paths
-{
-    fn add(&mut self, path: &syn::Path)
-    {
-        let mut names = path.segments.iter().rev().map(|segment| Range::of(segment.ident.span()));
-        if let Some(name) = names.next() {
-            self.found.push(PathUse {
-                qualifier: names.next(),
-                name,
-            });
-        }
-    }
-}
-
-impl<'ast> Visit<'ast> for Paths
-{
-    fn visit_expr_struct(&mut self, node: &'ast syn::ExprStruct)
-    {
-        self.add(&node.path);
-        visit::visit_expr_struct(self, node);
-    }
-
-    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath)
-    {
-        self.add(&node.path);
-        visit::visit_expr_path(self, node);
-    }
-
-    fn visit_macro(&mut self, node: &'ast syn::Macro)
-    {
-        let mut tokens = Vec::new();
-        flatten(node.tokens.clone(), &mut tokens);
-        let mut previous: Option<Token> = None;
-        for token in tokens {
-            if token.ident {
-                // `a::b`: two colons, so two bytes, between the names when nothing is spaced.
-                let qualifier = previous
-                    .filter(|before| before.range.end + 2 == token.range.start)
-                    .map(|before| before.range);
-                self.found.push(PathUse {
-                    qualifier,
-                    name: token.range,
-                });
-                previous = Some(token);
-            }
-        }
-    }
-}
-
-/// Code that runs from its first step to its last unless it leaves early.
-#[derive(Clone, Debug)]
-pub struct Scope
-{
-    pub range: Range,
-    pub steps: Vec<Step>,
-}
-
-/// A statement, or the expression that is a whole scope.
-#[derive(Clone, Debug)]
-pub struct Step
-{
-    pub range: Range,
-    /// The parts that run only under a condition, or later: branches, loop bodies, closures.
-    pub nested: Vec<Nested>,
-    /// An item, whose scope is the block around it.
-    pub is_item: bool,
-}
-
-#[derive(Clone, Debug)]
-pub enum Nested
-{
-    Scope(Scope),
-    Arms(Range, Vec<Arm>),
-}
-
-#[derive(Clone, Debug)]
-pub struct Arm
-{
-    /// The pattern and its guard.
-    pub pattern: Range,
-    pub body: Scope,
-}
-
-impl Nested
-{
-    pub const fn range(&self) -> Range
-    {
-        match self {
-            Self::Scope(scope) => scope.range,
-            Self::Arms(range, _) => *range,
-        }
-    }
-
-    pub fn scopes(&self) -> Vec<&Scope>
-    {
-        match self {
-            Self::Scope(scope) => vec![scope],
-            Self::Arms(_, arms) => arms.iter().map(|arm| &arm.body).collect(),
-        }
-    }
-}
-
-impl Scope
-{
-    fn shift(&mut self, by: u32)
-    {
-        self.range = self.range.shifted(by);
-        for step in &mut self.steps {
-            step.range = step.range.shifted(by);
-            for nested in &mut step.nested {
-                match nested {
-                    Nested::Scope(scope) => scope.shift(by),
-                    Nested::Arms(range, arms) => {
-                        *range = range.shifted(by);
-                        for arm in arms {
-                            arm.pattern = arm.pattern.shifted(by);
-                            arm.body.shift(by);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn block(node: &syn::Block) -> Scope
-{
-    let steps = node.stmts.iter().map(|statement| {
-        let mut parts = Parts::default();
-        parts.visit_stmt(statement);
-        Step {
-            range: Range::of(statement.span()),
-            nested: parts.found,
-            is_item: matches!(statement, syn::Stmt::Item(_)),
-        }
-    });
-    Scope {
-        range: Range::of(node.brace_token.span.join()),
-        steps: steps.collect(),
-    }
-}
-
-fn expression(node: &syn::Expr) -> Scope
-{
-    if let syn::Expr::Block(inner) = node
-        && inner.label.is_none()
-        && inner.attrs.is_empty()
-    {
-        return block(&inner.block);
-    }
-    let mut parts = Parts::default();
-    parts.visit_expr(node);
-    let range = Range::of(node.span());
-    Scope {
-        range,
-        steps: vec![Step {
-            range,
-            nested: parts.found,
-            is_item: false,
-        }],
-    }
-}
-
-/// Collects the outermost conditional parts of a statement. A macro call is opaque.
-#[derive(Default)]
-struct Parts
-{
-    found: Vec<Nested>,
-}
-
-impl<'ast> Visit<'ast> for Parts
-{
-    fn visit_expr_if(&mut self, node: &'ast syn::ExprIf)
-    {
-        self.visit_expr(&node.cond);
-        self.found.push(Nested::Scope(block(&node.then_branch)));
-        if let Some((_, branch)) = &node.else_branch {
-            self.found.push(Nested::Scope(expression(branch)));
-        }
-    }
-
-    fn visit_expr_match(&mut self, node: &'ast syn::ExprMatch)
-    {
-        self.visit_expr(&node.expr);
-        let arms = node.arms.iter().map(|arm| {
-            let end = arm
-                .guard
-                .as_ref()
-                .map_or_else(|| Range::of(arm.pat.span()).end, |(_, guard)| Range::of(guard.span()).end);
-            Arm {
-                pattern: Range {
-                    start: Range::of(arm.span()).start,
-                    end,
-                },
-                body: expression(&arm.body),
-            }
-        });
-        self.found
-            .push(Nested::Arms(Range::of(node.brace_token.span.join()), arms.collect()));
-    }
-
-    fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile)
-    {
-        self.visit_expr(&node.cond);
-        self.found.push(Nested::Scope(block(&node.body)));
-    }
-
-    fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop)
-    {
-        self.visit_expr(&node.expr);
-        self.found.push(Nested::Scope(block(&node.body)));
-    }
-
-    fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop)
-    {
-        self.found.push(Nested::Scope(block(&node.body)));
-    }
-
-    fn visit_expr_block(&mut self, node: &'ast syn::ExprBlock)
-    {
-        self.found.push(Nested::Scope(block(&node.block)));
-    }
-
-    fn visit_expr_unsafe(&mut self, node: &'ast syn::ExprUnsafe)
-    {
-        self.found.push(Nested::Scope(block(&node.block)));
-    }
-
-    fn visit_expr_async(&mut self, node: &'ast syn::ExprAsync)
-    {
-        self.found.push(Nested::Scope(block(&node.block)));
-    }
-
-    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure)
-    {
-        self.found.push(Nested::Scope(expression(&node.body)));
-    }
-
-    fn visit_expr_binary(&mut self, node: &'ast syn::ExprBinary)
-    {
-        self.visit_expr(&node.left);
-        if matches!(node.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) {
-            self.found.push(Nested::Scope(expression(&node.right)));
-        } else {
-            self.visit_expr(&node.right);
-        }
-    }
-
-    fn visit_local(&mut self, node: &'ast syn::Local)
-    {
-        let Some(init) = &node.init else { return };
-        self.visit_expr(&init.expr);
-        if let Some((_, diverge)) = &init.diverge {
-            self.found.push(Nested::Scope(expression(diverge)));
-        }
-    }
-
-    fn visit_item(&mut self, _: &'ast syn::Item) {}
 }

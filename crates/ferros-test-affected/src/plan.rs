@@ -2,19 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use crate::choose::{Cache, Choice, Chooser, is_code, package};
+use crate::choose::{Choice, Chooser, Evidence};
 use crate::filter::Filter;
-use crate::git::Snapshot;
-use crate::map::{Map, Test, TestSet};
+use crate::git::{JUST_FILE, Snapshot};
+use crate::map::{Test, TestSet};
+use crate::recipes::{changes_test_runs, only_adds_programs};
+use crate::sources::{Cache, is_code, package};
 use crate::table::{Row, row};
-
-/// A map and the sources it was recorded from.
-#[derive(Debug)]
-pub struct Evidence
-{
-    pub map: Map,
-    pub recorded: Snapshot,
-}
 
 /// What to run.
 #[derive(Debug, Default)]
@@ -41,13 +35,20 @@ impl Plan
     ) -> Self
     {
         let mut plan = Self::default();
-        let mut code = Vec::new();
+        let (mut code, mut fixtures) = (Vec::new(), Vec::new());
         for path in paths {
             if evidence.is_ok() && covered(path) {
                 code.push(path.as_str());
                 continue;
             }
+            if let Some(filters) = by_parts(path, old, new) {
+                plan.filters.extend(filters);
+                continue;
+            }
             match row(path) {
+                Row::Everything if evidence.is_ok() && path.starts_with("crates/ferros-tests/fixtures/") => {
+                    fixtures.push(path.as_str());
+                }
                 Row::Tests(filters) => plan.filters.extend(filters),
                 Row::Scripts => plan.scripts = true,
                 Row::Everything => {
@@ -58,10 +59,29 @@ impl Plan
             }
         }
         let Ok(evidence) = evidence else { return plan };
-        if code.is_empty() {
+        if code.is_empty() && fixtures.is_empty() {
             return plan;
         }
-        plan.add(Chooser::new(cache, &evidence.map, &evidence.recorded, old, new).choose(code));
+        let chooser = Chooser::new(cache, evidence, old, new);
+        if !fixtures.is_empty() {
+            plan.filters.insert(whole_folder());
+        }
+        for path in fixtures {
+            match chooser.fixture(path) {
+                Ok(Some(found)) => {
+                    if !found.is_empty() {
+                        plan.reasons.push((path.to_owned(), found.len()));
+                        plan.tests.extend(&found);
+                    }
+                }
+                Ok(None) => plan.everything = Some(path.to_owned()),
+                Err(why) => plan.everything = Some(format!("{path}: {why}")),
+            }
+        }
+        if plan.everything.is_some() {
+            return plan;
+        }
+        plan.add(chooser.choose(code));
         if plan.everything.is_none() {
             plan.add_drift(cache, evidence, old);
         }
@@ -99,9 +119,10 @@ impl Plan
     /// Tests that changed between the map and the old version: the map says too little about them.
     fn add_drift(&mut self, cache: &Cache, evidence: &Evidence, old: &Snapshot)
     {
-        let paths: BTreeSet<&String> = old.keys().chain(evidence.recorded.keys()).collect();
-        let differs = |path: &&&String| covered(path) && old.get(**path) != evidence.recorded.get(**path);
-        let chooser = Chooser::new(cache, &evidence.map, &evidence.recorded, &evidence.recorded, old);
+        let recorded = &evidence.newest.1;
+        let paths: BTreeSet<&String> = old.keys().chain(recorded.keys()).collect();
+        let differs = |path: &&&String| covered(path) && old.get(**path) != recorded.get(**path);
+        let chooser = Chooser::new(cache, evidence, recorded, old);
         for path in paths.iter().filter(differs) {
             if path.contains("/tests/") || path.ends_with("/tests.rs") {
                 let choice = chooser.choose([path.as_str()]);
@@ -126,6 +147,24 @@ impl Plan
         self.everything.is_some()
             || number.is_some_and(|number| self.tests.contains(number))
             || self.filters.iter().any(|filter| filter.matches(test))
+    }
+}
+
+/// The areas that check every fixture there is.
+fn whole_folder() -> Filter
+{
+    Filter::Areas(vec!["fixtures".to_owned(), "symbols".to_owned()])
+}
+
+/// What a file selects when the part that changed matters to few tests, else `None`.
+fn by_parts(path: &str, old: &Snapshot, new: &Snapshot) -> Option<Vec<Filter>>
+{
+    let (before, after) = (old.get(path)?, new.get(path)?);
+    match path {
+        // That area reads the debuggee toolchains from it.
+        JUST_FILE if !changes_test_runs(before, after) => Some(vec![Filter::Areas(vec!["values_release".to_owned()])]),
+        "crates/ferros-tests/fixtures/Cargo.toml" if only_adds_programs(before, after) => Some(vec![whole_folder()]),
+        _ => None,
     }
 }
 

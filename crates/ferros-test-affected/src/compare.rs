@@ -3,15 +3,18 @@
 //! Until control reaches a place that differs, both versions do the same, so only the tests
 //! that reached one of these places in the old version can notice the change.
 
-use crate::syntax::{Arm, Nested, Range, Scope, Source, Step};
+use crate::scopes::{Arm, Nested, Scope, Step};
+use crate::syntax::{Range, Source};
 
 /// Compares two function bodies.
 pub struct Comparison<'a>
 {
     pub old: &'a Source,
     pub new: &'a Source,
-    /// Whether the old version of the workspace has a name anywhere.
-    pub known: &'a dyn Fn(&str) -> bool,
+    /// Parts of the new source that count as not there.
+    pub idle: &'a [Range],
+    /// Whether a path, by its names, is an enum variant only the new version has.
+    pub is_new_variant: &'a dyn Fn(&[&str]) -> bool,
     /// Byte offsets in the old source.
     pub places: Vec<u32>,
 }
@@ -20,8 +23,9 @@ impl Comparison<'_>
 {
     pub fn scopes(&mut self, old: &Scope, new: &Scope)
     {
+        let kept: Vec<&Step> = new.steps.iter().filter(|step| !self.is_idle(step.range.start)).collect();
         for index in 0.. {
-            match (old.steps.get(index), new.steps.get(index)) {
+            match (old.steps.get(index), kept.get(index).copied()) {
                 (None, None) => return,
                 (Some(before), Some(after)) if self.same(before.range, after.range) => {}
                 (Some(before), Some(after)) if self.same_outside_nested(before, after) => self.nested(before, after),
@@ -41,14 +45,20 @@ impl Comparison<'_>
         }
     }
 
+    fn is_idle(&self, at: u32) -> bool
+    {
+        self.idle.iter().any(|range| range.contains(at))
+    }
+
     fn same(&self, old: Range, new: Range) -> bool
     {
-        let (before, after) = (self.old.tokens_in(old), self.new.tokens_in(new));
-        before.len() == after.len()
-            && before
-                .iter()
-                .zip(after)
-                .all(|(before, after)| self.old.text(before.range) == self.new.text(after.range))
+        let before = self.old.tokens_in(old).iter().map(|token| self.old.text(token.range));
+        let after = self
+            .new
+            .tokens_in(new)
+            .iter()
+            .filter(|token| !self.is_idle(token.range.start));
+        before.eq(after.map(|token| self.new.text(token.range)))
     }
 
     fn same_outside_nested(&self, old: &Step, new: &Step) -> bool
@@ -58,7 +68,7 @@ impl Comparison<'_>
             .iter()
             .map(std::mem::discriminant)
             .eq(new.nested.iter().map(std::mem::discriminant));
-        !old.is_item && !new.is_item && kinds && outside(self.old, old).eq(outside(self.new, new))
+        !old.is_item && !new.is_item && kinds && outside(self.old, old, &[]).eq(outside(self.new, new, self.idle))
     }
 
     fn nested(&mut self, old: &Step, new: &Step)
@@ -82,7 +92,7 @@ impl Comparison<'_>
             let rest = old.as_slice();
             match (old.next(), new.next()) {
                 (Some(before), Some(after)) if self.same(before.pattern, after.pattern) => {
-                    self.scopes(&before.body, &after.body)
+                    self.scopes(&before.body, &after.body);
                 }
                 // The old arms took every value, so nothing is left for one below them.
                 (None, _) => return,
@@ -91,33 +101,29 @@ impl Comparison<'_>
         }
     }
 
-    /// Whether the pattern is one path to something the old version did not have, such as a new
-    /// enum variant: no value the old version built matches it.
+    /// Whether the pattern is one path to a new enum variant: no value the old version built
+    /// matches it. A constant, also a new one, can equal an old value.
     fn is_novel(&self, arm: &Arm) -> bool
     {
-        let mut path = None;
+        let mut path = Vec::new();
         let mut tokens = self.new.tokens_in(arm.pattern).iter().peekable();
         while let Some(token) = tokens.next_if(|token| token.ident || self.new.text(token.range) == ":") {
             if token.ident {
-                path = Some(self.new.text(token.range));
+                path.push(self.new.text(token.range));
             }
         }
-        let qualified = self
-            .new
-            .tokens_in(arm.pattern)
-            .get(1)
-            .is_some_and(|token| self.new.text(token.range) == ":");
         let alternative = tokens.any(|token| self.new.text(token.range) == "|");
-        qualified && !alternative && path.is_some_and(|name| !(self.known)(name))
+        !alternative && (self.is_new_variant)(&path)
     }
 }
 
 /// The words of a step without its nested parts.
-fn outside<'a>(source: &'a Source, step: &'a Step) -> impl Iterator<Item = &'a str>
+fn outside<'a>(source: &'a Source, step: &'a Step, idle: &'a [Range]) -> impl Iterator<Item = &'a str>
 {
     source
         .tokens_in(step.range)
         .iter()
+        .filter(|token| !idle.iter().any(|range| range.contains(token.range.start)))
         .filter(|token| !step.nested.iter().any(|nested| nested.range().contains(token.range.start)))
         .map(|token| source.text(token.range))
 }

@@ -11,7 +11,9 @@ use std::rc::Rc;
 
 use crate::Result;
 
-/// The Rust sources of one version, by path from the repository root.
+pub const JUST_FILE: &str = "JustFile";
+
+/// The sources of one version that a choice reads, by path from the repository root.
 pub type Snapshot = BTreeMap<String, Rc<str>>;
 
 /// A repository. `env` is added to every `git` call: the replay writes its trees to an object
@@ -47,6 +49,11 @@ impl Repo
             root: PathBuf::from(root.trim_end()),
             ..Self::default()
         })
+    }
+
+    pub fn at(root: PathBuf) -> Self
+    {
+        Self { root, ..Self::default() }
     }
 
     pub fn command<S: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = S>) -> Command
@@ -93,20 +100,20 @@ impl Repo
         Ok(self.root.join(dir.trim_end()))
     }
 
-    /// The Rust sources under `crates/`.
+    /// The sources a choice reads.
     pub fn snapshot(&self, version: Version<'_>) -> Result<Snapshot>
     {
         match version {
-            Version::Commit(commit) => self.blobs(&["ls-tree", "-rz", commit, "--", "crates"]),
+            Version::Commit(commit) => self.blobs(&["ls-tree", "-rz", commit, "--", "crates", JUST_FILE]),
             Version::WorkingTree => {
-                let mut paths = self.paths(&["ls-files", "-z", "--", "crates"])?;
+                let mut paths = self.paths(&["ls-files", "-z", "--", "crates", JUST_FILE])?;
                 paths.extend(self.paths(&["ls-files", "-z", "--others", "--exclude-standard", "--", "crates"])?);
                 let read = |path: String| match fs::read_to_string(self.root.join(&path)) {
                     Ok(text) => Some(Ok((path, Rc::from(text)))),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                     Err(error) => Some(Err(format!("{path}: {error}").into())),
                 };
-                paths.into_iter().filter(|path| is_rust(path)).filter_map(read).collect()
+                paths.into_iter().filter(|path| is_read(path)).filter_map(read).collect()
             }
         }
     }
@@ -116,7 +123,7 @@ impl Repo
     {
         let mut snapshot = newer.clone();
         snapshot.retain(|path, _| !differing.contains(path));
-        let paths: Vec<&str> = differing.iter().map(String::as_str).filter(|path| is_rust(path)).collect();
+        let paths: Vec<&str> = differing.iter().map(String::as_str).filter(|path| is_read(path)).collect();
         if !paths.is_empty() {
             let mut args = vec!["ls-tree", "-rz", commit, "--"];
             args.extend(&paths);
@@ -135,7 +142,7 @@ impl Repo
             // `<mode> <type> <object id>\t<path>`
             let (object, path) = entry.split_once('\t').ok_or_else(|| format!("git ls-tree: {entry:?}"))?;
             let object = object.rsplit(' ').next().unwrap_or_default();
-            if !is_rust(path) {
+            if !is_read(path) {
                 continue;
             }
             let text = if let Some(text) = texts.get(object) {
@@ -183,7 +190,10 @@ fn read_blob(child: &mut Child, output: &mut BufReader<ChildStdout>, object: &st
     Ok(String::from_utf8(bytes)?)
 }
 
-fn is_rust(path: &str) -> bool
+/// A Rust source, a manifest, which says what its package depends on, or the test recipes.
+fn is_read(path: &str) -> bool
 {
-    Path::new(path).extension().is_some_and(|extension| extension == "rs")
+    let extension = Path::new(path).extension();
+    path == JUST_FILE
+        || (path.starts_with("crates/") && extension.is_some_and(|extension| extension == "rs" || extension == "toml"))
 }

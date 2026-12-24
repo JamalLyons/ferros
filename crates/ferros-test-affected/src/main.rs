@@ -1,105 +1,95 @@
-//! Chooses the tests a change can affect.
+//! Chooses the tests a change can affect, for `just test-affected`. The guide is in
+//! `CONTRIBUTING.md`, "How `just test-affected` chooses tests".
+//!
+//! - [`git`] reads the versions, [`syntax`] parses a source and [`scopes`] a function's body, [`sources`] knows who sees what
+//! - [`compare`] finds where two versions of a function differ, [`names`] follows a changed name
+//!   to the code it matters to, [`reach`] asks the [`map`] who reached that code
+//! - [`choose`] applies them to a change, [`table`] and [`recipes`] cover other paths, [`plan`] adds both up
+//!   into [`filter`]s
+//! - [`record`] makes a map, [`replay`] checks the choices against known failures
+
+#![allow(
+    clippy::large_stack_arrays,
+    reason = "argument lists of git and cargo are arrays of a few words"
+)]
+#![cfg_attr(test, allow(clippy::string_slice, reason = "test code slices its own ASCII literals"))]
 
 mod choose;
 mod compare;
 mod filter;
 mod git;
-mod lines;
 mod map;
+mod names;
 mod plan;
+mod reach;
+mod recipes;
 mod record;
 mod replay;
+mod run;
+mod scopes;
+mod sources;
+mod std_names;
 mod syntax;
 mod table;
+mod uses;
+mod values;
+
+use std::process::ExitCode;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-fn main() -> Result<()>
+const USAGE: &str = "\
+usage: ferros-test-affected [--plan] [BASE]      choose and run the tests changed paths can affect
+       ferros-test-affected --missed LOG...      name failed tests the choice would have skipped
+       ferros-test-affected map-path [COMMIT]    print the map it would use
+       ferros-test-affected record RAW LLVM BINARIES OUT
+       ferros-test-affected replay [--verbose] [--whole] [--maps DIR] [--times FILE] [--drift N] [SAMPLE]";
+
+/// Following names through a large workspace recurses deeply.
+const STACK: usize = 256 << 20;
+
+fn main() -> ExitCode
 {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let repo = git::Repo::discover()?;
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    let worker = std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(|| dispatch(&std::env::args().skip(1).collect::<Vec<_>>()));
+    let result = worker
+        .map_err(Into::into)
+        .and_then(|worker| worker.join().unwrap_or_else(|_| Err("it panicked".into())));
+    result.unwrap_or_else(|error| {
+        eprintln!("test-affected: {error}");
+        ExitCode::from(2)
+    })
+}
+
+fn dispatch(args: &[String]) -> Result<ExitCode>
+{
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
         ["record", raw, llvm, binaries, out] => {
-            let recording = record::Recording {
-                raw: raw.into(),
-                llvm: llvm.into(),
-                binaries: binaries.into(),
-                root: repo.root.clone(),
-            };
-            let map = record::record(&recording, &repo.snapshot(git::Version::Commit("HEAD"))?)?;
-            map.write(out.as_ref())?;
-            let (regions, entered) = map.coverage();
-            println!("{} tests, {entered} of {regions} regions entered", map.tests.len());
+            let root = git::Repo::discover()?.root;
+            record::run(
+                &record::Recording {
+                    raw: raw.into(),
+                    llvm: llvm.into(),
+                    binaries: binaries.into(),
+                    root,
+                },
+                out.as_ref(),
+            )
         }
-        ["replay", sample, maps, times, scratch] => {
-            let mut replay = replay::Replay::new(repo, maps.into(), times.as_ref(), scratch.as_ref())?;
-            let mut kinds: std::collections::BTreeMap<String, Vec<replay::Outcome>> = std::collections::BTreeMap::new();
-            for case in replay::cases(sample.as_ref())? {
-                let outcome = replay.run(&case)?;
-                println!(
-                    "{:5.1}% map {:>4} {} missed: {} {}",
-                    outcome.skipped * 100.0,
-                    outcome.map,
-                    outcome.missed.len(),
-                    outcome.name,
-                    outcome
-                        .everything
-                        .as_ref()
-                        .map(|why| format!("[full: {why}]"))
-                        .unwrap_or_default()
-                );
-                for missed in &outcome.missed {
-                    println!("       MISSED {missed}");
-                }
-                let mut reasons = outcome.reasons.clone();
-                reasons.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-                for (what, count) in reasons.iter().take(4) {
-                    println!("       {count:5} {what}");
-                }
-                kinds.entry(outcome.kind.clone()).or_default().push(outcome);
-            }
-            for (kind, outcomes) in kinds {
-                let count = outcomes.len();
-                println!(
-                    "{kind}: {count} changes, {} with a miss, {:.1}% of test CPU skipped on average, {} ran everything",
-                    outcomes.iter().filter(|o| !o.missed.is_empty()).count(),
-                    outcomes.iter().map(|o| o.skipped).sum::<f64>() * 100.0 / count as f64,
-                    outcomes.iter().filter(|o| o.everything.is_some()).count()
-                );
-            }
+        ["replay", options @ ..] => replay::run(options),
+        ["map-path", commit @ ..] if commit.len() < 2 => run::print_map_path(commit.first().copied().unwrap_or("HEAD")),
+        ["--missed", logs @ ..] => run::missed(logs),
+        ["--plan", base @ ..] if base.len() < 2 && !starts_dash(base) => run::affected(base.first().copied(), true),
+        base if base.len() < 2 && !starts_dash(base) => {
+            run::affected(base.first().copied().filter(|base| !base.is_empty()), false)
         }
-        ["moved", sample, area_map, maps, times, scratch] => {
-            let mut replay = replay::Replay::new(repo, maps.into(), times.as_ref(), scratch.as_ref())?;
-            let areas = lines::parse_map(&std::fs::read_to_string(area_map)?);
-            for case in replay::cases(sample.as_ref())? {
-                let choice = replay.moved_rules(&case, &areas, scratch.as_ref())?;
-                let (why, areas) = match choice {
-                    Ok(areas) => (None, areas),
-                    Err(why) => (Some(why), Default::default()),
-                };
-                println!("{}", serde_json::json!({"name": case.name, "why": why, "areas": areas}));
-            }
-        }
-        ["rows"] => {
-            for path in std::io::stdin().lines() {
-                let path = path?;
-                let (kind, unit, integration) = match table::row(&path) {
-                    table::Row::Everything => ("all", None, None),
-                    table::Row::Scripts => ("scripts", None, None),
-                    table::Row::Tests(filters) => {
-                        let (unit, integration) =
-                            filter::render(&filters.into_iter().collect(), &[], &map::TestSet::default());
-                        ("tests", unit, integration)
-                    }
-                };
-                println!(
-                    "{path}\t{kind}\t{}\t{}",
-                    unit.unwrap_or_default(),
-                    integration.unwrap_or_default()
-                );
-            }
-        }
-        _ => return Err("usage".into()),
+        _ => Err(USAGE.into()),
     }
-    Ok(())
+}
+
+fn starts_dash(args: &[&str]) -> bool
+{
+    args.iter().any(|arg| arg.starts_with('-'))
 }

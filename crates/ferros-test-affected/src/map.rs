@@ -142,6 +142,21 @@ impl Map
         Ok(map)
     }
 
+    /// Numbers the tests as another map does, and drops those it does not have.
+    pub fn renumber(&mut self, tests: &[Test])
+    {
+        let numbers: HashMap<&Test, usize> = tests.iter().zip(0..).collect();
+        let new: Vec<Option<usize>> = self.tests.iter().map(|test| numbers.get(test).copied()).collect();
+        for set in &mut self.sets {
+            let mut renumbered = TestSet::default();
+            set.iter()
+                .filter_map(|test| new.get(test).copied().flatten())
+                .for_each(|test| renumbered.insert(test));
+            *set = renumbered;
+        }
+        self.tests = tests.to_vec();
+    }
+
     pub fn write(&self, path: &Path) -> Result<()>
     {
         let mut text = format!("{HEADER}\n");
@@ -166,15 +181,10 @@ impl Map
         Ok(fs::rename(&staged, path)?)
     }
 
-    pub fn has_file(&self, path: &str) -> bool
-    {
-        self.files.contains_key(path)
-    }
-
     /// The regions of a file that start in `range`: where, and the tests that entered.
     pub fn regions(&self, path: &str, range: Range) -> impl Iterator<Item = (u32, &TestSet)>
     {
-        let regions = self.files.get(path).map(Vec::as_slice).unwrap_or_default();
+        let regions = self.files.get(path).map_or_default(Vec::as_slice);
         let from = regions.partition_point(|(at, _)| *at < range.start);
         regions
             .iter()

@@ -12,6 +12,7 @@ Cargo workspace members under `crates/`, one purpose each:
 - `ferros-core`: portable engine. No OS API, no object-file format, no OS `cfg`, no `unsafe`.
 - `ferros-controller`: the `Controller` front ends hold: a worker thread that owns the `Session`. Depends on `ferros-core` only; held to core's rules (no OS, no format, no `unsafe`).
 - `ferros-lints`: zero-fixture workspace boundary, layering, and doc-invariant lints (`platform_boundary`, `core_layers`, `docs_invariants`) run by `just check-boundary`.
+- `ferros-test-affected`: the tool behind `just test-affected`: chooses the tests a change can affect from parsed Rust and a coverage map. No engine crate, no OS API.
 - `ferros-mcp`: `ferros-mcp` binary, a Model Context Protocol server (stdio) that drives a `ferros rpc` child per session (#1069). Depends only on `serde_json`; no engine crate, no OS API.
 - `ferros-macos`: macOS `Backend` and all Mach-O knowledge. The only crate allowed to use `unsafe`.
 - `ferros-tests`: integration harness and tests that debug real processes.
@@ -58,7 +59,7 @@ Tests run under [cargo-nextest](https://nexte.st) (`brew install cargo-nextest`;
 just test                     # unit tests (nextest) and doctests; excludes ferros-tests, no entitlement needed
 just test-integration         # launches real fixture processes with signed runners
 just test-affected            # inner loop: only the tests that paths changed since trunk can affect
-just test-affected-map        # record which tests reach which engine function, for test-affected (macOS)
+just test-affected-map        # record which tests reach which code, for test-affected (macOS)
 just test-crate ferros-core   # one crate
 just fmt-check
 just lint                     # clippy, warnings denied
@@ -74,7 +75,7 @@ just check                    # the pre-commit checks below; changes no tracked 
 
 Before committing, all must pass: `just fmt-check`, `just check-boundary`, `just public-api`, `just lint`, `just doc-check`, `just test`, `just test-scripts`, `just test-tools` (macOS only), `just test-integration`. `just check` runs those in that order and changes no tracked file, without re-running the `ferros-lints` integration test binaries during `just test` (since `check-boundary` already ran them; standalone `just test` still runs them) and skipping `test-tools` when `tools/ferros-dev` is unchanged since `trunk` (set `FERROS_CHECK_ALL=1` to force `test-tools`). A deliberate change to the public API of ferros-core, ferros-controller, ferros-macos, ferros-protocol or ferros-sdk (`brew install cargo-public-api`) updates that crate's two snapshots with `just public-api bless` in the same commit.
 
-Inner loop while iterating: `just test-affected [BASE]`. It maps every path changed since the merge base with trunk (uncommitted and untracked ones included) to nextest filtersets, prints them, and runs only those tests. Engine crates use a recorded map of which test areas reach each function (`just test-affected-map`, shared by all worktrees). No map, an outdated map, an edited type or constant, the harness, Cargo files and any unmapped path run both full suites. If it says the map is missing or old, record one from an up-to-date `trunk` checkout. If `just check` prints "test-affected would have skipped this failing test", file it as a bug ([how it chooses](CONTRIBUTING.md#test-affected-engine)). Unless the unit suite is full it skips doctests and the `ferros-lints` source checks (`just check-boundary`). Run `just check` before the PR. A new front end or integration area that needs a narrower or wider run gets a row in `scripts/test-affected.sh`.
+Inner loop while iterating: `just test-affected [BASE]`. It compares what changed since the merge base with trunk (uncommitted and untracked files included) and runs only the tests that can notice; `--plan` prints the choice and runs nothing. For Rust code it needs a recorded map (`just test-affected-map`, shared by all worktrees; `just warm-seed` records one too). No map, one more than 20 merges old, Cargo files, build scripts and any unmapped path run both full suites. If it says the map is missing or old, record one from an up-to-date `trunk` checkout. If `just check` prints "test-affected would have skipped this failing test", file it as a bug ([how it chooses](CONTRIBUTING.md#test-affected-engine)). Unless the unit suite is full it skips doctests and the `ferros-lints` source checks (`just check-boundary`). Run `just check` before the PR. A file outside the Rust code that needs a narrower or wider run gets a row in `crates/ferros-test-affected/src/table.rs`.
 
 To run one test or area by hand, use nextest (`just test` and `just test-integration` also take one filterset argument). A bare filter matches any test whose name contains it; `-E 'test(=<area>::<name>)'` selects one test exactly:
 ```sh

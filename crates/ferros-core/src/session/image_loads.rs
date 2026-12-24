@@ -11,6 +11,7 @@
 //! When there are no pending logical breakpoints, no trap is armed and programs pay no
 //! extra stops.
 
+use super::breakpoints::pending_until_load;
 use super::exits::SiteOwner;
 use super::{LogicalBreakpoint, Session, SessionState};
 use crate::backend::ImageLoadNotifier;
@@ -167,7 +168,8 @@ impl Session
     }
 
     /// Try to resolve every currently pending logical breakpoint against the current
-    /// loaded image list, queuing each newly resolved breakpoint in `breakpoint_changes`.
+    /// loaded image list, queuing each newly resolved breakpoint in `breakpoint_changes`. One
+    /// that stays pending gets the reason that holds now, without being queued.
     fn resolve_pending_breakpoints(&mut self)
     {
         for index in 0..self.logical.len() {
@@ -189,11 +191,11 @@ impl Session
                     let snapshot = breakpoint.clone();
                     self.breakpoint_changes.push(snapshot);
                 }
-                // A hardware breakpoint that resolved but does not fit the slots says so.
-                Err(error @ crate::error::DebuggerError::ResourceExhausted(_)) => {
-                    self.logical[index].pending = Some(error.to_string());
+                // The reason follows the images: a library that has the file but not the line,
+                // or a hardware breakpoint that does not fit the slots, says so.
+                Err(error) => {
+                    self.logical[index].pending = Some(pending_until_load(&error).unwrap_or_else(|| error.to_string()));
                 }
-                Err(_) => {}
             }
         }
     }

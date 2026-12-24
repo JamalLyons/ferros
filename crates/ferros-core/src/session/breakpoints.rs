@@ -26,8 +26,9 @@
 //! breakpoint is resolved again when a process is launched or attached, at its first stop,
 //! so it holds across runs; a failure leaves it pending with the reason. With a stopped
 //! process, a file or function no loaded image has is also kept pending and resolved
-//! when a library that has it loads. Address breakpoints mean nothing in another
-//! process and are deleted when the process ends.
+//! when a library that has it loads, also when the main executable has no debug
+//! information. Address breakpoints mean nothing in another process and are deleted when
+//! the process ends.
 //!
 //! # Hit conditions
 //!
@@ -245,14 +246,17 @@ pub(super) const NO_PROCESS: &str = "the program is not running";
 
 /// The pending reason for `error` when it means only that no loaded image has the
 /// location yet: a `file:line` naming an unknown file or a function name matching
-/// nothing. A library loaded later may have it, so the breakpoint is kept pending and
-/// resolved on load. `None` for any other error.
+/// nothing, or either one when the main executable has no debug information (the reason then
+/// says so, not that the name is unknown). A library loaded later may have it, so the
+/// breakpoint is kept pending and resolved on load. `None` for any other error.
 pub(super) fn pending_until_load(error: &DebuggerError) -> Option<String>
 {
     match error {
         DebuggerError::SourceLookup(SourceLookupError::UnknownFile { .. } | SourceLookupError::UnknownFunction { .. }) => {
             Some(format!("{error} in the loaded images; it may resolve when a library loads"))
         }
+        // From a location's search, only ever the main executable's (`Session::resolve_location`).
+        DebuggerError::NoDebugInfo { .. } => Some(format!("{error}; it may resolve when a library loads")),
         _ => None,
     }
 }
@@ -605,7 +609,9 @@ impl Session
     /// naming a file no currently loaded image has (`SourceLookupError::UnknownFile`), or a
     /// function name no loaded image has (`SourceLookupError::UnknownFunction`), is kept
     /// pending and the dynamic image-load hook is armed so it resolves when a library
-    /// that has it loads; any other lookup error adds nothing. With no process, a source
+    /// that has it loads. When the main executable has no debug information
+    /// ([`DebuggerError::NoDebugInfo`]), the same happens, and the pending reason names it and
+    /// how to rebuild it. Any other lookup error adds nothing. With no process, a source
     /// location is kept pending and resolved when a process is launched or attached.
     ///
     /// # Errors
@@ -613,9 +619,9 @@ impl Session
     /// [`DebuggerError::NotStopped`] while running; [`DebuggerError::NotAttached`] for an
     /// address with no process; [`DebuggerError::SourceLookup`] for an ambiguous file, an
     /// invalid or ambiguous function name, or a line with no code at or after it; the main
-    /// image's symbol-loading error; or an error inserting a trap (overlapping trap,
-    /// unsupported architecture, or memory read/write failure; traps already inserted are
-    /// removed).
+    /// image's symbol-loading error other than missing debug information; or an error
+    /// inserting a trap (overlapping trap, unsupported architecture, or memory read/write
+    /// failure; traps already inserted are removed).
     pub fn set_breakpoint(&mut self, location: BreakpointLocation) -> Result<LogicalBreakpointId>
     {
         self.set_breakpoint_with_condition(location, None)

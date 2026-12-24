@@ -120,7 +120,8 @@ fn without_main_the_program_stays_at_its_entry_with_a_warning()
             None,
         );
         assert!(
-            run.stderr.starts_with("warning: no function 'main' to stop at (")
+            run.stderr
+                .starts_with("warning: no function 'main' to stop at (No debug information for ")
                 && run.stderr.contains("); the program stays stopped at its entry point\n"),
             "{run:?}"
         );

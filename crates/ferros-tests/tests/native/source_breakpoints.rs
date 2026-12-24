@@ -7,6 +7,7 @@
 //! `ferros` binary.
 #![cfg(target_os = "macos")]
 
+use std::path::Path;
 use std::time::Duration;
 
 use ferros_controller::{Controller, ControllerOptions, Target};
@@ -18,6 +19,7 @@ use ferros_core::{
 };
 use ferros_tests::arm64::TRAP;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::symbols::function_address;
 use ferros_tests::transcript::{self, Interactive, normalize};
 use ferros_tests::{Fixture, fixture};
@@ -1034,5 +1036,34 @@ fn line_breakpoint_on_closure_header_advances_past_prologue()
             .read_memory(Address::new(u64::from_le_bytes(pointer_bytes)), 8)
             .expect("read *value");
         assert_eq!(pointee, 1_u64.to_le_bytes(), "bad *value at {map_closure_site:?}");
+    });
+}
+
+/// Issue #1390: under a program without debug info, `break <library file>:<line>` says why
+/// it is pending, then stops in the library the program loads, with its locals.
+#[test]
+fn stripped_host_stops_in_loaded_library()
+{
+    run_cli(|t| {
+        let built = fixture!("dlopen_lib");
+        let line = built.marker_line_in("dlopen_lib/lib.rs", "in_loaded");
+        let host = StrippedFixture::new(&built, Path::new(env!("CARGO_TARGET_TMPDIR")));
+        let tag = t.tag();
+        let set = format!("break dlopen_lib/lib.rs:{line}");
+        let run = transcript::launch_batch(&tag, &host.fixture, &[], &[&set, "continue", "locals"]);
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stderr, "", "{run:?}");
+        let pending = format!(
+            "breakpoint 1 at dlopen_lib/lib.rs:{line} (pending: No debug information for {}: ",
+            host.fixture.path().display()
+        );
+        assert!(run.stdout.contains(&pending), "{run:?}");
+        assert!(run.stdout.contains("Build with debug symbols"), "{run:?}");
+        assert!(run.stdout.contains("stopped: breakpoint 1 at "), "{run:?}");
+        assert!(run.stdout.contains("dlopen_lib::loaded_fn at "), "{run:?}");
+        assert!(
+            run.stdout.contains("input: u64 = 5\n") || run.stdout.contains("input = 5\n"),
+            "{run:?}"
+        );
     });
 }

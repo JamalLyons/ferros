@@ -198,6 +198,7 @@ pub mod diagnostics
     }
 
     /// How many SIGCHLD, SIGURG and SIGWINCH the handlers of [`count_harmless_signals`] got.
+    #[must_use]
     pub fn harmless_signals() -> [u32; 3]
     {
         [0, 1, 2].map(|slot| HARMLESS[slot].load(Ordering::Relaxed))

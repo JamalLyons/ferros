@@ -41,8 +41,8 @@ fn parse_args(args: &str) -> Result<HandleArgs, CommandError>
 /// Arguments the command does not take, or a controller that has ended.
 pub fn handle(controller: &Controller, args: &str) -> Result<Signals, CommandError>
 {
-    let parsed = parse_args(args)?;
-    if let Some((signal, Some(action))) = parsed {
+    let request = parse_args(args)?;
+    if let Some((signal, Some(action))) = request {
         controller.set_signal_pass(signal, action == SignalAction::Pass)?;
     }
     let passed = controller.passed_signals()?;
@@ -55,7 +55,7 @@ pub fn handle(controller: &Controller, args: &str) -> Result<Signals, CommandErr
             SignalAction::Stop
         },
     };
-    let signals = match parsed {
+    let signals = match request {
         Some((signal, _)) => vec![rule(signal)],
         None => passed.iter().copied().map(rule).collect(),
     };
@@ -100,15 +100,18 @@ mod tests
     #[test]
     fn parses_handle_arguments()
     {
+        const NAMES: &[&str] = &["SIGCHLD", "chld", "sigchld"];
+        const BAD: &[&str] = &["SIGFOO", "SIG", "0", "32", "-1", "CHLD on", "CHLD stop pass"];
         let chld = platform::parse_signal("SIGCHLD").expect("SIGCHLD");
         assert_eq!(platform::signal_name(chld), Some("SIGCHLD"));
         assert_eq!(parse_args(""), Ok(None));
-        for name in ["SIGCHLD", "chld", "sigchld", &chld.to_string()] {
+        for name in NAMES {
             assert_eq!(parse_args(name), Ok(Some((chld, None))), "{name}");
         }
         assert_eq!(parse_args("CHLD stop"), Ok(Some((chld, Some(SignalAction::Stop)))));
         assert_eq!(parse_args(" CHLD  pass "), Ok(Some((chld, Some(SignalAction::Pass)))));
-        for bad in ["SIGFOO", "SIG", "0", "32", "-1", "CHLD on", "CHLD stop pass"] {
+        assert_eq!(parse_args(&chld.to_string()), Ok(Some((chld, None))));
+        for bad in BAD {
             assert!(parse_args(bad).is_err(), "{bad}");
         }
     }

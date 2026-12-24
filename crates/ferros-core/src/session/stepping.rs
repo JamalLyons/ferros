@@ -578,62 +578,6 @@ impl Session
         Ok(None)
     }
 
-    /// `Backend::wait`, minus the `SingleStep` of an abandoned internal step (see
-    /// `stale_step`), which belongs to no request of the caller, and minus the signals
-    /// passed on without a stop: the run such a signal cut short goes on (see
-    /// `passed_signals`). A finite timeout covers the discarded stops and the next wait.
-    pub(super) fn backend_wait(&mut self, timeout: Option<std::time::Duration>) -> Result<Option<StopEvent>>
-    {
-        let started = std::time::Instant::now();
-        let left = || timeout.map(|limit| limit.saturating_sub(started.elapsed()));
-        let mut remaining = timeout;
-        loop {
-            let event = self.backend.wait(remaining)?;
-            if event.is_some() {
-                self.stop_generation = self.stop_generation.wrapping_add(1);
-                self.invalidate_stack_cache();
-                self.value_handles.clear();
-            }
-            match (&event, self.stale_step) {
-                (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {
-                    tracing::debug!(thread = thread.raw(), "dropping an abandoned step's completion");
-                    self.stale_step = None;
-                    remaining = left();
-                    continue;
-                }
-                _ => {}
-            }
-            match event {
-                Some(StopEvent::Signal { thread, signal }) if self.passing.passes_signal(signal) => {
-                    self.take_passed_signal(thread, signal);
-                    // Other threads' stops come first; `rerun` once none is queued.
-                    remaining = if self.passing.rerun {
-                        Some(std::time::Duration::ZERO)
-                    } else {
-                        left()
-                    };
-                }
-                None if self.passing.rerun => {
-                    if self.interrupt_requested {
-                        self.passing.clear_run();
-                        return Ok(Some(StopEvent::Interrupted { thread: None }));
-                    }
-                    let restarted = self.rerun_after_passed()?;
-                    remaining = left();
-                    if !restarted && remaining.is_some_and(|remaining| remaining.is_zero()) {
-                        return Ok(None);
-                    }
-                }
-                event => {
-                    if event.is_some() {
-                        self.passing.clear_run();
-                    }
-                    return Ok(event);
-                }
-            }
-        }
-    }
-
     /// Drive the step-overs started by `resume` until the final continue is issued, so the
     /// program runs without the caller calling `wait`.
     ///

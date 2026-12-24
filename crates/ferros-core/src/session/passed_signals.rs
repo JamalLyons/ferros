@@ -9,6 +9,8 @@
 //! continues its thread. A resume that only steps the thread leaves it waiting: delivered
 //! there, the step would land in the signal's handler instead of after the instruction.
 
+use std::time::{Duration, Instant};
+
 use super::Session;
 use crate::backend::{BackendError, BackendResult, ResumeRequest, StopEvent, ThreadAction};
 use crate::error::Result;
@@ -93,9 +95,61 @@ impl Session
         &self.passing.signals
     }
 
+    /// `Backend::wait`, minus the `SingleStep` of an abandoned internal step (see
+    /// `stale_step`), which belongs to no request of the caller, and minus the signals
+    /// passed on without a stop: the run such a signal cut short goes on (see
+    /// `passed_signals`). A finite timeout covers the discarded stops and the next wait.
+    pub(super) fn backend_wait(&mut self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
+    {
+        let started = Instant::now();
+        let left = || timeout.map(|limit| limit.saturating_sub(started.elapsed()));
+        let mut remaining = timeout;
+        loop {
+            let event = self.backend.wait(remaining)?;
+            if event.is_some() {
+                self.stop_generation = self.stop_generation.wrapping_add(1);
+                self.invalidate_stack_cache();
+                self.value_handles.clear();
+            }
+            match (&event, self.stale_step) {
+                (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {
+                    tracing::debug!(thread = thread.raw(), "dropping an abandoned step's completion");
+                    self.stale_step = None;
+                    remaining = left();
+                    continue;
+                }
+                _ => {}
+            }
+            match event {
+                Some(StopEvent::Signal { thread, signal }) if self.passing.passes_signal(signal) => {
+                    self.take_passed_signal(thread, signal);
+                    // Other threads' stops come first; `rerun` once none is queued.
+                    remaining = if self.passing.rerun { Some(Duration::ZERO) } else { left() };
+                }
+                None if self.passing.rerun => {
+                    if self.interrupt_requested {
+                        self.passing.clear_run();
+                        return Ok(Some(StopEvent::Interrupted { thread: None }));
+                    }
+                    let restarted = self.rerun_after_passed()?;
+                    remaining = left();
+                    if !restarted && remaining.is_some_and(|remaining| remaining.is_zero()) {
+                        return Ok(None);
+                    }
+                }
+                event => {
+                    if event.is_some() {
+                        self.passing.clear_run();
+                    }
+                    return Ok(event);
+                }
+            }
+        }
+    }
+
     /// Take a passed signal's stop: keep the signal for delivery, and note that the run it
     /// cut short, if one was going, must start again.
-    pub(super) fn take_passed_signal(&mut self, thread: ThreadId, signal: i32)
+    fn take_passed_signal(&mut self, thread: ThreadId, signal: i32)
     {
         tracing::debug!(thread = thread.raw(), signal, "passing a signal on without a stop");
         self.passing.taken = self.passing.taken.wrapping_add(1);
@@ -127,7 +181,7 @@ impl Session
 
     /// Start the run a passed signal cut short again; `false` when a stop came first (or
     /// the process died) and nothing ran, so the caller waits for that stop.
-    pub(super) fn rerun_after_passed(&mut self) -> Result<bool>
+    fn rerun_after_passed(&mut self) -> Result<bool>
     {
         let Some(mut request) = self.passing.run.clone() else {
             self.passing.rerun = false;

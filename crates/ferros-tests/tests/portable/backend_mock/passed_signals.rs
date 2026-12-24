@@ -44,15 +44,15 @@ fn a_continue_goes_on_and_delivers_the_signal_once()
 {
     let mock = two_threads();
     let mut session = launched(&mock);
-    for event in [signal(CHILD), signal(WINDOW), StopEvent::Exited { code: 0 }] {
-        mock.script(MockStop::new(event));
-    }
+    mock.script(MockStop::new(signal(CHILD)));
+    mock.script(MockStop::new(signal(WINDOW)));
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
     session.resume().expect("resume");
     assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::Exited { code: 0 }));
     let all = ResumeRequest::continue_all;
     assert_eq!(
         resumes(&mock),
-        [all(), all().with_raised(THREAD, CHILD), all().with_raised(THREAD, WINDOW)]
+        vec![all(), all().with_raised(THREAD, CHILD), all().with_raised(THREAD, WINDOW)]
     );
 }
 
@@ -63,14 +63,10 @@ fn an_instruction_step_goes_on_and_the_signals_wait()
 {
     let mock = two_threads();
     let mut session = launched(&mock);
-    for event in [
-        signal(CHILD),
-        signal(WINDOW),
-        signal(CHILD),
-        StopEvent::SingleStep { thread: THREAD },
-    ] {
-        mock.script(MockStop::new(event));
-    }
+    mock.script(MockStop::new(signal(CHILD)));
+    mock.script(MockStop::new(signal(WINDOW)));
+    mock.script(MockStop::new(signal(CHILD)));
+    mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }));
     session.step_instruction(THREAD).expect("step");
     assert_eq!(
         session.wait(None).expect("wait"),
@@ -81,9 +77,11 @@ fn an_instruction_step_goes_on_and_the_signals_wait()
     session.resume().expect("resume");
     assert_eq!(
         resumes(&mock),
-        [ResumeRequest::continue_all()
-            .with_raised(THREAD, CHILD)
-            .with_raised(THREAD, WINDOW)]
+        vec![
+            ResumeRequest::continue_all()
+                .with_raised(THREAD, CHILD)
+                .with_raised(THREAD, WINDOW)
+        ]
     );
 }
 
@@ -112,9 +110,11 @@ fn a_stop_that_came_with_the_signal_is_reported()
         session.resume_with_signal().expect("resume");
         assert_eq!(
             resumes(&mock),
-            [ResumeRequest::continue_all()
-                .with_signal(SIGNAL_THREAD, 11)
-                .with_raised(THREAD, CHILD)]
+            vec![
+                ResumeRequest::continue_all()
+                    .with_signal(SIGNAL_THREAD, 11)
+                    .with_raised(THREAD, CHILD)
+            ]
         );
     }
 }

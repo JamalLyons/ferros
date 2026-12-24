@@ -374,7 +374,8 @@ fn failed_detach_keeps_the_debuggee_and_the_session()
 fn child_exits_stop_only_when_the_launch_asks()
 {
     run(|t| {
-        for signals in [json!({}), json!({"SIGCHLD": "stop"})] {
+        for stops in [false, true] {
+            let signals = if stops { json!({"SIGCHLD": "stop"}) } else { json!({}) };
             let tag = t.tag();
             let mut dap = DapClient::start();
             assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
@@ -388,7 +389,6 @@ fn child_exits_stop_only_when_the_launch_asks()
             );
             assert_eq!(launch["success"], true, "{launch}");
             assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
-            let stops = signals != json!({});
             if stops {
                 let stopped = dap.wait_event("stopped");
                 assert_eq!(stopped["body"]["text"], "signal 20", "{stopped}");

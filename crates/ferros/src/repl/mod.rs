@@ -36,6 +36,7 @@
 
 pub mod bundle;
 pub mod commands;
+mod defaults;
 pub mod editor;
 pub mod interrupt;
 pub mod jobs;
@@ -49,8 +50,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use ferros_controller::Target;
 use ferros_controller::{
-    Controller, ControllerEvent, ControllerOptions, FormatOptions, Output, ResumeMode, Status, StdioCapture, StepEditPolicy,
-    StepFilter, ValueChildren, ValueHandle,
+    Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture, StepEditPolicy, ValueChildren,
+    ValueHandle,
 };
 use ferros_core::backend::ProcessGroup;
 use ferros_core::{AsyncFrame, BreakpointLocation, ProcessId, ProcessOwnership, Session, StopEvent};
@@ -59,6 +60,7 @@ use ferros_protocol::{ErrorCode, ResponseData, Stop};
 use ferros_utils::warn;
 
 use self::commands::CommandError;
+pub use self::defaults::SessionDefaults;
 use self::jobs::JobControl;
 use self::output::{AsyncRenderContext, Text};
 use crate::termination;
@@ -122,21 +124,6 @@ impl Default for ValueHandles
             paths: HashMap::new(),
         }
     }
-}
-
-/// A session's starting settings, which `step-filter`, `catch` and `handle` change later.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SessionDefaults
-{
-    /// Which callees `step` runs over.
-    pub step_filter: StepFilter,
-    /// Whether a panic stops the program (`catch panic`).
-    pub catch_panic: bool,
-    /// Signals to pass on without a stop (`true`) or stop for (`false`); any other keeps
-    /// the platform's default (`handle`).
-    pub signals: Vec<(i32, bool)>,
-    /// The depth and width limits of rendered values.
-    pub format: FormatOptions,
 }
 
 /// The async task currently selected in the REPL, scoped to one stop generation.
@@ -230,7 +217,7 @@ impl Debugger
             Some(capture) => Controller::spawn_capturing(session, options, capture)?,
             None => Controller::spawn(session, options)?,
         };
-        for &(signal, pass) in &defaults.signals {
+        for (signal, pass) in defaults.signals {
             controller.set_signal_pass(signal, pass)?;
         }
         let launched = matches!(target, Target::Launch(_));

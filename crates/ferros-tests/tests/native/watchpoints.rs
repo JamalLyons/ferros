@@ -1,6 +1,7 @@
 //! Hardware watchpoints (issue #873): a write to a watched local stops after the write
 //! with the value before and after it, and asking for more watchpoints than the hardware
-//! has is a clear error.
+//! has is a clear error. The debug registers a stopped thread is given are the ones it runs
+//! with (issue #1430).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
@@ -8,11 +9,14 @@ use std::time::Duration;
 use ferros_controller::{
     Controller, ControllerEvent, ControllerOptions, DebuggerError, Evaluation, ResumeMode, StopDetails, Target,
 };
+use ferros_core::backend::{Backend, HardwareWatchpoint};
 use ferros_core::values::Path;
-use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent, WatchAccess};
+use ferros_core::{Address, BreakpointLocation, LaunchSpec, ResumeRequest, StopEvent, WatchAccess};
 use ferros_tests::fixture::Fixture;
 use ferros_tests::harness::{self, Tag, TestContext};
 use ferros_tests::{fixture, transcript};
+
+use crate::code_writes::calls_address;
 
 /// Upper bound on waiting for a stop or exit from `loop_counter`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -226,42 +230,85 @@ fn repl_watch_reports_the_old_and_new_value()
     });
 }
 
-/// Continues from a breakpoint while a watchpoint is set (#1009). Each continue steps over
-/// the breakpoint, then lets the program run; with the watchpoint's debug state in use,
-/// XNU sometimes raised that completed step again as soon as the program ran, and the
-/// continue stopped as a `SingleStep` on the line it left. Many iterations make the
-/// intermittent repeat all but certain without the backend's handling of it.
-///
-/// Nearly all of the test's time is the program's 10 ms sleep in each iteration. It is
-/// needed until #1430 is fixed: without it the breakpoint itself is missed.
-#[test]
-fn continuing_from_a_breakpoint_with_a_watchpoint_set_never_stops_as_a_step()
+fn interrupt(backend: &mut dyn Backend)
 {
-    continue_with_a_watchpoint_set(&["100000"]);
+    backend.interrupt().expect("interrupt");
+    assert_eq!(
+        backend.wait(Some(STOP_TIMEOUT)).expect("interrupted"),
+        Some(StopEvent::Interrupted { thread: None })
+    );
 }
 
-/// The same in a loop that does not sleep (#1430): the step over the breakpoint sometimes
-/// never traps, so the program runs on without its breakpoint, past the end of the loop.
+/// Watchpoints changed while the program is stopped apply as soon as it runs on (#1430):
+/// the thread usually returns to the CPU it last ran on, whose debug registers XNU loads
+/// again only for a new debug state. One watchpoint stays set throughout, so the thread
+/// always has a debug state. `calls` is written by every turn of the loop.
 #[test]
-#[ignore = "#1430: a step over a breakpoint is lost while a watchpoint is set"]
+fn changed_watchpoints_apply_to_a_thread_that_already_has_one()
+{
+    /// Changes checked; without the fix, about one in a hundred was not applied.
+    const CHANGES: usize = 300;
+    /// The loop writes `calls` millions of times in this long.
+    const NO_STOP: Duration = Duration::from_millis(2);
+    harness::run(|t| {
+        let fixture = fixture!("hot_loop");
+        let mut d = t.launch_with_args(&fixture, &["1"]);
+        d.session_mut()
+            .backend_mut()
+            .resume(&ResumeRequest::continue_all())
+            .expect("run into the loop");
+        let calls = calls_address(&d);
+        let watch = |address| HardwareWatchpoint {
+            address,
+            len: 8,
+            access: WatchAccess::Write,
+        };
+        // Memory after `calls`, which the loop never writes.
+        let unwritten = watch(Address::new(calls.value() + 64));
+        let written = watch(calls);
+        let backend = d.session_mut().backend_mut();
+        interrupt(backend);
+        for change in 0..CHANGES {
+            backend.set_watchpoints(&[unwritten]).expect("unwatch calls");
+            backend.resume(&ResumeRequest::continue_all()).expect("continue");
+            assert_eq!(
+                backend.wait(Some(NO_STOP)).expect("wait"),
+                None,
+                "change {change}: a removed watchpoint stopped the program"
+            );
+            interrupt(backend);
+            backend.set_watchpoints(&[unwritten, written]).expect("watch calls");
+            backend.resume(&ResumeRequest::continue_all()).expect("continue");
+            let event = backend.wait(Some(STOP_TIMEOUT)).expect("wait");
+            assert!(
+                matches!(event, Some(StopEvent::Watchpoint { .. })),
+                "change {change}: expected the added watchpoint, got {event:?}"
+            );
+        }
+    });
+}
+
+/// Continues from a breakpoint in a loop that does not sleep, while a watchpoint is set.
+/// Each continue steps over the breakpoint, then lets the program run. The thread keeps
+/// one debug state for the watchpoint, and before #1430 the CPU did not always load a
+/// changed step bit: the step never trapped and the program ran on without its breakpoint,
+/// past the end of the loop, or (#1009) the completed step trapped again and the continue
+/// stopped as a `SingleStep`. Both are intermittent, hence the many iterations.
+#[test]
 fn a_breakpoint_in_a_tight_loop_is_hit_each_time_with_a_watchpoint_set()
 {
-    continue_with_a_watchpoint_set(&["100000", "--no-sleep"]);
-}
-
-/// Runs `loop_counter` with `args` to its breakpoint again and again, with a watchpoint set.
-fn continue_with_a_watchpoint_set(args: &'static [&'static str])
-{
-    /// Continues checked; without the fix, one of them stopped as a step in every run tried.
-    const CONTINUES: usize = 300;
-    harness::run_with_timeout(Duration::from_secs(90), move |t| {
+    /// Continues checked; without the fix, about one in a thousand lost the breakpoint.
+    const CONTINUES: usize = 1000;
+    harness::run(|t| {
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
         let controller =
             Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(
-                LaunchSpec::new(fixture.path()).args(args.iter().copied()).arg(tag.as_str()),
+                LaunchSpec::new(fixture.path())
+                    .args(["100000", "--no-sleep"])
+                    .arg(tag.as_str()),
             ))
             .expect("launch");
         controller

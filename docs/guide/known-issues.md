@@ -41,8 +41,9 @@ Every item below links to the documentation or GitHub issue that explains it. Qu
 - **No ownership, lifetime, or MIR awareness yet.** Ferros debugs from DWARF and machine state; understanding Rust's MIR and borrow checker is a long-term goal ([Roadmap](/docs/roadmap/)).
 - **`ferros-mir` is an empty placeholder.** The workspace reserves the crate for future compiler-IR integration, with no implementation yet ([Roadmap](/docs/roadmap/)).
 
-## Child processes
+## Child processes and `exec`
 
+- **A program that calls `exec` is killed.** When the debugged process replaces its program (as launcher programs and Rust's `CommandExt::exec` do), it ends with signal 5 and the new program never runs ([#1394](https://github.com/JamalLyons/ferros/issues/1394)).
 - **Children are not followed.** Ferros debugs one process. Children it starts run without the debugger ([Processes](/docs/processes/#child-processes), [#1454](https://github.com/JamalLyons/ferros/issues/1454)).
 - **A forked child can die after the session ends.** If it outlives the session and then reaches a breakpoint that was set when it was forked, it ends with `SIGTRAP` ([#1470](https://github.com/JamalLyons/ferros/issues/1470)).
 

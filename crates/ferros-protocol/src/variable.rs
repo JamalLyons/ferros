@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::hex::HexAddress;
 
 /// Where a variable is declared (`scope`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VariableScope
 {
@@ -20,6 +20,9 @@ pub enum VariableScope
     Local,
     /// A static of the program.
     Static,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 /// A named value (`variable`).

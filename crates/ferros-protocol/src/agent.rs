@@ -49,7 +49,6 @@ pub struct AgentViewOptions
 
 /// One value in the agent view (`operands[]` and `locals[]` of an agent `stop`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AgentValue
 {
     /// The variable's name, or the operand's path.
@@ -119,7 +118,6 @@ impl<'de> Deserialize<'de> for AgentOperands
 
 /// One frame in the agent view (`frames[]` of an agent `stop`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AgentFrame
 {
     /// Its index in the full stack, for `frame <index>`.
@@ -256,7 +254,6 @@ impl<'de> Deserialize<'de> for AgentDeltaChanges
 
 /// Evaluated pinned expression in the agent view (`pins[]` of [`AgentStop`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AgentPin
 {
     /// The pinned path expression.
@@ -270,7 +267,6 @@ pub struct AgentPin
 
 /// A stop in the agent view. Every field but `reason` is omitted when empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AgentStop
 {
     /// Why it stopped.
@@ -360,13 +356,13 @@ impl From<&AgentStop> for Stop
     /// The v1 fields an agent record keeps; the record itself stays in [`Stop::agent`].
     fn from(agent: &AgentStop) -> Self
     {
-        let mut stop = Self::new(agent.reason);
+        let mut stop = Self::new(agent.reason.clone());
         stop.thread_id = agent.thread_id;
         stop.pc = agent.pc;
         stop.breakpoint_id = agent.breakpoint_id;
         stop.signal = agent.signal;
         stop.suppressed = agent.suppressed;
-        stop.fault_kind = agent.fault_kind;
+        stop.fault_kind.clone_from(&agent.fault_kind);
         stop.exit_code = agent.exit_code;
         stop.detail.clone_from(&agent.detail);
         stop.source_line.clone_from(&agent.source_line);
@@ -461,13 +457,13 @@ impl Stop
             .map(|frames| frames.iter().map(|frame| agent_frame(frame, prefix, base)).collect());
 
         let agent = AgentStop {
-            reason: self.reason,
+            reason: self.reason.clone(),
             thread_id: if options.full { self.thread_id } else { None },
             pc: if options.full { self.pc } else { None },
             breakpoint_id: self.breakpoint_id,
             signal: self.signal,
             suppressed: self.suppressed,
-            fault_kind: self.fault_kind,
+            fault_kind: self.fault_kind.clone(),
             exit_code: self.exit_code,
             detail: self.detail.clone(),
             function,
@@ -510,7 +506,7 @@ fn agent_value(variable: &Variable, short_type: Option<String>, stop: Option<u64
         type_name: short_type.filter(|name| !name.is_empty()),
         h: qualify_handle(variable.children_handle, stop),
         address: if full { variable.address } else { None },
-        scope: if full { variable.scope } else { None },
+        scope: if full { variable.scope.clone() } else { None },
     }
 }
 

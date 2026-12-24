@@ -452,7 +452,7 @@ fn breakpoint_from_logical_breakpoint()
         ferros_core::HitCondition::Multiple(4),
     ] {
         let proto = crate::HitCondition::from(condition);
-        assert_eq!(ferros_core::HitCondition::from(proto), condition);
+        assert_eq!(ferros_core::HitCondition::try_from(&proto).unwrap(), condition);
     }
     for location in [
         ferros_core::BreakpointLocation::Line {
@@ -463,7 +463,7 @@ fn breakpoint_from_logical_breakpoint()
         ferros_core::BreakpointLocation::Address(Address::new(0x40)),
     ] {
         let wire = BreakpointLocation::from(&location);
-        assert_eq!(ferros_core::BreakpointLocation::from(&wire), location);
+        assert_eq!(ferros_core::BreakpointLocation::try_from(&wire).unwrap(), location);
     }
 }
 

@@ -6,14 +6,16 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 
 use crate::agent::position;
 use crate::frame::FrameLocation;
 use crate::hex::HexAddress;
+use crate::open;
 
 /// The scheduling state of one async task (`state` of [`AsyncTask`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AsyncTaskState
@@ -29,6 +31,9 @@ pub enum AsyncTaskState
     Complete,
     /// Any other state reported by a newer engine.
     Other,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<ferros_core::AsyncTaskState> for AsyncTaskState
@@ -211,7 +216,7 @@ impl AsyncTaskChains
             let state = AsyncTaskState::from(task.state);
             let future = task.future.as_ref();
             let key: ChainKey<'_> = (
-                state,
+                state.clone(),
                 future.map(|future| future.type_name.as_str()),
                 frames
                     .iter()
@@ -283,7 +288,7 @@ impl AsyncTaskGroup
 }
 
 /// The state of a coroutine frame (`state` of [`AsyncFrame`]), tagged by `kind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CoroutineState
@@ -303,6 +308,23 @@ pub enum CoroutineState
     },
     /// Any other state reported by a newer engine.
     Other,
+    /// A `kind` this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized
+    {
+        /// The unknown `kind`.
+        #[serde(deserialize_with = "unlisted_coroutine_state")]
+        kind: String,
+        /// The object's other fields.
+        #[serde(flatten)]
+        fields: Map<String, Value>,
+    },
+}
+
+/// Reads the `kind` of [`CoroutineState::Unrecognized`].
+fn unlisted_coroutine_state<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error>
+{
+    open::unlisted(deserializer, &["unresumed", "returned", "panicked", "suspended", "other"])
 }
 
 impl CoroutineState
@@ -310,10 +332,10 @@ impl CoroutineState
     /// Which suspension point a suspended coroutine waits at, counted from zero; `None`
     /// in any other state.
     #[must_use]
-    pub const fn suspend_index(self) -> Option<u32>
+    pub const fn suspend_index(&self) -> Option<u32>
     {
         match self {
-            Self::Suspended { index } => Some(index),
+            Self::Suspended { index } => Some(*index),
             _ => None,
         }
     }

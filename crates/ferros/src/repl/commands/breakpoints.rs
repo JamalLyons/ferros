@@ -288,7 +288,7 @@ impl BreakArgs
     fn from_params(params: &BreakParams) -> Result<Self, CommandError>
     {
         let location = params.location().map_err(CommandError::invalid)?;
-        let hit_condition = params.hit_condition.map(HitCondition::from);
+        let hit_condition = params.hit_condition.as_ref().map(HitCondition::try_from).transpose()?;
         if hit_condition == Some(HitCondition::Multiple(0)) {
             return Err(CommandError::invalid("hit condition modulo must be at least 1"));
         }
@@ -303,7 +303,7 @@ impl BreakArgs
             return Err(CommandError::invalid("'collect' requires 'log_message'"));
         }
         Ok(Self {
-            location: BreakpointLocation::from(&location),
+            location: BreakpointLocation::try_from(&location)?,
             hit_condition,
             condition: params.condition.as_deref().map(parse_value_condition).transpose()?,
             log_message,

@@ -6,10 +6,9 @@
 //! the design document shows.
 
 use ferros_controller::ControllerEvent;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
-use crate::PROTOCOL_VERSION;
 use crate::async_task::{AsyncBacktrace, AsyncTaskChains, AsyncTasksList};
 use crate::breakpoint::Breakpoint;
 use crate::disassembly::Disassembly;
@@ -22,6 +21,7 @@ use crate::payloads::{
 };
 use crate::stop::Stop;
 use crate::watchpoint::{Watchpoint, WatchpointDeleted, WatchpointsList};
+use crate::{PROTOCOL_VERSION, open};
 
 const fn default_version() -> u32
 {
@@ -236,6 +236,64 @@ pub enum ResponseData
     PinDeleted(PinDeleted),
     /// Every active pinned expression (added after v1 shipped).
     PinsList(PinsList),
+    /// A response this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized
+    {
+        /// The unknown `type`.
+        #[serde(rename = "type", deserialize_with = "unlisted_response")]
+        name: String,
+        /// Its payload.
+        #[serde(default)]
+        data: Value,
+    },
+}
+
+impl ResponseData
+{
+    /// Every `type` this build knows, in contract order.
+    pub const NAMES: [&str; 34] = [
+        "stop",
+        "launched",
+        "status",
+        "quit",
+        "breakpoint",
+        "breakpoint_deleted",
+        "breakpoint_toggled",
+        "breakpoints_list",
+        "catch",
+        "step_filter",
+        "signals",
+        "registers",
+        "memory",
+        "threads_list",
+        "thread_selected",
+        "backtrace",
+        "frame_selected",
+        "images_list",
+        "help",
+        "locals",
+        "print",
+        "globals",
+        "value_children",
+        "query",
+        "watchpoint",
+        "watchpoint_deleted",
+        "watchpoints_list",
+        "disassembly",
+        "async_tasks_list",
+        "async_task_chains",
+        "async_backtrace",
+        "pin",
+        "pin_deleted",
+        "pins_list",
+    ];
+}
+
+/// Reads the `type` of [`ResponseData::Unrecognized`].
+fn unlisted_response<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error>
+{
+    open::unlisted(deserializer, &ResponseData::NAMES)
 }
 
 /// The answer to one command.
@@ -298,6 +356,40 @@ pub enum EventData
     Log(Log),
     /// An aggregated summary of a `collect` logpoint, emitted at the next stop or exit.
     LogReport(LogReport),
+    /// An event this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized
+    {
+        /// The unknown `event`.
+        #[serde(rename = "event", deserialize_with = "unlisted_event")]
+        name: String,
+        /// Its payload.
+        #[serde(default)]
+        data: Value,
+    },
+}
+
+impl EventData
+{
+    /// Every `event` this build knows, in contract order.
+    pub const NAMES: [&str; 10] = [
+        "launched",
+        "attached",
+        "stopped",
+        "continued",
+        "exited",
+        "output",
+        "output_dropped",
+        "breakpoint",
+        "log",
+        "log_report",
+    ];
+}
+
+/// Reads the `event` of [`EventData::Unrecognized`].
+fn unlisted_event<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error>
+{
+    open::unlisted(deserializer, &EventData::NAMES)
 }
 
 impl EventData

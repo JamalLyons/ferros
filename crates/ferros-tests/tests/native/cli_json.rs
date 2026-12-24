@@ -107,9 +107,10 @@ fn debuggee_stdio_arrives_only_as_output_events()
                 Message::Event(ev) => match &ev.data {
                     EventData::Output(chunk) => {
                         assert!(!saw_stop, "output event arrived after continue stop response: {ev:?}");
-                        match chunk.stream {
+                        match &chunk.stream {
                             OutputStream::Stdout => captured_stdout.push_str(&chunk.text),
                             OutputStream::Stderr => captured_stderr.push_str(&chunk.text),
+                            OutputStream::Unrecognized(stream) => panic!("unknown stream {stream:?}"),
                         }
                     }
                     EventData::Launched(_) | EventData::Continued(_) => {}
@@ -374,7 +375,7 @@ fn detach_releases_a_launched_program_which_runs_on()
         match client.until_answer(id).pop() {
             Some(Message::Response(response)) => match response.data {
                 ResponseData::Quit(quit) => {
-                    assert_eq!((quit.action, quit.pid), (QuitAction::Detached, Some(pid)), "{quit:?}");
+                    assert_eq!((&quit.action, quit.pid), (&QuitAction::Detached, Some(pid)), "{quit:?}");
                 }
                 other => panic!("expected quit, got {other:?}"),
             },
@@ -431,7 +432,7 @@ fn a_detached_captured_launch_keeps_writing_after_ferros_exits()
         match client.until_answer(id).pop() {
             Some(Message::Response(response)) => match response.data {
                 ResponseData::Quit(quit) => {
-                    assert_eq!((quit.action, quit.pid), (QuitAction::Detached, Some(pid)), "{quit:?}");
+                    assert_eq!((&quit.action, quit.pid), (&QuitAction::Detached, Some(pid)), "{quit:?}");
                 }
                 other => panic!("expected quit, got {other:?}"),
             },

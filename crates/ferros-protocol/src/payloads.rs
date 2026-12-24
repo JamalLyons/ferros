@@ -28,14 +28,16 @@ use ferros_controller as controller;
 use ferros_controller::{Released, RenderedValue};
 use ferros_core::backend::LoadedImage;
 use ferros_core::{
-    Architecture, BuildIdentity, LogicalBreakpointId, ProcessId, ProcessOwnership, Registers, SessionState, StopEvent,
-    ThreadId,
+    Architecture, BuildIdentity, DebuggerError, LogicalBreakpointId, ProcessId, ProcessOwnership, Registers, SessionState,
+    StopEvent, ThreadId,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 
 use crate::breakpoint::Breakpoint;
 use crate::frame::{Frame, FrameOrigin};
 use crate::hex::HexAddress;
+use crate::open;
 use crate::stop::Stop;
 use crate::variable::Variable;
 
@@ -143,7 +145,7 @@ impl Exited
 }
 
 /// Which program stream produced output (`stream`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputStream
 {
@@ -151,6 +153,9 @@ pub enum OutputStream
     Stdout,
     /// Standard error.
     Stderr,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<controller::OutputStream> for OutputStream
@@ -343,7 +348,7 @@ pub struct OutputDropped
 }
 
 /// Why a `breakpoint` event was sent (`reason`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BreakpointEventReason
 {
@@ -353,6 +358,9 @@ pub enum BreakpointEventReason
     Changed,
     /// A breakpoint was removed.
     Removed,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 /// A breakpoint changed outside a request's own response (`breakpoint` event).
@@ -366,7 +374,7 @@ pub struct BreakpointEvent
 }
 
 /// The session's state (`state` of `status`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State
 {
@@ -378,6 +386,9 @@ pub enum State
     Running,
     /// The process ended.
     Exited,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<SessionState> for State
@@ -443,7 +454,7 @@ impl From<&controller::Status> for Status
 }
 
 /// How the session got its process (`ownership` of `status`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ownership
 {
@@ -451,6 +462,9 @@ pub enum Ownership
     Launched,
     /// Taken over by `attach` while it ran.
     Attached,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<ProcessOwnership> for Ownership
@@ -466,7 +480,7 @@ impl From<ProcessOwnership> for Ownership
 
 /// What ending the session did to the process (`action` of `quit`, also the answer to
 /// `detach`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuitAction
 {
@@ -480,10 +494,13 @@ pub enum QuitAction
     DetachedSuspended,
     /// There was no process to release.
     None,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 /// The session ended (`quit` or `detach`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quit
 {
     /// What happened to the process.
@@ -558,7 +575,7 @@ pub struct Catch
 }
 
 /// Which callees `step` runs over instead of entering (`step_filter` of `step-filter`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepFilterLevel
 {
@@ -568,6 +585,9 @@ pub enum StepFilterLevel
     Std,
     /// Run over the standard library and dependencies.
     Deps,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<ferros_core::StepFilter> for StepFilterLevel
@@ -582,20 +602,26 @@ impl From<ferros_core::StepFilter> for StepFilterLevel
     }
 }
 
-impl From<StepFilterLevel> for ferros_core::StepFilter
+/// Fails with [`DebuggerError::InvalidArgument`] for a level this build does not know.
+impl TryFrom<&StepFilterLevel> for ferros_core::StepFilter
 {
-    fn from(level: StepFilterLevel) -> Self
+    type Error = DebuggerError;
+
+    fn try_from(level: &StepFilterLevel) -> Result<Self, DebuggerError>
     {
-        match level {
+        Ok(match level {
             StepFilterLevel::Off => Self::Off,
             StepFilterLevel::Std => Self::Std,
             StepFilterLevel::Deps => Self::Deps,
-        }
+            StepFilterLevel::Unrecognized(level) => {
+                return Err(DebuggerError::InvalidArgument(format!("unknown step filter `{level}`")));
+            }
+        })
     }
 }
 
 /// What a signal the program gets does (`action` of `handle`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignalAction
 {
@@ -603,6 +629,9 @@ pub enum SignalAction
     Stop,
     /// Pass the signal on without a stop.
     Pass,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 /// One signal and what it does.
@@ -627,7 +656,7 @@ pub struct Signals
 }
 
 /// The step filter (`step-filter`): its level after the command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepFilter
 {
     /// Which callees `step` runs over.
@@ -911,7 +940,7 @@ pub struct HiddenFrames
     /// Dependency frames.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub dependency: u64,
-    /// Frames of unknown origin.
+    /// Frames of unknown origin, and of an origin this build does not know.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unknown: u64,
 }
@@ -919,13 +948,13 @@ pub struct HiddenFrames
 impl HiddenFrames
 {
     /// Count one more hidden frame of `origin`.
-    pub fn add(&mut self, origin: FrameOrigin)
+    pub fn add(&mut self, origin: &FrameOrigin)
     {
         let count = match origin {
             FrameOrigin::User => &mut self.user,
             FrameOrigin::Std => &mut self.std,
             FrameOrigin::Dependency => &mut self.dependency,
-            FrameOrigin::Unknown => &mut self.unknown,
+            FrameOrigin::Unknown | FrameOrigin::Unrecognized(_) => &mut self.unknown,
         };
         *count += 1;
     }
@@ -967,7 +996,7 @@ pub struct FrameSelected
 }
 
 /// What an image is to the process (`role`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageRole
 {
@@ -975,6 +1004,9 @@ pub enum ImageRole
     MainExecutable,
     /// Any other image.
     Library,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<ferros_core::backend::ImageRole> for ImageRole
@@ -1003,6 +1035,23 @@ pub enum BuildIdInfo
     Unknown,
     /// The image records none.
     Absent,
+    /// A `kind` this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized
+    {
+        /// The unknown `kind`.
+        #[serde(deserialize_with = "unlisted_build_id")]
+        kind: String,
+        /// The object's other fields.
+        #[serde(flatten)]
+        fields: Map<String, Value>,
+    },
+}
+
+/// Reads the `kind` of [`BuildIdInfo::Unrecognized`].
+fn unlisted_build_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error>
+{
+    open::unlisted(deserializer, &["known", "unknown", "absent"])
 }
 
 impl From<BuildIdentity> for BuildIdInfo
@@ -1310,6 +1359,23 @@ pub enum QueryAnswer
         /// Elements of any other variant.
         other: u64,
     },
+    /// A `kind` this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized
+    {
+        /// The unknown `kind`.
+        #[serde(deserialize_with = "unlisted_answer")]
+        kind: String,
+        /// The object's other fields.
+        #[serde(flatten)]
+        fields: Map<String, Value>,
+    },
+}
+
+/// Reads the `kind` of [`QueryAnswer::Unrecognized`].
+fn unlisted_answer<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error>
+{
+    open::unlisted(deserializer, &["node", "count", "keys", "nodes", "extreme", "variants"])
 }
 
 /// A query stopped by a budget (`budget_exceeded` of a [`QueryResult`]).
@@ -1428,7 +1494,7 @@ impl PinnedValue
 }
 
 /// Why a `--delta` stop returned full `locals` instead of a delta (ADR 0004).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DeltaFallback
@@ -1445,13 +1511,16 @@ pub enum DeltaFallback
     MissingCfa,
     /// Caller passed `--full` (`full: true`).
     ExplicitFull,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl DeltaFallback
 {
     /// Stable `snake_case` name of this fallback reason.
     #[must_use]
-    pub const fn as_str(self) -> &'static str
+    pub fn as_str(&self) -> &str
     {
         match self {
             Self::FirstStop => "first_stop",
@@ -1460,6 +1529,7 @@ impl DeltaFallback
             Self::BaseMismatch => "base_mismatch",
             Self::MissingCfa => "missing_cfa",
             Self::ExplicitFull => "explicit_full",
+            Self::Unrecognized(reason) => reason,
         }
     }
 }

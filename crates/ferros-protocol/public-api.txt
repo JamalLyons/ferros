@@ -76,6 +76,7 @@ pub ferros_protocol::async_task::AsyncTaskState::Idle
 pub ferros_protocol::async_task::AsyncTaskState::Other
 pub ferros_protocol::async_task::AsyncTaskState::Running
 pub ferros_protocol::async_task::AsyncTaskState::Scheduled
+pub ferros_protocol::async_task::AsyncTaskState::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::async_rt::AsyncTaskState> for ferros_protocol::async_task::AsyncTaskState
 pub fn ferros_protocol::async_task::AsyncTaskState::from(ferros_core::async_rt::AsyncTaskState) -> Self
 #[non_exhaustive] pub enum ferros_protocol::async_task::CoroutineState
@@ -84,9 +85,12 @@ pub ferros_protocol::async_task::CoroutineState::Panicked
 pub ferros_protocol::async_task::CoroutineState::Returned
 pub ferros_protocol::async_task::CoroutineState::Suspended
 pub ferros_protocol::async_task::CoroutineState::Suspended::index: u32
+pub ferros_protocol::async_task::CoroutineState::Unrecognized
+pub ferros_protocol::async_task::CoroutineState::Unrecognized::fields: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ferros_protocol::async_task::CoroutineState::Unrecognized::kind: alloc::string::String
 pub ferros_protocol::async_task::CoroutineState::Unresumed
 impl ferros_protocol::async_task::CoroutineState
-pub const fn ferros_protocol::async_task::CoroutineState::suspend_index(self) -> core::option::Option<u32>
+pub const fn ferros_protocol::async_task::CoroutineState::suspend_index(&self) -> core::option::Option<u32>
 impl core::convert::From<ferros_core::values::pretty::futures::CoroutineState> for ferros_protocol::async_task::CoroutineState
 pub fn ferros_protocol::async_task::CoroutineState::from(ferros_core::values::pretty::futures::CoroutineState) -> Self
 pub struct ferros_protocol::async_task::AsyncBacktrace
@@ -152,10 +156,14 @@ pub ferros_protocol::breakpoint::BreakpointLocation::Function::function: alloc::
 pub ferros_protocol::breakpoint::BreakpointLocation::Line
 pub ferros_protocol::breakpoint::BreakpointLocation::Line::file: alloc::string::String
 pub ferros_protocol::breakpoint::BreakpointLocation::Line::line: u32
+pub ferros_protocol::breakpoint::BreakpointLocation::Unrecognized
+pub ferros_protocol::breakpoint::BreakpointLocation::Unrecognized::fields: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ferros_protocol::breakpoint::BreakpointLocation::Unrecognized::kind: alloc::string::String
 impl core::convert::From<&ferros_core::session::location::BreakpointLocation> for ferros_protocol::breakpoint::BreakpointLocation
 pub fn ferros_protocol::breakpoint::BreakpointLocation::from(&ferros_core::session::location::BreakpointLocation) -> Self
-impl core::convert::From<&ferros_protocol::breakpoint::BreakpointLocation> for ferros_core::session::location::BreakpointLocation
-pub fn ferros_core::session::location::BreakpointLocation::from(&ferros_protocol::breakpoint::BreakpointLocation) -> Self
+impl core::convert::TryFrom<&ferros_protocol::breakpoint::BreakpointLocation> for ferros_core::session::location::BreakpointLocation
+pub type ferros_core::session::location::BreakpointLocation::Error = ferros_core::error::DebuggerError
+pub fn ferros_core::session::location::BreakpointLocation::try_from(&ferros_protocol::breakpoint::BreakpointLocation) -> core::result::Result<Self, ferros_core::error::DebuggerError>
 pub enum ferros_protocol::breakpoint::HitCondition
 pub ferros_protocol::breakpoint::HitCondition::Equal
 pub ferros_protocol::breakpoint::HitCondition::Equal::count: u64
@@ -163,10 +171,14 @@ pub ferros_protocol::breakpoint::HitCondition::GreaterOrEqual
 pub ferros_protocol::breakpoint::HitCondition::GreaterOrEqual::count: u64
 pub ferros_protocol::breakpoint::HitCondition::Multiple
 pub ferros_protocol::breakpoint::HitCondition::Multiple::count: u64
+pub ferros_protocol::breakpoint::HitCondition::Unrecognized
+pub ferros_protocol::breakpoint::HitCondition::Unrecognized::fields: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ferros_protocol::breakpoint::HitCondition::Unrecognized::op: alloc::string::String
 impl core::convert::From<ferros_core::session::breakpoints::HitCondition> for ferros_protocol::breakpoint::HitCondition
 pub fn ferros_protocol::breakpoint::HitCondition::from(ferros_core::session::breakpoints::HitCondition) -> Self
-impl core::convert::From<ferros_protocol::breakpoint::HitCondition> for ferros_core::session::breakpoints::HitCondition
-pub fn ferros_core::session::breakpoints::HitCondition::from(ferros_protocol::breakpoint::HitCondition) -> Self
+impl core::convert::TryFrom<&ferros_protocol::breakpoint::HitCondition> for ferros_core::session::breakpoints::HitCondition
+pub type ferros_core::session::breakpoints::HitCondition::Error = ferros_core::error::DebuggerError
+pub fn ferros_core::session::breakpoints::HitCondition::try_from(&ferros_protocol::breakpoint::HitCondition) -> core::result::Result<Self, ferros_core::error::DebuggerError>
 impl core::fmt::Display for ferros_protocol::breakpoint::HitCondition
 pub fn ferros_protocol::breakpoint::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_protocol::breakpoint::Breakpoint
@@ -736,6 +748,11 @@ pub ferros_protocol::envelope::EventData::LogReport(ferros_protocol::payloads::L
 pub ferros_protocol::envelope::EventData::Output(ferros_protocol::payloads::Output)
 pub ferros_protocol::envelope::EventData::OutputDropped(ferros_protocol::payloads::OutputDropped)
 pub ferros_protocol::envelope::EventData::Stopped(ferros_protocol::stop::Stop)
+pub ferros_protocol::envelope::EventData::Unrecognized
+pub ferros_protocol::envelope::EventData::Unrecognized::data: serde_json::value::Value
+pub ferros_protocol::envelope::EventData::Unrecognized::name: alloc::string::String
+impl ferros_protocol::envelope::EventData
+pub const ferros_protocol::envelope::EventData::NAMES: [&str; 10]
 impl ferros_protocol::envelope::EventData
 pub fn ferros_protocol::envelope::EventData::from_controller(&ferros_controller::types::ControllerEvent) -> core::option::Option<Self>
 pub enum ferros_protocol::envelope::EventKind
@@ -794,10 +811,15 @@ pub ferros_protocol::envelope::ResponseData::StepFilter(ferros_protocol::payload
 pub ferros_protocol::envelope::ResponseData::Stop(ferros_protocol::stop::Stop)
 pub ferros_protocol::envelope::ResponseData::ThreadSelected(ferros_protocol::payloads::ThreadSelected)
 pub ferros_protocol::envelope::ResponseData::ThreadsList(ferros_protocol::payloads::ThreadsList)
+pub ferros_protocol::envelope::ResponseData::Unrecognized
+pub ferros_protocol::envelope::ResponseData::Unrecognized::data: serde_json::value::Value
+pub ferros_protocol::envelope::ResponseData::Unrecognized::name: alloc::string::String
 pub ferros_protocol::envelope::ResponseData::ValueChildren(ferros_protocol::payloads::ValueChildrenPage)
 pub ferros_protocol::envelope::ResponseData::Watchpoint(ferros_protocol::watchpoint::Watchpoint)
 pub ferros_protocol::envelope::ResponseData::WatchpointDeleted(ferros_protocol::watchpoint::WatchpointDeleted)
 pub ferros_protocol::envelope::ResponseData::WatchpointsList(ferros_protocol::watchpoint::WatchpointsList)
+impl ferros_protocol::envelope::ResponseData
+pub const ferros_protocol::envelope::ResponseData::NAMES: [&str; 34]
 pub enum ferros_protocol::envelope::ResponseKind
 pub ferros_protocol::envelope::ResponseKind::Response
 pub struct ferros_protocol::envelope::ErrorEnvelope
@@ -866,12 +888,13 @@ pub ferros_protocol::error::ErrorCode::StopPending
 pub ferros_protocol::error::ErrorCode::SymbolLoad
 pub ferros_protocol::error::ErrorCode::ThreadNotFound
 pub ferros_protocol::error::ErrorCode::UnknownCommand
+pub ferros_protocol::error::ErrorCode::Unrecognized(alloc::string::String)
 pub ferros_protocol::error::ErrorCode::UnsupportedVersion
 impl ferros_protocol::error::ErrorCode
 pub const ferros_protocol::error::ErrorCode::ALL: [Self; 28]
-pub fn ferros_protocol::error::ErrorCode::as_str(self) -> &'static str
-pub fn ferros_protocol::error::ErrorCode::json_rpc_code(self) -> i32
-pub fn ferros_protocol::error::ErrorCode::remedy(self) -> core::option::Option<&'static str>
+pub fn ferros_protocol::error::ErrorCode::as_str(&self) -> &str
+pub fn ferros_protocol::error::ErrorCode::json_rpc_code(&self) -> i32
+pub fn ferros_protocol::error::ErrorCode::remedy(&self) -> core::option::Option<&'static str>
 impl core::fmt::Display for ferros_protocol::error::ErrorCode
 pub fn ferros_protocol::error::ErrorCode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_protocol::error::ErrorDetail
@@ -908,10 +931,12 @@ pub mod ferros_protocol::frame
 pub enum ferros_protocol::frame::FrameKind
 pub ferros_protocol::frame::FrameKind::Inlined
 pub ferros_protocol::frame::FrameKind::Physical
+pub ferros_protocol::frame::FrameKind::Unrecognized(alloc::string::String)
 pub enum ferros_protocol::frame::FrameOrigin
 pub ferros_protocol::frame::FrameOrigin::Dependency
 pub ferros_protocol::frame::FrameOrigin::Std
 pub ferros_protocol::frame::FrameOrigin::Unknown
+pub ferros_protocol::frame::FrameOrigin::Unrecognized(alloc::string::String)
 pub ferros_protocol::frame::FrameOrigin::User
 impl core::convert::From<ferros_core::types::origin::FrameOrigin> for ferros_protocol::frame::FrameOrigin
 pub fn ferros_protocol::frame::FrameOrigin::from(ferros_core::types::origin::FrameOrigin) -> Self
@@ -919,6 +944,7 @@ pub enum ferros_protocol::frame::FrameStatus
 pub ferros_protocol::frame::FrameStatus::CfiFallback
 pub ferros_protocol::frame::FrameStatus::Complete
 pub ferros_protocol::frame::FrameStatus::InstructionAnalysis
+pub ferros_protocol::frame::FrameStatus::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::types::stack::FrameStatus> for ferros_protocol::frame::FrameStatus
 pub fn ferros_protocol::frame::FrameStatus::from(ferros_core::types::stack::FrameStatus) -> Self
 pub enum ferros_protocol::frame::SymbolLanguage
@@ -926,11 +952,13 @@ pub ferros_protocol::frame::SymbolLanguage::C
 pub ferros_protocol::frame::SymbolLanguage::Cpp
 pub ferros_protocol::frame::SymbolLanguage::Rust
 pub ferros_protocol::frame::SymbolLanguage::Unknown
+pub ferros_protocol::frame::SymbolLanguage::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::types::symbols::SymbolLanguage> for ferros_protocol::frame::SymbolLanguage
 pub fn ferros_protocol::frame::SymbolLanguage::from(ferros_core::types::symbols::SymbolLanguage) -> Self
 pub enum ferros_protocol::frame::SymbolSource
 pub ferros_protocol::frame::SymbolSource::DebugInfo
 pub ferros_protocol::frame::SymbolSource::SymbolTable
+pub ferros_protocol::frame::SymbolSource::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::types::symbols::SymbolSource> for ferros_protocol::frame::SymbolSource
 pub fn ferros_protocol::frame::SymbolSource::from(ferros_core::types::symbols::SymbolSource) -> Self
 pub struct ferros_protocol::frame::Frame
@@ -980,6 +1008,7 @@ impl serde_core::ser::Serialize for ferros_protocol::hex::HexFrameId
 pub fn ferros_protocol::hex::HexFrameId::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ferros_protocol::hex::HexFrameId
 pub fn ferros_protocol::hex::HexFrameId::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub mod ferros_protocol::open
 pub mod ferros_protocol::params
 pub struct ferros_protocol::params::AddressParam(pub u64)
 impl core::convert::From<ferros_protocol::params::AddressParam> for ferros_core::types::address::Address
@@ -1071,11 +1100,15 @@ pub enum ferros_protocol::payloads::BreakpointEventReason
 pub ferros_protocol::payloads::BreakpointEventReason::Changed
 pub ferros_protocol::payloads::BreakpointEventReason::New
 pub ferros_protocol::payloads::BreakpointEventReason::Removed
+pub ferros_protocol::payloads::BreakpointEventReason::Unrecognized(alloc::string::String)
 pub enum ferros_protocol::payloads::BuildIdInfo
 pub ferros_protocol::payloads::BuildIdInfo::Absent
 pub ferros_protocol::payloads::BuildIdInfo::Known
 pub ferros_protocol::payloads::BuildIdInfo::Known::value: alloc::string::String
 pub ferros_protocol::payloads::BuildIdInfo::Unknown
+pub ferros_protocol::payloads::BuildIdInfo::Unrecognized
+pub ferros_protocol::payloads::BuildIdInfo::Unrecognized::fields: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ferros_protocol::payloads::BuildIdInfo::Unrecognized::kind: alloc::string::String
 impl core::convert::From<ferros_core::types::build_id::BuildIdentity> for ferros_protocol::payloads::BuildIdInfo
 pub fn ferros_protocol::payloads::BuildIdInfo::from(ferros_core::types::build_id::BuildIdentity) -> Self
 #[non_exhaustive] pub enum ferros_protocol::payloads::DeltaFallback
@@ -1085,8 +1118,9 @@ pub ferros_protocol::payloads::DeltaFallback::FirstStop
 pub ferros_protocol::payloads::DeltaFallback::MissingCfa
 pub ferros_protocol::payloads::DeltaFallback::Restarted
 pub ferros_protocol::payloads::DeltaFallback::ThreadSwitched
+pub ferros_protocol::payloads::DeltaFallback::Unrecognized(alloc::string::String)
 impl ferros_protocol::payloads::DeltaFallback
-pub const fn ferros_protocol::payloads::DeltaFallback::as_str(self) -> &'static str
+pub fn ferros_protocol::payloads::DeltaFallback::as_str(&self) -> &str
 impl core::convert::From<ferros_controller::observe::DeltaFallback> for ferros_protocol::payloads::DeltaFallback
 pub fn ferros_protocol::payloads::DeltaFallback::from(ferros_controller::observe::DeltaFallback) -> Self
 impl core::fmt::Display for ferros_protocol::payloads::DeltaFallback
@@ -1097,16 +1131,19 @@ pub ferros_protocol::payloads::ExitReason::Killed
 pub enum ferros_protocol::payloads::ImageRole
 pub ferros_protocol::payloads::ImageRole::Library
 pub ferros_protocol::payloads::ImageRole::MainExecutable
+pub ferros_protocol::payloads::ImageRole::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::backend::types::ImageRole> for ferros_protocol::payloads::ImageRole
 pub fn ferros_protocol::payloads::ImageRole::from(ferros_core::backend::types::ImageRole) -> Self
 pub enum ferros_protocol::payloads::OutputStream
 pub ferros_protocol::payloads::OutputStream::Stderr
 pub ferros_protocol::payloads::OutputStream::Stdout
+pub ferros_protocol::payloads::OutputStream::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_controller::stdio::OutputStream> for ferros_protocol::payloads::OutputStream
 pub fn ferros_protocol::payloads::OutputStream::from(ferros_controller::stdio::OutputStream) -> Self
 pub enum ferros_protocol::payloads::Ownership
 pub ferros_protocol::payloads::Ownership::Attached
 pub ferros_protocol::payloads::Ownership::Launched
+pub ferros_protocol::payloads::Ownership::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::session::ProcessOwnership> for ferros_protocol::payloads::Ownership
 pub fn ferros_protocol::payloads::Ownership::from(ferros_core::session::ProcessOwnership) -> Self
 pub enum ferros_protocol::payloads::QueryAnswer
@@ -1120,6 +1157,9 @@ pub ferros_protocol::payloads::QueryAnswer::Node
 pub ferros_protocol::payloads::QueryAnswer::Node::variable: ferros_protocol::variable::Variable
 pub ferros_protocol::payloads::QueryAnswer::Nodes
 pub ferros_protocol::payloads::QueryAnswer::Nodes::nodes: alloc::vec::Vec<ferros_protocol::variable::Variable>
+pub ferros_protocol::payloads::QueryAnswer::Unrecognized
+pub ferros_protocol::payloads::QueryAnswer::Unrecognized::fields: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ferros_protocol::payloads::QueryAnswer::Unrecognized::kind: alloc::string::String
 pub ferros_protocol::payloads::QueryAnswer::Variants
 pub ferros_protocol::payloads::QueryAnswer::Variants::counts: alloc::vec::Vec<ferros_protocol::payloads::QueryVariantCount>
 pub ferros_protocol::payloads::QueryAnswer::Variants::other: u64
@@ -1128,24 +1168,29 @@ pub ferros_protocol::payloads::QuitAction::Detached
 pub ferros_protocol::payloads::QuitAction::DetachedSuspended
 pub ferros_protocol::payloads::QuitAction::Killed
 pub ferros_protocol::payloads::QuitAction::None
+pub ferros_protocol::payloads::QuitAction::Unrecognized(alloc::string::String)
 pub enum ferros_protocol::payloads::SignalAction
 pub ferros_protocol::payloads::SignalAction::Pass
 pub ferros_protocol::payloads::SignalAction::Stop
+pub ferros_protocol::payloads::SignalAction::Unrecognized(alloc::string::String)
 pub enum ferros_protocol::payloads::State
 pub ferros_protocol::payloads::State::Exited
 pub ferros_protocol::payloads::State::NotStarted
 pub ferros_protocol::payloads::State::Running
 pub ferros_protocol::payloads::State::Stopped
+pub ferros_protocol::payloads::State::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::session::SessionState> for ferros_protocol::payloads::State
 pub fn ferros_protocol::payloads::State::from(ferros_core::session::SessionState) -> Self
 pub enum ferros_protocol::payloads::StepFilterLevel
 pub ferros_protocol::payloads::StepFilterLevel::Deps
 pub ferros_protocol::payloads::StepFilterLevel::Off
 pub ferros_protocol::payloads::StepFilterLevel::Std
+pub ferros_protocol::payloads::StepFilterLevel::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::types::origin::StepFilter> for ferros_protocol::payloads::StepFilterLevel
 pub fn ferros_protocol::payloads::StepFilterLevel::from(ferros_core::types::origin::StepFilter) -> Self
-impl core::convert::From<ferros_protocol::payloads::StepFilterLevel> for ferros_core::types::origin::StepFilter
-pub fn ferros_core::types::origin::StepFilter::from(ferros_protocol::payloads::StepFilterLevel) -> Self
+impl core::convert::TryFrom<&ferros_protocol::payloads::StepFilterLevel> for ferros_core::types::origin::StepFilter
+pub type ferros_core::types::origin::StepFilter::Error = ferros_core::error::DebuggerError
+pub fn ferros_core::types::origin::StepFilter::try_from(&ferros_protocol::payloads::StepFilterLevel) -> core::result::Result<Self, ferros_core::error::DebuggerError>
 pub struct ferros_protocol::payloads::Backtrace
 pub ferros_protocol::payloads::Backtrace::frames: alloc::vec::Vec<ferros_protocol::frame::Frame>
 pub ferros_protocol::payloads::Backtrace::hidden: core::option::Option<ferros_protocol::payloads::HiddenFrames>
@@ -1204,7 +1249,7 @@ pub ferros_protocol::payloads::HiddenFrames::std: u64
 pub ferros_protocol::payloads::HiddenFrames::unknown: u64
 pub ferros_protocol::payloads::HiddenFrames::user: u64
 impl ferros_protocol::payloads::HiddenFrames
-pub fn ferros_protocol::payloads::HiddenFrames::add(&mut self, ferros_protocol::frame::FrameOrigin)
+pub fn ferros_protocol::payloads::HiddenFrames::add(&mut self, &ferros_protocol::frame::FrameOrigin)
 pub fn ferros_protocol::payloads::HiddenFrames::total(&self) -> u64
 pub struct ferros_protocol::payloads::Image
 pub ferros_protocol::payloads::Image::build_id: ferros_protocol::payloads::BuildIdInfo
@@ -1411,6 +1456,7 @@ pub ferros_protocol::stop::FaultKind::Arithmetic
 pub ferros_protocol::stop::FaultKind::IllegalInstruction
 pub ferros_protocol::stop::FaultKind::MemoryAccess
 pub ferros_protocol::stop::FaultKind::Other
+pub ferros_protocol::stop::FaultKind::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::backend::types::FaultKind> for ferros_protocol::stop::FaultKind
 pub fn ferros_protocol::stop::FaultKind::from(ferros_core::backend::types::FaultKind) -> Self
 #[non_exhaustive] pub enum ferros_protocol::stop::StopReason
@@ -1423,9 +1469,11 @@ pub ferros_protocol::stop::StopReason::Other
 pub ferros_protocol::stop::StopReason::Panic
 pub ferros_protocol::stop::StopReason::Signal
 pub ferros_protocol::stop::StopReason::SingleStep
+pub ferros_protocol::stop::StopReason::Unrecognized(alloc::string::String)
 pub ferros_protocol::stop::StopReason::Watchpoint
 impl ferros_protocol::stop::StopReason
-pub fn ferros_protocol::stop::StopReason::is_terminal(self) -> bool
+pub const ferros_protocol::stop::StopReason::ALL: [Self; 10]
+pub fn ferros_protocol::stop::StopReason::is_terminal(&self) -> bool
 pub struct ferros_protocol::stop::SourcePosition
 pub ferros_protocol::stop::SourcePosition::file: core::option::Option<alloc::string::String>
 pub ferros_protocol::stop::SourcePosition::function: core::option::Option<alloc::string::String>
@@ -1487,6 +1535,7 @@ pub enum ferros_protocol::variable::VariableScope
 pub ferros_protocol::variable::VariableScope::Argument
 pub ferros_protocol::variable::VariableScope::Local
 pub ferros_protocol::variable::VariableScope::Static
+pub ferros_protocol::variable::VariableScope::Unrecognized(alloc::string::String)
 pub struct ferros_protocol::variable::Variable
 pub ferros_protocol::variable::Variable::address: core::option::Option<ferros_protocol::hex::HexAddress>
 pub ferros_protocol::variable::Variable::available: bool
@@ -1533,6 +1582,7 @@ pub ferros_protocol::AsyncTaskState::Idle
 pub ferros_protocol::AsyncTaskState::Other
 pub ferros_protocol::AsyncTaskState::Running
 pub ferros_protocol::AsyncTaskState::Scheduled
+pub ferros_protocol::AsyncTaskState::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::async_rt::AsyncTaskState> for ferros_protocol::async_task::AsyncTaskState
 pub fn ferros_protocol::async_task::AsyncTaskState::from(ferros_core::async_rt::AsyncTaskState) -> Self
 pub enum ferros_protocol::BreakpointLocation
@@ -1543,19 +1593,26 @@ pub ferros_protocol::BreakpointLocation::Function::function: alloc::string::Stri
 pub ferros_protocol::BreakpointLocation::Line
 pub ferros_protocol::BreakpointLocation::Line::file: alloc::string::String
 pub ferros_protocol::BreakpointLocation::Line::line: u32
+pub ferros_protocol::BreakpointLocation::Unrecognized
+pub ferros_protocol::BreakpointLocation::Unrecognized::fields: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ferros_protocol::BreakpointLocation::Unrecognized::kind: alloc::string::String
 impl core::convert::From<&ferros_core::session::location::BreakpointLocation> for ferros_protocol::breakpoint::BreakpointLocation
 pub fn ferros_protocol::breakpoint::BreakpointLocation::from(&ferros_core::session::location::BreakpointLocation) -> Self
-impl core::convert::From<&ferros_protocol::breakpoint::BreakpointLocation> for ferros_core::session::location::BreakpointLocation
-pub fn ferros_core::session::location::BreakpointLocation::from(&ferros_protocol::breakpoint::BreakpointLocation) -> Self
+impl core::convert::TryFrom<&ferros_protocol::breakpoint::BreakpointLocation> for ferros_core::session::location::BreakpointLocation
+pub type ferros_core::session::location::BreakpointLocation::Error = ferros_core::error::DebuggerError
+pub fn ferros_core::session::location::BreakpointLocation::try_from(&ferros_protocol::breakpoint::BreakpointLocation) -> core::result::Result<Self, ferros_core::error::DebuggerError>
 #[non_exhaustive] pub enum ferros_protocol::CoroutineState
 pub ferros_protocol::CoroutineState::Other
 pub ferros_protocol::CoroutineState::Panicked
 pub ferros_protocol::CoroutineState::Returned
 pub ferros_protocol::CoroutineState::Suspended
 pub ferros_protocol::CoroutineState::Suspended::index: u32
+pub ferros_protocol::CoroutineState::Unrecognized
+pub ferros_protocol::CoroutineState::Unrecognized::fields: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ferros_protocol::CoroutineState::Unrecognized::kind: alloc::string::String
 pub ferros_protocol::CoroutineState::Unresumed
 impl ferros_protocol::async_task::CoroutineState
-pub const fn ferros_protocol::async_task::CoroutineState::suspend_index(self) -> core::option::Option<u32>
+pub const fn ferros_protocol::async_task::CoroutineState::suspend_index(&self) -> core::option::Option<u32>
 impl core::convert::From<ferros_core::values::pretty::futures::CoroutineState> for ferros_protocol::async_task::CoroutineState
 pub fn ferros_protocol::async_task::CoroutineState::from(ferros_core::values::pretty::futures::CoroutineState) -> Self
 #[non_exhaustive] pub enum ferros_protocol::ErrorCode
@@ -1586,12 +1643,13 @@ pub ferros_protocol::ErrorCode::StopPending
 pub ferros_protocol::ErrorCode::SymbolLoad
 pub ferros_protocol::ErrorCode::ThreadNotFound
 pub ferros_protocol::ErrorCode::UnknownCommand
+pub ferros_protocol::ErrorCode::Unrecognized(alloc::string::String)
 pub ferros_protocol::ErrorCode::UnsupportedVersion
 impl ferros_protocol::error::ErrorCode
 pub const ferros_protocol::error::ErrorCode::ALL: [Self; 28]
-pub fn ferros_protocol::error::ErrorCode::as_str(self) -> &'static str
-pub fn ferros_protocol::error::ErrorCode::json_rpc_code(self) -> i32
-pub fn ferros_protocol::error::ErrorCode::remedy(self) -> core::option::Option<&'static str>
+pub fn ferros_protocol::error::ErrorCode::as_str(&self) -> &str
+pub fn ferros_protocol::error::ErrorCode::json_rpc_code(&self) -> i32
+pub fn ferros_protocol::error::ErrorCode::remedy(&self) -> core::option::Option<&'static str>
 impl core::fmt::Display for ferros_protocol::error::ErrorCode
 pub fn ferros_protocol::error::ErrorCode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_protocol::ErrorKind
@@ -1607,6 +1665,11 @@ pub ferros_protocol::EventData::LogReport(ferros_protocol::payloads::LogReport)
 pub ferros_protocol::EventData::Output(ferros_protocol::payloads::Output)
 pub ferros_protocol::EventData::OutputDropped(ferros_protocol::payloads::OutputDropped)
 pub ferros_protocol::EventData::Stopped(ferros_protocol::stop::Stop)
+pub ferros_protocol::EventData::Unrecognized
+pub ferros_protocol::EventData::Unrecognized::data: serde_json::value::Value
+pub ferros_protocol::EventData::Unrecognized::name: alloc::string::String
+impl ferros_protocol::envelope::EventData
+pub const ferros_protocol::envelope::EventData::NAMES: [&str; 10]
 impl ferros_protocol::envelope::EventData
 pub fn ferros_protocol::envelope::EventData::from_controller(&ferros_controller::types::ControllerEvent) -> core::option::Option<Self>
 pub enum ferros_protocol::EventKind
@@ -1616,15 +1679,18 @@ pub ferros_protocol::FaultKind::Arithmetic
 pub ferros_protocol::FaultKind::IllegalInstruction
 pub ferros_protocol::FaultKind::MemoryAccess
 pub ferros_protocol::FaultKind::Other
+pub ferros_protocol::FaultKind::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::backend::types::FaultKind> for ferros_protocol::stop::FaultKind
 pub fn ferros_protocol::stop::FaultKind::from(ferros_core::backend::types::FaultKind) -> Self
 pub enum ferros_protocol::FrameKind
 pub ferros_protocol::FrameKind::Inlined
 pub ferros_protocol::FrameKind::Physical
+pub ferros_protocol::FrameKind::Unrecognized(alloc::string::String)
 pub enum ferros_protocol::FrameOrigin
 pub ferros_protocol::FrameOrigin::Dependency
 pub ferros_protocol::FrameOrigin::Std
 pub ferros_protocol::FrameOrigin::Unknown
+pub ferros_protocol::FrameOrigin::Unrecognized(alloc::string::String)
 pub ferros_protocol::FrameOrigin::User
 impl core::convert::From<ferros_core::types::origin::FrameOrigin> for ferros_protocol::frame::FrameOrigin
 pub fn ferros_protocol::frame::FrameOrigin::from(ferros_core::types::origin::FrameOrigin) -> Self
@@ -1632,6 +1698,7 @@ pub enum ferros_protocol::FrameStatus
 pub ferros_protocol::FrameStatus::CfiFallback
 pub ferros_protocol::FrameStatus::Complete
 pub ferros_protocol::FrameStatus::InstructionAnalysis
+pub ferros_protocol::FrameStatus::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::types::stack::FrameStatus> for ferros_protocol::frame::FrameStatus
 pub fn ferros_protocol::frame::FrameStatus::from(ferros_core::types::stack::FrameStatus) -> Self
 pub enum ferros_protocol::HitCondition
@@ -1641,10 +1708,14 @@ pub ferros_protocol::HitCondition::GreaterOrEqual
 pub ferros_protocol::HitCondition::GreaterOrEqual::count: u64
 pub ferros_protocol::HitCondition::Multiple
 pub ferros_protocol::HitCondition::Multiple::count: u64
+pub ferros_protocol::HitCondition::Unrecognized
+pub ferros_protocol::HitCondition::Unrecognized::fields: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ferros_protocol::HitCondition::Unrecognized::op: alloc::string::String
 impl core::convert::From<ferros_core::session::breakpoints::HitCondition> for ferros_protocol::breakpoint::HitCondition
 pub fn ferros_protocol::breakpoint::HitCondition::from(ferros_core::session::breakpoints::HitCondition) -> Self
-impl core::convert::From<ferros_protocol::breakpoint::HitCondition> for ferros_core::session::breakpoints::HitCondition
-pub fn ferros_core::session::breakpoints::HitCondition::from(ferros_protocol::breakpoint::HitCondition) -> Self
+impl core::convert::TryFrom<&ferros_protocol::breakpoint::HitCondition> for ferros_core::session::breakpoints::HitCondition
+pub type ferros_core::session::breakpoints::HitCondition::Error = ferros_core::error::DebuggerError
+pub fn ferros_core::session::breakpoints::HitCondition::try_from(&ferros_protocol::breakpoint::HitCondition) -> core::result::Result<Self, ferros_core::error::DebuggerError>
 impl core::fmt::Display for ferros_protocol::breakpoint::HitCondition
 pub fn ferros_protocol::breakpoint::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_protocol::Message
@@ -1701,10 +1772,15 @@ pub ferros_protocol::ResponseData::StepFilter(ferros_protocol::payloads::StepFil
 pub ferros_protocol::ResponseData::Stop(ferros_protocol::stop::Stop)
 pub ferros_protocol::ResponseData::ThreadSelected(ferros_protocol::payloads::ThreadSelected)
 pub ferros_protocol::ResponseData::ThreadsList(ferros_protocol::payloads::ThreadsList)
+pub ferros_protocol::ResponseData::Unrecognized
+pub ferros_protocol::ResponseData::Unrecognized::data: serde_json::value::Value
+pub ferros_protocol::ResponseData::Unrecognized::name: alloc::string::String
 pub ferros_protocol::ResponseData::ValueChildren(ferros_protocol::payloads::ValueChildrenPage)
 pub ferros_protocol::ResponseData::Watchpoint(ferros_protocol::watchpoint::Watchpoint)
 pub ferros_protocol::ResponseData::WatchpointDeleted(ferros_protocol::watchpoint::WatchpointDeleted)
 pub ferros_protocol::ResponseData::WatchpointsList(ferros_protocol::watchpoint::WatchpointsList)
+impl ferros_protocol::envelope::ResponseData
+pub const ferros_protocol::envelope::ResponseData::NAMES: [&str; 34]
 pub enum ferros_protocol::ResponseKind
 pub ferros_protocol::ResponseKind::Response
 #[non_exhaustive] pub enum ferros_protocol::StopReason
@@ -1717,25 +1793,30 @@ pub ferros_protocol::StopReason::Other
 pub ferros_protocol::StopReason::Panic
 pub ferros_protocol::StopReason::Signal
 pub ferros_protocol::StopReason::SingleStep
+pub ferros_protocol::StopReason::Unrecognized(alloc::string::String)
 pub ferros_protocol::StopReason::Watchpoint
 impl ferros_protocol::stop::StopReason
-pub fn ferros_protocol::stop::StopReason::is_terminal(self) -> bool
+pub const ferros_protocol::stop::StopReason::ALL: [Self; 10]
+pub fn ferros_protocol::stop::StopReason::is_terminal(&self) -> bool
 pub enum ferros_protocol::SymbolLanguage
 pub ferros_protocol::SymbolLanguage::C
 pub ferros_protocol::SymbolLanguage::Cpp
 pub ferros_protocol::SymbolLanguage::Rust
 pub ferros_protocol::SymbolLanguage::Unknown
+pub ferros_protocol::SymbolLanguage::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::types::symbols::SymbolLanguage> for ferros_protocol::frame::SymbolLanguage
 pub fn ferros_protocol::frame::SymbolLanguage::from(ferros_core::types::symbols::SymbolLanguage) -> Self
 pub enum ferros_protocol::SymbolSource
 pub ferros_protocol::SymbolSource::DebugInfo
 pub ferros_protocol::SymbolSource::SymbolTable
+pub ferros_protocol::SymbolSource::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::types::symbols::SymbolSource> for ferros_protocol::frame::SymbolSource
 pub fn ferros_protocol::frame::SymbolSource::from(ferros_core::types::symbols::SymbolSource) -> Self
 pub enum ferros_protocol::VariableScope
 pub ferros_protocol::VariableScope::Argument
 pub ferros_protocol::VariableScope::Local
 pub ferros_protocol::VariableScope::Static
+pub ferros_protocol::VariableScope::Unrecognized(alloc::string::String)
 pub struct ferros_protocol::AsyncBacktrace
 pub ferros_protocol::AsyncBacktrace::frames: alloc::vec::Vec<ferros_protocol::async_task::AsyncFrame>
 pub ferros_protocol::AsyncBacktrace::task_id: u64

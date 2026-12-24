@@ -183,7 +183,7 @@ impl Debugger
                         if frame.origin == FrameOrigin::User && shown.len() < limit {
                             shown.push(frame);
                         } else {
-                            hidden.add(frame.origin);
+                            hidden.add(&frame.origin);
                         }
                     }
                     bundle.frames = Some(shown);

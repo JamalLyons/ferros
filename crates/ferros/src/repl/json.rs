@@ -126,7 +126,7 @@ impl BatchSkip
     /// error first and sets `*ok = false`.
     pub fn intercept(&mut self, line: &str, out: &mut dyn Write, ok: &mut bool) -> bool
     {
-        let Some(reason) = self.terminal_stop else {
+        let Some(reason) = self.terminal_stop.clone() else {
             return false;
         };
         let Some((name, _)) = super::split_line(line) else {
@@ -149,7 +149,7 @@ impl BatchSkip
             return;
         }
         self.terminal_stop = match result {
-            Ok(ResponseData::Stop(stop)) => stop.terminal.then_some(stop.reason),
+            Ok(ResponseData::Stop(stop)) => stop.terminal.then(|| stop.reason.clone()),
             Ok(ResponseData::Launched(_)) => None,
             _ => terminal_stop_reason(controller),
         };
@@ -158,7 +158,7 @@ impl BatchSkip
     /// Flush any remaining skipped commands at the end of input.
     pub fn finish(&mut self, out: &mut dyn Write, ok: &mut bool)
     {
-        if let Some(reason) = self.terminal_stop
+        if let Some(reason) = self.terminal_stop.clone()
             && flush_skipped(&mut self.skipped, reason, out)
         {
             *ok = false;

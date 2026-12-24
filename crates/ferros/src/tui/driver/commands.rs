@@ -87,7 +87,7 @@ impl Serve
                 console.error = Some(error.to_string());
                 console.hint = error.0.remedy().map(str::to_owned);
                 self.send(Update::Console(console));
-                if let Some(quit) = self.released {
+                if let Some(quit) = self.released.clone() {
                     // A failed detach that still released the process ends the session.
                     updates.push(Update::Released(quit));
                 }
@@ -137,7 +137,7 @@ impl Serve
         if ctx.quit {
             // `detach` released the process (even when it then failed): the session ends.
             self.released = Some(match &result {
-                Ok(ResponseData::Quit(quit)) => *quit,
+                Ok(ResponseData::Quit(quit)) => quit.clone(),
                 _ => Quit::from(None),
             });
         }

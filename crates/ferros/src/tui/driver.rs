@@ -931,7 +931,7 @@ impl Serve
             }
         }
         match &released {
-            Ok(quit) => self.send(Update::Released(*quit)),
+            Ok(quit) => self.send(Update::Released(quit.clone())),
             Err(error) => self.send(Update::Failed(format!("releasing the process: {error}"))),
         }
         released

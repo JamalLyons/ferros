@@ -61,6 +61,55 @@ pub fn decode<T: DeserializeOwned>(object: &Map<String, Value>) -> Result<T, Str
     T::deserialize(Value::Object(object.clone())).map_err(|error| error.to_string())
 }
 
+/// Read a request's `hit_condition`. [`HitCondition`] accepts an `op` it does not know, for
+/// responses; a request refuses one.
+fn strict_hit_condition<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<HitCondition>, D::Error>
+{
+    #[derive(Deserialize)]
+    #[serde(tag = "op", rename_all = "snake_case")]
+    enum Known
+    {
+        Equal
+        {
+            count: u64
+        },
+        GreaterOrEqual
+        {
+            count: u64
+        },
+        Multiple
+        {
+            count: u64
+        },
+    }
+    Ok(Option::<Known>::deserialize(deserializer)?.map(|known| match known {
+        Known::Equal { count } => HitCondition::Equal { count },
+        Known::GreaterOrEqual { count } => HitCondition::GreaterOrEqual { count },
+        Known::Multiple { count } => HitCondition::Multiple { count },
+    }))
+}
+
+/// Read a request's `origin`. [`FrameOrigin`] accepts a value it does not know, for
+/// responses; a request refuses one.
+fn strict_origin<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<FrameOrigin>, D::Error>
+{
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Known
+    {
+        User,
+        Std,
+        Dependency,
+        Unknown,
+    }
+    Ok(Option::<Known>::deserialize(deserializer)?.map(|known| match known {
+        Known::User => FrameOrigin::User,
+        Known::Std => FrameOrigin::Std,
+        Known::Dependency => FrameOrigin::Dependency,
+        Known::Unknown => FrameOrigin::Unknown,
+    }))
+}
+
 /// A target address in a structured argument: a JSON unsigned integer, or a string
 /// holding `0x`-prefixed hex or decimal (`_` separators allowed). Serialized as `"0x..."`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -145,7 +194,7 @@ pub struct BreakParams
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<AddressParam>,
     /// When a hit stops (`{"op": "equal" | "greater_or_equal" | "multiple", "count": n}`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "strict_hit_condition", skip_serializing_if = "Option::is_none")]
     pub hit_condition: Option<HitCondition>,
     /// A value condition, `<path> <op> <literal>` (`i == 7`), as after the CLI's `if`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -286,7 +335,7 @@ pub struct DisassembleParams
 /// ```json
 /// {"limit": 8, "origin": "user"}
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacktraceParams
 {
@@ -296,7 +345,7 @@ pub struct BacktraceParams
     pub limit: Option<u64>,
     /// Return only frames of this origin (`bt --user` is `"user"`); the others are
     /// counted per origin in the reply's `hidden`. Every frame when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "strict_origin", skip_serializing_if = "Option::is_none")]
     pub origin: Option<FrameOrigin>,
 }
 

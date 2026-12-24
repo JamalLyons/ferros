@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::hex::{HexAddress, HexFrameId};
 
 /// Whether a frame has its own stack storage (`kind`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FrameKind
 {
@@ -17,10 +17,13 @@ pub enum FrameKind
     Physical,
     /// A frame synthesized from inlining information.
     Inlined,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 /// Where a frame's function name came from (`symbol_source`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SymbolSource
 {
@@ -28,6 +31,9 @@ pub enum SymbolSource
     DebugInfo,
     /// The image's symbol table only.
     SymbolTable,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<ferros_core::SymbolSource> for SymbolSource
@@ -42,7 +48,7 @@ impl From<ferros_core::SymbolSource> for SymbolSource
 }
 
 /// The language of a frame's function (`language`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SymbolLanguage
 {
     /// Rust.
@@ -57,6 +63,9 @@ pub enum SymbolLanguage
     /// Not known.
     #[serde(rename = "unknown")]
     Unknown,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<ferros_core::SymbolLanguage> for SymbolLanguage
@@ -73,7 +82,7 @@ impl From<ferros_core::SymbolLanguage> for SymbolLanguage
 }
 
 /// How the unwinder recovered a frame (`status`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FrameStatus
 {
@@ -83,6 +92,9 @@ pub enum FrameStatus
     CfiFallback,
     /// Recovered by analysing instructions.
     InstructionAnalysis,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<ferros_core::FrameStatus> for FrameStatus
@@ -98,7 +110,7 @@ impl From<ferros_core::FrameStatus> for FrameStatus
 }
 
 /// Whose code a frame runs (`origin`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FrameOrigin
 {
@@ -110,6 +122,9 @@ pub enum FrameOrigin
     Dependency,
     /// Not known (no source file and a name outside the standard library).
     Unknown,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<ferros_core::FrameOrigin> for FrameOrigin

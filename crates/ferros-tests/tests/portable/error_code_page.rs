@@ -14,7 +14,7 @@ fn every_code_has_a_row_on_the_error_code_page_with_its_remedy()
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/error-codes.md");
     let page = fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
     for code in ErrorCode::ALL {
-        assert_eq!(ErrorObject::new(code, "m").remedy(), code.remedy(), "{code}");
+        assert_eq!(ErrorObject::new(code.clone(), "m").remedy(), code.remedy(), "{code}");
         let prefix = format!("| `{code}` | `{}` |", code.json_rpc_code());
         let rows: Vec<&str> = page.lines().filter(|line| line.starts_with(&prefix)).collect();
         assert_eq!(rows.len(), 1, "error-codes.md needs one row starting {prefix}");

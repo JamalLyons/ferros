@@ -72,6 +72,7 @@ fn stop_reason_and_fault_kind_names()
         (StopReason::Breakpoint, "breakpoint"),
         (StopReason::Panic, "panic"),
         (StopReason::SingleStep, "single_step"),
+        (StopReason::Watchpoint, "watchpoint"),
         (StopReason::Signal, "signal"),
         (StopReason::Fault, "fault"),
         (StopReason::Interrupted, "interrupted"),
@@ -79,6 +80,7 @@ fn stop_reason_and_fault_kind_names()
         (StopReason::Killed, "killed"),
         (StopReason::Other, "other"),
     ];
+    assert_eq!(reasons.clone().map(|(reason, _)| reason), StopReason::ALL);
     for (reason, name) in reasons {
         golden(&reason, &format!("\"{name}\""));
     }

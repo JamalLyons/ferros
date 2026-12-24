@@ -7,6 +7,7 @@
 
 use ferros_controller::StopDetails;
 use ferros_core::StopEvent;
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::agent::AgentStop;
@@ -17,7 +18,7 @@ use crate::variable::Variable;
 use crate::watchpoint::WatchpointHit;
 
 /// Why the target stopped (`reason`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum StopReason
@@ -42,20 +43,38 @@ pub enum StopReason
     Killed,
     /// Any other stop.
     Other,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl StopReason
 {
-    /// `true` for [`Exited`](Self::Exited) and [`Killed`](Self::Killed).
+    /// Every reason this build knows, in contract order.
+    pub const ALL: [Self; 10] = [
+        Self::Breakpoint,
+        Self::Panic,
+        Self::SingleStep,
+        Self::Watchpoint,
+        Self::Signal,
+        Self::Fault,
+        Self::Interrupted,
+        Self::Exited,
+        Self::Killed,
+        Self::Other,
+    ];
+
+    /// `true` for [`Exited`](Self::Exited) and [`Killed`](Self::Killed): the contract adds
+    /// no other terminal reason, so an unrecognized one is not terminal.
     #[must_use]
-    pub fn is_terminal(self) -> bool
+    pub fn is_terminal(&self) -> bool
     {
         matches!(self, Self::Exited | Self::Killed)
     }
 }
 
 /// The kind of a fault stop (`fault_kind`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaultKind
 {
@@ -67,6 +86,9 @@ pub enum FaultKind
     Arithmetic,
     /// Any other fault.
     Other,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
 }
 
 impl From<ferros_core::FaultKind> for FaultKind
@@ -259,17 +281,31 @@ impl<'de> Deserialize<'de> for Stop
 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error>
     {
-        /// An agent record (no `terminal`) or a v1 stop.
+        /// A v1 stop always has `terminal`; an agent record never does.
         #[derive(Deserialize)]
         #[allow(clippy::large_enum_variant, reason = "lives only while one stop is read")]
         #[serde(untagged)]
         enum Wire
         {
-            Agent(Box<AgentStop>),
             V1(#[serde(with = "StopV1")] Stop),
+            Agent
+            {
+                #[serde(default, rename = "terminal", deserialize_with = "refuse_terminal")]
+                _terminal: (),
+                #[serde(flatten)]
+                record: Box<AgentStop>,
+            },
         }
+
+        /// Runs only when the field is there, so a malformed v1 stop is an error and not
+        /// an agent record without its v1 fields.
+        fn refuse_terminal<'de, D: Deserializer<'de>>(_: D) -> Result<(), D::Error>
+        {
+            Err(D::Error::custom("an agent record has no `terminal`"))
+        }
+
         Ok(match Wire::deserialize(deserializer)? {
-            Wire::Agent(agent) => Stop::from(&*agent),
+            Wire::Agent { record, .. } => Stop::from(&*record),
             Wire::V1(mut stop) => {
                 // A flattened optional bundle reads as present but empty without its fields.
                 if stop.bundle.as_deref().is_some_and(StopBundle::is_empty) {
@@ -288,8 +324,8 @@ impl Stop
     pub fn new(reason: StopReason) -> Self
     {
         Self {
-            reason,
             terminal: reason.is_terminal(),
+            reason,
             thread_id: None,
             pc: None,
             breakpoint_id: None,

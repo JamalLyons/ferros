@@ -933,7 +933,7 @@ fn every_command_returns_its_structured_payload()
     assert_eq!(signals(ok(run("handle"))), []);
     let rule = signals(ok(run("handle 20 pass"))).remove(0);
     assert_eq!(
-        (rule.signal, rule.action),
+        (rule.signal, rule.action.clone()),
         (20, ferros_protocol::payloads::SignalAction::Pass)
     );
     assert_eq!(signals(ok(run("handle"))), [rule]);
@@ -1205,7 +1205,7 @@ fn json_batch_runs_lifecycle_commands_and_relaunch_after_exit()
             Message::Error(err) => Some(format!(
                 "err:{}:{:?}:{:?}",
                 err.error.code,
-                err.error.detail.as_deref().and_then(|d| d.reason),
+                err.error.detail.as_deref().and_then(|d| d.reason.clone()),
                 err.error.detail.as_deref().and_then(|d| d.skipped.as_deref())
             )),
             Message::Event(_) => None,

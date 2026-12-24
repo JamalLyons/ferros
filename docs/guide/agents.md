@@ -142,7 +142,7 @@ ferros launch --json -c 'break src/main.rs:95 log sum={running_sum} collect wher
 {"version":1,"kind":"event","event":"log_report","data":{"breakpoint_id":1,"hits":16,"series":[{"path":"running_sum","first":"5","last":"1280","distinct":16,"runs":[{"value":"5","count":1},{"value":"20","count":1}]}],"samples":[{"hit":11,"thread_id":6147,"text":"sum=605"}]}}
 ```
 
-Each `{path}` gets a series with its first and last value, how many distinct values it took (counted up to 32) and run-length `runs` (left empty past 32 runs). `where` keeps the message of up to 32 matching hits as `samples`. No `log` event is sent per hit. In `ferros rpc` the report is an `event/log_report` notification; the MCP `break` tool takes `log_message`, `collect: true` and `where`.
+Each `{path}` gets a series with its first and last value, how many distinct values it took (counted up to 32) and run-length `runs` (left empty past 32 runs). `where` keeps the message of up to 32 matching hits as `samples`. No `log` event is sent per hit. Editing a breakpoint while the program runs sends the report early, and a later one counts the hits after it. In `ferros rpc` the report is an `event/log_report` notification; the MCP `break` tool takes `log_message`, `collect: true` and `where`.
 
 ### Stepping with `--delta` and `pin`
 

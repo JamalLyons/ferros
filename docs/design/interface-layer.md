@@ -217,7 +217,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 
 **`"other"` may become specific.** A stop or fault reported as `"other"` can get its own value in a later release.
 
-**Requests are not open.** A server may refuse a request with a field or value it does not know (`invalid_argument`, or `unknown_command` for a command). A client that uses a newer request field must handle an older ferros refusing it.
+**Requests are not open.** A server may refuse a request with a field or value it does not know (`invalid_argument`, `unknown_command` for a command, or `unsupported_version`). It may also ignore an unknown field beside `command`, so a success does not prove that the field was understood. A client that uses a newer request field must handle both from an older ferros.
 
 `ferros-protocol`'s own client types do not follow these rules yet: they fail on an unknown value, and on an unknown field in the agent view ([#1444](https://github.com/JamalLyons/ferros/issues/1444)).
 
@@ -226,7 +226,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 A session debugs one process at a time. Every `stop`, `continued` and `exited` is about that process, and only `run` or `start` after it ended gives the session another one.
 
 - **`fork` (and `posix_spawn`):** the client gets no event. The child runs without the debugger: it does not stop at breakpoints, a crash in it is not a stop, and its exit is not reported. A child that inherits the captured stdout or stderr still writes to it, so its text arrives in `output` events, which do not say which process wrote it.
-- **`exec`:** today the process ends when it replaces its program: the client gets a terminal stop with `"reason": "killed"` and `"signal": 5`, and the new program never runs. This is a bug ([#1394](https://github.com/JamalLyons/ferros/issues/1394)). Once it is fixed, `exec` will be a stop with a new `reason`, `terminal` `false`, and the same `pid`.
+- **`exec`:** today the process ends when it replaces its program: the client gets a terminal stop (in the interactive modes, an `exited` event) with `"reason": "killed"` and `"signal": 5`, and the new program never runs. This is a bug ([#1394](https://github.com/JamalLyons/ferros/issues/1394)). Once it is fixed, `exec` will be a stop with a new `reason` and `terminal` `false`, and the process keeps its `pid`.
 
 ### Envelopes
 
@@ -582,7 +582,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`exited` (event):** `{ "reason": "exited" | "killed", "exit_code": i32 | null, "signal": i32 | null }`.
 - **`output_dropped` (event):** `{ "bytes": u64 }` (program output dropped at this point in the stream to keep the controller queue within its memory bound).
 - **`log` (event):** `{ "breakpoint_id": u64, "thread_id": u64, "text": string, "dropped_before": u64 }` (a logpoint hit; the program did not stop; [#594](https://github.com/JamalLyons/ferros/issues/594)). A `breakpoint` object adds `"condition"` and `"log_message"` strings when set, and a breakpoint stop whose condition could not be evaluated says why in `detail`.
-- **`log_report` (event):** `{ "breakpoint_id": u64, "hits": u64, "series"?: [{ "path", "first", "last": string, "distinct": usize, "distinct_capped"?: bool, "runs"?: [{ "value": string, "count": u64 }] }], "samples"?: [{ "hit": u64, "thread_id": u64, "text": string }], "samples_dropped"?: u64 }` (the hits of a `collect` logpoint since the last stop, sent at the next stop or exit).
+- **`log_report` (event):** `{ "breakpoint_id": u64, "hits": u64, "series"?: [{ "path", "first", "last": string, "distinct": usize, "distinct_capped"?: bool, "runs"?: [{ "value": string, "count": u64 }] }], "samples"?: [{ "hit": u64, "thread_id": u64, "text": string }], "samples_dropped"?: u64 }` (the hits of a `collect` logpoint since its last report). It is sent at the next stop or exit, and also when a breakpoint is edited while the program runs, so one run can send several: add them up.
 - **`status`:** `{ "state": "not_started" | "stopped" | "running" | "exited", "pid": u32 | null, "ownership": "launched" | "attached" | null, "selected_thread": u64 | null, "at_entry": bool, "last_stop": Stop | null }`.
 - **`quit`:** `{ "action": "killed" | "detached" | "detached_suspended" | "none", "pid": u32 | null }` (also the answer to `detach`; only `detach --suspended` gives `detached_suspended`).
 - **`breakpoint_deleted`:** `{ "id": u64 }`.

@@ -274,7 +274,7 @@ The events are:
 | `event/output` | The program wrote to a captured stdout or stderr. |
 | `event/output_dropped` | Some of that output was discarded because too much was waiting to be read. |
 | `event/log` | A logpoint was hit. |
-| `event/log_report` | The program stopped or ended after a logpoint with `collect` was hit. Sums up its hits. |
+| `event/log_report` | The program stopped or ended, or a breakpoint was edited while it ran, after a logpoint with `collect` was hit. Sums up the hits since the last report. |
 | `event/breakpoint` | A breakpoint changed outside a request's own response. |
 
 ### How interactive sessions handle a running program

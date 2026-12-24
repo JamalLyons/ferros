@@ -153,7 +153,7 @@ pub enum OutputStream
     Stdout,
     /// Standard error.
     Stderr,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }
@@ -358,7 +358,7 @@ pub enum BreakpointEventReason
     Changed,
     /// A breakpoint was removed.
     Removed,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }
@@ -386,7 +386,7 @@ pub enum State
     Running,
     /// The process ended.
     Exited,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }
@@ -462,7 +462,7 @@ pub enum Ownership
     Launched,
     /// Taken over by `attach` while it ran.
     Attached,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }
@@ -494,7 +494,7 @@ pub enum QuitAction
     DetachedSuspended,
     /// There was no process to release.
     None,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }
@@ -585,7 +585,7 @@ pub enum StepFilterLevel
     Std,
     /// Run over the standard library and dependencies.
     Deps,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }
@@ -629,7 +629,7 @@ pub enum SignalAction
     Stop,
     /// Pass the signal on without a stop.
     Pass,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }
@@ -1004,7 +1004,7 @@ pub enum ImageRole
     MainExecutable,
     /// Any other image.
     Library,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }
@@ -1035,7 +1035,7 @@ pub enum BuildIdInfo
     Unknown,
     /// The image records none.
     Absent,
-    /// A `kind` this build does not know, as received ([`open`](crate::open)).
+    /// A `kind` this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized
     {
@@ -1359,7 +1359,7 @@ pub enum QueryAnswer
         /// Elements of any other variant.
         other: u64,
     },
-    /// A `kind` this build does not know, as received ([`open`](crate::open)).
+    /// A `kind` this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized
     {
@@ -1511,7 +1511,7 @@ pub enum DeltaFallback
     MissingCfa,
     /// Caller passed `--full` (`full: true`).
     ExplicitFull,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }

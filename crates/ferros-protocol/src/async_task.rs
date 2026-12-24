@@ -31,7 +31,7 @@ pub enum AsyncTaskState
     Complete,
     /// Any other state reported by a newer engine.
     Other,
-    /// A value this build does not know, as received ([`open`](crate::open)).
+    /// A value this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized(String),
 }
@@ -308,7 +308,7 @@ pub enum CoroutineState
     },
     /// Any other state reported by a newer engine.
     Other,
-    /// A `kind` this build does not know, as received ([`open`](crate::open)).
+    /// A `kind` this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized
     {

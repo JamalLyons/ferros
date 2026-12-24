@@ -34,7 +34,7 @@ pub enum BreakpointLocation
         /// The address.
         address: HexAddress,
     },
-    /// A `kind` this build does not know, as received ([`open`](crate::open)).
+    /// A `kind` this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized
     {
@@ -150,7 +150,7 @@ pub enum HitCondition
         /// The divisor (at least 1).
         count: u64,
     },
-    /// An `op` this build does not know, as received ([`open`](crate::open)).
+    /// An `op` this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized
     {

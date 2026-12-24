@@ -177,7 +177,7 @@ fn terminal_stop_reason(controller: &Controller) -> Option<StopReason>
         .last_stop
         .as_ref()
         .map(|event| Stop::from(event).reason)
-        .filter(|reason| reason.is_terminal())
+        .filter(StopReason::is_terminal)
         .unwrap_or(StopReason::Exited);
     Some(reason)
 }

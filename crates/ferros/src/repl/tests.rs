@@ -936,7 +936,7 @@ fn every_command_returns_its_structured_payload()
         (rule.signal, rule.action.clone()),
         (20, ferros_protocol::payloads::SignalAction::Pass)
     );
-    assert_eq!(signals(ok(run("handle"))), [rule]);
+    assert_eq!(signals(ok(run("handle"))), vec![rule]);
     assert_eq!(
         run("handle 20 ignore").map_err(|error| error.0.code),
         Err(ErrorCode::InvalidArgument)

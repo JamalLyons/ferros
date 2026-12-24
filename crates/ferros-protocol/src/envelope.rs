@@ -236,7 +236,7 @@ pub enum ResponseData
     PinDeleted(PinDeleted),
     /// Every active pinned expression (added after v1 shipped).
     PinsList(PinsList),
-    /// A response this build does not know, as received ([`open`](crate::open)).
+    /// A response this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized
     {
@@ -356,7 +356,7 @@ pub enum EventData
     Log(Log),
     /// An aggregated summary of a `collect` logpoint, emitted at the next stop or exit.
     LogReport(LogReport),
-    /// An event this build does not know, as received ([`open`](crate::open)).
+    /// An event this build does not know, as received ([`open`]).
     #[serde(untagged)]
     Unrecognized
     {

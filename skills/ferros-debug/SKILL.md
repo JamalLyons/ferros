@@ -39,7 +39,7 @@ ferros launch --json -c 'break my_crate::parse' -c 'continue --show operands,loc
 - `break` takes a function path (`my_crate::module::func`), `file:line` (`src/parse.rs:42`), or either with `if <path> <op> <literal>` and `hits <op> <n>`. A breakpoint response whose `data.sites` is empty and whose `data.pending` is a string did not resolve: fix the function path or file name before continuing, or the program runs to the end.
 - At a stop, `print <path>` (`print config.items[0]`, `print *node`), `bt --user`, `frame <n>`, `next`, `step` and `finish` work as usual.
 
-Output: a `launched` event, then one `response` or `error` line per command, with the program's stdout and stderr as `output` events in between. `data.reason` is `breakpoint`, `watchpoint`, `panic`, `single_step`, `signal`, `fault`, `interrupted`, `exited`, `killed` or `other`. After an `exited` or `killed` stop, remaining commands that need a live process are skipped together with one `not_attached` error (`error.detail.skipped`). The exit status is 0 when every command succeeded and 1 otherwise.
+Output: a `launched` event, then one `response` or `error` line per command, with the program's stdout and stderr as `output` events in between. `data.reason` is `breakpoint`, `watchpoint`, `panic`, `single_step`, `signal`, `fault`, `interrupted`, `exited`, `killed` or `other`. A newer ferros may send others: only `exited` and `killed` mean the program ended. After an `exited` or `killed` stop, remaining commands that need a live process are skipped together with one `not_attached` error (`error.detail.skipped`). The exit status is 0 when every command succeeded and 1 otherwise.
 
 Then pick the recipe that fits the question, so you do not stop or print once per item:
 

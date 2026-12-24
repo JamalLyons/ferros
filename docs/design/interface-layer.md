@@ -191,10 +191,42 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 
 ### Versioning and Encoding Conventions
 
-- **`version` field:** Every envelope includes `"version": 1` (unsigned 32-bit integer). Additive optional fields preserve `version: 1`; breaking field removals, renames, or semantic changes increment `version`.
+- **`version` field:** Every envelope includes `"version": 1` (unsigned 32-bit integer). New fields and new string values in responses and events keep `version: 1` ([How v1 Grows](#how-v1-grows)); a removal, a rename or a change of meaning increments it.
 - **Addresses:** Encoded as lowercase `0x`-prefixed hex strings without zero-padding (e.g. `"0x100003f40"`, the `{:#x}` form `describe_stop` uses). This deliberately differs from `Address::Display`, the REPL's register, memory and backtrace text, and DAP, which pad to 16 digits; JSON never pads (see [Cross-surface consistency](#cross-surface-consistency-669)).
 - **Large identifiers:** `FrameId` is `u128` (`crates/ferros-core/src/types/stack.rs`), which exceeds JSON's exact 53-bit integer range. `FrameId` is always serialized as a lowercase hex string (`"0x..."`). `pid` (`u32`), `thread_id` (`u64`), `breakpoint_id` (`u64`), `hit_count` (`u64`), and `children_handle` (`u64`) are JSON numbers.
 - **No prompts or ANSI escapes:** JSON output is compact single-line JSON (`serde_json::to_string`), newline-terminated, with zero prompts or color codes. Logs remain file-only (`ferros-utils`).
+
+### How v1 Grows
+
+`"version": 1` is a promise to clients: what a message says today keeps its name and meaning. Responses and events still gain things without a new version, so a client must be ready for them ([#1393](https://github.com/JamalLyons/ferros/issues/1393)).
+
+**Responses and events are open.** A client must ignore a field it does not know, and must accept a string value it does not know wherever this document lists values, unless it says the list is closed. Keep the raw text, so a log or an error message can show it. What to do with an unknown value:
+
+| Unknown | Treat it as |
+|---|---|
+| `reason` of a `stop` | A stop with the program still alive. |
+| `event` | Nothing: skip it. In `ferros rpc` this is a notification with an unknown `event/<name>` method. |
+| error `code` | A failure of that command: show `message`, and `detail.remedy` when present. |
+| `fault_kind` | `"other"`. |
+| Any other listed value (such as a frame's `origin`) | Unknown: do not fail the message. |
+
+**These lists are closed** within v1:
+
+- `kind`: `"response"`, `"event"` and `"error"`.
+- The reasons that end the program: `"exited"` and `"killed"`. A new reason is never terminal, so a reader of the agent view, which has no `terminal` field, can rely on these two.
+
+**`"other"` may become specific.** A stop or fault reported as `"other"` can get its own value in a later release.
+
+**Requests are not open.** A server may refuse a request with a field or value it does not know (`invalid_argument`, `unknown_command` for a command, or `unsupported_version`). It may also ignore an unknown field beside `command`, so a success does not prove that the field was understood. A client that uses a newer request field must handle both from an older ferros.
+
+`ferros-protocol`'s own client types do not follow these rules yet: they fail on an unknown value, and on an unknown field in the agent view ([#1444](https://github.com/JamalLyons/ferros/issues/1444)).
+
+### One Session, One Process
+
+A session debugs one process at a time. Every `stop`, `continued` and `exited` is about that process, and only `run` or `start` after it ended gives the session another one.
+
+- **`fork` (and `posix_spawn`):** the client gets no event. The child runs without the debugger: it does not stop at breakpoints, a crash in it is not a stop, and its exit is not reported. A child that inherits the captured stdout or stderr still writes to it, so its text arrives in `output` events, which do not say which process wrote it.
+- **`exec`:** today the process ends when it replaces its program: the client gets a terminal stop (in the interactive modes, an `exited` event) with `"reason": "killed"` and `"signal": 5`, and the new program never runs. This is a bug ([#1394](https://github.com/JamalLyons/ferros/issues/1394)). Once it is fixed, `exec` will be a stop with a new `reason` and `terminal` `false`, and the process keeps its `pid`.
 
 ### Envelopes
 
@@ -253,7 +285,7 @@ The same objects are JSON-lines `args` and JSON-RPC `params`. Every command stil
 |---|---|---|---|
 | `version` | `u32` | required | Fixed to `1`. |
 | `kind` | `"event"` | required | Discriminator. |
-| `event` | `string` | required | Event name: `"launched"`, `"attached"`, `"stopped"`, `"continued"`, `"exited"`, `"output"`, `"output_dropped"`, `"breakpoint"`, `"log"`. |
+| `event` | `string` | required | Event name: `"launched"`, `"attached"`, `"stopped"`, `"continued"`, `"exited"`, `"output"`, `"output_dropped"`, `"breakpoint"`, `"log"`, `"log_report"`. |
 | `data` | `object` | required | Event payload. |
 
 ```json
@@ -284,7 +316,7 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 
 | Field | Type | Description |
 |---|---|---|
-| `reason` | `string` | One of `"breakpoint"`, `"panic"`, `"single_step"`, `"signal"`, `"fault"`, `"interrupted"`, `"exited"`, `"killed"`, `"other"`. |
+| `reason` | `string` | One of `"breakpoint"`, `"panic"`, `"single_step"`, `"watchpoint"`, `"signal"`, `"fault"`, `"interrupted"`, `"exited"`, `"killed"`, `"other"`. |
 | `terminal` | `bool` | `true` for `"exited"` and `"killed"` (`StopEvent::is_terminal()`), `false` otherwise. |
 | `thread_id` | `u64 \| null` | Stopping thread (`StopEvent::thread()`), if any. |
 | `pc` | `string \| null` | Hex PC at stop. For `Breakpoint` and `Panic` this is the trap address `Session::wait` returns after `Arch::pc_after_trap` (the address `breakpoint_hit` matches), not the raw `Backend::wait` value; for `SingleStep`/`Fault`, the thread's PC when available. |
@@ -296,6 +328,8 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`), or the decoded panic message for `"panic"`. |
 | `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. |
 | `source_line` | `string \| null` | The raw source line text, trailing whitespace trimmed, when `location.file` is absolute and readable; `null` otherwise. Unlike the REPL, JSON does not prefix the line number. |
+| `watchpoint` | `object` | For `"watchpoint"`: `{ "id": u64, "expression": string, "hit_count": u64, "old": string, "new": string }`, the watchpoint and the value before and after the access. Absent otherwise. |
+| `stop` | `u64` | The session's number for this stop. Absent when unknown. |
 
 ```json
 {
@@ -548,6 +582,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`exited` (event):** `{ "reason": "exited" | "killed", "exit_code": i32 | null, "signal": i32 | null }`.
 - **`output_dropped` (event):** `{ "bytes": u64 }` (program output dropped at this point in the stream to keep the controller queue within its memory bound).
 - **`log` (event):** `{ "breakpoint_id": u64, "thread_id": u64, "text": string, "dropped_before": u64 }` (a logpoint hit; the program did not stop; [#594](https://github.com/JamalLyons/ferros/issues/594)). A `breakpoint` object adds `"condition"` and `"log_message"` strings when set, and a breakpoint stop whose condition could not be evaluated says why in `detail`.
+- **`log_report` (event):** `{ "breakpoint_id": u64, "hits": u64, "series"?: [{ "path", "first", "last": string, "distinct": usize, "distinct_capped"?: bool, "runs"?: [{ "value": string, "count": u64 }] }], "samples"?: [{ "hit": u64, "thread_id": u64, "text": string }], "samples_dropped"?: u64 }` (the hits of a `collect` logpoint since its last report). It is sent at the next stop or exit, and also when a breakpoint is edited while the program runs, so one run can send several: add them up.
 - **`status`:** `{ "state": "not_started" | "stopped" | "running" | "exited", "pid": u32 | null, "ownership": "launched" | "attached" | null, "selected_thread": u64 | null, "at_entry": bool, "last_stop": Stop | null }`.
 - **`quit`:** `{ "action": "killed" | "detached" | "detached_suspended" | "none", "pid": u32 | null }` (also the answer to `detach`; only `detach --suspended` gives `detached_suspended`).
 - **`breakpoint_deleted`:** `{ "id": u64 }`.
@@ -610,7 +645,7 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 - **Requests:** `{ "jsonrpc": "2.0", "id": 1, "method": "break", "params": { "args": "main.rs:10" } }` (or `"params"` matching structured command arguments).
 - **Success response:** `{ "jsonrpc": "2.0", "id": 1, "result": { "version": 1, "type": "breakpoint", "data": { ... } } }`.
 - **Error response:** `{ "jsonrpc": "2.0", "id": 1, "error": { "code": -32008, "message": "No breakpoint with id 99", "data": { "version": 1, "code": "breakpoint_not_found", "detail": { "breakpoint_id": 99 } } } }`.
-- **Asynchronous notifications (no `id`):** `{ "jsonrpc": "2.0", "method": "event/stopped", "params": { "version": 1, ...Stop... } }`, and similarly `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`, `event/breakpoint`, `event/log`.
+- **Asynchronous notifications (no `id`):** `{ "jsonrpc": "2.0", "method": "event/stopped", "params": { "version": 1, ...Stop... } }`, and similarly `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`, `event/breakpoint`, `event/log`, `event/log_report`.
 - **Resilience:** Malformed JSON on stdin returns a `-32700` Parse Error response (`id: null`) and keeps the session alive.
 
 ### 3. As implemented ([#457](https://github.com/JamalLyons/ferros/issues/457))

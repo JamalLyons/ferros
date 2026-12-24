@@ -92,7 +92,7 @@ Replace `src/parse.rs:42` and `./target/debug/my_app` with a source line and bin
 
 Each command answers with one line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol.
 
-`continue`, `next`, `step` and `finish` resume the program. With `--json`, each one answers with a `stop` that says why and where the program stopped: `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and `data.location` names the function, file and line. `ferros rpc` does not hold the reply until the stop: a resume command answers `"state":"running"` at once, and the stop follows as an `event/stopped` notification.
+`continue`, `next`, `step` and `finish` resume the program. With `--json`, each one answers with a `stop` that says why and where the program stopped: `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and `data.location` names the function, file and line. A newer Ferros may send a reason you do not know: the program is still alive unless the reason is `exited` or `killed`. `ferros rpc` does not hold the reply until the stop: a resume command answers `"state":"running"` at once, and the stop follows as an `event/stopped` notification.
 
 ### The agent view
 
@@ -142,7 +142,7 @@ ferros launch --json -c 'break src/main.rs:95 log sum={running_sum} collect wher
 {"version":1,"kind":"event","event":"log_report","data":{"breakpoint_id":1,"hits":16,"series":[{"path":"running_sum","first":"5","last":"1280","distinct":16,"runs":[{"value":"5","count":1},{"value":"20","count":1}]}],"samples":[{"hit":11,"thread_id":6147,"text":"sum=605"}]}}
 ```
 
-Each `{path}` gets a series with its first and last value, how many distinct values it took (counted up to 32) and run-length `runs` (left empty past 32 runs). `where` keeps the message of up to 32 matching hits as `samples`. No `log` event is sent per hit. In `ferros rpc` the report is an `event/log_report` notification; the MCP `break` tool takes `log_message`, `collect: true` and `where`.
+Each `{path}` gets a series with its first and last value, how many distinct values it took (counted up to 32) and run-length `runs` (left empty past 32 runs). `where` keeps the message of up to 32 matching hits as `samples`. No `log` event is sent per hit. Editing a breakpoint while the program runs sends the report early, and a later one counts the hits after it. In `ferros rpc` the report is an `event/log_report` notification; the MCP `break` tool takes `log_message`, `collect: true` and `where`.
 
 ### Stepping with `--delta` and `pin`
 

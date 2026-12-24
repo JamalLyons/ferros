@@ -742,3 +742,34 @@ fn listing_under_a_stripped_host_has_the_loaded_library()
         session.kill().expect("kill");
     });
 }
+
+/// Issue #1390: once the library with the file is loaded and has no code at the line, the
+/// pending reason says that, and no longer blames the program's missing debug info.
+#[test]
+fn a_loaded_library_without_the_line_updates_the_pending_reason()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let host = stripped_host();
+        let mut session = ferros_macos::new_session().expect("session");
+        session.launch(&launch_spec(&host.fixture, tag.as_str())).expect("launch");
+        let past_the_end = session
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "dlopen_lib/lib.rs".into(),
+                line: 99_999,
+            })
+            .expect("pending breakpoint");
+        assert_pending_for_host(&session, &host);
+
+        session.set_breakpoint(library_line()).expect("pending breakpoint");
+        session.resume().expect("resume");
+        let (stop, changes) = wait_for_stop(&mut session);
+        assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+        assert_eq!(changes.len(), 1, "only the other breakpoint resolved: {changes:#?}");
+        let breakpoint = session.breakpoint(past_the_end).expect("listed");
+        let reason = breakpoint.pending.as_deref().expect("still pending");
+        assert!(reason.contains("no code at or after line 99999"), "{reason}");
+        assert!(!reason.contains("No debug information"), "{reason}");
+        session.kill().expect("kill");
+    });
+}

@@ -1539,8 +1539,13 @@ fn late_companion_repairs_the_same_session_lookup()
             file: "frameless_stack.rs".into(),
             line,
         };
-        let error = d.set_breakpoint(location.clone()).expect_err("no companion yet");
-        assert!(matches!(error, DebuggerError::NoDebugInfo { .. }), "{error}");
+        // Pending, since a library could still have the file (#1390); the reason is the
+        // executable's missing debug information.
+        let id = d.set_breakpoint(location.clone()).expect("no companion yet");
+        let reason = d.breakpoint(id).expect("listed").pending.clone().expect("pending");
+        let missing = format!("No debug information for {}: ", fixture.path().display());
+        assert!(reason.starts_with(&missing), "{reason}");
+        d.delete_breakpoint(id).expect("delete the pending breakpoint");
         let frames = d.stack_trace(2).expect("stack trace before installing DWARF");
         assert_eq!(frames.get(1).map(|frame| frame.pc), Some(return_address), "{frames:#?}");
 

@@ -1,0 +1,21 @@
+[package]
+name = "ferros-test-affected"
+version.workspace = true
+rust-version.workspace = true
+edition = "2024"
+publish = false
+description = "Chooses the tests a change can affect, for `just test-affected`."
+license = "Apache-2.0"
+repository = "https://github.com/jamallyons/ferros"
+keywords = ["debugger", "rust", "testing"]
+categories = ["development-tools"]
+
+[dependencies]
+# `span-locations`: byte offsets of tokens outside a procedural macro.
+proc-macro2 = { version = "1.0.103", features = ["span-locations"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+syn = { version = "2.0.110", default-features = false, features = ["full", "parsing", "printing", "visit"] }
+
+[lints]
+workspace = true

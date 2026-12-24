@@ -25,7 +25,7 @@ fn all_fixtures() -> Vec<Fixture>
 {
     vec![
         fixture!("caught_panic"),
-        fixture!("child_process"),
+        fixture!("forked_child"),
         fixture!("dyld_aliases"),
         fixture!("exit_code"),
         fixture!("frameless_stack"),

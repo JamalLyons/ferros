@@ -17,20 +17,13 @@ use ferros_tests::{Fixture, fixture};
 /// How long a test waits for one stop or for output.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// `SIGCHLD` on macOS.
-const SIGCHLD: i32 = 20;
-
-/// The next stop within [`STOP_TIMEOUT`] other than the parent's SIGCHLD, which is reported
-/// until #1391; panics on a timeout.
+/// The next stop within [`STOP_TIMEOUT`]; panics on a timeout.
 fn next_stop(session: &mut Session) -> StopEvent
 {
-    loop {
-        match session.wait(Some(STOP_TIMEOUT)).expect("wait") {
-            Some(StopEvent::Signal { signal: SIGCHLD, .. }) => session.resume().expect("resume from SIGCHLD"),
-            Some(stop) => return stop,
-            None => panic!("no stop within {STOP_TIMEOUT:?}"),
-        }
-    }
+    session
+        .wait(Some(STOP_TIMEOUT))
+        .expect("wait")
+        .unwrap_or_else(|| panic!("no stop within {STOP_TIMEOUT:?}"))
 }
 
 /// Launch the fixture in `mode` with a breakpoint in `hit_me`.
@@ -73,7 +66,7 @@ fn expect_only_the_parent_stops(d: &mut Debuggee, child_output: &str, status: &s
 fn a_breakpoint_reached_by_a_pre_exec_closure_does_not_hang()
 {
     harness::run(|t| {
-        let fixture = fixture!("child_process");
+        let fixture = fixture!("forked_child");
         let mut d = launch_with_breakpoint(t, &fixture, "pre-exec");
         expect_only_the_parent_stops(&mut d, "hit_me: pre_exec", "child status: exit status: 7");
         assert!(d.stdout().contains("exec child ran"), "stdout: {}", d.stdout());
@@ -85,7 +78,7 @@ fn a_breakpoint_reached_by_a_pre_exec_closure_does_not_hang()
 fn other_threads_of_the_parent_run_on()
 {
     harness::run(|t| {
-        let fixture = fixture!("child_process");
+        let fixture = fixture!("forked_child");
         let mut d = launch_with_breakpoint(t, &fixture, "fork-peer");
         expect_only_the_parent_stops(&mut d, "hit_me: child", "child status: exit status: 7");
         assert!(d.stdout().contains("peer ran on"), "stdout: {}", d.stdout());
@@ -98,7 +91,7 @@ fn other_threads_of_the_parent_run_on()
 fn a_crash_of_a_spawned_child_is_not_a_stop_of_the_parent()
 {
     harness::run(|t| {
-        let fixture = fixture!("child_process");
+        let fixture = fixture!("forked_child");
         let mut d = launch_with_breakpoint(t, &fixture, "crash");
         expect_only_the_parent_stops(&mut d, "", "child status: signal: 5 (SIGTRAP)");
     });
@@ -109,7 +102,7 @@ fn a_crash_of_a_spawned_child_is_not_a_stop_of_the_parent()
 fn a_child_keeps_its_own_exception_handler()
 {
     harness::run(|t| {
-        let fixture = fixture!("child_process");
+        let fixture = fixture!("forked_child");
         let mut d = launch_with_breakpoint(t, &fixture, "fork-handler");
         expect_only_the_parent_stops(&mut d, "own handler kept: true", "child status: exit status: 7");
     });
@@ -120,7 +113,7 @@ fn a_child_keeps_its_own_exception_handler()
 fn a_forked_child_ignores_hardware_breakpoints()
 {
     harness::run(|t| {
-        let fixture = fixture!("child_process");
+        let fixture = fixture!("forked_child");
         let mut d = t.launch_with_args(&fixture, &["fork"]);
         let hit_me = function_address(&mut d, &fixture, "hit_me");
         d.set_hardware_breakpoint(BreakpointLocation::Address(hit_me), None)
@@ -135,7 +128,7 @@ fn a_forked_child_ignores_hardware_breakpoints()
 fn a_child_runs_on_from_a_deleted_breakpoint_while_the_parent_is_stopped()
 {
     harness::run(|t| {
-        let fixture = fixture!("child_process");
+        let fixture = fixture!("forked_child");
         let control = ControlDir::new();
         let gate = control.path().join("gate");
         let mut d = t.launch_with_args(&fixture, &["fork-gated", gate.to_str().expect("a UTF-8 path")]);
@@ -171,7 +164,7 @@ fn a_child_runs_on_from_a_deleted_breakpoint_while_the_parent_is_stopped()
 fn stepping_over_a_fork_stays_in_the_parent()
 {
     harness::run(|t| {
-        let fixture = fixture!("child_process");
+        let fixture = fixture!("forked_child");
         // The child ends only after the step: the parent's SIGCHLD would interrupt it.
         let control = ControlDir::new();
         let gate = control.path().join("gate");
@@ -201,7 +194,7 @@ fn stepping_over_a_fork_stays_in_the_parent()
 fn a_thread_started_by_the_child_is_not_held()
 {
     harness::run(|t| {
-        let fixture = fixture!("child_process");
+        let fixture = fixture!("forked_child");
         let mut d = t.launch_with_args(&fixture, &["fork-thread"]);
         d.run_to_marker(&fixture, "call_fork");
         let main = d.selected_thread().expect("a selected thread");

@@ -178,23 +178,23 @@ mod own_exception_port
     /// The port now set for bad accesses.
     pub fn current() -> u32
     {
-        let (mut masks, mut ports) = ([0; 32], [0; 32]);
-        let (mut behaviors, mut flavors) = ([0; 32], [0; 32]);
-        let mut count = 32;
-        // SAFETY: the arrays have room for `count` entries and outlive the call.
+        // One exception type has one entry.
+        let (mut mask, mut port, mut behavior, mut flavor) = (0, 0, 0, 0);
+        let mut count = 1;
+        // SAFETY: every out-pointer has room for the `count` of one entry.
         let kr = unsafe {
             task_get_exception_ports(
                 mach_task_self_,
                 EXC_MASK_BAD_ACCESS,
-                masks.as_mut_ptr(),
+                &raw mut mask,
                 &raw mut count,
-                ports.as_mut_ptr(),
-                behaviors.as_mut_ptr(),
-                flavors.as_mut_ptr(),
+                &raw mut port,
+                &raw mut behavior,
+                &raw mut flavor,
             )
         };
         assert_eq!((kr, count), (0, 1));
-        ports[0]
+        port
     }
 }
 

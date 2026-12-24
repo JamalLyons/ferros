@@ -75,7 +75,7 @@ test = false
 
 [[bin]]
 name = "ferros-fixture-child_process"
-path = "child_process.rs"
+path = "forked_child.rs"
 test = false
 
 [[bin]]

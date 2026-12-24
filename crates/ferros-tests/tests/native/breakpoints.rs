@@ -684,22 +684,12 @@ fn marker_lookup_after_a_breakpoint_write_scans_every_text_region()
 fn forked_child_ignores_parent_breakpoints()
 {
     harness::run(|t| {
-        let fixture = fixture!("child_process");
+        let fixture = fixture!("forked_child");
         let mut d = t.launch_with_args(&fixture, &["fork"]);
         let hit_me = function_address(&mut d, &fixture, "hit_me");
         let id = add(&mut d, hit_me);
 
-        d.resume().expect("resume");
-        let mut stop = next_stop(&mut d);
-        // The parent's SIGCHLD is reported as a stop until #1391.
-        if let StopEvent::Signal { signal: 20, .. } = stop {
-            d.resume().expect("resume from SIGCHLD");
-            stop = next_stop(&mut d);
-        }
-        let StopEvent::Breakpoint { thread, pc } = stop else {
-            panic!("expected the parent's breakpoint, got {stop:?}, stdout: {}", d.stdout());
-        };
-        assert_eq!(pc, hit_me);
+        let thread = run_to(&mut d, hit_me);
         assert!(
             d.threads().expect("threads").contains(&thread),
             "the stop names thread {thread}, which is not the parent's"

@@ -2,7 +2,8 @@
 //!
 //! With `--count`, counts the SIGCHLD, SIGURG and SIGWINCH its handlers get and prints them
 //! at the end. `one_child` runs a child on one line (marker `spawn_child`), then does plain
-//! arithmetic on the next two (markers `after_child` and `arithmetic`).
+//! arithmetic on the next two (markers `after_child` and `arithmetic`). Marker
+//! `raise_signals` is where it raises the two.
 #[cfg(target_os = "macos")]
 fn main()
 {
@@ -16,7 +17,7 @@ fn main()
         run_child();
     }
     std::hint::black_box(one_child(std::hint::black_box(20)));
-    diagnostics::raise_sigurg_and_sigwinch().expect("raise signals");
+    diagnostics::raise_sigurg_and_sigwinch().expect("raise signals"); // BREAK: raise_signals
     if count {
         let [child, urgent, window] = diagnostics::harmless_signals();
         println!("handled: SIGCHLD {child}, SIGURG {urgent}, SIGWINCH {window}");

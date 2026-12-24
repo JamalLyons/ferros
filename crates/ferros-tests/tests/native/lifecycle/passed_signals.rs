@@ -127,3 +127,39 @@ fn an_interrupt_stops_a_program_under_a_stream_of_passed_signals()
         assert_reaped(pid);
     });
 }
+
+/// `stepi` over the system call that raises a passed signal stops right after the call: the
+/// signal's stop comes once the call has finished, and stepping again would run an
+/// instruction the caller never sees.
+#[test]
+fn stepping_an_instruction_that_raises_a_passed_signal_runs_only_that_one()
+{
+    harness::run(|t| {
+        const SVC: [u8; 4] = [0x01, 0x10, 0x00, 0xd4];
+        let mut d = t.launch_with_args_to_marker(&fixture!("child_processes"), &["--count"], "raise_signals");
+        let mut calls = 0;
+        for _ in 0..5000 {
+            let thread = d.selected_thread().expect("thread");
+            let pc = d.read_registers().expect("registers").pc;
+            let system_call = d.read_memory(pc, 4).expect("instruction") == SVC;
+            d.step_instruction(thread).expect("stepi");
+            let stop = d.wait(Some(TIMEOUT)).expect("wait");
+            assert_eq!(stop, Some(StopEvent::SingleStep { thread }));
+            if system_call {
+                let after = d.read_registers().expect("registers").pc;
+                assert_eq!(after.value(), pc.value() + 4, "stepi over svc {calls} at {pc}");
+                calls += 1;
+                if calls == 2 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(calls, 2, "the program never raised its signals");
+        d.resume().expect("resume");
+        assert_eq!(d.wait(Some(TIMEOUT)).expect("wait"), Some(StopEvent::Exited { code: 0 }));
+        assert!(
+            d.wait_for_stdout("handled: SIGCHLD 3, SIGURG 1, SIGWINCH 1", TIMEOUT),
+            "a signal was lost or repeated"
+        );
+    });
+}

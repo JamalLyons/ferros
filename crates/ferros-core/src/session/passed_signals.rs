@@ -3,7 +3,9 @@
 //! The backend stops the program for every signal and holds it. For a signal in the pass
 //! list, `Session::backend_wait` takes that stop itself: once no other stop is queued it
 //! starts the interrupted run again (the same request: a continue, or the step of one
-//! thread), so a source step or a step over a breakpoint goes on as if nothing had come.
+//! thread), so a source step or a step over a breakpoint goes on as if nothing had come. A
+//! step whose instruction had already run (a system call that raised the signal) is
+//! complete instead: stepping again would run an instruction nobody sees.
 //!
 //! The signal is sent afresh ([`ResumeRequest::raised`]) by the first resume that
 //! continues its thread. A resume that only steps the thread leaves it waiting: delivered
@@ -14,7 +16,7 @@ use std::time::{Duration, Instant};
 use super::Session;
 use crate::backend::{BackendError, BackendResult, ResumeRequest, StopEvent, ThreadAction};
 use crate::error::Result;
-use crate::types::ThreadId;
+use crate::types::{Address, ThreadId};
 
 /// The signals a [`Session`] passes on without a stop, and what is left to do for them.
 #[derive(Debug, Default)]
@@ -29,6 +31,8 @@ pub(super) struct Passing
     pub(super) taken: u64,
     /// The last resume the backend started, without its signals, until a stop ends it.
     run: Option<ResumeRequest>,
+    /// The thread `run` steps and its pc before the step.
+    stepping: Option<(ThreadId, Address)>,
     /// A passed signal stopped `run`, which must be started again.
     pub(super) rerun: bool,
 }
@@ -55,6 +59,7 @@ impl Passing
     pub(super) fn clear_run(&mut self)
     {
         self.run = None;
+        self.stepping = None;
         self.rerun = false;
     }
 
@@ -103,7 +108,9 @@ impl Session
     {
         let started = Instant::now();
         let left = || timeout.map(|limit| limit.saturating_sub(started.elapsed()));
-        let mut remaining = timeout;
+        // A run left to start again (its restart failed or was refused) has the backend
+        // stopped, where a wait without a timeout could block forever.
+        let mut remaining = if self.passing.rerun { Some(Duration::ZERO) } else { timeout };
         loop {
             let event = self.backend.wait(remaining)?;
             if event.is_some() {
@@ -127,6 +134,12 @@ impl Session
                     remaining = if self.passing.rerun { Some(Duration::ZERO) } else { left() };
                 }
                 None if self.passing.rerun => {
+                    if let Some(thread) = self.finished_step()? {
+                        self.passing.clear_run();
+                        // Its own completion, should it still come, is this one.
+                        self.stale_step = Some(thread);
+                        return Ok(Some(StopEvent::SingleStep { thread }));
+                    }
                     if self.interrupt_requested {
                         self.passing.clear_run();
                         return Ok(Some(StopEvent::Interrupted { thread: None }));
@@ -169,14 +182,39 @@ impl Session
             .iter()
             .copied()
             .partition(|(thread, _)| request.action_for(*thread) == ThreadAction::Continue);
-        request.raised = deliver;
+        // The same signal held and forwarded is one pending signal, not two.
+        request.raised = deliver
+            .into_iter()
+            .filter(|(thread, signal)| request.signal_for(*thread) != Some(*signal))
+            .collect();
+        let stepped = request
+            .thread_actions
+            .iter()
+            .map(|(thread, _)| *thread)
+            .find(|thread| self.passing.any() && request.action_for(*thread) == ThreadAction::Step);
+        let stepping = match stepped {
+            Some(thread) => Some((thread, self.backend.read_registers(thread)?.pc)),
+            None => None,
+        };
         self.backend.resume(&request)?;
         self.passing.waiting = keep;
+        self.passing.stepping = stepping;
         request.signals.clear();
         request.raised.clear();
         self.passing.run = Some(request);
         self.passing.rerun = false;
         Ok(())
+    }
+
+    /// The thread whose instruction step `run` was, when a passed signal's stop came after
+    /// the instruction had run. An instruction that branches to itself looks unfinished,
+    /// and stepping it again changes nothing.
+    fn finished_step(&mut self) -> Result<Option<ThreadId>>
+    {
+        let Some((thread, pc)) = self.passing.stepping else {
+            return Ok(None);
+        };
+        Ok((self.backend.read_registers(thread)?.pc != pc).then_some(thread))
     }
 
     /// Start the run a passed signal cut short again; `false` when a stop came first (or

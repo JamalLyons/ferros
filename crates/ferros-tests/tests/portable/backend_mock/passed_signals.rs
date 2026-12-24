@@ -173,3 +173,54 @@ fn a_signal_stops_again_when_passing_is_turned_off()
     session.resume().expect("resume");
     assert_eq!(session.wait(None).expect("wait"), Some(signal(CHILD)));
 }
+
+/// A signal's stop that comes after the stepped instruction ran completes the step: a
+/// second step would run an instruction the caller never sees.
+#[test]
+fn a_signal_after_the_stepped_instruction_completes_the_step()
+{
+    let mock = two_threads();
+    let mut session = launched(&mock);
+    mock.script(MockStop::new(signal(CHILD)).set_pc(THREAD, Address::new(0x1_0000_0004)));
+    session.step_instruction(THREAD).expect("step");
+    assert_eq!(
+        session.wait(None).expect("wait"),
+        Some(StopEvent::SingleStep { thread: THREAD })
+    );
+    assert_eq!(resumes(&mock), vec![ResumeRequest::step(THREAD)]);
+    session.resume().expect("resume");
+    assert_eq!(resumes(&mock), vec![ResumeRequest::continue_all().with_raised(THREAD, CHILD)]);
+}
+
+/// A wait without a timeout recovers from a failed restart too.
+#[test]
+fn an_unbounded_wait_retries_a_failed_restart()
+{
+    let mock = two_threads();
+    let mut session = launched(&mock);
+    mock.script(MockStop::new(signal(CHILD)));
+    mock.script(MockStop::new(StopEvent::Exited { code: 3 }));
+    session.resume().expect("resume");
+    mock.fail_next(MockCallKind::Resume, BackendError::Unsupported("refused".into()));
+    assert!(session.wait(None).is_err());
+    assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::Exited { code: 3 }));
+}
+
+/// A held signal the resume forwards is not raised a second time on the same thread.
+#[test]
+fn a_forwarded_signal_is_not_raised_again()
+{
+    let mock = two_threads();
+    let mut session = launched(&mock);
+    mock.script(MockStop::new(signal(CHILD)));
+    mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }));
+    session.step_instruction(THREAD).expect("step");
+    let _ = session.wait(None).expect("wait");
+    session.set_signal_pass(CHILD, false);
+    mock.script(MockStop::new(signal(CHILD)));
+    session.step_instruction(THREAD).expect("step");
+    assert_eq!(session.wait(None).expect("wait"), Some(signal(CHILD)));
+    let _ = mock.take_calls();
+    session.resume_with_signal().expect("resume");
+    assert_eq!(resumes(&mock), vec![ResumeRequest::continue_all().with_signal(THREAD, CHILD)]);
+}

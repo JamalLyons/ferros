@@ -1,8 +1,8 @@
 //! Stray steps (#1361): single-step exceptions of a thread no resume asked to step.
 //!
-//! With a watchpoint's debug state in use, XNU can raise a completed step again after the
-//! thread has run on, at any pc. That is rare and needs load, so these tests set the step
-//! bit behind the backend's back: the exception is real, only its cause is forced. The
+//! Before #1430, a CPU could keep a cleared step bit loaded while a watchpoint was set, and
+//! the completed step trapped again after the thread had run on, at any pc. The backend
+//! still resumes past such a step, so these tests set the step bit behind its back: the exception is real, only its cause is forced. The
 //! threads of `hot_loop` never sleep or exit, so the bit always traps.
 
 use std::time::{Duration, Instant};

@@ -634,8 +634,7 @@ mod tests
     }
 
     /// A debug state written over another one replaces it: an empty state in between makes
-    /// the kernel allocate a new one, which the CPU loads (#1430). A thread without one
-    /// needs a single write.
+    /// the kernel allocate a new one, which the CPU loads (#1430).
     #[cfg(target_arch = "aarch64")]
     #[test]
     fn a_debug_state_is_replaced_and_not_changed_in_place()

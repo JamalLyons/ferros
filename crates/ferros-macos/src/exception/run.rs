@@ -261,7 +261,7 @@ impl ExceptionLoop
 
     fn release_child(&self, request: &MachExceptionRaiseRequest, state: &ExceptionSharedState) -> bool
     {
-        release_child(request, self.task, self.pid, state, &self.saved_ports)
+        release_child(request, self.task, self.pid, state, &self.saved_ports, self.exception_port)
     }
 
     /// Wait out any active suspend-retry backoff and return the next stop to process,

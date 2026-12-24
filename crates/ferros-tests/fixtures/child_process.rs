@@ -10,6 +10,8 @@
 //! - `fork-gated <file>`: the same as `fork`, but the parent prints `forked` and the child
 //!   waits for the test to write to the file before it calls `hit_me`.
 //! - `fork-thread`: the forked child starts a thread, which calls `hit_me("child thread")`.
+//! - `fork-handler`: the forked child sets an exception port of its own for bad accesses, calls
+//!   `hit_me("child")` and prints `own handler kept: <bool>`.
 //! - `pre-exec`: `std::process::Command` with a `pre_exec` closure that calls
 //!   `hit_me("pre_exec")`, starting this program again with `exec-child`.
 //! - `crash`: `std::process::Command` without a closure, starting this program again with
@@ -37,6 +39,11 @@ fn main()
             std::thread::spawn(|| hit_me("child thread"))
                 .join()
                 .expect("the child's thread");
+        }),
+        "fork-handler" => fork_and_wait(|| {
+            let port = own_exception_port::install();
+            hit_me("child");
+            println!("own handler kept: {}", own_exception_port::current() == port);
         }),
         "pre-exec" => run_command("exec-child", true),
         "crash" => run_command("crash-child", false),
@@ -124,6 +131,71 @@ fn run_command(mode: &str, with_closure: bool)
         }
     }
     println!("child status: {}", command.status().expect("run the child"));
+}
+
+/// An exception port this process sets on itself, as an in-process crash reporter does.
+#[cfg(target_os = "macos")]
+mod own_exception_port
+{
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn mach_port_allocate(task: u32, right: u32, name: *mut u32) -> i32;
+        fn mach_port_insert_right(task: u32, name: u32, port: u32, kind: u32) -> i32;
+        fn task_set_exception_ports(task: u32, mask: u32, port: u32, behavior: i32, flavor: i32) -> i32;
+        fn task_get_exception_ports(
+            task: u32,
+            mask: u32,
+            masks: *mut u32,
+            count: *mut u32,
+            ports: *mut u32,
+            behaviors: *mut i32,
+            flavors: *mut i32,
+        ) -> i32;
+    }
+
+    const EXC_MASK_BAD_ACCESS: u32 = 1 << 1;
+    const EXCEPTION_DEFAULT: i32 = 1;
+    const MACH_PORT_RIGHT_RECEIVE: u32 = 1;
+    const MACH_MSG_TYPE_MAKE_SEND: u32 = 20;
+
+    /// Set a new port for bad accesses and return its name.
+    pub fn install() -> u32
+    {
+        let mut port = 0;
+        // SAFETY: `port` is writable, and every call names this process's own task.
+        unsafe {
+            let task = mach_task_self_;
+            assert_eq!(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &raw mut port), 0);
+            assert_eq!(mach_port_insert_right(task, port, port, MACH_MSG_TYPE_MAKE_SEND), 0);
+            assert_eq!(
+                task_set_exception_ports(task, EXC_MASK_BAD_ACCESS, port, EXCEPTION_DEFAULT, 0),
+                0
+            );
+        }
+        port
+    }
+
+    /// The port now set for bad accesses.
+    pub fn current() -> u32
+    {
+        let (mut masks, mut ports) = ([0; 32], [0; 32]);
+        let (mut behaviors, mut flavors) = ([0; 32], [0; 32]);
+        let mut count = 32;
+        // SAFETY: the arrays have room for `count` entries and outlive the call.
+        let kr = unsafe {
+            task_get_exception_ports(
+                mach_task_self_,
+                EXC_MASK_BAD_ACCESS,
+                masks.as_mut_ptr(),
+                &raw mut count,
+                ports.as_mut_ptr(),
+                behaviors.as_mut_ptr(),
+                flavors.as_mut_ptr(),
+            )
+        };
+        assert_eq!((kr, count), (0, 1));
+        ports[0]
+    }
 }
 
 /// End this process with SIGTRAP.

@@ -178,10 +178,9 @@ use mach2::ndr::NDR_record_t;
 #[cfg(target_os = "macos")]
 use mach2::port::{MACH_PORT_DEAD, MACH_PORT_NULL};
 #[cfg(target_os = "macos")]
-#[cfg(any(test, feature = "test-util"))]
-use mach2::task::task_get_exception_ports;
-#[cfg(target_os = "macos")]
-use mach2::task::{task_resume, task_set_exception_ports, task_suspend, task_swap_exception_ports};
+use mach2::task::{
+    task_get_exception_ports, task_resume, task_set_exception_ports, task_suspend, task_swap_exception_ports,
+};
 #[cfg(target_os = "macos")]
 use mach2::thread_status::thread_state_flavor_t;
 #[cfg(target_os = "macos")]

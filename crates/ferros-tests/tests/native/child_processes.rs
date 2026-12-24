@@ -104,6 +104,17 @@ fn a_crash_of_a_spawned_child_is_not_a_stop_of_the_parent()
     });
 }
 
+/// Letting a child go does not take away an exception handler it installed itself.
+#[test]
+fn a_child_keeps_its_own_exception_handler()
+{
+    harness::run(|t| {
+        let fixture = fixture!("child_process");
+        let mut d = launch_with_breakpoint(t, &fixture, "fork-handler");
+        expect_only_the_parent_stops(&mut d, "own handler kept: true", "child status: exit status: 7");
+    });
+}
+
 /// A child does not stop at, or die of, a hardware breakpoint of the parent.
 #[test]
 fn a_forked_child_ignores_hardware_breakpoints()

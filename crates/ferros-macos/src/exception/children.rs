@@ -88,16 +88,18 @@ fn is_child(sender: mach_port_t, task: mach_port_t, pid: libc::pid_t) -> bool
 /// Let a child process that raised `request` run on without the debugger, and consume the
 /// request. Returns `false`, with nothing done, when the debuggee itself raised it.
 ///
-/// The child gets back `ports`, which the debuggee had before the backend's, so this is its
-/// last exception here. The answer makes its thread execute the same instruction again: the
-/// original one in place of a trap, or its own fault, which then takes the course it would
-/// without a debugger. The child's debug registers need nothing: XNU does not copy them.
+/// The child gets back `ports`, which the debuggee had before the backend's `port`, so this
+/// is its last exception here; handlers it installed itself stay. The answer makes its
+/// thread execute the same instruction again: the original one in place of a trap, or its
+/// own fault, which then takes the course it would without a debugger. The child's debug
+/// registers need nothing: XNU does not copy them.
 pub(super) fn release_child(
     request: &MachExceptionRaiseRequest,
     task: mach_port_t,
     pid: libc::pid_t,
     state: &ExceptionSharedState,
     ports: &SavedExceptionPorts,
+    port: mach_port_t,
 ) -> bool
 {
     let child = request.task.name;
@@ -108,7 +110,7 @@ pub(super) fn release_child(
     // Its other threads must not run code on a page that is writable for a moment.
     // SAFETY: the message carries a send right to the child's task.
     let suspended = unsafe { task_suspend(child) } == KERN_SUCCESS;
-    for failure in ports.put_back(child) {
+    for failure in ports.replace(child, port) {
         debug!("could not restore the exception ports of a child process: {failure}");
     }
     state.planted.remove_from(child);

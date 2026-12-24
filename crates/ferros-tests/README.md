@@ -112,7 +112,7 @@ integration tests to verify debugger functionality against real processes.
 ## Fixtures
 
 The separate `ferros-fixtures` package (`crates/ferros-tests/fixtures/Cargo.toml`) defines the
-47 Cargo-built fixture binaries as `[[bin]]` targets with `[profile.dev.package.ferros-fixtures]`
+48 Cargo-built fixture binaries as `[[bin]]` targets with `[profile.dev.package.ferros-fixtures]`
 (`debug = "full"`, `split-debuginfo = "packed"`), so `ferros-tests` test binaries skip `dsymutil`
 and editing `ferros-core` or `ferros-macos` relinks no fixture. `crates/ferros-tests/build.rs`
 also compiles `values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`, `async_dylib`, and
@@ -201,7 +201,8 @@ in its own directory, so the table does not list it).
 - `ferros-fixture-child_process`: Starts a child that reaches code the parent has breakpoints in
   (`hit_me`, marker `in_hit_me`), prints its status and calls `hit_me("parent")` (macOS). The
   first argument picks the child: `fork` (the fork is on marker `call_fork`, the next line on
-  `after_fork`), `fork-peer`, `fork-gated <file>`, `fork-thread`, `pre-exec` and `crash`. Used for
+  `after_fork`), `fork-peer`, `fork-gated <file>`, `fork-thread`,
+  `fork-handler`, `pre-exec` and `crash`. Used for
   children of the debugged process (issue #1392).
 - `ferros-fixture-thread_signals`: Two workers raise thread-directed SIGUSR1 independently and report
   which worker handlers ran, for selective delivery and retained-stop races (macOS).

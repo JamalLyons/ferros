@@ -2,8 +2,9 @@
 //!
 //! Before #1430, a CPU could keep a cleared step bit loaded while a watchpoint was set, and
 //! the completed step trapped again after the thread had run on, at any pc. The backend
-//! still resumes past such a step, so these tests set the step bit behind its back: the exception is real, only its cause is forced. The
-//! threads of `hot_loop` never sleep or exit, so the bit always traps.
+//! still resumes past such a step, so these tests set the step bit behind its back: the
+//! exception is real, only its cause is forced. The threads of `hot_loop` never sleep or
+//! exit, so the bit always traps.
 
 use std::time::{Duration, Instant};
 

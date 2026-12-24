@@ -92,8 +92,10 @@ impl Grandchild
         };
         let deadline = Instant::now() + TIMEOUT;
         let pid = loop {
+            // By name: until its exec, the shell's child is a copy of the shell, a system binary
+            // that macOS refuses `task_for_pid` on. That takes 200 ms on a busy machine (#1433).
             let output = Command::new("/usr/bin/pgrep")
-                .args(["-P", &target.shell.id().to_string()])
+                .args(["-P", &target.shell.id().to_string(), "ferros-fixture"])
                 .output()
                 .expect("pgrep");
             if let Some(pid) = String::from_utf8_lossy(&output.stdout)

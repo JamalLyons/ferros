@@ -829,6 +829,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferros-test-affected"
+version = "0.1.0-beta.4"
+dependencies = [
+ "proc-macro2",
+ "serde",
+ "serde_json",
+ "syn 2.0.110",
+]
+
+[[package]]
 name = "ferros-tests"
 version = "0.1.0-beta.4"
 dependencies = [

@@ -262,33 +262,34 @@ test FILTER="":
         sh scripts/permits.sh cargo test $doc_quiet_flag --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --doc
     fi
 
-# The inner loop while iterating: maps the paths changed since BASE (default: the merge base
-# with trunk), uncommitted and untracked ones included, to nextest filtersets, prints them and
-# runs only those tests. The table is in scripts/test-affected.sh; for the engine crates it
-# asks the map `just test-affected-map` recorded. An unmapped path, no map or an outdated one
-# runs both full suites. `sh scripts/test-affected.sh --plan` runs nothing.
+# The inner loop while iterating: compares what changed since BASE (default: the merge base
+# with trunk), uncommitted and untracked files included, and runs only the tests it can affect,
+# by the map `just test-affected-map` recorded. No map or an outdated one, and any path nobody
+# mapped, runs both full suites. `just test-affected --plan` prints the choice and runs nothing.
 # Skips doctests unless the unit suite is full. `just check` stays full: run it before a PR.
-# Run the unit and integration tests that changed paths can affect
-test-affected BASE="":
-    @sh scripts/test-affected.sh {{quote(BASE)}}
+# The tool is crates/ferros-test-affected.
+# Run the unit and integration tests that the changes can affect
+[positional-arguments]
+test-affected *ARGS:
+    @sh scripts/ferros-test-affected.sh "$@"
 
-# Runs every test once with coverage (target/coverage-map) and saves which test areas reach
-# each engine function to <git common dir>/ferros/test-affected/, shared by all worktrees.
+# Runs every test once with coverage (target/coverage-map) and saves which tests entered each
+# region of the code to <git common dir>/ferros/test-affected/, shared by all worktrees.
 # Run it on an up-to-date trunk when `just test-affected` says the map is missing or old.
 # Details: scripts/test-affected-map.sh.
-# Record which tests reach which engine function, for `just test-affected` (macOS)
+# Record which tests reach which code, for `just test-affected` (macOS)
 [positional-arguments]
 test-affected-map *ARGS:
     @sh scripts/test-affected-map.sh "$@"
 
-# Replays changes known to make tests fail (scripts/test-affected-sample/) and reports the
+# Replays changes known to make tests fail (crates/ferros-test-affected/sample/) and reports the
 # failures `just test-affected` would have missed and the share of test CPU it skips; exits 1
 # on a miss. Runs no test. Needs a map and `just test-times` once. `--verbose` lists each
-# change, `--map` and `--table` compare other versions. Details: scripts/test-affected-replay.sh.
+# change, `--maps DIR` uses other maps, `--drift N` maps at least N merges old.
 # Check the choices of `just test-affected` against changes known to break tests
 [positional-arguments]
 test-affected-replay *ARGS:
-    @sh scripts/test-affected-replay.sh "$@"
+    @sh scripts/ferros-test-affected.sh replay "$@"
 
 # Fuzz one cargo-fuzz target in fuzz/ (dap_frame, rpc_line, dwarf_symbols, dwarf_types,
 # dwarf_locations, unwind_eh_frame, macho_header, macho_symtab, macho_compact_unwind) on nightly until stopped or a crash; extra ARGS go to
@@ -374,11 +375,12 @@ test-integration FILTER="":
     fi
 
 # Warm target/ in the primary checkout so new worktrees clone compiled dependencies.
-# Runs at nice -n 10 without executing tests or launching fixtures: mirrors the exact
-# build flags of `just test` and `just test-integration`, plus `ferros-dev signed-ferros`
-# and the rustdoc JSON one boundary lint reads on macOS (or `cargo build -p ferros` off
-# macOS). Does not copy mtimes or touch other worktrees. Run in the primary checkout after
-# updating trunk; see CONTRIBUTING.md.
+# Runs at nice -n 10: mirrors the exact build flags of `just test` and
+# `just test-integration`, plus `ferros-dev signed-ferros` and the rustdoc JSON one boundary
+# lint reads on macOS (or `cargo build -p ferros` off macOS). On macOS it then runs every test
+# once to record the map of `just test-affected`, unless the newest one is of the same code or
+# FERROS_WARM_SEED_MAP=0. Does not copy mtimes or touch other worktrees. Run in the primary
+# checkout after updating trunk; see CONTRIBUTING.md.
 # Pre-build test targets and signed ferros at nice -n 10 to warm target/ for new worktrees
 warm-seed:
     #!/usr/bin/env sh
@@ -391,7 +393,7 @@ warm-seed:
         cargo_quiet="--quiet"
     fi
     steps=3
-    [ "$(uname -s)" != Darwin ] || steps=4
+    [ "$(uname -s)" != Darwin ] || steps=5
     echo "warm-seed: [1/$steps] unit tests (cargo nextest --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --no-run)"
     # shellcheck disable=SC2086 # $quiet_flag is empty or one word
     nice -n 10 cargo nextest run $quiet_flag --workspace --exclude ferros-tests --exclude ferros-fixtures --all-features --no-run
@@ -409,6 +411,15 @@ warm-seed:
         # shellcheck disable=SC2086 # $cargo_quiet is empty or one word
         RUSTC_BOOTSTRAP=1 nice -n 10 cargo rustdoc --target-dir "${CARGO_TARGET_DIR:-target}/rustdoc-json" $cargo_quiet \
             -p ferros-macos --lib -- -Z unstable-options --output-format json --document-hidden-items -A warnings
+        if [ "${FERROS_WARM_SEED_MAP:-1}" = 0 ]; then
+            echo "warm-seed: [5/$steps] test-affected map: skipped (FERROS_WARM_SEED_MAP=0)"
+        elif FERROS_TEST_AFFECTED_MAX_DRIFT=0 sh scripts/ferros-test-affected.sh map-path HEAD >/dev/null 2>&1; then
+            echo "warm-seed: [5/$steps] test-affected map: up to date"
+        else
+            echo "warm-seed: [5/$steps] test-affected map (just test-affected-map)"
+            # The seed is warm without it.
+            nice -n 10 sh scripts/test-affected-map.sh || echo "warm-seed: no map recorded; see above" >&2
+        fi
     else
         echo "warm-seed: [3/$steps] ferros binary (cargo build -p ferros)"
         # shellcheck disable=SC2086 # $cargo_quiet is empty or one word
@@ -876,8 +887,8 @@ check:
             echo "--- tail of $log ---" >&2
             tail -n 80 "$log" >&2
             case "$step" in
-                # A miss is a bug in the selection: report it (scripts/test-affected-sample/).
-                test | test-integration) sh scripts/test-affected.sh --missed "$log" >&2 || true ;;
+                # A miss is a bug in the selection: report it (crates/ferros-test-affected/sample/).
+                test | test-integration) sh scripts/ferros-test-affected.sh --missed "$log" >&2 || true ;;
             esac
             exit "$status"
         fi

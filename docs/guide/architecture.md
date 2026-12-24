@@ -25,6 +25,7 @@ Ferros is a Cargo workspace with one purpose per crate (generated from [`Cargo.t
 | [`ferros-mir`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir) | member | Reserved, empty crate for a future compiler-IR layer. Not published. |
 | [`ferros-protocol`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-protocol) | member | JSON contract v1 serde types and hand-written DAP types for Ferros (no I/O). |
 | [`ferros-sdk`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-sdk) | member | Host-native facade for embedding Ferros: one call to spawn a Controller for the current OS. |
+| [`ferros-test-affected`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-test-affected) | member | Chooses the tests a change can affect, for `just test-affected`. |
 | [`ferros-tests`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests) | member | Integration test harness and tests for Ferros. |
 | [`ferros-tests/fixtures`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests/fixtures) | member | Standalone debuggee fixture binaries for Ferros integration tests. |
 | [`ferros-utils`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-utils) | member | Shared structured logging (tracing) utilities for Ferros. |
@@ -283,6 +284,12 @@ Workspace boundary, layering and documentation tests run by `just check-boundary
 - `platform_boundary.rs`: enforces the platform and object-file format boundary across `ferros-core`, `ferros-controller`, and `ferros-protocol`, plus file-map checks on source files over 1,000 lines.
 - `core_layers.rs`: keeps `ferros-core`'s lowest modules below DWARF. The layers are `types`, then `objfile`, then `symbols`, and neither of the first two may name a layer after it.
 - `docs_invariants.rs`: every workspace crate appears on this page and in `AGENTS.md`, every CLI subcommand appears in the [command reference](/docs/cli/), the docs-site sidebar matches the files in `docs/guide/`, and relative links in the docs resolve.
+
+### `ferros-test-affected`
+
+**Location:** [`crates/ferros-test-affected/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-test-affected)
+
+The tool behind `just test-affected`: it parses both versions of the changed code, asks a recorded coverage map which tests reached what differs, and runs only those. It depends on no other workspace crate. [How it chooses](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md#test-affected-engine) is in the contributor guide.
 
 ### `ferros-macos`
 

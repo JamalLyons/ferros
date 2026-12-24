@@ -596,10 +596,29 @@ fn recovered_registers(architecture: Architecture, registers: &FrameRegisters) -
         .collect()
 }
 
+/// The arguments when `expression` is the `handle` command with a signal, which the debug
+/// console takes while the program runs too. A bare `handle` stays a variable's name.
+fn handle_command(expression: &str) -> Option<&str>
+{
+    expression
+        .strip_prefix("handle")
+        .filter(|args| args.starts_with(char::is_whitespace))
+}
+
 fn evaluate(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: EvaluateArguments = arguments(request)?;
     let expression = arguments.expression.trim();
+    if let Some(args) = handle_command(expression) {
+        let signals = crate::repl::commands::handle_signals(server.controller()?, args).map_err(|error| error.0.message)?;
+        return Ok(Some(to_value(EvaluateResponseBody {
+            result: crate::repl::output::signals(&signals).trim_end().to_owned(),
+            type_name: None,
+            variables_reference: 0,
+            named_variables: None,
+            indexed_variables: None,
+        })));
+    }
     let path = Path::parse(expression).map_err(|error| format!("invalid path '{expression}': {error}"))?;
     let status = enter_stop(server)?;
     // The frame, by id or as selected, is the one of the stop the status names.

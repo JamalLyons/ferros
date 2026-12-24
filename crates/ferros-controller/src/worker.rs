@@ -528,6 +528,8 @@ impl Worker
             | Request::SchedulerLocking
             | Request::SetStepFilter(_)
             | Request::StepFilter
+            | Request::SetSignalPass { .. }
+            | Request::PassedSignals
             | Request::Symbolicate(_)
             | Request::SourcePosition(_)) => self.serve_target(request),
             Request::Images => self.session.images().map(Response::Images),
@@ -596,7 +598,7 @@ impl Worker
     }
 
     /// Serve a write to the target's memory or registers, a memory-region, symbol or
-    /// source-position lookup, or a scheduler-locking request.
+    /// source-position lookup, or a request for a session setting.
     fn serve_target(&mut self, request: Request) -> Result<Response>
     {
         match request {
@@ -624,6 +626,11 @@ impl Worker
                 self.session.set_step_filter(filter);
                 Ok(Response::Done)
             }
+            Request::SetSignalPass { signal, pass } => {
+                self.session.set_signal_pass(signal, pass);
+                Ok(Response::Done)
+            }
+            Request::PassedSignals => Ok(Response::PassedSignals(self.session.passed_signals().to_vec())),
             Request::StepFilter => Ok(Response::StepFilter(self.session.step_filter())),
             Request::Symbolicate(address) => self.session.symbolicate(address).map(Response::Symbolication),
             Request::SourcePosition(address) => self.session.source_position(address).map(Response::SourcePosition),

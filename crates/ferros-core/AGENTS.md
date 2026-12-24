@@ -9,7 +9,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `objfile::same_build`: two distinct known ids are a new build; `Unknown` is no evidence; `Absent` never matches.
 - `TargetRuntime` supplies non-local exits, signal saved state and mutex lock state. Without one, nothing is trapped.
 - `AsyncRuntime`: a program with no known executor linked gives an empty task list with a diagnostic, not an error.
-- `Session::wait` returns every stop as a `StopEvent`.
+- `Session::wait` returns every stop as a `StopEvent`, except signals passed on without a stop (`Session::set_signal_pass`).
 
 ## `src/`
 - `error.rs`: `DebuggerError`, `BackendError` (public as `backend::BackendError`), and `SourceLookupError` (public as `symbols::SourceLookupError`); both kept here so `error` names no module above it.
@@ -34,6 +34,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `images.rs`: `Backend::images` into the symbol cache (`types::same_build`).
 - `image_loads.rs`: dynamic loader image-load hook and pending breakpoint re-resolution.
 - `exits.rs`: non-local exits for step-out (`TargetRuntime`).
+- `passed_signals.rs`: signals passed on without a stop (`Session::set_signal_pass`): taking the stop, delivering the signal, running on.
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
 - `async_frames.rs`: `Session::async_frames` (and the place-based `async_frames_at`) and `AsyncFrame`: a future's logical async call chain as frame metadata (function, `CoroutineState`, `.await` file and line, address); `Session::async_frame_variables` reads a frame's locals, upvars and awaitee on demand.

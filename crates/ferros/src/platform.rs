@@ -530,59 +530,109 @@ pub fn suspend_self() -> io::Result<()>
     }
 }
 
-/// The host's name for signal `number` (`SIGSEGV` for 11 on macOS), for the TUI status bar;
-/// `None` for a number the table does not hold, or on an OS without one.
+/// The host's signal names, by number from 1. `<sys/signal.h>` on Darwin.
+#[cfg(target_os = "macos")]
+static SIGNAL_NAMES: &[&str] = &[
+    "SIGHUP",
+    "SIGINT",
+    "SIGQUIT",
+    "SIGILL",
+    "SIGTRAP",
+    "SIGABRT",
+    "SIGEMT",
+    "SIGFPE",
+    "SIGKILL",
+    "SIGBUS",
+    "SIGSEGV",
+    "SIGSYS",
+    "SIGPIPE",
+    "SIGALRM",
+    "SIGTERM",
+    "SIGURG",
+    "SIGSTOP",
+    "SIGTSTP",
+    "SIGCONT",
+    "SIGCHLD",
+    "SIGTTIN",
+    "SIGTTOU",
+    "SIGIO",
+    "SIGXCPU",
+    "SIGXFSZ",
+    "SIGVTALRM",
+    "SIGPROF",
+    "SIGWINCH",
+    "SIGINFO",
+    "SIGUSR1",
+    "SIGUSR2",
+];
+
+/// The host's signal names, by number from 1. Linux on arm64 and x86-64 (`signal(7)`).
+#[cfg(target_os = "linux")]
+static SIGNAL_NAMES: &[&str] = &[
+    "SIGHUP",
+    "SIGINT",
+    "SIGQUIT",
+    "SIGILL",
+    "SIGTRAP",
+    "SIGABRT",
+    "SIGBUS",
+    "SIGFPE",
+    "SIGKILL",
+    "SIGUSR1",
+    "SIGSEGV",
+    "SIGUSR2",
+    "SIGPIPE",
+    "SIGALRM",
+    "SIGTERM",
+    "SIGSTKFLT",
+    "SIGCHLD",
+    "SIGCONT",
+    "SIGSTOP",
+    "SIGTSTP",
+    "SIGTTIN",
+    "SIGTTOU",
+    "SIGURG",
+    "SIGXCPU",
+    "SIGXFSZ",
+    "SIGVTALRM",
+    "SIGPROF",
+    "SIGWINCH",
+    "SIGIO",
+    "SIGPWR",
+    "SIGSYS",
+];
+
+/// The host's signal names: none known for this operating system.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+static SIGNAL_NAMES: &[&str] = &[];
+
+/// The host's name for signal `number` (`SIGSEGV` for 11 on macOS); `None` for a number the
+/// table does not hold, or on an OS without one.
 #[must_use]
 pub fn signal_name(number: i32) -> Option<&'static str>
 {
-    #[cfg(target_os = "macos")]
-    {
-        // `<sys/signal.h>` on Darwin.
-        static NAMES: [&str; 31] = [
-            "SIGHUP",
-            "SIGINT",
-            "SIGQUIT",
-            "SIGILL",
-            "SIGTRAP",
-            "SIGABRT",
-            "SIGEMT",
-            "SIGFPE",
-            "SIGKILL",
-            "SIGBUS",
-            "SIGSEGV",
-            "SIGSYS",
-            "SIGPIPE",
-            "SIGALRM",
-            "SIGTERM",
-            "SIGURG",
-            "SIGSTOP",
-            "SIGTSTP",
-            "SIGCONT",
-            "SIGCHLD",
-            "SIGTTIN",
-            "SIGTTOU",
-            "SIGIO",
-            "SIGXCPU",
-            "SIGXFSZ",
-            "SIGVTALRM",
-            "SIGPROF",
-            "SIGWINCH",
-            "SIGINFO",
-            "SIGUSR1",
-            "SIGUSR2",
-        ];
-        usize::try_from(number)
-            .ok()
-            .and_then(|number| number.checked_sub(1))
-            .and_then(|index| NAMES.get(index))
-            .copied()
-    }
+    usize::try_from(number)
+        .ok()
+        .and_then(|number| number.checked_sub(1))
+        .and_then(|index| SIGNAL_NAMES.get(index))
+        .copied()
+}
 
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = number;
-        None
-    }
+/// The host's number for the signal `text` names: `SIGCHLD`, `CHLD` (any case) or its
+/// number.
+///
+/// # Errors
+///
+/// A message for the user when no signal has that name or number.
+pub fn parse_signal(text: &str) -> Result<i32, String>
+{
+    let upper = text.to_ascii_uppercase();
+    let short = upper.strip_prefix("SIG").unwrap_or(&upper);
+    (1..)
+        .zip(SIGNAL_NAMES)
+        .find(|(number, name)| name.strip_prefix("SIG") == Some(short) || text.parse() == Ok(*number))
+        .map(|(number, _)| number)
+        .ok_or_else(|| format!("unknown signal '{text}': use a name such as SIGCHLD, or its number"))
 }
 
 /// Whether the current user can attach to a process, or why attaching is blocked.

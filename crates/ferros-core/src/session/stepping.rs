@@ -107,6 +107,7 @@ impl Session
     {
         let registers = self.backend.read_registers(thread)?;
         let pc = self.arch()?.pc(&registers);
+        self.passing.known_pc = Some((thread, pc));
         let entry = self
             .breakpoints
             .id_for_kind(pc, BreakpointKind::Software)
@@ -134,7 +135,7 @@ impl Session
     pub(super) fn resume_backend(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
         tracing::trace!(?request, "backend resume");
-        self.backend.resume(request)?;
+        self.resume_with_passed(request)?;
         self.carried_signals
             .retain(|(thread, _)| request.action_for(*thread) == ThreadAction::Suspend);
         self.state = SessionState::Running;
@@ -217,6 +218,7 @@ impl Session
             final_request.signals.retain(|(thread, _)| *thread != site.thread);
         } else {
             plan.signal_return_sp = None;
+            self.passing.known_pc = Some((site.thread, site.address));
             // Removing the trap gives up a stopped handler's rendezvous there (see
             // `restore_original`), but only once the step really runs.
             rendezvous = self.handler_return.take_if(|pending| pending.address == site.address);
@@ -354,18 +356,19 @@ impl Session
     }
 
     /// Take the stop a resume was refused for. The backend has it queued, so a
-    /// zero-timeout wait returns it, except in two cases. It may be an abandoned step's
-    /// late completion, which `backend_wait` drops: `Retry`. Or the target died after the
-    /// refusal: the macOS backend then drops the dead task's nonterminal events and its
-    /// terminal event may still be on its way, so the wait goes on for at most `limit`,
-    /// and `Pending` when nothing came.
+    /// zero-timeout wait returns it, except in these cases. It may be an abandoned step's
+    /// late completion, which `backend_wait` drops, or a signal it passes on without a
+    /// stop: `Retry`. Or the target died after the refusal: the macOS backend then drops
+    /// the dead task's nonterminal events and its terminal event may still be on its way,
+    /// so the wait goes on for at most `limit`, and `Pending` when nothing came.
     fn refused_wait(&mut self, limit: std::time::Duration) -> Result<Refusal>
     {
         let stale = self.stale_step;
+        let passed = self.passing.taken;
         if let Some(event) = self.backend_wait(Some(std::time::Duration::ZERO))? {
             return Ok(Refusal::Stop(event));
         }
-        if stale.is_some() && self.stale_step.is_none() {
+        if (stale.is_some() && self.stale_step.is_none()) || self.passing.taken != passed {
             return Ok(Refusal::Retry);
         }
         if limit.is_zero() {
@@ -574,31 +577,6 @@ impl Session
             tracing::debug!(?event, "dropping a stop of a private trap that is gone");
         }
         Ok(None)
-    }
-
-    /// `Backend::wait`, minus the `SingleStep` of an abandoned internal step (see
-    /// `stale_step`), which belongs to no request of the caller. A finite timeout
-    /// covers both the discarded stop and the next wait.
-    pub(super) fn backend_wait(&mut self, timeout: Option<std::time::Duration>) -> Result<Option<StopEvent>>
-    {
-        let started = std::time::Instant::now();
-        let mut remaining = timeout;
-        loop {
-            let event = self.backend.wait(remaining)?;
-            if event.is_some() {
-                self.stop_generation = self.stop_generation.wrapping_add(1);
-                self.invalidate_stack_cache();
-                self.value_handles.clear();
-            }
-            match (&event, self.stale_step) {
-                (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {
-                    tracing::debug!(thread = thread.raw(), "dropping an abandoned step's completion");
-                    self.stale_step = None;
-                    remaining = timeout.map(|limit| limit.saturating_sub(started.elapsed()));
-                }
-                _ => return Ok(event),
-            }
-        }
     }
 
     /// Drive the step-overs started by `resume` until the final continue is issued, so the

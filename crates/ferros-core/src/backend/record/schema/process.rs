@@ -310,6 +310,10 @@ pub struct TraceResumeRequest
     pub thread_actions: Vec<(u64, TraceThreadAction)>,
     /// Signals to deliver to specific threads.
     pub signals: Vec<(u64, i32)>,
+    /// Signals to send afresh to specific threads. Absent when there are none, as in
+    /// traces recorded before the field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub raised: Vec<(u64, i32)>,
 }
 
 impl From<&ResumeRequest> for TraceResumeRequest
@@ -325,6 +329,11 @@ impl From<&ResumeRequest> for TraceResumeRequest
                 .collect(),
             signals: request
                 .signals
+                .iter()
+                .map(|(thread, signal)| (thread.raw(), *signal))
+                .collect(),
+            raised: request
+                .raised
                 .iter()
                 .map(|(thread, signal)| (thread.raw(), *signal))
                 .collect(),
@@ -345,6 +354,11 @@ impl From<TraceResumeRequest> for ResumeRequest
                 .collect(),
             signals: request
                 .signals
+                .into_iter()
+                .map(|(thread, signal)| (ThreadId::new(thread), signal))
+                .collect(),
+            raised: request
+                .raised
                 .into_iter()
                 .map(|(thread, signal)| (ThreadId::new(thread), signal))
                 .collect(),

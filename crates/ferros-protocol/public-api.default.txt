@@ -409,6 +409,7 @@ pub fn ferros_protocol::dap::message::Response::success(i64, &ferros_protocol::d
 pub mod ferros_protocol::dap::requests
 pub struct ferros_protocol::dap::requests::AttachArguments
 pub ferros_protocol::dap::requests::AttachArguments::pid: u32
+pub ferros_protocol::dap::requests::AttachArguments::signals: alloc::collections::btree::map::BTreeMap<alloc::string::String, ferros_protocol::payloads::SignalAction>
 pub struct ferros_protocol::dap::requests::Capabilities
 pub ferros_protocol::dap::requests::Capabilities::breakpoint_modes: alloc::vec::Vec<ferros_protocol::dap::breakpoints::BreakpointMode>
 pub ferros_protocol::dap::requests::Capabilities::exception_breakpoint_filters: alloc::vec::Vec<ferros_protocol::dap::requests::ExceptionBreakpointsFilter>
@@ -449,6 +450,7 @@ pub ferros_protocol::dap::requests::LaunchArguments::args: alloc::vec::Vec<alloc
 pub ferros_protocol::dap::requests::LaunchArguments::cwd: core::option::Option<alloc::string::String>
 pub ferros_protocol::dap::requests::LaunchArguments::env: alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<alloc::string::String>>
 pub ferros_protocol::dap::requests::LaunchArguments::program: alloc::string::String
+pub ferros_protocol::dap::requests::LaunchArguments::signals: alloc::collections::btree::map::BTreeMap<alloc::string::String, ferros_protocol::payloads::SignalAction>
 pub ferros_protocol::dap::requests::LaunchArguments::stop_on_entry: bool
 pub struct ferros_protocol::dap::requests::TerminateArguments
 pub ferros_protocol::dap::requests::TerminateArguments::restart: core::option::Option<bool>
@@ -491,6 +493,7 @@ pub ferros_protocol::dap::VariablesFilter::Indexed
 pub ferros_protocol::dap::VariablesFilter::Named
 pub struct ferros_protocol::dap::AttachArguments
 pub ferros_protocol::dap::AttachArguments::pid: u32
+pub ferros_protocol::dap::AttachArguments::signals: alloc::collections::btree::map::BTreeMap<alloc::string::String, ferros_protocol::payloads::SignalAction>
 pub struct ferros_protocol::dap::Breakpoint
 pub ferros_protocol::dap::Breakpoint::id: core::option::Option<i64>
 pub ferros_protocol::dap::Breakpoint::line: core::option::Option<i64>
@@ -594,6 +597,7 @@ pub ferros_protocol::dap::LaunchArguments::args: alloc::vec::Vec<alloc::string::
 pub ferros_protocol::dap::LaunchArguments::cwd: core::option::Option<alloc::string::String>
 pub ferros_protocol::dap::LaunchArguments::env: alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<alloc::string::String>>
 pub ferros_protocol::dap::LaunchArguments::program: alloc::string::String
+pub ferros_protocol::dap::LaunchArguments::signals: alloc::collections::btree::map::BTreeMap<alloc::string::String, ferros_protocol::payloads::SignalAction>
 pub ferros_protocol::dap::LaunchArguments::stop_on_entry: bool
 pub struct ferros_protocol::dap::OutputEventBody
 pub ferros_protocol::dap::OutputEventBody::category: ferros_protocol::dap::events::OutputCategory
@@ -784,6 +788,7 @@ pub ferros_protocol::envelope::ResponseData::Print(ferros_protocol::payloads::Pr
 pub ferros_protocol::envelope::ResponseData::Query(ferros_protocol::payloads::QueryResult)
 pub ferros_protocol::envelope::ResponseData::Quit(ferros_protocol::payloads::Quit)
 pub ferros_protocol::envelope::ResponseData::Registers(ferros_protocol::payloads::RegisterSet)
+pub ferros_protocol::envelope::ResponseData::Signals(ferros_protocol::payloads::Signals)
 pub ferros_protocol::envelope::ResponseData::Status(ferros_protocol::payloads::Status)
 pub ferros_protocol::envelope::ResponseData::StepFilter(ferros_protocol::payloads::StepFilter)
 pub ferros_protocol::envelope::ResponseData::Stop(ferros_protocol::stop::Stop)
@@ -1123,6 +1128,9 @@ pub ferros_protocol::payloads::QuitAction::Detached
 pub ferros_protocol::payloads::QuitAction::DetachedSuspended
 pub ferros_protocol::payloads::QuitAction::Killed
 pub ferros_protocol::payloads::QuitAction::None
+pub enum ferros_protocol::payloads::SignalAction
+pub ferros_protocol::payloads::SignalAction::Pass
+pub ferros_protocol::payloads::SignalAction::Stop
 pub enum ferros_protocol::payloads::State
 pub ferros_protocol::payloads::State::Exited
 pub ferros_protocol::payloads::State::NotStarted
@@ -1331,6 +1339,12 @@ pub fn ferros_protocol::payloads::RegisterSet::new(ferros_core::types::process::
 pub struct ferros_protocol::payloads::RegisterValue
 pub ferros_protocol::payloads::RegisterValue::name: alloc::string::String
 pub ferros_protocol::payloads::RegisterValue::value: ferros_protocol::hex::HexAddress
+pub struct ferros_protocol::payloads::SignalRule
+pub ferros_protocol::payloads::SignalRule::action: ferros_protocol::payloads::SignalAction
+pub ferros_protocol::payloads::SignalRule::name: core::option::Option<alloc::string::String>
+pub ferros_protocol::payloads::SignalRule::signal: i32
+pub struct ferros_protocol::payloads::Signals
+pub ferros_protocol::payloads::Signals::signals: alloc::vec::Vec<ferros_protocol::payloads::SignalRule>
 pub struct ferros_protocol::payloads::Started
 pub ferros_protocol::payloads::Started::pending_breakpoints: alloc::vec::Vec<ferros_protocol::breakpoint::Breakpoint>
 pub ferros_protocol::payloads::Started::pid: u32
@@ -1681,6 +1695,7 @@ pub ferros_protocol::ResponseData::Print(ferros_protocol::payloads::Print)
 pub ferros_protocol::ResponseData::Query(ferros_protocol::payloads::QueryResult)
 pub ferros_protocol::ResponseData::Quit(ferros_protocol::payloads::Quit)
 pub ferros_protocol::ResponseData::Registers(ferros_protocol::payloads::RegisterSet)
+pub ferros_protocol::ResponseData::Signals(ferros_protocol::payloads::Signals)
 pub ferros_protocol::ResponseData::Status(ferros_protocol::payloads::Status)
 pub ferros_protocol::ResponseData::StepFilter(ferros_protocol::payloads::StepFilter)
 pub ferros_protocol::ResponseData::Stop(ferros_protocol::stop::Stop)

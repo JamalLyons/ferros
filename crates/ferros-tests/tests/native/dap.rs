@@ -367,3 +367,49 @@ fn failed_detach_keeps_the_debuggee_and_the_session()
         dap.wait_event("terminated");
     });
 }
+
+/// A program's children do not stop a DAP session. The launch argument `signals` makes one
+/// stop at SIGCHLD, and `handle` in the debug console turns that off again (issue #1391).
+#[test]
+fn child_exits_stop_only_when_the_launch_asks()
+{
+    run(|t| {
+        for stops in [false, true] {
+            let signals = if stops { json!({"SIGCHLD": "stop"}) } else { json!({}) };
+            let tag = t.tag();
+            let mut dap = DapClient::start();
+            assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+            let launch = dap.request(
+                "launch",
+                json!({
+                    "program": fixture!("child_processes").path(),
+                    "args": [tag.as_str()],
+                    "signals": signals,
+                }),
+            );
+            assert_eq!(launch["success"], true, "{launch}");
+            assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+            if stops {
+                let stopped = dap.wait_event("stopped");
+                assert_eq!(stopped["body"]["text"], "signal 20", "{stopped}");
+                let reply = dap.request("evaluate", json!({"expression": "handle SIGCHLD pass", "context": "repl"}));
+                assert_eq!(reply["body"]["result"], "SIGCHLD (20): pass", "{reply}");
+                dap.request("continue", json!({"threadId": stopped["body"]["threadId"]}));
+            }
+            assert_eq!(dap.wait_event("exited")["body"]["exitCode"], 0);
+            dap.wait_event("terminated");
+            let stopped = dap.received().iter().filter(|message| message["event"] == "stopped").count();
+            assert_eq!(stopped, usize::from(stops), "{:#?}", dap.received());
+            assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+        }
+        let mut dap = DapClient::start();
+        assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+        let launch = dap.request("launch", json!({"program": "/usr/bin/true", "signals": {"SIGFOO": "stop"}}));
+        assert_eq!(launch["success"], false, "{launch}");
+        assert!(
+            launch["message"].as_str().is_some_and(|text| text.contains("SIGFOO")),
+            "{launch}"
+        );
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}

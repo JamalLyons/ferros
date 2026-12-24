@@ -142,6 +142,7 @@ fn response_known(data: &ResponseData) -> bool
         | ResponseData::BreakpointsList(_)
         | ResponseData::Catch(_)
         | ResponseData::StepFilter(_)
+        | ResponseData::Signals(_)
         | ResponseData::Registers(_)
         | ResponseData::Memory(_)
         | ResponseData::ThreadsList(_)

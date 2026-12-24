@@ -5,6 +5,7 @@ mod attached_drop;
 mod detach;
 mod holder;
 mod launch_exit;
+mod passed_signals;
 mod signals;
 mod termination;
 

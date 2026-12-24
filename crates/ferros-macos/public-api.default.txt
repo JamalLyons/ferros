@@ -145,6 +145,7 @@ pub fn ferros_macos::MacOSRuntime::exit_sources(&self) -> &[ferros_core::runtime
 pub fn ferros_macos::MacOSRuntime::has_panic_entries(&self) -> bool
 pub fn ferros_macos::MacOSRuntime::is_image_load_event(&self, &ferros_core::types::registers::Registers) -> bool
 pub fn ferros_macos::MacOSRuntime::is_panic_entry(&self, &str) -> bool
+pub fn ferros_macos::MacOSRuntime::passed_signals(&self) -> &[i32]
 pub fn ferros_macos::MacOSRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_macos::MacOSRuntime::system_mutex_state(&self, ferros_core::types::address::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 pub struct ferros_macos::MachOFormat

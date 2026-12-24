@@ -290,6 +290,18 @@ fn every_response_type()
             r#"{"step_filter":"deps"}"#.into(),
         ),
         (
+            "handle",
+            ResponseData::Signals(crate::payloads::Signals {
+                signals: vec![crate::payloads::SignalRule {
+                    signal: 20,
+                    name: Some("SIGCHLD".into()),
+                    action: crate::payloads::SignalAction::Pass,
+                }],
+            }),
+            "signals",
+            r#"{"signals":[{"signal":20,"name":"SIGCHLD","action":"pass"}]}"#.into(),
+        ),
+        (
             "registers",
             ResponseData::Registers(RegisterSet {
                 thread_id: 5,
@@ -460,7 +472,7 @@ fn every_response_type()
         ),
     ];
     let tags: std::collections::HashSet<_> = cases.iter().map(|case| case.2).collect();
-    assert_eq!(tags.len(), 25, "one case per ResponseData variant");
+    assert_eq!(tags.len(), 26, "one case per ResponseData variant");
     for (command, data, type_name, json) in cases {
         golden(
             &Response::new(Some(RequestId::Number(1)), command, data),

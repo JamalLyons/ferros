@@ -19,7 +19,7 @@ test = false
 # The `workqueue` fixture submits GCD work items without `unsafe`; `values_misc` takes the
 # address of one of its C functions, which has no DWARF.
 dispatch2 = { version = "0.3.0", default-features = false, features = ["std"] }
-# POSIX signal/pthread helpers for `signal_handler`, `signal_tracing`, `step_races`, and
+# POSIX signal/pthread helpers for `child_processes`, `signal_handler`, `signal_tracing`, `step_races`, and
 # `thread_signals` live in `src/lib.rs` so fixtures do not depend on `ferros-macos` or
 # `ferros-core`.
 libc = "0.2.177"
@@ -61,6 +61,11 @@ test = false
 [[bin]]
 name = "ferros-fixture-threads"
 path = "threads.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-child_processes"
+path = "child_processes.rs"
 test = false
 
 [[bin]]

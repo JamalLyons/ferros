@@ -227,6 +227,7 @@ pub ferros_controller::Request::ObserveDelta
 pub ferros_controller::Request::ObserveDelta::base: core::option::Option<u64>
 pub ferros_controller::Request::ObserveDelta::full: bool
 pub ferros_controller::Request::ObserveDelta::source_file: core::option::Option<alloc::string::String>
+pub ferros_controller::Request::PassedSignals
 pub ferros_controller::Request::Pins
 pub ferros_controller::Request::ReadMemory
 pub ferros_controller::Request::ReadMemory::address: ferros_core::types::address::Address
@@ -267,6 +268,9 @@ pub ferros_controller::Request::SetBreakpointWithConditions::hit_condition: core
 pub ferros_controller::Request::SetBreakpointWithConditions::location: ferros_core::session::location::BreakpointLocation
 pub ferros_controller::Request::SetBreakpointWithConditions::log_message: core::option::Option<ferros_core::values::condition::LogMessage>
 pub ferros_controller::Request::SetSchedulerLocking(bool)
+pub ferros_controller::Request::SetSignalPass
+pub ferros_controller::Request::SetSignalPass::pass: bool
+pub ferros_controller::Request::SetSignalPass::signal: i32
 pub ferros_controller::Request::SetStepFilter(ferros_core::types::origin::StepFilter)
 pub ferros_controller::Request::SetWatchpoint
 pub ferros_controller::Request::SetWatchpoint::access: ferros_core::backend::types::WatchAccess
@@ -331,6 +335,7 @@ pub ferros_controller::Response::Killed(ferros_core::backend::types::StopEvent)
 pub ferros_controller::Response::Memory(alloc::vec::Vec<u8>)
 pub ferros_controller::Response::MemoryRegions(alloc::vec::Vec<ferros_core::types::process::MemoryRegion>)
 pub ferros_controller::Response::NodeEvaluation(ferros_controller::NodeEvaluation)
+pub ferros_controller::Response::PassedSignals(alloc::vec::Vec<i32>)
 pub ferros_controller::Response::Pin(ferros_controller::Pin)
 pub ferros_controller::Response::PinnedValues(alloc::vec::Vec<ferros_controller::PinnedValue>)
 pub ferros_controller::Response::Pins(alloc::vec::Vec<ferros_controller::Pin>)
@@ -533,6 +538,7 @@ pub fn ferros_controller::Requester::locals(&self) -> ferros_core::error::Result
 pub fn ferros_controller::Requester::memory_regions(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::types::process::MemoryRegion>>
 pub fn ferros_controller::Requester::named_threads(&self) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_controller::NamedThread>, core::option::Option<ferros_core::types::process::ThreadId>)>
 pub fn ferros_controller::Requester::observe_delta(&self, core::option::Option<u64>, bool, core::option::Option<alloc::string::String>) -> ferros_core::error::Result<ferros_controller::DeltaObservation>
+pub fn ferros_controller::Requester::passed_signals(&self) -> ferros_core::error::Result<alloc::vec::Vec<i32>>
 pub fn ferros_controller::Requester::pins(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::Pin>>
 pub fn ferros_controller::Requester::query(&self, ferros_core::values::query::Query, u64) -> ferros_core::error::Result<ferros_core::values::query::QueryOutput>
 pub fn ferros_controller::Requester::query_stamped(&self, ferros_core::values::query::Query, u64) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::values::query::QueryOutput>>
@@ -560,6 +566,7 @@ pub fn ferros_controller::Requester::set_breakpoint_log_message(&self, ferros_co
 pub fn ferros_controller::Requester::set_breakpoint_with_condition(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_conditional_breakpoint(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>, core::option::Option<ferros_core::values::condition::ValueCondition>, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_scheduler_locking(&self, bool) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::set_signal_pass(&self, i32, bool) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::set_step_filter(&self, ferros_core::types::origin::StepFilter) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::set_watchpoint(&self, ferros_core::values::path::Path, ferros_core::backend::types::WatchAccess) -> ferros_core::error::Result<ferros_core::session::watchpoints::Watchpoint>
 pub fn ferros_controller::Requester::shutdown(&self, core::time::Duration) -> bool

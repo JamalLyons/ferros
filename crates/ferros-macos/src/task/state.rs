@@ -173,6 +173,7 @@ impl MacOSBackend
             return false;
         };
         request.signals.clear();
+        request.raised.clear();
         tracing::debug!(pid = %self.pid, ?pause, "resuming past a stray single-step exception");
         thread::sleep(pause);
         match Backend::resume(self, &request) {
@@ -236,19 +237,23 @@ impl MacOSBackend
 
     /// Check `request` against what this backend supports.
     ///
-    /// Every action is supported. A signal must name a thread holding a soft-signal
-    /// exception that does not stay suspended (`Unsupported` otherwise), and a thread
-    /// named in `thread_actions` must exist (`NotFound` otherwise).
+    /// Every action is supported. A signal must name a thread that does not stay suspended
+    /// and, in `signals`, one holding a soft-signal exception (`Unsupported` otherwise). A
+    /// thread named in `thread_actions` or `raised` must exist (`NotFound` otherwise).
     pub(super) fn check_resume_request(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
-        for (thread, signal) in &request.signals {
+        let held = request.signals.iter().map(|entry| (entry, true));
+        let raised = request.raised.iter().map(|entry| (entry, false));
+        for ((thread, signal), needs_hold) in held.chain(raised) {
             if request.action_for(*thread) == ThreadAction::Suspend {
                 return Err(BackendError::Unsupported(format!(
                     "a signal cannot be passed to thread {} while it stays suspended",
                     thread.raw()
                 )));
             }
-            if !lock_shared(&self.exception_state)
+            if !needs_hold {
+                self.thread_port(*thread)?;
+            } else if !lock_shared(&self.exception_state)
                 .soft_signals
                 .iter()
                 .any(|&(port, _)| thread.raw() == u64::from(port))

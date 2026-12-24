@@ -211,6 +211,8 @@ fn replacement_signals_do_not_hide_later_signal_stops()
         const CASES: &[(i32, &str)] = &[(19, "-CONT"), (20, "-CHLD"), (16, "-URG"), (28, "-WINCH")];
         for &(replacement, name) in CASES {
             let mut d = t.launch(&fixture!("loop_counter"));
+            // Three of them are passed on without a stop by default (#1391).
+            d.set_signal_pass(replacement, false);
             let pid = d.pid().raw();
             signal(pid, "-USR1");
             d.resume().expect("resume to original signal");

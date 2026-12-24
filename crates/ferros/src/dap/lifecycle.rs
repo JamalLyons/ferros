@@ -21,6 +21,7 @@ use ferros_protocol::dap::{
     HARDWARE_BREAKPOINT_MODE, InitializeArguments, LaunchArguments, RUST_PANIC_FILTER, Request, StoppedEventBody, Thread,
     ThreadsResponseBody,
 };
+use ferros_protocol::payloads::SignalAction;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -110,13 +111,24 @@ fn launch(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: LaunchArguments = arguments(request)?;
     let stop_on_entry = arguments.stop_on_entry;
-    start(server, Target::Launch(launch_spec(arguments)), stop_on_entry)
+    let signals = signal_rules(&arguments.signals)?;
+    start(server, Target::Launch(launch_spec(arguments)), stop_on_entry, &signals)
 }
 
 fn attach(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: AttachArguments = arguments(request)?;
-    start(server, Target::Attach(ProcessId::from(arguments.pid)), false)
+    let signals = signal_rules(&arguments.signals)?;
+    start(server, Target::Attach(ProcessId::from(arguments.pid)), false, &signals)
+}
+
+/// The `signals` argument as signal numbers, each passed on without a stop or not.
+fn signal_rules(signals: &std::collections::BTreeMap<String, SignalAction>) -> Result<Vec<(i32, bool)>, String>
+{
+    signals
+        .iter()
+        .map(|(name, action)| Ok((crate::platform::parse_signal(name)?, *action == SignalAction::Pass)))
+        .collect()
 }
 
 /// The spec of a `launch`: stdin is the null device (DAP forwards no input), the program
@@ -160,7 +172,7 @@ fn environment(changes: std::collections::BTreeMap<String, Option<String>>) -> E
 
 /// Make an engine and start `target` on it, stopped. Runs it at once when
 /// `configurationDone` came first.
-fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
+fn start(server: &mut Server, target: Target, stop_on_entry: bool, signals: &[(i32, bool)]) -> Reply
 {
     if server.debuggee.is_some() {
         return Err("this debug session already has a process".to_owned());
@@ -183,6 +195,9 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
         None => Controller::spawn(session, options),
     }
     .map_err(|error| format!("cannot start the debugger: {error}"))?;
+    for &(signal, pass) in signals {
+        controller.set_signal_pass(signal, pass).map_err(|error| error.to_string())?;
+    }
     // Install breakpoints the client set before the process existed so unresolved ones
     // stay pending in the session and resolve when libraries load later.
     let panics = super::breakpoints::install_before_start(&mut server.breakpoints, &controller);

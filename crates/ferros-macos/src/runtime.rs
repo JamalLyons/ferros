@@ -162,6 +162,11 @@ impl TargetRuntime for MacOSRuntime
         &*EXIT_SOURCES
     }
 
+    fn passed_signals(&self) -> &[i32]
+    {
+        &[libc::SIGCHLD, libc::SIGURG, libc::SIGWINCH]
+    }
+
     fn signal_context(&self, memory: &dyn MemoryAccess, frame: &TrampolineFrame) -> Option<SignalContext>
     {
         if frame.architecture != Architecture::Arm64 {

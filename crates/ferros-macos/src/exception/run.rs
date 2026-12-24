@@ -84,6 +84,7 @@ pub(crate) fn run_exception_loop(
     architecture: Architecture,
     events: mpsc::Sender<LoopEvent>,
     faults: ReplyFaultInjector,
+    saved_ports: Arc<SavedExceptionPorts>,
 )
 {
     let mut runner = ExceptionLoop {
@@ -95,6 +96,7 @@ pub(crate) fn run_exception_loop(
         architecture,
         events,
         faults,
+        saved_ports,
         deferred: std::collections::VecDeque::new(),
         retry: SuspendRetry::default(),
         frozen: Vec::new(),
@@ -144,6 +146,8 @@ struct ExceptionLoop
     architecture: Architecture,
     events: mpsc::Sender<LoopEvent>,
     faults: ReplyFaultInjector,
+    // The debuggee's own exception ports, for children that inherited the backend's.
+    saved_ports: Arc<SavedExceptionPorts>,
     deferred: std::collections::VecDeque<(HeldException, StopEvent)>,
     // Consecutive failed `task_suspend`s of the batch now held at the front of
     // `deferred` (#191), the backoff between them and whether the loop gave up (#198);
@@ -240,11 +244,24 @@ impl ExceptionLoop
             }
             Ok(ExceptionLoopCommand::Shutdown) | Err(mpsc::TryRecvError::Disconnected) => {
                 release_held_exceptions(&mut lock_shared(&self.shared));
-                reply_to_queued_exceptions(self.exception_port);
+                let state = lock_shared(&self.shared);
+                reply_to_queued_exceptions(self.exception_port, |request| self.release_child(request, &state));
                 CommandAction::Shutdown
             }
             Err(mpsc::TryRecvError::Empty) => CommandAction::None,
         }
+    }
+
+    /// Consume a request that is no stop of the debuggee: one of a child process, or the
+    /// fresh kernel pass of a signal the client already decided on.
+    fn consume_internally(&self, request: &MachExceptionRaiseRequest, state: &mut ExceptionSharedState) -> bool
+    {
+        self.release_child(request, state) || reply_to_requeued_signal(request, state, self.pid, &self.events, &self.faults)
+    }
+
+    fn release_child(&self, request: &MachExceptionRaiseRequest, state: &ExceptionSharedState) -> bool
+    {
+        release_child(request, self.task, self.pid, state, &self.saved_ports)
     }
 
     /// Wait out any active suspend-retry backoff and return the next stop to process,
@@ -287,7 +304,7 @@ impl ExceptionLoop
             };
             let generation = {
                 let mut state = lock_shared(&self.shared);
-                if reply_to_requeued_signal(&request, &mut state, self.pid, &self.events, &self.faults) {
+                if self.consume_internally(&request, &mut state) {
                     return ReceiveOutcome::Retry;
                 }
                 state.handshake_generation
@@ -322,7 +339,7 @@ impl ExceptionLoop
             Ok(buffer) => {
                 if let Some(request) = decode_request(&buffer) {
                     let mut state = lock_shared(&self.shared);
-                    if !reply_to_requeued_signal(&request, &mut state, self.pid, &self.events, &self.faults) {
+                    if !self.consume_internally(&request, &mut state) {
                         let generation = state.handshake_generation;
                         drop(state);
                         self.deferred
@@ -667,7 +684,7 @@ impl ExceptionLoop
         // moment have queued their messages: take them without blocking.
         while let Ok(buffer) = receive_exception(self.exception_port, true) {
             if let Some(request) = decode_request(&buffer)
-                && !reply_to_requeued_signal(&request, state, self.pid, &self.events, &self.faults)
+                && !self.consume_internally(&request, state)
             {
                 stops.push(hold_exception(&request, self.architecture, state.handshake_generation));
             }

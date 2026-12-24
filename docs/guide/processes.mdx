@@ -76,6 +76,12 @@ stopped: watchpoint 1: counter (thread 8963)
 
 A signal the program stopped for is passed on to it by the next `continue`, except `SIGINT` and `SIGTSTP`, which are suppressed.
 
+### Child processes
+
+Ferros debugs the one process you launched or attached to. A child it starts runs without the debugger, whether through `fork`, `std::process::Command` or a `pre_exec` closure: it does not stop at your breakpoints, a crash in it is not a stop of your program, and it ends with its own exit status. Your breakpoints stay set in the parent.
+
+A forked child that is still running when the session ends is the exception: if it then reaches a place where a breakpoint was set when it was forked, macOS ends it with `SIGTRAP` ([#1470](https://github.com/JamalLyons/ferros/issues/1470)). Programs that move to the background this way are affected.
+
 ## Interrupting
 
 **Ctrl-C** never ends `ferros`. While the program runs (`continue`, `run`, `stepi`), it interrupts the program and returns to the prompt with `stopped: interrupted`. At an interactive prompt it discards the line.

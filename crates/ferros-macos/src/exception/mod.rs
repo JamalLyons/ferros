@@ -118,6 +118,16 @@
 //! trap can be at address 0. `stop_event_from_exception` reports the first as
 //! `StopEvent::SingleStep` and the second as `StopEvent::Breakpoint`.
 //!
+//! ## Child processes
+//!
+//! A child of the debuggee inherits its exception ports and, after `fork`, its planted
+//! traps, so its exceptions arrive here too. The loop compares the task each message
+//! carries with the debuggee and lets any other process go before the message can become a
+//! stop: its original instructions and exception ports are put back and its exception is
+//! answered (#1392, see `children.rs`). A child that raises nothing before the backend
+//! detaches, or before the debuggee exits, keeps the traps and the dead port
+//! (#1470).
+//!
 //! ## Port rights
 //!
 //! Each exception message carries a send right for the faulting thread and one for its
@@ -215,6 +225,8 @@ pub(crate) struct ExceptionSharedState
     pub watcher_error: Option<BackendError>,
     /// Traps that hold threads created while the default resume action is `Suspend`.
     pub(crate) birth: crate::birth::BirthPolicy,
+    /// What the engine's traps replaced, for children forked with them (#1392).
+    pub(crate) planted: PlantedTraps,
     /// The loop holds a batch it could not publish because its `task_suspend` failed,
     /// and retries that suspend (#191). Set and cleared by the loop only.
     pub held_unsuspended: bool,
@@ -261,6 +273,7 @@ pub(crate) fn lock_shared(shared: &Mutex<ExceptionSharedState>) -> std::sync::Mu
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+mod children;
 mod event;
 #[cfg(any(test, feature = "test-util"))]
 mod fault_injector;
@@ -271,6 +284,8 @@ mod run;
 mod stops;
 mod suspend;
 
+pub(crate) use children::PlantedTraps;
+use children::release_child;
 pub(crate) use event::{EXC_SOFT_SIGNAL, stop_event_from_exception, thread_state_flavor_for_arch};
 #[cfg(any(test, feature = "test-util"))]
 pub(crate) use fault_injector::set_single_step_while_suspended;

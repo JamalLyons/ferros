@@ -85,6 +85,10 @@ unsafe extern "C" {
     /// - XNU kernel source: [osfmk/kern/task.c](https://github.com/apple-oss-distributions/xnu)
     pub fn task_for_pid(target_task: mach_port_t, pid: c_int, task: *mut mach_port_t) -> kern_return_t;
 
+    /// Write the process id of `task` to `pid`. Fails for a task that has no process
+    /// (any more).
+    pub fn pid_for_task(task: mach_port_t, pid: *mut c_int) -> kern_return_t;
+
     /// Deallocate a Mach port
     ///
     /// This function releases a Mach port that was previously obtained (e.g., from

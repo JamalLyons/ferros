@@ -289,10 +289,9 @@ impl SavedExceptionPorts
         }
     }
 
-    /// Put the saved exception ports back on `task` with `task_set_exception_ports`,
-    /// one call per saved group. Every group is attempted even if an earlier one fails;
-    /// the rights are released on drop. The test hook still restores the real handlers.
-    pub(crate) fn restore(&self, task: mach_port_t, faults: &ReplyFaultInjector) -> BackendResult<()>
+    /// Set the saved exception ports on `task`, the debuggee or a child of it. Every group
+    /// is attempted; returns what failed.
+    pub(super) fn put_back(&self, task: mach_port_t) -> Vec<String>
     {
         let mut failures = Vec::new();
         for entry in &self.entries {
@@ -303,6 +302,19 @@ impl SavedExceptionPorts
                 failures.push(format!("mask {:#x}: task_set_exception_ports returned {kr}", entry.mask));
             }
         }
+        failures
+    }
+
+    /// Put the saved exception ports back on `task` with `task_set_exception_ports`,
+    /// one call per saved group. Every group is attempted even if an earlier one fails;
+    /// the rights are released on drop. The test hook still restores the real handlers.
+    pub(crate) fn restore(&self, task: mach_port_t, faults: &ReplyFaultInjector) -> BackendResult<()>
+    {
+        #[cfg_attr(
+            not(any(test, feature = "test-util")),
+            allow(unused_mut, reason = "only the test hook adds a failure")
+        )]
+        let mut failures = self.put_back(task);
         #[cfg(any(test, feature = "test-util"))]
         if faults.restore.swap(false, Ordering::SeqCst) {
             failures.push("exception-port restore failed (injected)".into());
@@ -447,15 +459,18 @@ pub(super) fn deallocate_right(name: mach_port_t)
 /// port's queue. On shutdown they must be answered too: destroying the port with a
 /// message queued makes the kernel treat the exception as unhandled, which would kill a
 /// target that a detach is supposed to leave running. The rights each message carries
-/// are released.
+/// are released. `release` first gets each request and returns whether it consumed it
+/// (see [`release_child`]).
 #[cfg(target_os = "macos")]
-pub(super) fn reply_to_queued_exceptions(exception_port: mach_port_t)
+pub(super) fn reply_to_queued_exceptions(exception_port: mach_port_t, release: impl Fn(&MachExceptionRaiseRequest) -> bool)
 {
     while let Ok(buffer) = receive_exception(exception_port, true) {
         let Some(request) = decode_request(&buffer) else {
             continue;
         };
-        reply_to_request(&request);
+        if !release(&request) {
+            reply_to_request(&request);
+        }
     }
 }
 

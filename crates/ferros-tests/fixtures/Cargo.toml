@@ -74,6 +74,11 @@ path = "signal_tracing.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-child_process"
+path = "child_process.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-thread_signals"
 path = "thread_signals.rs"
 test = false

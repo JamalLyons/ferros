@@ -422,7 +422,7 @@ pub struct MacOSBackend
     /// Suspend count and held exception, shared with the exception loop.
     exception_state: Arc<Mutex<ExceptionSharedState>>,
     /// The target's exception ports from before the handler was installed.
-    saved_exception_ports: Option<SavedExceptionPorts>,
+    saved_exception_ports: Option<Arc<SavedExceptionPorts>>,
     /// Test hook shared with the exception loop (zero-sized no-op without `test-util`).
     reply_faults: ReplyFaultInjector,
     /// One-shot integration test fault for the next engine memory write.

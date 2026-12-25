@@ -209,6 +209,10 @@ fn attaching_to_another_users_process_says_so()
         let stderr = cli_stderr(&["attach", "1"]);
         assert!(stderr.contains("process 1 belongs to another user (root)"), "{stderr}");
         assert!(!stderr.contains("not found"), "{stderr}");
+        assert!(
+            stderr.contains("hint: The OS refused debugger access. Another user's process"),
+            "{stderr}"
+        );
     });
 }
 

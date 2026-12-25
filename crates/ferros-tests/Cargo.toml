@@ -59,7 +59,8 @@ serde_json = "1.0"
 # with portable-pty, a dependency above.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # `tests/native/stdio_capture.rs` clears close-on-exec on a pipe end (safe `fcntl`), to
-# prove a launch does not leak a debugger descriptor into the program.
+# prove a launch does not leak a debugger descriptor into the program. `launch_errors.rs`
+# asks whether it runs as root (`user`).
 nix = { version = "0.30.1", default-features = false, features = ["fs", "user"] }
 # `tests/native/token_budget.rs` counts observation tokens with `o200k_base` (#1267).
 tiktoken-rs = "0.12.1"

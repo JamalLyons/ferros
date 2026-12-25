@@ -46,7 +46,7 @@ Rows marked "sent" carry that text in `detail.remedy` and in the REPL's `hint:` 
 | `thread_not_found` | `-32006` | No thread has that id or index. | Sent: Run `threads` to list the live thread ids. |
 | `no_thread_selected` | `-32007` | The command works on one thread and none is selected. | Sent: Select a thread with `thread <n>`; `threads` lists them. |
 | `breakpoint_not_found` | `-32008` | No breakpoint has that id or address. | Sent: Run `breakpoints` to list the breakpoint ids. |
-| `permission_denied` | `-32009` | macOS refused debugger access to the process. | Sent: The OS refused debugger access. Run `ferros report --target <program>` and follow its `fix:` lines; see https://ferros.jamallyons.com/docs/signing/. Do not use sudo. |
+| `permission_denied` | `-32009` | macOS refused debugger access to the process. | Sent: The OS refused debugger access. Another user's process can be debugged only by that user. For your own, run `ferros report --target <program>` and follow its `fix:` lines; see https://ferros.jamallyons.com/docs/signing/. Do not use sudo. |
 | `source_lookup` | `-32010` | The file, line or function could not be found, or the line has no code. | Sent: Use a line inside a function body, or break on the function name. |
 | `no_debug_info` | `-32011` | The image has no usable debug information. | Sent: Rebuild with debug info: the dev profile (`cargo build`), or `debug = true` in the Cargo profile. |
 | `image_mapping` | `-32012` | A loaded image could not be read. | Check that the file at `detail.path` still exists and was not rebuilt while it ran; relaunch. |

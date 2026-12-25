@@ -169,6 +169,7 @@ fn launch(fixture: &Fixture, tag: &str, cache: &Path) -> Session
         cache_directory: cache.to_path_buf(),
         dsymutil: None,
         tool_timeout: Duration::from_secs(10),
+        ..DebugInfoOptions::default()
     };
     let mut session = Session::new(
         Box::new(MacOSBackend::new().expect("backend")),

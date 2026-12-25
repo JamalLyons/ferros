@@ -88,7 +88,7 @@ cargo run --config 'target.aarch64-apple-darwin.runner=["ferros","launch"]' -- -
 | `--log-format <FORMAT>` | Set the log format of the log file (pretty, json); overrides `FERROS_LOG_FORMAT` and config `log.format` |
 <!-- END GENERATED: cli-global-options -->
 
-Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary directory when `HOME` is unset), never to the terminal.
+Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary directory when `HOME` is unset), never to the terminal. When a process id is reused on the same UTC day, Ferros appends `-1`, `-2`, ... instead of appending to the earlier session's log. Each running session's log stays at or under 16 MiB (compacting in place to keep the newest half when full), and starting a new session prunes the oldest unused dated logs past 64 files or 128 MiB total. Logs of sessions that are still running are never removed.
 
 Most of these flags have a persistent setting in the config file, `~/.config/ferros/config.toml`; a flag always wins over it. [Configuration](/docs/configuration/) lists every key and what overrides it.
 

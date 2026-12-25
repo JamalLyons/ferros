@@ -41,15 +41,144 @@ fn a_dated_log_name_is_recognized()
 {
     for stem in ["ferros", "ferros-tui"] {
         assert!(is_dated_log_name(&dated_file_name(stem)), "{stem}");
+        assert!(is_dated_log_name(&dated_file_name_with_sequence(stem, 1)), "{stem}-1");
+        assert!(is_dated_log_name(&dated_file_name_with_sequence(stem, 42)), "{stem}-42");
     }
     for other in [
         "ferros.log",
         "2026-01-02-ferros.log",
         "2026-01-02-other-1.log",
         "2026-1-02-ferros-1.log",
+        "2026-01-02-ferros-1-2-3.log",
+        "2026-01-02-ferros-1-abc.log",
     ] {
         assert!(!is_dated_log_name(other), "{other}");
     }
+}
+
+#[test]
+fn prune_logs_removes_oldest_unused_files_past_count_and_byte_limits()
+{
+    let root = env::temp_dir().join(format!("ferros-logging-prune-{}", std::process::id()));
+    let _ = files::remove_dir_all(&root);
+    files::create_dir_all(&root).unwrap();
+
+    let base = UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let write_at = |name: &str, size: usize, offset_secs: u64| {
+        let path = root.join(name);
+        let mut file = File::create(&path).unwrap();
+        file.write_all(&vec![b'x'; size]).unwrap();
+        file.set_modified(base + std::time::Duration::from_secs(offset_secs)).unwrap();
+        path
+    };
+
+    let oldest = write_at("2026-01-01-ferros-100.log", 100, 10);
+    let held_old = write_at("2026-01-01-ferros-101.log", 100, 20);
+    let middle = write_at("2026-01-01-ferros-102.log", 100, 30);
+    let newest = write_at("2026-01-01-ferros-103.log", 100, 40);
+    let foreign = write_at("notes.txt", 1000, 1);
+
+    // Hold `held_old` as if a live session is writing to it.
+    let _guard = hold(&held_old, || File::open(&held_old)).unwrap().unwrap();
+
+    // Limit to 2 files: `oldest` and `middle` should go, while `held_old`, `newest`, and `foreign` stay.
+    prune_logs(&root, 2, u64::MAX);
+    assert!(!oldest.exists(), "oldest unused log should be removed");
+    assert!(held_old.exists(), "held log must never be removed");
+    assert!(!middle.exists(), "second oldest unused log should be removed");
+    assert!(newest.exists(), "newest log should be kept");
+    assert!(foreign.exists(), "non-ferros file must never be removed");
+
+    // Byte limit: 50 bytes removes `newest` (100 bytes), but still keeps `held_old`.
+    prune_logs(&root, 10, 50);
+    assert!(held_old.exists(), "held log must never be removed even past byte limit");
+    assert!(!newest.exists(), "unused log past byte limit should be removed");
+
+    let _ = files::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_logs_ignores_removal_errors()
+{
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root = env::temp_dir().join(format!("ferros-logging-prune-err-{}", std::process::id()));
+    let _ = files::remove_dir_all(&root);
+    files::create_dir_all(&root).unwrap();
+
+    let a = root.join("2026-01-01-ferros-1.log");
+    let b = root.join("2026-01-01-ferros-2.log");
+    files::write(&a, "old").unwrap();
+    files::write(&b, "new").unwrap();
+    // Make the directory read-only so unlinking fails with EACCES.
+    files::set_permissions(&root, files::Permissions::from_mode(0o555)).unwrap();
+
+    // Must not panic or fail.
+    prune_logs(&root, 0, 0);
+
+    files::set_permissions(&root, files::Permissions::from_mode(0o755)).unwrap();
+    assert!(a.exists() && b.exists());
+    let _ = files::remove_dir_all(&root);
+}
+
+#[test]
+fn reused_pid_on_the_same_day_does_not_append_to_the_old_log()
+{
+    let root = env::temp_dir().join(format!("ferros-logging-pid-reuse-{}", std::process::id()));
+    let _ = files::remove_dir_all(&root);
+    files::create_dir_all(&root).unwrap();
+
+    let (first_path, mut first_log) = open_dated_log(&root, "ferros", DEFAULT_MAX_LOG_FILE_BYTES).unwrap();
+    first_log.write_all(b"first session\n").unwrap();
+    drop(first_log);
+
+    let (second_path, mut second_log) = open_dated_log(&root, "ferros", DEFAULT_MAX_LOG_FILE_BYTES).unwrap();
+    second_log.write_all(b"second session\n").unwrap();
+    drop(second_log);
+
+    assert_ne!(first_path, second_path);
+    assert!(is_dated_log_name(second_path.file_name().unwrap().to_str().unwrap()));
+    assert_eq!(files::read_to_string(&first_path).unwrap(), "first session\n");
+    assert_eq!(files::read_to_string(&second_path).unwrap(), "second session\n");
+
+    let _ = files::remove_dir_all(&root);
+}
+
+#[test]
+fn running_session_log_stays_under_its_size_limit_and_stays_held()
+{
+    let root = env::temp_dir().join(format!("ferros-logging-size-cap-{}", std::process::id()));
+    let _ = files::remove_dir_all(&root);
+    files::create_dir_all(&root).unwrap();
+
+    let limit: u64 = 512;
+    let (path, mut log) = open_dated_log(&root, "ferros", limit).unwrap();
+    for i in 0..100 {
+        let line = format!("record-{i:04}: some payload text\n");
+        log.write_all(line.as_bytes()).unwrap();
+        let len = files::metadata(&path).unwrap().len();
+        assert!(len <= limit, "log grew to {len} bytes past limit {limit} at record {i}");
+    }
+    log.flush().unwrap();
+
+    // The file must still be held by this session after compaction.
+    assert!(matches!(claim_unused(&path).unwrap(), Claim::InUse));
+
+    let contents = files::read_to_string(&path).unwrap();
+    assert!(contents.contains("record-0099:"), "newest record missing: {contents:?}");
+    assert!(
+        !contents.contains("record-0000:"),
+        "oldest record should have been compacted out"
+    );
+    assert!(
+        contents.lines().all(|line| line.starts_with("record-")),
+        "compaction split a line: {contents:?}"
+    );
+
+    drop(log);
+    assert!(matches!(claim_unused(&path).unwrap(), Claim::Unused(_)));
+    let _ = files::remove_dir_all(&root);
 }
 
 #[test]
@@ -447,6 +576,40 @@ mod session_tests
         );
         assert!(absolute_directory(PathBuf::new()).is_absolute());
         assert_eq!(absolute_directory(PathBuf::from("/a/b")), PathBuf::from("/a/b"));
+    }
+
+    #[test]
+    fn start_file_logging_prunes_old_logs_and_keeps_live_ones()
+    {
+        let home = scratch("prune-on-start");
+        let dir = home.join(".ferros");
+        files::create_dir_all(&dir).unwrap();
+
+        let base = UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let mut created = Vec::new();
+        for i in 0..(DEFAULT_MAX_LOG_FILES + 5) {
+            let path = dir.join(format!("2026-01-01-ferros-{i}.log"));
+            let mut f = File::create(&path).unwrap();
+            f.write_all(b"old\n").unwrap();
+            f.set_modified(base + std::time::Duration::from_secs(i as u64)).unwrap();
+            created.push(path);
+        }
+        // Hold the very oldest file as if another session is still running.
+        let held_oldest = &created[0];
+        let _guard = hold(held_oldest, || File::open(held_oldest)).unwrap().unwrap();
+
+        let report = home.join("report");
+        assert_clean_exit(&run_child("emit-pretty", &home, &report));
+
+        let remaining: Vec<_> = files::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(
+            remaining.len(),
+            DEFAULT_MAX_LOG_FILES,
+            "expected pruning to DEFAULT_MAX_LOG_FILES"
+        );
+        assert!(held_oldest.exists(), "held oldest log must still exist");
+        assert!(!created[1].exists(), "oldest unused log should have been pruned");
+        let _ = files::remove_dir_all(&home);
     }
 
     #[test]

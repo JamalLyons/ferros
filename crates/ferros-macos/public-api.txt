@@ -52,9 +52,11 @@ pub mod ferros_macos::macho::debuginfo
 pub struct ferros_macos::macho::debuginfo::DebugInfoOptions
 pub ferros_macos::macho::debuginfo::DebugInfoOptions::cache_directory: std::path::PathBuf
 pub ferros_macos::macho::debuginfo::DebugInfoOptions::dsymutil: core::option::Option<std::path::PathBuf>
+pub ferros_macos::macho::debuginfo::DebugInfoOptions::max_cache_bytes: u64
 pub ferros_macos::macho::debuginfo::DebugInfoOptions::tool_timeout: core::time::Duration
 impl core::default::Default for ferros_macos::macho::debuginfo::DebugInfoOptions
 pub fn ferros_macos::macho::debuginfo::DebugInfoOptions::default() -> Self
+pub const ferros_macos::macho::debuginfo::DEFAULT_MAX_CACHE_BYTES: u64
 pub mod ferros_macos::macho::image
 pub struct ferros_macos::macho::image::SliceIdentity
 impl ferros_macos::macho::image::SliceIdentity
@@ -65,6 +67,7 @@ pub fn ferros_macos::macho::image::slice_mapping(&std::path::Path, u64, &ferros_
 pub struct ferros_macos::macho::DebugInfoOptions
 pub ferros_macos::macho::DebugInfoOptions::cache_directory: std::path::PathBuf
 pub ferros_macos::macho::DebugInfoOptions::dsymutil: core::option::Option<std::path::PathBuf>
+pub ferros_macos::macho::DebugInfoOptions::max_cache_bytes: u64
 pub ferros_macos::macho::DebugInfoOptions::tool_timeout: core::time::Duration
 impl core::default::Default for ferros_macos::macho::debuginfo::DebugInfoOptions
 pub fn ferros_macos::macho::debuginfo::DebugInfoOptions::default() -> Self
@@ -261,6 +264,7 @@ pub fn ferros_macos::terminal::wait_for_input(core::time::Duration) -> core::io:
 pub struct ferros_macos::DebugInfoOptions
 pub ferros_macos::DebugInfoOptions::cache_directory: std::path::PathBuf
 pub ferros_macos::DebugInfoOptions::dsymutil: core::option::Option<std::path::PathBuf>
+pub ferros_macos::DebugInfoOptions::max_cache_bytes: u64
 pub ferros_macos::DebugInfoOptions::tool_timeout: core::time::Duration
 impl core::default::Default for ferros_macos::macho::debuginfo::DebugInfoOptions
 pub fn ferros_macos::macho::debuginfo::DebugInfoOptions::default() -> Self

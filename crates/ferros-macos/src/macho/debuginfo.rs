@@ -10,15 +10,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferros_core::error::{DebuggerError, Result};
-use ferros_utils::session_files::hold;
+use ferros_utils::session_files::{Claim, claim_unused, hold};
 use object::read::macho::{FatArch, MachHeader, MachOFatFile32, MachOFatFile64, MachOFile, Nlist};
 use object::{Object, ObjectSection, macho};
 
 use super::object_record::ObjectRecord;
 use crate::hash::Fnv1a;
+
+/// Default maximum size (in bytes) of the on-disk debug-info cache (2 GiB).
+pub const DEFAULT_MAX_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Locations and limits [`MachOFormat`](super::MachOFormat) uses when looking for
 /// companion debug information.
@@ -34,18 +37,22 @@ pub struct DebugInfoOptions
     pub dsymutil: Option<PathBuf>,
     /// Maximum wall time allowed for a single tool invocation.
     pub tool_timeout: Duration,
+    /// Maximum total size (in bytes) of `.dwarf` files kept in `cache_directory`.
+    /// Least-recently-used entries are evicted past this limit.
+    pub max_cache_bytes: u64,
 }
 
 impl Default for DebugInfoOptions
 {
-    /// `dsymutil` from `PATH` with 30 seconds per run, and the cache in `debuginfo` under
-    /// [`ferros_utils::cache_directory`], which is always an absolute path.
+    /// `dsymutil` from `PATH` with 30 seconds per run, a 2 GiB cache limit, and the cache in
+    /// `debuginfo` under [`ferros_utils::cache_directory`], which is always an absolute path.
     fn default() -> Self
     {
         Self {
             cache_directory: ferros_utils::cache_directory().join("debuginfo"),
             dsymutil: Some(PathBuf::from("dsymutil")),
             tool_timeout: Duration::from_secs(30),
+            max_cache_bytes: DEFAULT_MAX_CACHE_BYTES,
         }
     }
 }
@@ -327,7 +334,11 @@ pub(crate) fn discover_companion(
     // record, and the next lookup generates the entry again.
     let objects = ObjectRecord::read(objects);
     let missing = match cache_entry(path, search, &objects) {
-        CacheEntry::Current(bytes) => return Ok(bytes),
+        CacheEntry::Current(bytes) => {
+            touch_modified(cache_path);
+            sweep_stale_workspaces(&options.cache_directory);
+            return Ok(bytes);
+        }
         CacheEntry::Outdated => "the cached DWARF does not match the current object files",
         CacheEntry::Missing => "no matching dSYM or cached DWARF",
     };
@@ -340,6 +351,7 @@ pub(crate) fn discover_companion(
         .ok_or_else(|| no_debug_info(path, format!("{missing}; dsymutil generation is disabled")))?;
     fs::create_dir_all(&options.cache_directory)
         .map_err(|error| no_debug_info(path, format!("cannot create debug cache: {error}")))?;
+    sweep_stale_workspaces(&options.cache_directory);
     let workspace = Workspace::create(&options.cache_directory)
         .map_err(|error| no_debug_info(path, format!("cannot create temporary debug cache: {error}")))?;
     let output = workspace.path.join("symbols.dwarf");
@@ -400,7 +412,92 @@ pub(crate) fn discover_companion(
     {
         return Err(no_debug_info(path, format!("cannot publish debug cache: {error}")));
     }
+    prune_cache(&options.cache_directory, options.max_cache_bytes, Some(cache_path));
     Ok(bytes)
+}
+
+/// Update `path`'s modification time so LRU eviction treats a cache hit as recently used.
+fn touch_modified(path: &Path)
+{
+    if let Ok(file) = File::open(path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+/// Remove `.build-*` directories in `cache_dir` left behind by killed `dsymutil` runs.
+///
+/// Directories held by a running session's [`Workspace`] are skipped, and removal errors
+/// are ignored so cleanup never fails a session.
+fn sweep_stale_workspaces(cache_dir: &Path)
+{
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.as_bytes().starts_with(b".build-") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let Ok(Claim::Unused(_claim)) = claim_unused(&path) else {
+            continue;
+        };
+        let _ = fs::remove_dir_all(&path);
+    }
+}
+
+/// Evict the least-recently-used unused `.dwarf` entries in `cache_dir` until the total
+/// size is at most `max_bytes`, and sweep stale `.build-*` workspaces.
+///
+/// `keep` (the entry just published) and any entry held by a running session are never
+/// removed, and failed removals are ignored so pruning never fails a session.
+fn prune_cache(cache_dir: &Path, max_bytes: u64, keep: Option<&Path>)
+{
+    sweep_stale_workspaces(cache_dir);
+    let Ok(read_dir) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut entries = Vec::new();
+    for entry in read_dir.flatten() {
+        let name = entry.file_name();
+        if !name.as_bytes().ends_with(b".dwarf") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+        entries.push((modified, name, path, meta.len()));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut total_bytes: u64 = entries.iter().map(|entry| entry.3).sum();
+    for (_, _, path, len) in entries {
+        if total_bytes <= max_bytes {
+            break;
+        }
+        if keep.is_some_and(|kept| kept == path) {
+            continue;
+        }
+        let Ok(Claim::Unused(_claim)) = claim_unused(&path) else {
+            continue;
+        };
+        match fs::remove_file(&path) {
+            Ok(()) => total_bytes = total_bytes.saturating_sub(len),
+            Err(error) if error.kind() == ErrorKind::NotFound => total_bytes = total_bytes.saturating_sub(len),
+            Err(_) => {}
+        }
+    }
 }
 
 /// Inputs known before opening the image: the image and its adjacent DWARF directory
@@ -551,6 +648,7 @@ mod tests
             cache_directory: root.join("cache"),
             dsymutil: None,
             tool_timeout: Duration::from_secs(1),
+            ..DebugInfoOptions::default()
         }
     }
 
@@ -796,5 +894,82 @@ mod tests
         assert!(error.to_string().contains("split-debuginfo"));
         assert!(error.to_string().contains("dsymutil"));
         assert_eq!(fs::read_dir(options.cache_directory).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn prune_cache_evicts_least_recently_used_and_keeps_held_and_fresh_entries()
+    {
+        let workspace = Workspace::create(&std::env::temp_dir()).unwrap();
+        let cache = workspace.path.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+
+        let base = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let write_entry = |name: &str, size: usize, offset_secs: u64| {
+            let path = cache.join(name);
+            let mut file = File::create(&path).unwrap();
+            file.write_all(&vec![0xAB; size]).unwrap();
+            file.set_modified(base + Duration::from_secs(offset_secs)).unwrap();
+            path
+        };
+
+        let touched_oldest = write_entry("aaa.dwarf", 100, 10);
+        let held_entry = write_entry("bbb.dwarf", 100, 20);
+        let lru_entry = write_entry("ccc.dwarf", 100, 30);
+        let kept_entry = write_entry("ddd.dwarf", 100, 40);
+
+        // Touch `aaa.dwarf` so it becomes the most recently used, leaving `ccc.dwarf` as the LRU unused entry.
+        touch_modified(&touched_oldest);
+        let _held = hold(&held_entry, || File::open(&held_entry)).unwrap().unwrap();
+
+        // Cap at 300 bytes: 400 bytes present -> must evict `ccc.dwarf` (100 bytes), keeping `aaa`, `bbb` (held), `ddd` (kept).
+        prune_cache(&cache, 300, Some(&kept_entry));
+        assert!(touched_oldest.exists(), "recently touched entry must stay");
+        assert!(held_entry.exists(), "held entry must never be evicted");
+        assert!(!lru_entry.exists(), "least-recently-used entry should be evicted");
+        assert!(kept_entry.exists(), "just-published entry must stay");
+
+        // Cap at 50 bytes: `aaa` goes, while `bbb` (held) and `ddd` (explicitly kept) stay.
+        prune_cache(&cache, 50, Some(&kept_entry));
+        assert!(!touched_oldest.exists());
+        assert!(held_entry.exists(), "held entry must stay even past byte cap");
+        assert!(kept_entry.exists(), "kept entry must stay even past byte cap");
+    }
+
+    #[test]
+    fn sweep_stale_workspaces_removes_dead_builds_and_keeps_live_ones()
+    {
+        let root = Workspace::create(&std::env::temp_dir()).unwrap();
+        let cache = root.path.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+
+        let dead = cache.join(".build-999999-0");
+        fs::create_dir_all(&dead).unwrap();
+        fs::write(dead.join("symbols.dwarf"), b"partial").unwrap();
+
+        let live = Workspace::create(&cache).unwrap();
+        fs::write(live.path.join("symbols.dwarf"), b"in progress").unwrap();
+
+        sweep_stale_workspaces(&cache);
+        assert!(!dead.exists(), "dead .build-* workspace should be swept");
+        assert!(live.path.exists(), "live .build-* workspace must never be swept");
+    }
+
+    #[test]
+    fn prune_cache_ignores_removal_errors()
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = Workspace::create(&std::env::temp_dir()).unwrap();
+        let cache = root.path.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let entry = cache.join("readonly.dwarf");
+        fs::write(&entry, vec![0u8; 128]).unwrap();
+        fs::set_permissions(&cache, fs::Permissions::from_mode(0o555)).unwrap();
+
+        // Must not panic or fail when unlinking is denied.
+        prune_cache(&cache, 0, None);
+
+        fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(entry.exists());
     }
 }

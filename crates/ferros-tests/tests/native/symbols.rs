@@ -92,6 +92,7 @@ impl Scratch
             cache_directory: self.0.join("cache"),
             dsymutil: None,
             tool_timeout: Duration::from_secs(10),
+            ..DebugInfoOptions::default()
         }
     }
 }

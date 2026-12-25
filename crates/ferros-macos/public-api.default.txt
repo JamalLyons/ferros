@@ -100,6 +100,7 @@ pub fn ferros_macos::terminal::wait_for_input(core::time::Duration) -> core::io:
 pub struct ferros_macos::DebugInfoOptions
 pub ferros_macos::DebugInfoOptions::cache_directory: std::path::PathBuf
 pub ferros_macos::DebugInfoOptions::dsymutil: core::option::Option<std::path::PathBuf>
+pub ferros_macos::DebugInfoOptions::max_cache_bytes: u64
 pub ferros_macos::DebugInfoOptions::tool_timeout: core::time::Duration
 impl core::default::Default for ferros_macos::DebugInfoOptions
 pub fn ferros_macos::DebugInfoOptions::default() -> Self

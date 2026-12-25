@@ -48,8 +48,10 @@ fn main() {
 }
 ```
 
-- The file is the `file` argument (the CLI's `--log-file`), else `FERROS_LOG_FILE` when set and not empty, else `YYYY-MM-DD-ferros-<pid>.log` in `log_directory()`. An explicit file is appended to and nothing is written to `log_directory()`.
-- While the session runs its log is locked (`session_files::hold`), so `ferros clean` keeps it. A log written by `init_logging`, which rotates daily, is not.
+- The file is the `file` argument (the CLI's `--log-file`), else `FERROS_LOG_FILE` when set and not empty, else `YYYY-MM-DD-ferros-<pid>.log` in `log_directory()` (adding `-1`, `-2`, ... if that process id was already used on the same UTC day). An explicit file is appended to and nothing is written to `log_directory()`.
+- Each regular session log file stays at or under `DEFAULT_MAX_LOG_FILE_BYTES` (16 MiB), compacting in place to keep the newest half from a line boundary so its inode and advisory lock never change.
+- Opening a dated log prunes the oldest unused dated logs in `log_directory()` past `DEFAULT_MAX_LOG_FILES` (64) or `DEFAULT_MAX_LOG_BYTES` (128 MiB). Files held by a running session are never removed, and failed removals never fail the session.
+- While the session runs its log is locked (`session_files::hold`), so `ferros clean` and pruning keep it. A log written by `init_logging`, which rotates daily, is not.
 - The filter is a `LogFilter`: a level (`debug`) or `RUST_LOG`-style directives (`info,ferros_core::session=trace`). A lone word that is not a level is rejected. Without one, `RUST_LOG` applies, defaulting to `INFO`.
 - `log_directory()` is `~/.ferros` when `HOME` is set and not empty, otherwise the OS temporary directory. It is always absolute: an empty `TMPDIR` means `/tmp`, and a relative one is joined onto the working directory. `ferros find-logs` prints this path's raw bytes.
 - The flush on drop is bounded (about 100 ms to queue the shutdown, then up to about one second to drain). A worker still behind after that, for example behind a blocked file, is abandoned with its remaining records, so exit never hangs.

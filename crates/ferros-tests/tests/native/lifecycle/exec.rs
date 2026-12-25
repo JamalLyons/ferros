@@ -369,26 +369,49 @@ fn interrupts_and_signals_around_an_exec_lose_nothing()
 }
 
 /// With `SIGTRAP` blocked the kernel announces no new program. It is found all the same, and
-/// its breakpoints are set while it runs.
+/// its breakpoints are set while it runs: also after two `exec`s in a row, and behind a
+/// protected program, which took the exception port away.
 #[test]
 fn a_program_with_signals_blocked_is_found_after_its_exec()
 {
     harness::run(|t| {
         let fixture = fixture!("exec_program");
         let program = fixture!("loop_counter");
-        let mut d = t.launch_with_args(&fixture, &["blocked", path(&program), "100000"]);
-        let tick = d.set_breakpoint(at_marker(&program, "tick_body")).expect("breakpoint");
-        resume_to_exec(&mut d, &program);
-        for _ in 0..2 {
+        let counts = [path(&program), "100000"];
+        let through_shell = format!("sleep 0.1; exec {} 100000", path(&program));
+        let chains = vec![
+            counts.to_vec(),
+            [&[path(&fixture), "blocked"][..], &counts].concat(),
+            vec!["/bin/sh", "-c", &through_shell],
+        ];
+        for chain in chains {
+            let args = [&["blocked"][..], &chain].concat();
+            let mut d = t.launch_with_args(&fixture, &args);
+            let tick = d.set_breakpoint(at_marker(&program, "tick_body")).expect("breakpoint");
             d.resume().expect("resume");
+            loop {
+                match next_stop(&mut d) {
+                    StopEvent::Exec {
+                        program: Some(named), ..
+                    } if named == program.path() => break,
+                    // The first of two in a row may be seen on its own.
+                    StopEvent::Exec {
+                        program: Some(named), ..
+                    } if named == fixture.path() => d.resume().expect("resume"),
+                    other => panic!("{chain:?}: got {other:?}"),
+                }
+            }
+            for _ in 0..2 {
+                d.resume().expect("resume");
+                let stop = next_stop(&mut d);
+                assert!(matches!(stop, StopEvent::Breakpoint { .. }), "{chain:?}: got {stop:?}");
+            }
+            d.delete_breakpoint(tick).expect("delete");
+            d.resume().expect("resume");
+            d.interrupt().expect("interrupt");
             let stop = next_stop(&mut d);
-            assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+            assert!(matches!(stop, StopEvent::Interrupted { .. }), "{chain:?}: got {stop:?}");
         }
-        d.delete_breakpoint(tick).expect("delete");
-        d.resume().expect("resume");
-        d.interrupt().expect("interrupt");
-        let stop = next_stop(&mut d);
-        assert!(matches!(stop, StopEvent::Interrupted { .. }), "got {stop:?}");
     });
 }
 

@@ -89,11 +89,6 @@ use ferros_core::error::{DebuggerError, Result};
 use ferros_core::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
 use libc::{c_int, mach_msg_type_number_t, mach_port_t, thread_act_t};
 #[cfg(target_os = "macos")]
-use mach2::exception_types::{
-    EXC_MASK_ARITHMETIC, EXC_MASK_BAD_ACCESS, EXC_MASK_BAD_INSTRUCTION, EXC_MASK_BREAKPOINT, EXC_MASK_SOFTWARE,
-    EXCEPTION_DEFAULT, MACH_EXCEPTION_CODES, exception_behavior_t, exception_mask_t,
-};
-#[cfg(target_os = "macos")]
 use mach2::kern_return::KERN_SUCCESS;
 #[cfg(target_os = "macos")]
 use mach2::mach_port::{mach_port_allocate, mach_port_destroy, mach_port_insert_right};

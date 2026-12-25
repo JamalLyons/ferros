@@ -253,9 +253,28 @@ pub(crate) struct SavedExceptionPorts
 #[cfg(target_os = "macos")]
 impl SavedExceptionPorts
 {
+    /// Install `port` as the handler of everything the backend stops `task` for, returning
+    /// the ports it replaced.
+    pub(crate) fn take_over(
+        task: mach_port_t,
+        port: mach_port_t,
+        architecture: Architecture,
+    ) -> std::result::Result<Self, kern_return_t>
+    {
+        use mach2::exception_types::{
+            EXC_MASK_ARITHMETIC, EXC_MASK_BAD_ACCESS, EXC_MASK_BAD_INSTRUCTION, EXC_MASK_BREAKPOINT, EXC_MASK_SOFTWARE,
+            EXCEPTION_DEFAULT, MACH_EXCEPTION_CODES,
+        };
+
+        let mask =
+            EXC_MASK_BREAKPOINT | EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC | EXC_MASK_SOFTWARE;
+        let behavior = (EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES) as exception_behavior_t;
+        Self::install(task, mask, port, behavior, thread_state_flavor_for_arch(architecture))
+    }
+
     /// Install `port` as the handler of `task` for `mask` with `task_swap_exception_ports`,
     /// returning the ports it replaced.
-    pub(crate) fn install(
+    fn install(
         task: mach_port_t,
         mask: exception_mask_t,
         port: mach_port_t,

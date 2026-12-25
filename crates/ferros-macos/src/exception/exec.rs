@@ -103,6 +103,14 @@ impl ExecNotes
     {
         self.seen += 1;
         self.program = program;
+        self.lost = false;
+    }
+
+    /// The loop moved to the task the process has now, whatever it went through before.
+    fn follow(&mut self)
+    {
+        self.followed = self.seen.max(self.followed + 1);
+        self.lost = false;
     }
 
     /// Whether an `exec` was reported that the loop has not followed: its message is on the
@@ -223,7 +231,7 @@ impl ExceptionLoop
             error!("task_suspend of the new program failed: {kr}");
         }
         state.new_task = Some(new_task);
-        state.execs.followed += 1;
+        state.execs.follow();
     }
 
     /// The stop record of `request`, or `None` when it is no stop.
@@ -314,6 +322,8 @@ impl ExceptionLoop
         }
         let new_task = NewTask(task);
         if task == self.task {
+            // Followed already, before the watcher heard of it.
+            state.execs.followed = state.execs.seen;
             return None;
         }
         let mut threads = crate::threads::ThreadManager::refresh_thread_list(task, &[]).unwrap_or_default();
@@ -322,6 +332,11 @@ impl ExceptionLoop
         }
         self.move_to(new_task, &mut state);
         self.exec_trap = ExecTrap::Late;
+        // The port is lost on the way through a protected program. What this replaces is
+        // the port itself or nothing: the ports to give back at a detach are saved.
+        if let Err(kr) = SavedExceptionPorts::take_over(self.task, self.exception_port, self.architecture) {
+            error!("could not take over the exception ports of the new program: {kr}");
+        }
         let thread = threads.remove(0);
         for other in threads {
             deallocate_right(other);
@@ -360,10 +375,26 @@ mod tests
         notes.saw(Some("/bin/sh".into()));
         assert_eq!(notes.explain(libc::SIGKILL), None);
         assert!(notes.explain(libc::SIGTRAP).expect("explained").contains("/bin/sh"));
-        notes.followed += 1;
+        notes.follow();
         assert_eq!(notes.explain(libc::SIGTRAP), None);
         notes.saw(None);
         assert!(notes.explain(libc::SIGTRAP).expect("explained").contains("another program"));
+    }
+
+    /// Following the task the process has now settles every `exec` before it; one the watcher
+    /// hears of late is settled too.
+    #[test]
+    fn a_follow_settles_every_exec_seen()
+    {
+        let mut notes = ExecNotes::default();
+        notes.saw(None);
+        notes.saw(None);
+        assert!(notes.unfollowed());
+        notes.follow();
+        assert!(!notes.unfollowed());
+        notes.follow();
+        notes.saw(None);
+        assert!(!notes.unfollowed());
     }
 
     #[test]

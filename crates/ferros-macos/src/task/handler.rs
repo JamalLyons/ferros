@@ -170,14 +170,7 @@ impl MacOSBackend
                 return Err(mach_error(kr, "mach_port_insert_right").into());
             }
 
-            let mask: exception_mask_t = EXC_MASK_BREAKPOINT
-                | EXC_MASK_BAD_ACCESS
-                | EXC_MASK_BAD_INSTRUCTION
-                | EXC_MASK_ARITHMETIC
-                | EXC_MASK_SOFTWARE;
-            let behavior: exception_behavior_t = (EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES) as exception_behavior_t;
-            let flavor = exception::thread_state_flavor_for_arch(self.architecture);
-            let saved = match SavedExceptionPorts::install(self.task, mask, port, behavior, flavor) {
+            let saved = match SavedExceptionPorts::take_over(self.task, port, self.architecture) {
                 Ok(saved) => saved,
                 Err(kr) => {
                     let _ = mach_port_destroy(self_task, port);

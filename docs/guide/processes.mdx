@@ -122,9 +122,10 @@ stopped: breakpoint 1 at 0x1028bae40 (thread 3019)
 - Address breakpoints and watchpoints belong to the old program and are deleted.
 - `next`, `step` and `finish` over the call end at this stop.
 - `run`, after the program has ended, starts the original program again.
+- A program that blocked `SIGTRAP` (as when it blocks every signal) hides its `exec` from the debugger. Ferros notices a moment later, so the new program has already run for about 20 ms when it stops.
 - When `exec` fails, for example because the file does not exist, nothing changes and Ferros does not stop.
 
-macOS protects its own programs, such as `/bin/sh` and `/usr/bin/env`, from debuggers. It ends a debugged process that replaces itself with one, and Ferros says so ([#1477](https://github.com/JamalLyons/ferros/issues/1477)):
+macOS protects its own programs, such as `/bin/sh` and `/usr/bin/env`, from debuggers. It ends a debugged process that replaces itself with one, and Ferros says so ([#1477](https://github.com/JamalLyons/ferros/issues/1477)). Only a program that blocked `SIGTRAP` first lives on, without the debugger, and ends with its own status. The message is:
 
 ```text
 process killed by signal 5: it replaced itself with /bin/sh (exec), which macOS protects from debuggers, so the new program could not start under ferros

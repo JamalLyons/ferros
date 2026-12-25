@@ -66,7 +66,28 @@ impl MacOSBackend
     pub(super) fn program_is_gone(&self) -> bool
     {
         let shared = lock_shared(&self.exception_state);
-        !shared.dead && (shared.new_task.is_some() || shared.execs.unfollowed() || crate::lifecycle::task_is_dead(self.task))
+        !shared.dead
+            && (shared.new_task.is_some()
+                || crate::lifecycle::task_is_dead(self.task)
+                || (shared.execs.unfollowed() && crate::lifecycle::task_is_ending(self.task)))
+    }
+
+    /// Wait for the end of a program that is gone to be settled: a stop of the new one, or
+    /// the end of the process, is on its way to `wait`.
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError::Unsupported`] when neither comes: the new program runs on where no
+    /// debugger can reach it.
+    pub(super) fn await_new_program(&self) -> BackendResult<()>
+    {
+        let mut out_of_reach = None;
+        wait_until(PROGRAM_END_TIMEOUT, || {
+            let shared = lock_shared(&self.exception_state);
+            out_of_reach = shared.execs.out_of_reach();
+            out_of_reach.is_some() || shared.dead || shared.new_task.is_some()
+        });
+        out_of_reach.map_or(Ok(()), |why| Err(BackendError::Unsupported(why)))
     }
 
     /// How many of the threads listed last still run or wait.
@@ -83,34 +104,42 @@ impl MacOSBackend
     ///
     /// The program goes in steps, while this backend believes it stopped: its threads end,
     /// then its memory, its task, and the names of both. A failure in between waits for the
-    /// last step. A thread that is missing beside the last one may just have ended by itself,
-    /// so that wait is short, and made once in a stop.
+    /// last step.
     pub(super) fn target_error(&self, error: BackendError) -> BackendError
     {
         let thread_ends =
             matches!(error, BackendError::Os { code, .. } if code == i64::from(mach2::kern_return::KERN_TERMINATED));
-        let thread_missing = match &error {
-            BackendError::NotFound(_) => true,
-            BackendError::Os { code, .. } => *code == i64::from(mach2::message::MACH_SEND_INVALID_DEST),
-            _ => false,
-        };
-        let wait = if thread_ends || crate::lifecycle::task_is_ending(self.task) {
-            PROGRAM_END_TIMEOUT
-        } else if thread_missing && !self.program_lives.replace(true) && self.live_threads() <= 1 {
-            LONE_THREAD_TIMEOUT
-        } else {
-            Duration::ZERO
-        };
-        // A process that is known to be dead needs no wait: its terminal event is queued.
-        let settled = || self.program_is_gone() || lock_shared(&self.exception_state).dead;
-        wait_until(wait, settled);
-        let gone = self.program_is_gone();
-        if gone {
+        if thread_ends || crate::lifecycle::task_is_ending(self.task) {
+            self.wait_until_gone(PROGRAM_END_TIMEOUT);
+        }
+        if self.program_is_gone() {
             tracing::debug!("a call for a program that is gone failed: {error}");
             BackendError::StopPending
         } else {
             error
         }
+    }
+
+    /// [`target_error`](Self::target_error) of a call on threads. One that is missing beside
+    /// the last one may be the first sign, or have ended by itself: that wait is short, and
+    /// made once in a stop.
+    pub(super) fn thread_error(&self, error: BackendError) -> BackendError
+    {
+        let missing = match &error {
+            BackendError::NotFound(_) => true,
+            BackendError::Os { code, .. } => *code == i64::from(mach2::message::MACH_SEND_INVALID_DEST),
+            _ => false,
+        };
+        if missing && !self.program_lives.replace(true) && self.live_threads() <= 1 {
+            self.wait_until_gone(LONE_THREAD_TIMEOUT);
+        }
+        self.target_error(error)
+    }
+
+    /// A process that is known to be dead needs no wait: its terminal event is queued.
+    fn wait_until_gone(&self, timeout: Duration)
+    {
+        wait_until(timeout, || self.program_is_gone() || lock_shared(&self.exception_state).dead);
     }
 
     /// Record that `event` was returned by `wait` and update the state.

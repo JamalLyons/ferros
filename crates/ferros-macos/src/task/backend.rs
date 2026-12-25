@@ -356,7 +356,7 @@ impl Backend for MacOSBackend
     fn resume(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
         self.require_stopped("resume")?;
-        self.start_threads(request).map_err(|error| self.target_error(error))
+        self.start_threads(request).map_err(|error| self.thread_error(error))
     }
 
     /// Stop a running target with `task_suspend()` and queue `Interrupted`.
@@ -369,6 +369,8 @@ impl Backend for MacOSBackend
     {
         match self.state {
             BackendState::NoProcess => Err(self.invalid_state("interrupt")),
+            // The session runs on when a resume found the program gone.
+            BackendState::Stopped if self.program_is_gone() => self.await_new_program(),
             BackendState::Stopped => Ok(()),
             BackendState::Running => {
                 if self.pending_interrupt {
@@ -396,15 +398,7 @@ impl Backend for MacOSBackend
                         // The process ended or is replacing its program: that stop comes,
                         // unless nobody can follow the new program.
                         drop(shared);
-                        let mut out_of_reach = None;
-                        wait_until(PROGRAM_END_TIMEOUT, || {
-                            let shared = lock_shared(&self.exception_state);
-                            out_of_reach = shared.execs.out_of_reach();
-                            out_of_reach.is_some() || shared.dead || shared.new_task.is_some()
-                        });
-                        if let Some(why) = out_of_reach {
-                            return Err(BackendError::Unsupported(why));
-                        }
+                        self.await_new_program()?;
                         self.interrupt_owed = true;
                         return Ok(());
                     }
@@ -473,14 +467,14 @@ impl Backend for MacOSBackend
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         self.require_stopped("read_registers")?;
-        self.read_thread_registers(thread).map_err(|error| self.target_error(error))
+        self.read_thread_registers(thread).map_err(|error| self.thread_error(error))
     }
 
     fn write_registers(&mut self, thread: ThreadId, registers: &Registers) -> BackendResult<()>
     {
         self.require_stopped("write_registers")?;
         self.write_thread_registers(thread, registers)
-            .map_err(|error| self.target_error(error))
+            .map_err(|error| self.thread_error(error))
     }
 
     fn read_memory(&mut self, address: Address, len: usize) -> BackendResult<Vec<u8>>
@@ -635,6 +629,11 @@ impl MacOSBackend
         // thread runs before it, and setting a step bit leaves the pc alone.
         self.memory_cache.clear();
         let stop_registers = std::mem::take(&mut self.register_cache);
+        if lock_shared(&self.exception_state).execs.out_of_reach().is_some() && self.program_is_gone() {
+            // The new program runs already; only its end is still to come.
+            self.state = BackendState::Running;
+            return Ok(());
+        }
         if self.program_is_gone() {
             return Err(BackendError::StopPending);
         }

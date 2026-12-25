@@ -139,7 +139,7 @@ enum ReceiveOutcome
 #[cfg(target_os = "macos")]
 pub(super) struct ExceptionLoop
 {
-    exception_port: mach_port_t,
+    pub(super) exception_port: mach_port_t,
     pub(super) task: mach_port_t,
     pub(super) pid: libc::pid_t,
     commands: mpsc::Receiver<ExceptionLoopCommand>,

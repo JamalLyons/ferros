@@ -202,7 +202,10 @@ fn format_command_usage(prefix: &str, cmd: &Command) -> String
             .get_value_names()
             .and_then(|names| names.first())
             .map_or_else(|| arg.get_id().as_str().to_owned(), |name| name.as_str().to_owned());
-        if arg.is_last_set() {
+        if arg.is_trailing_var_arg_set() {
+            // `launch_options::ProgramLine`: one clap argument for the program and its arguments.
+            let _ = write!(out, " <{name}> [<ARGS>...]");
+        } else if arg.is_last_set() {
             let _ = write!(out, " [-- <{name}>...]");
         } else if arg.is_required_set() {
             let _ = write!(out, " <{name}>");

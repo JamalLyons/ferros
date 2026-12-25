@@ -272,7 +272,7 @@ Build an out-of-tree program (a fresh `cargo new` outside the repository, depend
 
 Follow only [tui.mdx](../../docs/guide/tui.mdx) (`docs/guide/tui.mdx`) and the CLI reference it links; a key or behaviour that page does not describe is a finding. Run every U check first in one terminal (Ghostty or Terminal.app), then the matrix in the rest. Epic [#803](https://github.com/JamalLyons/ferros/issues/803) criteria: C4 workflows U1-U8 end to end, C12 this walkthrough on the terminal matrix plus owner sign-off, which unblocks the Homebrew tap (#756). The workflows are U1-U8 of [docs/design/tui.md](../../docs/design/tui.md) section 1.
 
-`T` below is `ferros launch --tui $BIN`; an argument after `--` goes to dx-demo. On launch, program output never draws over the screen: it lands in Output (6). An attached process keeps writing where it already did, so start the `--loop` target for U2 in another tab.
+`T` below is `ferros launch --tui $BIN`. Everything after `$BIN` goes to dx-demo, so type a Ferros option written after `T` before `$BIN`: `T --ascii -- --echo` is `ferros launch --tui --ascii $BIN -- --echo`. On launch, program output never draws over the screen: it lands in Output (6). An attached process keeps writing where it already did, so start the `--loop` target for U2 in another tab.
 
 ### Workflows
 

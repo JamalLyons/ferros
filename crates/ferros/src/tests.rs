@@ -410,7 +410,7 @@ fn resign_is_a_launch_option_and_off_by_default()
     let mut notices = Notices::new(true);
     assert_eq!(prepare_launch_options(&mut cli.command, &mut notices), Ok(false));
     assert!(notices.take().is_empty(), "no --resign, no note");
-    assert!(matches!(&cli.command, Commands::Launch { program, .. } if program == Path::new("/bin/echo")));
+    assert!(matches!(&cli.command, Commands::Launch { line, .. } if line.program == Path::new("/bin/echo")));
 }
 
 #[test]
@@ -457,4 +457,69 @@ fn resigned_copy_notice_matches_cli_format()
         resigned_copy_notice(Path::new("/bin/echo"), Path::new("/tmp/ferros-resign/echo")),
         "note: debugging a re-signed copy of /bin/echo: /tmp/ferros-resign/echo"
     );
+}
+
+/// The program and arguments that `ferros <command_line>`, split at each space, launches.
+fn launched(command_line: &str) -> (PathBuf, Vec<String>)
+{
+    let words = std::iter::once("ferros").chain(command_line.split(' '));
+    let cli = Cli::try_parse_from(words).unwrap_or_else(|error| panic!("{command_line:?}: {error}"));
+    let json = matches!(cli.command, Commands::Rpc { .. });
+    let (_, target, _, _, _) = parts(cli.command, json);
+    let Target::Launch(spec) = target else {
+        panic!("expected a launch target: {command_line:?}");
+    };
+    (spec.program, spec.args)
+}
+
+/// Every word after PROGRAM is the program's (issue #1395), Ferros's own flags included;
+/// one `--` right after PROGRAM, or one before it, is only a separator.
+#[test]
+fn everything_after_the_program_belongs_to_the_program()
+{
+    // The words after the subcommand, and the program's arguments joined with spaces.
+    const CASES: &[(&str, &str)] = &[
+        ("/bin/true --exact NAME", "--exact NAME"),
+        ("/bin/true NAME --exact", "NAME --exact"),
+        ("/bin/true --cwd /tmp", "--cwd /tmp"),
+        ("/bin/true --log-level trace", "--log-level trace"),
+        ("/bin/true --help", "--help"),
+        ("/bin/true -h", "-h"),
+        // A trailing space gives an empty last argument.
+        ("/bin/true -x ", "-x "),
+        ("/bin/true -- --exact NAME", "--exact NAME"),
+        ("/bin/true -- -- a", "-- a"),
+        ("/bin/true a -- b", "a -- b"),
+        ("-- /bin/true --exact NAME", "--exact NAME"),
+    ];
+    for command in ["launch", "launch --no-tui -c continue", "rpc launch"] {
+        for (words, expected) in CASES {
+            let (program, args) = launched(&format!("{command} {words}"));
+            assert_eq!(program, PathBuf::from("/bin/true"), "{command} {words}");
+            assert_eq!(args, expected.split(' ').collect::<Vec<_>>(), "{command} {words}");
+        }
+        for words in ["/bin/true", "/bin/true --", "-- /bin/true"] {
+            let (program, args) = launched(&format!("{command} {words}"));
+            assert_eq!(program, PathBuf::from("/bin/true"), "{command} {words}");
+            assert_eq!(args, Vec::<String>::new(), "{command} {words}");
+        }
+    }
+}
+
+/// Ferros's options before PROGRAM are still checked, and a missing PROGRAM is still an error.
+#[test]
+fn launch_still_checks_what_comes_before_the_program()
+{
+    use clap::error::ErrorKind;
+    for command in ["ferros launch", "ferros rpc launch"] {
+        let kind = |words: &str| {
+            let line = format!("{command}{words}");
+            Cli::try_parse_from(line.split(' ')).expect_err("a usage error").kind()
+        };
+        assert_eq!(kind(" --exact /bin/true"), ErrorKind::UnknownArgument);
+        assert_eq!(kind(""), ErrorKind::MissingRequiredArgument);
+        assert_eq!(kind(" --"), ErrorKind::MissingRequiredArgument);
+        // An empty PROGRAM.
+        assert_eq!(kind(" "), ErrorKind::InvalidValue);
+    }
 }

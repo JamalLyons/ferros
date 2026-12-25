@@ -640,7 +640,7 @@ Both machine CLI modes share the same `ferros-protocol` response, event, and err
 
 Owner decision 2 puts the JSON-RPC stdio loop under the `--json` work; its entry point is the `ferros rpc` subcommand, not a `--json` flag value. `--json` alone selects JSON-lines.
 
-Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc attach <pid>` ([#457](https://github.com/JamalLyons/ferros/issues/457)):
+Invoked as `ferros rpc launch [options] <program> [args...]` or `ferros rpc attach <pid>` ([#457](https://github.com/JamalLyons/ferros/issues/457)):
 
 - **Framing:** Newline-delimited JSON-RPC 2.0 objects on stdin and stdout (one JSON object per `\n`-terminated line).
 - **Requests:** `{ "jsonrpc": "2.0", "id": 1, "method": "break", "params": { "args": "main.rs:10" } }` (or `"params"` matching structured command arguments).

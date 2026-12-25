@@ -362,7 +362,7 @@ h1#_top {
 }
 
 /* First-column code (command signatures, flags) stays on one line at every width: on a phone
-   `ferros launch [options] <PROGRAM> [-- <ARGS>...]` would otherwise break into four short lines.
+   `ferros launch [options] <PROGRAM> [<ARGS>...]` would otherwise break into four short lines.
    A table wider than the column scrolls inside its own box (Starlight's table is display: block;
    overflow: auto), and later columns keep a readable measure instead of collapsing to one word. */
 .sl-markdown-content td:first-child code:not(:where(.not-content *)) {

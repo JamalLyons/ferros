@@ -10,14 +10,16 @@ A Ferros session debugs one process. You get it by launching a program or by att
 ## Launch
 
 ```sh
-ferros launch <program> [-- args...]
+ferros launch [options] <program> [args...]
 ```
 
-The program starts suspended at its entry, before any of its code runs, and the session opens: in the [terminal UI](/docs/tui/) when stdin and stdout are a terminal, otherwise in the line REPL. `--no-tui` keeps the line REPL on a terminal. Arguments for the program go after `--`:
+The program starts suspended at its entry, before any of its code runs, and the session opens: in the [terminal UI](/docs/tui/) when stdin and stdout are a terminal, otherwise in the line REPL. `--no-tui` keeps the line REPL on a terminal. Everything after the program goes to the program, so put Ferros's own options before it:
 
 ```sh
-ferros launch ./prog -- --flag value
+ferros launch --no-tui ./prog --flag value
 ```
+
+A `--` right after the program is optional and is not passed on: `./prog -- --flag value` means the same. `0.1.0-beta.4` still needs it.
 
 Set breakpoints, then `run` (alias `r`) or `continue` (alias `c`) to start it.
 

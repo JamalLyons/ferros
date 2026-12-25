@@ -206,8 +206,8 @@ fn a_failed_build_launches_nothing()
     });
 }
 
-/// `cargo <subcommand> <flag> <value> <rest>` (`rest` split at whitespace) in `dir`, without the settings of the nextest run and the Cargo runner this
-/// test itself runs under.
+/// `cargo <subcommand> <flag> <value> <rest>` (`rest` split at whitespace) in `dir`, without
+/// the settings of the nextest run and the Cargo runner this test itself runs under.
 fn cargo_in(dir: &Path, subcommand: &str, (flag, value): (&str, &str), rest: &str) -> Output
 {
     let mut command = Command::new("cargo");

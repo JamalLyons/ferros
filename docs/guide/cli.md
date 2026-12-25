@@ -56,7 +56,7 @@ error: ferros test: the build produced 3 test binaries; pick one:
 
 ### As a Cargo runner or nextest debugger
 
-`ferros launch` passes everything after PROGRAM to the program, even a word that is also a Ferros flag. That is how Cargo calls a [`runner`](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner) and nextest calls a [`--debugger`](https://nexte.st/docs/integrations/debuggers-tracers/), so either can start your program or test under Ferros.
+`ferros launch` passes everything after PROGRAM to the program, even a word that is also a Ferros flag. That is how Cargo calls a [`runner`](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner) and nextest calls a [`--debugger`](https://nexte.st/docs/integrations/debuggers-tracers/), so either can start your program or test under Ferros. This is newer than `0.1.0-beta.4`, which needs `--` between the program and its arguments.
 
 With nextest, name one test:
 
@@ -231,7 +231,7 @@ Each line on stdout is one message, and its `kind` is `response`, `event` or `er
 ### JSON-RPC 2.0 (`ferros rpc`)
 
 ```sh
-ferros rpc launch ./target/debug/my_app --flag value
+ferros rpc launch ./target/debug/my_app -- --flag value
 ferros rpc launch --stdin input.txt ./target/debug/my_app
 ferros rpc attach <pid>
 ```

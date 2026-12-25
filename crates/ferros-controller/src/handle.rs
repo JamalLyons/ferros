@@ -269,7 +269,8 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// The error carried by [`ControllerEvent::WaitFailed`], or
+    /// The error carried by [`ControllerEvent::WaitFailed`] or
+    /// [`ControllerEvent::WaitStopped`], or
     /// [`DebuggerError::ControllerStopped`] when the worker has ended and every event was
     /// read.
     pub fn wait_for_stop(&self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
@@ -282,7 +283,7 @@ impl Controller
             };
             match self.next_event(remaining)? {
                 Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(Some(event)),
-                Some(ControllerEvent::WaitFailed(error)) => return Err(error),
+                Some(ControllerEvent::WaitFailed(error) | ControllerEvent::WaitStopped(error)) => return Err(error),
                 Some(_) => {}
                 None => return Ok(None),
             }
@@ -298,7 +299,8 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// The session's resume or step error, a [`ControllerEvent::WaitFailed`] error, or
+    /// The session's resume or step error, a [`ControllerEvent::WaitFailed`] or
+    /// [`ControllerEvent::WaitStopped`] error, or
     /// [`DebuggerError::ControllerStopped`] when the worker has ended.
     pub fn resume_and_wait(&self, mode: ResumeMode, timeout: Option<Duration>) -> Result<Option<StopEvent>>
     {

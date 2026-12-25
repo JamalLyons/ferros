@@ -97,8 +97,8 @@ pub fn install() -> Arc<AtomicBool>
 ///
 /// # Errors
 ///
-/// The controller's wait error ([`ControllerEvent::WaitFailed`]), or the controller has
-/// stopped.
+/// The controller's wait error ([`ControllerEvent::WaitFailed`] or
+/// [`ControllerEvent::WaitStopped`]), or the controller has stopped.
 pub fn wait_for_stop_with_events(
     controller: &Controller,
     flag: &AtomicBool,
@@ -119,7 +119,7 @@ pub fn wait_for_stop_with_events(
         }
         match controller.next_event(Some(WAIT_SLICE))? {
             Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(event),
-            Some(ControllerEvent::WaitFailed(error)) => return Err(error),
+            Some(ControllerEvent::WaitFailed(error) | ControllerEvent::WaitStopped(error)) => return Err(error),
             Some(event) => on_event(event),
             None => {}
         }

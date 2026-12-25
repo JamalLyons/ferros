@@ -368,6 +368,10 @@ impl Serve
                         self.send(console);
                     }
                 }
+                Next::WaitStopped(message) => {
+                    self.stopped(None);
+                    self.send(Update::Failed(message));
+                }
             }
         }
     }
@@ -927,7 +931,7 @@ impl Serve
                 Next::Send(update @ (Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_))) => {
                     self.send(update);
                 }
-                Next::Send(_) | Next::Stop(_) => {}
+                Next::Send(_) | Next::Stop(_) | Next::WaitStopped(_) => {}
             }
         }
         match &released {

@@ -200,7 +200,10 @@ impl<'a> Loop<'a>
         for event in events.by_ref() {
             if matches!(
                 event,
-                ControllerEvent::Stopped(_) | ControllerEvent::Exited(_) | ControllerEvent::WaitFailed(_)
+                ControllerEvent::Stopped(_)
+                    | ControllerEvent::Exited(_)
+                    | ControllerEvent::WaitFailed(_)
+                    | ControllerEvent::WaitStopped(_)
             ) {
                 self.write(reply);
                 self.forward(event, answered);
@@ -242,7 +245,7 @@ impl<'a> Loop<'a>
                     }
                 }
             }
-            ControllerEvent::WaitFailed(error) => {
+            ControllerEvent::WaitFailed(error) | ControllerEvent::WaitStopped(error) => {
                 let error = ErrorObject::from(&error);
                 if self.waiting.is_empty() {
                     self.write_error(None, None, error);

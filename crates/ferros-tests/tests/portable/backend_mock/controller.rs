@@ -2228,7 +2228,7 @@ fn wait_for_stop_and_resume_helpers_skip_intermediate_events_and_respect_timeout
     assert_eq!(exit, Some(exit_stop));
 
     // 4. `wait_for_stop` returns `Ok(None)` when the timeout elapses without a stop,
-    // and propagates `WaitFailed` as `Err`.
+    // and propagates `WaitFailed` as `Err` once consecutive wait failures reach the limit.
     let mock2 = mock_with_wait_failure();
     let controller2 = spawn(&mock2, Vec::new());
     controller2.start(launch()).expect("launch");
@@ -2237,10 +2237,12 @@ fn wait_for_stop_and_resume_helpers_skip_intermediate_events_and_respect_timeout
         .wait_for_stop(Some(Duration::from_millis(20)))
         .expect("timeout is Ok(None)");
     assert_eq!(timed_out, None);
-    mock2.fail_next(
-        ferros_core::backend::mock::MockCallKind::Wait,
-        ferros_core::BackendError::Unsupported("wait boom".to_owned()),
-    );
+    for _ in 0..8 {
+        mock2.fail_next(
+            ferros_core::backend::mock::MockCallKind::Wait,
+            ferros_core::BackendError::Unsupported("wait boom".to_owned()),
+        );
+    }
     let failed = controller2.wait_for_stop(Some(EVENT_TIMEOUT));
     assert!(failed.is_err(), "expected WaitFailed error, got {failed:?}");
 }
@@ -2458,4 +2460,251 @@ fn threads_carry_each_threads_stop_reason()
     let (infos, _) = controller.thread_infos().expect("infos after a failed read");
     assert!(infos.iter().all(|info| info.stop_reason.is_none()), "{infos:?}");
     assert_eq!(infos.len(), 3);
+}
+
+/// Issue #1439: a transient backend wait failure leaves the session running and keeps the
+/// controller worker waiting, so the next stop is reported and `interrupt` and `kill` work.
+#[test]
+fn a_failed_wait_keeps_the_worker_waiting()
+{
+    let code = ferros_core::types::Address::new(0x1_0000_0000);
+    let bp_stop = StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: code + 8,
+    };
+    let mock = mock().with_region(code, "r-x", vec![0; 0x80]);
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+
+    // 1. One failed wait while running -> next stop is still reported.
+    controller.resume(ResumeMode::Continue).expect("continue 1");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
+    mock.fail_next(
+        MockCallKind::Wait,
+        ferros_core::BackendError::Os {
+            code: 1,
+            message: "transient reply failure".into(),
+        },
+    );
+    // Give the worker time to hit the failed wait, then verify status still agrees.
+    let deadline = std::time::Instant::now() + EVENT_TIMEOUT;
+    while !mock.calls().iter().any(|call| matches!(call, MockCall::Wait(_))) {
+        assert!(std::time::Instant::now() < deadline, "worker never called wait");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status = controller.status().expect("status after transient wait failure");
+    assert_eq!(status.state, SessionState::Running);
+    assert!(status.running, "worker must still be waiting while session is Running");
+
+    mock.script(MockStop::new(bp_stop.clone()));
+    match next(&controller) {
+        ControllerEvent::Stopped(event) => assert_eq!(event, bp_stop),
+        other => panic!("expected Stopped, got {other:?}"),
+    }
+
+    // 2. One failed wait while running -> `interrupt` still delivers its stop.
+    controller.resume(ResumeMode::Continue).expect("continue 2");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
+    mock.fail_next(
+        MockCallKind::Wait,
+        ferros_core::BackendError::Os {
+            code: 1,
+            message: "transient reply failure".into(),
+        },
+    );
+    controller.interrupt().expect("interrupt after transient wait failure");
+    assert!(
+        matches!(next(&controller), ControllerEvent::Stopped(StopEvent::Interrupted { .. })),
+        "interrupt stop must still be reported"
+    );
+
+    // 3. One failed wait while running -> `kill` still works.
+    controller.resume(ResumeMode::Continue).expect("continue 3");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
+    mock.fail_next(
+        MockCallKind::Wait,
+        ferros_core::BackendError::Os {
+            code: 1,
+            message: "transient reply failure".into(),
+        },
+    );
+    let killed = controller.kill().expect("kill after transient wait failure");
+    assert!(killed.is_terminal());
+    assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
+}
+
+/// Issue #1439: a transient wait failure during a live breakpoint edit keeps the worker
+/// waiting; the edit succeeds on retry and later stops, `interrupt`, and `kill` still work.
+#[test]
+fn a_failed_wait_during_breakpoint_edit_keeps_the_worker_waiting()
+{
+    let code = ferros_core::types::Address::new(0x1_0000_0000);
+    let site = code + 0x20;
+    let mock = mock().with_region(code, "r-x", vec![0; 0x80]);
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    controller.resume(ResumeMode::Continue).expect("continue");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
+
+    // Fail the first wait that the breakpoint edit's internal interrupt performs.
+    mock.fail_next(
+        MockCallKind::Wait,
+        ferros_core::BackendError::Os {
+            code: 1,
+            message: "transient reply failure during edit".into(),
+        },
+    );
+    let bp = controller
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(site))
+        .expect("breakpoint edit retries past a transient wait failure");
+    assert_eq!(bp.sites.len(), 1);
+
+    let status = controller.status().expect("status after edit");
+    assert_eq!(status.state, SessionState::Running);
+    assert!(status.running, "worker must still be waiting after edit");
+
+    // The next stop is reported as usual.
+    let hit = StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: site,
+    };
+    mock.script(MockStop::new(hit.clone()));
+    match next(&controller) {
+        ControllerEvent::Stopped(event) => assert_eq!(event, hit),
+        other => panic!("expected Stopped, got {other:?}"),
+    }
+
+    // `kill` works cleanly afterward.
+    controller.kill().expect("kill");
+    assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
+}
+
+/// Issue #1439: a wait that fails after an internal stop leaves the session stopped
+/// (`ControllerEvent::WaitStopped`), and `continue` works afterward.
+#[test]
+fn a_failed_wait_that_stops_the_session_allows_continue()
+{
+    let code = ferros_core::types::Address::new(0x1_0000_0000);
+    let site = code + 0x10;
+    let next_stop = StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: code + 0x20,
+    };
+    let mock = mock().with_region(code, "r-x", vec![0; 0x80]);
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+
+    // A breakpoint with hit condition `>= 2` triggers an internal trap step-over on its
+    // first hit. Failing `Resume` during that internal step-over makes `Session::wait`
+    // transition the session to `SessionState::Stopped` and return `Err`.
+    controller
+        .set_breakpoint_with_condition(
+            ferros_core::BreakpointLocation::Address(site),
+            Some(ferros_core::HitCondition::GreaterOrEqual(2)),
+        )
+        .expect("conditional breakpoint");
+    mock.script(MockStop::new(StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: site,
+    }));
+    // Fail the internal single-step resume (the second Resume after our `continue`).
+    mock.fail_on_nth(
+        MockCallKind::Resume,
+        2,
+        ferros_core::BackendError::Unsupported("internal step-over failed".to_owned()),
+    );
+
+    controller.resume(ResumeMode::Continue).expect("continue");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
+    match next(&controller) {
+        ControllerEvent::WaitStopped(error) => {
+            assert!(error.to_string().contains("internal step-over failed"), "{error}");
+        }
+        other => panic!("expected WaitStopped, got {other:?}"),
+    }
+
+    let status = controller.status().expect("status after WaitStopped");
+    assert_eq!(status.state, SessionState::Stopped);
+    assert!(!status.running);
+
+    // `continue` works after the session stopped.
+    mock.script(MockStop::new(next_stop.clone()));
+    controller.resume(ResumeMode::Continue).expect("continue after WaitStopped");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
+    match next(&controller) {
+        ControllerEvent::Stopped(event) => assert_eq!(event, next_stop),
+        other => panic!("expected Stopped, got {other:?}"),
+    }
+}
+
+/// Issue #1439: when every wait fails, retries are bounded, the worker does not spin or
+/// flood events, `status` never reports `Running` while not waiting, and both `kill` and
+/// quitting still work.
+#[test]
+fn repeated_wait_failures_are_bounded_and_allow_kill_and_shutdown()
+{
+    let mock = mock_with_wait_failure();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    controller.resume(ResumeMode::Continue).expect("continue");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
+
+    for _ in 0..20 {
+        mock.fail_next(
+            MockCallKind::Wait,
+            ferros_core::BackendError::Unsupported("persistent wait failure".to_owned()),
+        );
+    }
+
+    match next(&controller) {
+        ControllerEvent::WaitFailed(error) => {
+            assert!(error.to_string().contains("persistent wait failure"), "{error}");
+        }
+        other => panic!("expected WaitFailed, got {other:?}"),
+    }
+
+    let wait_calls_at_report = mock.calls().iter().filter(|call| matches!(call, MockCall::Wait(_))).count();
+
+    // Pause briefly: the worker must not spin and must not emit another WaitFailed.
+    std::thread::sleep(Duration::from_millis(80));
+    let extra_events = controller.drain_events();
+    assert!(
+        extra_events.is_empty(),
+        "expected no repeated WaitFailed events, got {extra_events:?}"
+    );
+    let wait_calls_after_pause = mock.calls().iter().filter(|call| matches!(call, MockCall::Wait(_))).count();
+    assert_eq!(
+        wait_calls_after_pause, wait_calls_at_report,
+        "worker spun after reporting WaitFailed"
+    );
+
+    // `status` never reports `Running` while the worker is not waiting.
+    let status = controller.status().expect("status after WaitFailed");
+    assert!(
+        status.state != SessionState::Running || status.running,
+        "status reported Running while worker was not waiting: {status:?}"
+    );
+
+    // `kill` still works.
+    let killed = controller.kill().expect("kill after WaitFailed");
+    assert!(killed.is_terminal());
+    assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
+    let after_kill = controller.status().expect("status after kill");
+    assert_eq!(after_kill.state, SessionState::Exited);
+    assert!(!after_kill.running);
+
+    // Quitting (dropping the controller) after repeated wait failures also works cleanly.
+    let mock2 = mock_with_wait_failure();
+    let controller2 = spawn(&mock2, Vec::new());
+    controller2.start(launch()).expect("launch 2");
+    controller2.resume(ResumeMode::Continue).expect("continue 2");
+    assert!(matches!(next(&controller2), ControllerEvent::Continued { .. }));
+    for _ in 0..20 {
+        mock2.fail_next(
+            MockCallKind::Wait,
+            ferros_core::BackendError::Unsupported("persistent wait failure 2".to_owned()),
+        );
+    }
+    assert!(matches!(next(&controller2), ControllerEvent::WaitFailed(_)));
+    drop(controller2);
 }

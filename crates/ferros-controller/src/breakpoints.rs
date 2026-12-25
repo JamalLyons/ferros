@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 
 use ferros_core::backend::StopEvent;
 use ferros_core::error::{DebuggerError, Result};
-use ferros_core::session::Session;
+use ferros_core::session::{Session, SessionState};
 
 use super::{Message, Request, Response, inspect};
 
@@ -65,6 +65,11 @@ pub(super) struct Edit<'a>
     pub(super) interrupt_outstanding: &'a mut bool,
     /// [`super::ControllerOptions::wait_slice`], used to bound the interrupt wait.
     pub(super) wait_slice: Duration,
+    /// Consecutive failed [`Session::wait`] calls that left the session running.
+    pub(super) wait_failures: &'a mut u32,
+    /// [`super::ControllerEvent::WaitFailed`] was already published for the current
+    /// failure streak.
+    pub(super) wait_failed_reported: &'a mut bool,
 }
 
 /// What the worker does after the edit has been applied.
@@ -101,7 +106,8 @@ pub(super) enum Outcome
         /// The edit's answer.
         result: Result<Response>,
     },
-    /// Waiting for the interrupt failed. The worker stops waiting and publishes this.
+    /// Waiting for the interrupt failed in a way the worker must handle: either the
+    /// session is no longer running or the consecutive wait-failure limit was reached.
     WaitFailed(DebuggerError),
 }
 
@@ -142,6 +148,7 @@ fn interrupt_failed(edit: &mut Edit<'_>, request: Request, error: DebuggerError)
                 result: Err(error),
             }
         }
+        Err(wait_error) if edit.session.state() != SessionState::Running => Outcome::WaitFailed(wait_error),
         _ => Outcome::Ready(Err(error)),
     }
 }
@@ -167,9 +174,34 @@ fn wait_for_stop(edit: &mut Edit<'_>) -> std::result::Result<StopEvent, Box<Outc
             edit.wait_slice.min(remaining)
         };
         match edit.session.wait(Some(slice)) {
-            Ok(Some(event)) => return Ok(event),
-            Ok(None) => {}
-            Err(error) => return Err(Box::new(Outcome::WaitFailed(error))),
+            Ok(Some(event)) => {
+                *edit.wait_failures = 0;
+                *edit.wait_failed_reported = false;
+                return Ok(event);
+            }
+            Ok(None) => {
+                *edit.wait_failures = 0;
+                *edit.wait_failed_reported = false;
+            }
+            Err(error) => {
+                if edit.session.state() != SessionState::Running {
+                    return Err(Box::new(Outcome::WaitFailed(error)));
+                }
+                *edit.wait_failures = edit.wait_failures.saturating_add(1);
+                if *edit.wait_failures >= super::worker::MAX_WAIT_FAILURES {
+                    return Err(Box::new(Outcome::WaitFailed(error)));
+                }
+                let delay = super::worker::wait_retry_delay(edit.wait_slice, *edit.wait_failures);
+                tracing::warn!(
+                    "waiting for interrupt during breakpoint edit failed ({}/{}), retrying in {delay:?}: {error}",
+                    *edit.wait_failures,
+                    super::worker::MAX_WAIT_FAILURES,
+                );
+                let sleep = delay.min(deadline.saturating_duration_since(Instant::now()));
+                if !sleep.is_zero() {
+                    std::thread::sleep(sleep);
+                }
+            }
         }
     }
 }

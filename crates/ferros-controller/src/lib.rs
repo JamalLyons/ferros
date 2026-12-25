@@ -61,8 +61,9 @@
 //! [`ControllerEvent::Stopped`] for that stop. A front end sets its breakpoints and
 //! resumes; it does not wait for an event first, which would never come. Every
 //! successful resume publishes [`ControllerEvent::Continued`]. The worker then
-//! publishes one of [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`] or
-//! [`ControllerEvent::WaitFailed`] for that run, unless a [`Request::Kill`] ends it first.
+//! publishes one of [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`],
+//! [`ControllerEvent::WaitStopped`] or [`ControllerEvent::WaitFailed`] for that run,
+//! unless a [`Request::Kill`] ends it first.
 //! A [`Request::Kill`] always publishes its own [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end
 //! that only cares about the next run can [`drain_events`](Controller::drain_events)
 //! before it resumes. Queued [`ControllerEvent::Output`] memory is bounded by
@@ -73,7 +74,8 @@
 //! by a [`ControllerEvent::OutputDropped`] marker (merged with any adjacent marker), while
 //! [`Controller::dropped_output_bytes`] tracks total dropped text bytes. Lifecycle events
 //! ([`ControllerEvent::Continued`], [`ControllerEvent::Stopped`],
-//! [`ControllerEvent::Exited`], [`ControllerEvent::WaitFailed`]) and drop markers are never
+//! [`ControllerEvent::Exited`], [`ControllerEvent::WaitFailed`],
+//! [`ControllerEvent::WaitStopped`]) and drop markers are never
 //! dropped and keep their relative order.
 //!
 //! ## Captured output

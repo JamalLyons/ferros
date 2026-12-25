@@ -1270,3 +1270,30 @@ fn json_batch_no_error_when_only_quit_follows_exit()
     assert!(ok, "{messages:#?}");
     assert!(!messages.iter().any(|msg| matches!(msg, Message::Error(_))), "{messages:#?}");
 }
+
+#[test]
+fn wait_for_stop_recovers_from_transient_wait_error()
+{
+    use std::time::Duration;
+
+    use ferros_controller::{Controller, ControllerOptions, ResumeMode};
+
+    let mock = mock();
+    let controller =
+        Controller::spawn(session(&mock), ControllerOptions::new().wait_slice(Duration::from_millis(5))).expect("spawn");
+    controller.start(Target::Launch(LaunchSpec::new("/bin/prog"))).expect("start");
+    controller.resume(ResumeMode::Continue).expect("resume");
+    mock.fail_next(
+        ferros_core::backend::mock::MockCallKind::Wait,
+        ferros_core::BackendError::Os {
+            code: 1,
+            message: "transient reply failure".into(),
+        },
+    );
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+
+    let flag = AtomicBool::new(false);
+    let event = super::interrupt::wait_for_stop_with_events(&controller, &flag, &NoJobControl, &mut |_| {})
+        .expect("wait recovers past one transient wait error");
+    assert_eq!(event, StopEvent::Exited { code: 0 });
+}

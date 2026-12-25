@@ -2,6 +2,7 @@
 //!
 //! Non-output events ([`ControllerEvent::Continued`], [`ControllerEvent::Stopped`],
 //! [`ControllerEvent::Exited`], [`ControllerEvent::WaitFailed`],
+//! [`ControllerEvent::WaitStopped`],
 //! [`ControllerEvent::Log`], [`ControllerEvent::BreakpointChanged`], and
 //! [`ControllerEvent::OutputDropped`]) are never dropped and keep their relative order.
 //! [`ControllerEvent::Output`] is bounded by approximate total queued memory: each

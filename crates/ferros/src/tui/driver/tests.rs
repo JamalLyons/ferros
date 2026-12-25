@@ -438,12 +438,36 @@ fn a_failed_wait_becomes_an_update()
     next(&rx);
     assert!(driver.send(Cmd::Resume(ResumeMode::Continue)));
     assert_eq!(label(&next(&rx)), "running");
-    mock.fail_next(MockCallKind::Wait, BackendError::Unsupported("wait boom".to_owned()));
+    for _ in 0..8 {
+        mock.fail_next(MockCallKind::Wait, BackendError::Unsupported("wait boom".to_owned()));
+    }
     let Update::Lost(message) = next(&rx) else {
         panic!("the failed wait is reported")
     };
     assert!(message.contains("waiting for the program failed"), "{message}");
+    assert!(message.contains("can no longer be followed"), "{message}");
     assert!(message.contains("wait boom"), "{message}");
+    drop(driver);
+}
+
+#[test]
+fn a_transient_failed_wait_does_not_lose_the_program()
+{
+    let mock = mock();
+    mock.hold_scripted_stops(usize::MAX);
+    let (driver, _tx, rx) = drive(session(&mock), None);
+    next(&rx);
+    assert!(driver.send(Cmd::Resume(ResumeMode::Continue)));
+    assert_eq!(label(&next(&rx)), "running");
+    mock.fail_next(MockCallKind::Wait, BackendError::Unsupported("one glitch".to_owned()));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: Some(THREAD) }));
+    mock.hold_scripted_stops(0);
+    let update = next(&rx);
+    assert_eq!(
+        label(&update),
+        "stopped",
+        "transient failure must not lose the program: {update:?}"
+    );
     drop(driver);
 }
 
@@ -517,6 +541,7 @@ fn consecutive_output_events_become_one_update_in_place()
         ControllerEvent::OutputDropped { bytes: 9 },
         out("c"),
         ControllerEvent::Stopped(StopEvent::Interrupted { thread: None }),
+        ControllerEvent::WaitStopped(ferros_core::DebuggerError::NotRunning),
         out("d"),
         out("e"),
     ]);
@@ -528,9 +553,10 @@ fn consecutive_output_events_become_one_update_in_place()
             }
             Next::Send(update) => label(update).to_owned(),
             Next::Stop(_) => "stop".to_owned(),
+            Next::WaitStopped(_) => "wait-stopped".to_owned(),
         })
         .collect();
-    assert_eq!(shape, vec!["a+b", "output-dropped", "c", "stop", "d+e"]);
+    assert_eq!(shape, vec!["a+b", "output-dropped", "c", "stop", "wait-stopped", "d+e"]);
 }
 
 /// A slow request holds only the driver: the UI channel still delivers input-derived

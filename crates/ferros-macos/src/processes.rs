@@ -41,6 +41,8 @@ const P_SUGID: i32 = 0x0000_0100;
 const P_SYSTEM: i32 = 0x0000_0200;
 /// `P_TRACED` (`<sys/proc.h>`): already being traced by a debugger.
 const P_TRACED: i32 = 0x0000_0800;
+/// `PROC_FLAG_TRACED` (`<sys/proc_info.h>`): [`P_TRACED`] as `proc_pidinfo` reports it.
+const PROC_FLAG_TRACED: u32 = 2;
 /// `P_TRANSLATED` (`<sys/proc.h>`): running under Rosetta 2 (x86-64 on arm64).
 const P_TRANSLATED: i32 = 0x0002_0000;
 
@@ -297,6 +299,59 @@ fn read_kinfo_procs() -> io::Result<Vec<u8>>
     }
 
     Err(io::Error::other("process table kept growing across sysctl retries"))
+}
+
+/// Owner, parent and flags of one process, from the one `proc_pidinfo` flavor the kernel
+/// answers for every user's processes. `None` when the process is gone.
+fn short_info(pid: u32) -> Option<libc::proc_bsdshortinfo>
+{
+    let raw = libc::pid_t::try_from(pid).ok()?;
+    let mut info = MaybeUninit::<libc::proc_bsdshortinfo>::zeroed();
+    let size = crate::conv::size_of_c_int::<libc::proc_bsdshortinfo>();
+    // SAFETY: `info` is aligned and writable for `size` bytes.
+    let written = unsafe { libc::proc_pidinfo(raw, libc::PROC_PIDT_SHORTBSDINFO, 0, info.as_mut_ptr().cast(), size) };
+    // SAFETY: the struct holds only integers, for which the zeroed bytes are valid too.
+    (written == size).then(|| unsafe { info.assume_init() })
+}
+
+/// Why macOS refuses to let this user debug `pid`, when the reason is that the process
+/// belongs to another user (#1441). `None` for this user's own process, for root (which
+/// may debug other users' processes), and for a process that is gone.
+pub(crate) fn other_user_message(pid: ProcessId) -> Option<String>
+{
+    // SAFETY: `geteuid` only reads this process's credentials.
+    let me = unsafe { libc::geteuid() };
+    let owner = short_info(pid.raw())?.pbsi_uid;
+    (me != 0 && owner != me).then(|| {
+        format!(
+            "process {pid} belongs to another user ({}); macOS lets {} debug only their own processes",
+            resolve_username(owner),
+            resolve_username(me)
+        )
+    })
+}
+
+/// Whether a debugger already traces `pid`.
+pub(crate) fn is_traced(pid: ProcessId) -> bool
+{
+    short_info(pid.raw()).is_some_and(|info| info.pbsi_flags & PROC_FLAG_TRACED != 0)
+}
+
+/// The message for a process that another debugger traces (#1441). It names that debugger
+/// when it can: macOS makes the tracer the parent of the process it traces.
+pub(crate) fn already_traced_message(pid: ProcessId) -> String
+{
+    let tracer = short_info(pid.raw())
+        .filter(|info| info.pbsi_flags & PROC_FLAG_TRACED != 0)
+        .map(|info| info.pbsi_ppid)
+        // launchd adopts a process whose tracer ended.
+        .filter(|&parent| parent > 1)
+        .and_then(|parent| {
+            let path = process_path(parent)?;
+            Some(format!(": {} (pid {parent})", path.file_name()?.to_string_lossy()))
+        })
+        .unwrap_or_default();
+    format!("another debugger is already attached to process {pid}{tracer}; detach or quit it first")
 }
 
 /// Extract fields from one `KINFO_PROC_SIZE`-byte `struct kinfo_proc` slice.

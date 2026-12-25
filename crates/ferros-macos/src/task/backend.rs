@@ -62,6 +62,16 @@ impl Backend for MacOSBackend
             return Err(self.invalid_state("attach"));
         }
 
+        // Checked before `attach_task` takes over the target's exception ports: until they
+        // are put back, the other debugger would miss its own stops (#1441).
+        #[cfg(any(test, feature = "test-util"))]
+        let traced = !std::mem::take(&mut self.miss_tracer) && crate::processes::is_traced(pid);
+        #[cfg(not(any(test, feature = "test-util")))]
+        let traced = crate::processes::is_traced(pid);
+        if traced && process_cpu_type(pid).is_ok() {
+            return Err(already_traced(pid));
+        }
+
         self.attach_task_with_architecture(pid)?;
         self.state = BackendState::Stopped;
         if let Err(err) = self.start_tracing() {

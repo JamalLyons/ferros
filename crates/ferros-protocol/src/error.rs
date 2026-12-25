@@ -219,8 +219,9 @@ impl ErrorCode
             Self::NoThreadSelected => "Select a thread with `thread <n>`; `threads` lists them.",
             Self::BreakpointNotFound => "Run `breakpoints` to list the breakpoint ids.",
             Self::PermissionDenied => {
-                "The OS refused debugger access. Run `ferros report --target <program>` and follow its `fix:` \
-                 lines; see https://ferros.jamallyons.com/docs/signing/. Do not use sudo."
+                "The OS refused debugger access. Another user's process can be debugged only by that user. For \
+                 your own, run `ferros report --target <program>` and follow its `fix:` lines; see \
+                 https://ferros.jamallyons.com/docs/signing/. Do not use sudo."
             }
             Self::SourceLookup => "Use a line inside a function body, or break on the function name.",
             Self::NoDebugInfo => {

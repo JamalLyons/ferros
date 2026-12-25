@@ -1,10 +1,10 @@
-//! Launch and attach failures that are not debugger-permission problems (issue #1134).
+//! Launch and attach failures that signing ferros does not fix (issues #1134, #1441).
 //!
 //! `posix_spawn` answers a directory or a file without execute permission with `EACCES`
 //! and a file it cannot load with `ENOEXEC`; a pid that names no process is `ESRCH`. None
 //! of these is a refusal of debugger access, so none carries the signing remedy
 //! (`ferros report`, `--resign`), and a pid that never existed is "not found", not
-//! "has exited".
+//! "has exited". A process of another user and one that another debugger traces say so.
 #![cfg(target_os = "macos")]
 
 use std::fs;
@@ -12,9 +12,10 @@ use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 use ferros_core::backend::{Backend, BackendError};
-use ferros_core::{DebuggerError, LaunchSpec, ProcessId};
+use ferros_core::{BreakpointLocation, DebuggerError, LaunchSpec, ProcessId, StopEvent};
 use ferros_macos::MacOSBackend;
 use ferros_tests::{fixture, harness, scratch, transcript};
 use nix::errno::Errno;
@@ -170,5 +171,121 @@ fn attaching_to_a_missing_pid_says_not_found()
         assert!(stderr.contains(&format!("process {NO_SUCH_PID} not found")), "{stderr}");
         assert!(!stderr.contains("has exited"), "{stderr}");
         assert_no_signing_hint(&stderr);
+    });
+}
+
+/// launchd belongs to root. The refusal says so whether the architecture query or, had that
+/// passed, `task_for_pid` is what macOS refuses.
+#[test]
+fn attaching_to_another_users_process_says_so()
+{
+    /// `CPU_TYPE_ARM64` (`<mach/machine.h>`).
+    const CPU_TYPE_ARM64: u32 = 0x0100_000c;
+
+    if nix::unistd::geteuid().is_root() {
+        eprintln!("skipped: root may attach to every user's processes");
+        return;
+    }
+    let _ = transcript::ferros_bin();
+    harness::run(|_| {
+        for refused_by_task_for_pid in [false, true] {
+            let mut backend = MacOSBackend::new().expect("backend");
+            if refused_by_task_for_pid {
+                backend.override_next_target_cpu_type(CPU_TYPE_ARM64);
+                backend.fail_next_task_for_pid();
+            }
+            match backend.attach(ProcessId::from(1)) {
+                Err(BackendError::PermissionDenied(message)) => {
+                    assert!(
+                        message.contains("process 1 belongs to another user (root)"),
+                        "{refused_by_task_for_pid}: {message}"
+                    );
+                    assert!(!message.contains("not found"), "{message}");
+                }
+                other => panic!("{refused_by_task_for_pid}: expected PermissionDenied, got {other:?}"),
+            }
+        }
+
+        let stderr = cli_stderr(&["attach", "1"]);
+        assert!(stderr.contains("process 1 belongs to another user (root)"), "{stderr}");
+        assert!(!stderr.contains("not found"), "{stderr}");
+        assert!(
+            stderr.contains("hint: The OS refused debugger access. Another user's process"),
+            "{stderr}"
+        );
+    });
+}
+
+/// `EBUSY` naming the process, and the debugger `tracer` that holds it.
+fn assert_names_the_tracer(error: &BackendError, pid: ProcessId, tracer: u32)
+{
+    let BackendError::Os { code, message } = error else {
+        panic!("expected Os, got {error:?}");
+    };
+    assert_eq!(*code, i64::from(Errno::EBUSY as i32), "{message}");
+    assert!(
+        message.contains(&format!("another debugger is already attached to process {pid}: ")),
+        "{message}"
+    );
+    assert!(message.contains(&format!("(pid {tracer})")), "{message}");
+}
+
+/// A second attach names the debugger that is already there, whether the check before the
+/// attach or `PT_ATTACHEXC` itself finds it. The first debugger still gets its next stop.
+#[test]
+fn attaching_to_a_traced_process_names_the_other_debugger()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        // Another ferros attaches to a program this test started, so the parent the kernel
+        // reports for the program changes from this test to that debugger.
+        let target = t.spawn(&fixture!("loop_counter"), &["100000"]);
+        let mut first = transcript::JsonSession::attach(t.tag(), &["attach", "--json"], target.pid().raw());
+        while !first.next_line().contains(r#""event":"attached""#) {}
+        for missed_by_the_check in [false, true] {
+            let mut second = MacOSBackend::new().expect("backend");
+            if missed_by_the_check {
+                second.miss_next_tracer();
+            } else {
+                // Never reached: the check refuses before the attach takes the task port,
+                // and with it the exception ports the first debugger listens on.
+                second.fail_next_task_for_pid();
+            }
+            let error = second.attach(target.pid()).expect_err("the program is already traced");
+            assert_names_the_tracer(&error, target.pid(), first.pid());
+        }
+        let stderr = cli_stderr(&["attach", &target.pid().to_string()]);
+        assert!(stderr.contains("another debugger is already attached"), "{stderr}");
+        assert_no_signing_hint(&stderr);
+        first.send(r#"{"version":1,"id":1,"command":"detach","args":""}"#);
+        first.send(r#"{"version":1,"id":2,"command":"quit","args":""}"#);
+        assert!(first.wait_exit().0.success(), "the first ferros failed");
+        drop(target);
+
+        // A program that keeps reaching the first debugger's breakpoint.
+        let fixture = fixture!("loop_counter");
+        let mut d = t.launch_with_args(&fixture, &["100000"]);
+        d.set_breakpoint(BreakpointLocation::Line {
+            file: "loop_counter.rs".to_owned(),
+            line: fixture.marker_line("loop_call"),
+        })
+        .expect("set_breakpoint");
+        for round in 0..5 {
+            // Refused both while the program runs (or has just stopped) and while it is held.
+            for resume in [true, false] {
+                if resume {
+                    d.resume().expect("resume");
+                }
+                let error = MacOSBackend::new()
+                    .expect("backend")
+                    .attach(d.pid())
+                    .expect_err("the program is already traced");
+                assert_names_the_tracer(&error, d.pid(), std::process::id());
+                if resume {
+                    let stop = d.wait(Some(Duration::from_secs(5))).expect("wait").expect("a stop");
+                    assert!(matches!(stop, StopEvent::Breakpoint { .. }), "round {round}: {stop:?}");
+                }
+            }
+        }
     });
 }

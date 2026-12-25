@@ -277,6 +277,16 @@ fn missing_process_message(pid: ProcessId) -> String
     }
 }
 
+/// The refusal of a process that another debugger traces. `PT_ATTACHEXC` answers `EBUSY`
+/// for it, so the error carries that code whichever check found the tracer.
+fn already_traced(pid: ProcessId) -> BackendError
+{
+    BackendError::Os {
+        code: i64::from(libc::EBUSY),
+        message: crate::processes::already_traced_message(pid),
+    }
+}
+
 /// Ask the kernel for the CPU type of the running executable slice. This is
 /// available even for a suspended spawn, before dyld publishes its image list.
 fn process_cpu_type(pid: ProcessId) -> BackendResult<u32>
@@ -295,6 +305,11 @@ fn process_cpu_type(pid: ProcessId) -> BackendResult<u32>
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() == Some(libc::ESRCH) {
             return Err(BackendError::NotFound(missing_process_message(pid)));
+        }
+        if error.raw_os_error() == Some(libc::EPERM)
+            && let Some(message) = crate::processes::other_user_message(pid)
+        {
+            return Err(BackendError::PermissionDenied(message));
         }
         return Err(backend_error(error.into()));
     }
@@ -464,6 +479,9 @@ pub struct MacOSBackend
     /// One-shot integration test fault for the next task-port request.
     #[cfg(any(test, feature = "test-util"))]
     fail_task_for_pid: bool,
+    /// One-shot integration test fault: the next attach misses the target's tracer.
+    #[cfg(any(test, feature = "test-util"))]
+    miss_tracer: bool,
     /// One-shot integration test override for the CPU type returned by `proc_pidinfo`.
     #[cfg(any(test, feature = "test-util"))]
     target_cpu_type_override: Option<u32>,
@@ -564,9 +582,13 @@ impl MacOSBackend
     /// Detect the architecture before `attach_task` configures the exception handler.
     fn attach_task_with_architecture(&mut self, pid: ProcessId) -> BackendResult<()>
     {
-        let cpu_type = process_cpu_type(pid)?;
         #[cfg(any(test, feature = "test-util"))]
-        let cpu_type = self.target_cpu_type_override.take().unwrap_or(cpu_type);
+        let cpu_type = match self.target_cpu_type_override.take() {
+            Some(cpu_type) => cpu_type,
+            None => process_cpu_type(pid)?,
+        };
+        #[cfg(not(any(test, feature = "test-util")))]
+        let cpu_type = process_cpu_type(pid)?;
         let cpu_type = CpuType(cpu_type);
         self.architecture = match cpu_type {
             CPU_TYPE_ARM64 if cfg!(target_arch = "aarch64") => Architecture::Arm64,
@@ -625,6 +647,8 @@ impl MacOSBackend
             fail_launch_task: Arc::default(),
             #[cfg(any(test, feature = "test-util"))]
             fail_task_for_pid: false,
+            #[cfg(any(test, feature = "test-util"))]
+            miss_tracer: false,
             #[cfg(any(test, feature = "test-util"))]
             target_cpu_type_override: None,
             events_tx: None,
@@ -793,7 +817,16 @@ impl MacOSBackend
         self.fail_task_for_pid = true;
     }
 
-    /// Test hook: substitute the raw CPU type from the next successful target lookup.
+    /// Test hook: the next attach does not see that another debugger traces the target, as
+    /// if that debugger attached just after the check, so `PT_ATTACHEXC` is what fails.
+    #[cfg(any(test, feature = "test-util"))]
+    #[doc(hidden)]
+    pub fn miss_next_tracer(&mut self)
+    {
+        self.miss_tracer = true;
+    }
+
+    /// Test hook: use this raw CPU type instead of the next target lookup.
     #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn override_next_target_cpu_type(&mut self, cpu_type: u32)

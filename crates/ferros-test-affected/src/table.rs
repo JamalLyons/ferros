@@ -64,6 +64,7 @@ const RPC_AREAS: &[&str] = &[
     "cli_rpc",
     "error_remedies",
     "harness",
+    "launch_errors",
     "lifecycle",
     "mcp",
     "setup",

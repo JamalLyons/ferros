@@ -181,7 +181,7 @@ An error line has `error.code` (stable), `error.message` (says what went wrong) 
 
 | `code` | Meaning and what to do |
 | --- | --- |
-| `permission_denied` | macOS refused debugger access. Run `ferros report` and apply its `fix:` lines. A Homebrew install is already signed; a binary built from source needs `just sign-debugger <path>` in the ferros repo. Never use `sudo`. |
+| `permission_denied` | macOS refused debugger access. If the message says the process belongs to another user, stop: only that user can debug it. Otherwise run `ferros report` and apply its `fix:` lines. A Homebrew install is already signed; a binary built from source needs `just sign-debugger <path>` in the ferros repo. Never use `sudo`. |
 | `not_found` | The program or pid does not exist. Check the path (relative to the current directory) and that `cargo build` ran. |
 | `source_lookup` | The file or line has no code. Use a line inside a function body, or break on the function name. |
 | `invalid_argument` | A bad command argument, or `print` named a variable not in the selected frame. Run `locals` to see the names, or `frame <n>` first. |

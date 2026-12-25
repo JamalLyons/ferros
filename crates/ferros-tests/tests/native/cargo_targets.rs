@@ -206,9 +206,9 @@ fn a_failed_build_launches_nothing()
     });
 }
 
-/// `cargo <args>` in `dir`, without the settings of the nextest run and the Cargo runner this
+/// `cargo <subcommand> <flag> <value> <rest>` (`rest` split at whitespace) in `dir`, without the settings of the nextest run and the Cargo runner this
 /// test itself runs under.
-fn cargo_in(dir: &Path, args: &[&str]) -> Output
+fn cargo_in(dir: &Path, subcommand: &str, (flag, value): (&str, &str), rest: &str) -> Output
 {
     let mut command = Command::new("cargo");
     for (name, _) in std::env::vars_os() {
@@ -222,7 +222,9 @@ fn cargo_in(dir: &Path, args: &[&str]) -> Output
     command
         .current_dir(dir)
         .env("CARGO_TARGET_DIR", dir.join("target"))
-        .args(args)
+        .args(subcommand.split_whitespace())
+        .args([flag, value])
+        .args(rest.split_whitespace())
         .stdin(Stdio::null())
         .output()
         .expect("run cargo")
@@ -249,7 +251,7 @@ fn launch_works_as_the_nextest_debugger()
         let dir = cargo_project(t, &[]);
         let ferros = transcript::ferros_bin().display();
         let debugger = format!("'{ferros}' launch --no-tui -c 'break app::prints_in_a_test' -c continue -c continue");
-        let output = cargo_in(&dir, &["nextest", "run", "--debugger", &debugger, "prints_in_a_test"]);
+        let output = cargo_in(&dir, "nextest run", ("--debugger", &debugger), "prints_in_a_test");
         assert_stopped_in_the_test(&output);
     });
 }
@@ -272,11 +274,11 @@ fn launch_works_as_a_cargo_runner()
         };
 
         let config = runner(&["break app::prints_in_a_test", "continue", "continue"]);
-        let output = cargo_in(&dir, &["test", "--config", &config, "prints_in_a_test"]);
+        let output = cargo_in(&dir, "test", ("--config", &config), "prints_in_a_test");
         assert_stopped_in_the_test(&output);
 
         let config = runner(&["continue"]);
-        let output = cargo_in(&dir, &["run", "--config", &config, "--", "--json", "two"]);
+        let output = cargo_in(&dir, "run", ("--config", &config), "-- --json two");
         let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
         assert!(output.status.success(), "{stdout}\n{stderr}");
         assert!(stdout.contains("app ran with [\"--json\", \"two\"]"), "{stdout}");

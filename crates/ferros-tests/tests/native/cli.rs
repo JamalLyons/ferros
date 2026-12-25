@@ -100,10 +100,11 @@ fn launch_accepts_program_arguments_without_separator()
             let tag = t.tag();
             // `launch_env` prints one `env:<argument>=<unset>` line for each argument.
             let output = transcript::ferros_command()
-                .args(["launch", "--no-tui", "-c", "continue"])
+                .args("launch --no-tui -c continue".split(' '))
                 .arg(fixture.path())
                 .args(separator)
-                .args(["--exact", "NAME", "--json", tag.as_str()])
+                .args("--exact NAME --json".split(' '))
+                .arg(tag.as_str())
                 .stdin(Stdio::null())
                 .output()
                 .expect("run ferros launch");

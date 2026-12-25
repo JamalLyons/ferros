@@ -25,6 +25,33 @@ fn dated_file_name_has_an_iso_date_prefix()
     assert!(date.chars().filter(|c| *c != '-').all(|c| c.is_ascii_digit()));
 }
 
+/// `ferros clean` can remove the log directory between its creation and the log's.
+#[test]
+fn a_log_is_held_although_its_directory_was_removed()
+{
+    let root = env::temp_dir().join(format!("ferros-logging-hold-{}", std::process::id()));
+    let _ = files::remove_dir_all(&root);
+    let held = hold_log(&root.join("logs/session.log"));
+    let _ = files::remove_dir_all(&root);
+    assert!(held.is_some());
+}
+
+#[test]
+fn a_dated_log_name_is_recognized()
+{
+    for stem in ["ferros", "ferros-tui"] {
+        assert!(is_dated_log_name(&dated_file_name(stem)), "{stem}");
+    }
+    for other in [
+        "ferros.log",
+        "2026-01-02-ferros.log",
+        "2026-01-02-other-1.log",
+        "2026-1-02-ferros-1.log",
+    ] {
+        assert!(!is_dated_log_name(other), "{other}");
+    }
+}
+
 #[test]
 fn test_log_format_from_str()
 {
@@ -414,7 +441,10 @@ mod session_tests
     {
         let cwd = env::current_dir().unwrap();
         assert_eq!(absolute_directory(PathBuf::from("logs")), cwd.join("logs"));
-        assert_eq!(absolute_directory(PathBuf::new()), PathBuf::from(EMPTY_TEMP_DIR));
+        assert_eq!(
+            absolute_directory(PathBuf::new()),
+            PathBuf::from(crate::session_files::EMPTY_TEMP_DIR)
+        );
         assert!(absolute_directory(PathBuf::new()).is_absolute());
         assert_eq!(absolute_directory(PathBuf::from("/a/b")), PathBuf::from("/a/b"));
     }

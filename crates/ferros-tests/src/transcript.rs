@@ -42,6 +42,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::harness::Tag;
+pub use crate::isolation::{isolation, no_config_home};
 use crate::{Fixture, scratch};
 
 /// The prompt `ferros` prints before reading each command from a pipe.
@@ -86,30 +87,14 @@ pub fn ferros_mcp_bin() -> &'static Path
     BIN.get_or_init(|| std::env::var_os("FERROS_MCP_BIN").map_or_else(|| build_binary("ferros-mcp"), PathBuf::from))
 }
 
-/// An empty directory for `XDG_CONFIG_HOME`, so no `ferros` a test starts reads the
-/// developer's own `~/.config/ferros/config.toml`. A test that wants a config file points
-/// `XDG_CONFIG_HOME` at a scratch directory of its own instead.
-///
-/// # Panics
-///
-/// Panics when the directory cannot be created.
-pub fn no_config_home() -> &'static Path
-{
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join("ferros-tests-no-config");
-        std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("ferros-tests: cannot create {}: {err}", dir.display()));
-        dir
-    })
-}
-
-/// A [`Command`] for [`ferros_bin`] with `XDG_CONFIG_HOME` set to [`no_config_home`], so the
-/// built-in defaults apply whatever the developer's config file says.
+/// A [`Command`] for [`ferros_bin`] with the [`isolation`] environment, so the built-in
+/// defaults apply whatever the developer's config file says and nothing is written to the
+/// real `~/.ferros` or `~/.cache/ferros`.
 #[must_use]
 pub fn ferros_command() -> Command
 {
     let mut command = Command::new(ferros_bin());
-    command.env("XDG_CONFIG_HOME", no_config_home());
+    command.envs(isolation());
     command
 }
 

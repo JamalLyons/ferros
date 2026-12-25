@@ -789,6 +789,7 @@ name = "ferros-macos"
 version = "0.1.0-beta.4"
 dependencies = [
  "ferros-core",
+ "ferros-utils",
  "gimli",
  "libc",
  "libproc",

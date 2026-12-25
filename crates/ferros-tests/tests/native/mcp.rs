@@ -52,7 +52,7 @@ impl Client
     {
         let mut child = Command::new(transcript::ferros_mcp_bin())
             .env("FERROS_BIN", transcript::ferros_bin())
-            .env("XDG_CONFIG_HOME", transcript::no_config_home())
+            .envs(transcript::isolation())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

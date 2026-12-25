@@ -44,6 +44,7 @@
 //! init_logging_with_level(LogLevel::Info, LogFormat::Json).expect("Failed to initialize logging");
 //! ```
 
+use std::fs::{self as files, File};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
@@ -60,6 +61,8 @@ use tracing_subscriber::fmt::writer::MakeWriter;
 use tracing_subscriber::fmt::{self};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
+
+use crate::session_files::{absolute_directory, hold};
 
 /// Log output format
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,27 +284,6 @@ pub fn log_directory() -> PathBuf
     absolute_directory(directory)
 }
 
-/// Where an empty temporary-directory setting points.
-#[cfg(unix)]
-const EMPTY_TEMP_DIR: &str = "/tmp";
-#[cfg(not(unix))]
-const EMPTY_TEMP_DIR: &str = ".";
-
-/// `directory` as an absolute path. `std::env::temp_dir` returns an empty path
-/// for an empty `TMPDIR`, which a file opener would read as the working directory.
-fn absolute_directory(directory: PathBuf) -> PathBuf
-{
-    if directory.is_absolute() {
-        return directory;
-    }
-    let directory = if directory.as_os_str().is_empty() {
-        PathBuf::from(EMPTY_TEMP_DIR)
-    } else {
-        directory
-    };
-    std::path::absolute(&directory).unwrap_or(directory)
-}
-
 /// Create [`log_directory`] if needed and return it.
 fn open_log_directory() -> Result<PathBuf, LoggingError>
 {
@@ -341,6 +323,78 @@ fn civil_date(days: u64) -> (u64, u64, u64)
     };
     let year = year_of_era + era * 400 + u64::from(month <= 2);
     (year, month, day)
+}
+
+/// Whether `name` is a log file name [`log_directory`] gets: `YYYY-MM-DD-ferros...-<pid>.log`.
+///
+/// Tells the logs apart from other files when the directory is the OS temporary directory.
+#[must_use]
+pub fn is_dated_log_name(name: &str) -> bool
+{
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let Some((stem, pid)) = name.strip_suffix(".log").and_then(|name| name.rsplit_once('-')) else {
+        return false;
+    };
+    let mut parts = stem.splitn(4, '-');
+    let date = [4, 2, 2]
+        .into_iter()
+        .all(|length| parts.next().is_some_and(|part| part.len() == length && digits(part)));
+    date && digits(pid) && matches!(parts.next(), Some("ferros" | "ferros-tui"))
+}
+
+/// An open log file, marked as in use so `ferros clean` keeps it while the session runs.
+struct LogFile
+{
+    appender: RollingFileAppender,
+    /// `None` for a device or a pipe, and where the lock cannot be had: logging goes on
+    /// without the mark.
+    _held: Option<File>,
+}
+
+impl io::Write for LogFile
+{
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize>
+    {
+        self.appender.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()>
+    {
+        self.appender.flush()
+    }
+}
+
+/// Open the log of a session: `file`, never rotated.
+fn open_log(file: &Path) -> Result<LogFile, LoggingError>
+{
+    // Held before the appender opens it, so both have the same file.
+    let held = hold_log(file);
+    Ok(LogFile {
+        appender: open_appender(file, Rotation::NEVER)?,
+        _held: held,
+    })
+}
+
+fn hold_log(file: &Path) -> Option<File>
+{
+    // A second open and close of a pipe would end its reader.
+    if files::metadata(file).is_ok_and(|found| !found.is_file()) {
+        return None;
+    }
+    // A few tries: each one lost means `ferros clean` ran at that very moment.
+    for _ in 0..10 {
+        match hold(file, || File::options().append(true).create(true).open(file)) {
+            Ok(Some(held)) => return Some(held),
+            // Removed before it was held.
+            Ok(None) => {}
+            // Its directory was removed.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                files::create_dir_all(file.parent()?).ok()?;
+            }
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// Open `file` (appending, created if missing) with the given rotation.
@@ -423,7 +477,7 @@ pub fn start_file_logging(
 ) -> Result<LoggingSession, LoggingError>
 {
     let (file, directory) = session_log_file(file)?;
-    let appender = open_appender(&file, Rotation::NEVER)?;
+    let appender = open_log(&file)?;
     #[cfg(any(test, feature = "test-log-write-delay"))]
     let appender = SlowWrites {
         inner: appender,
@@ -553,7 +607,7 @@ pub fn init_logging_to_file(level: Option<LogLevel>, format: LogFormat) -> Resul
 fn init_synchronous_file_logging(stem: &str, level: Option<LogLevel>, format: LogFormat) -> Result<PathBuf, LoggingError>
 {
     let file = open_log_directory()?.join(dated_file_name(stem));
-    let appender = open_appender(&file, Rotation::NEVER)?;
+    let appender = open_log(&file)?;
     install_file_only(Mutex::new(appender), format, level.map(LogFilter::from).as_ref())?;
     Ok(file)
 }

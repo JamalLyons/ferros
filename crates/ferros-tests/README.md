@@ -596,6 +596,7 @@ fn resume_runs_hello()
   breakpoints, enable/disable/remove, threads, writes over a trap, and trap removal on detach and
   drop. `Session::read_memory` hides traps, so raw bytes are read through
   `session.backend_mut().read_memory`.
+- `transcript::ferros_command()` starts `ferros` with no config file, and with the log and the debug-info cache in a directory of the test's own, never in the real home. A test that starts `ferros` another way (a pseudo-terminal, `ferros-mcp`) sets the variables of `transcript::isolation()`.
 - `tests/native/cli.rs` runs the real `ferros` binary (issue #36). `ferros_tests::transcript` builds it once
   per test process with `$CARGO build --package=ferros --message-format=json` and returns an
   ad-hoc signed copy (debugger entitlement) next to it, named after the binary's size and

@@ -83,7 +83,7 @@ crates/
 ├── ferros-protocol/    JSON contract v1 and DAP message types
 ├── ferros-sdk/         one-call host setup for embedding Ferros in another tool
 ├── ferros-tests/       integration tests, test harness and the small fixture programs they debug
-├── ferros-utils/       shared logging (tracing)
+├── ferros-utils/       shared logging (tracing), locks on a session's files
 └── ferros-mir/         empty, reserved for future compiler integration
 docs/
 ├── guide/              the published documentation (ferros.jamallyons.com/docs)

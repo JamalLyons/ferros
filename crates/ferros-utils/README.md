@@ -4,7 +4,7 @@ Logging for the Ferros workspace (`tracing`).
 
 ## Overview
 
-`ferros-utils` is the workspace logging crate. It initializes `tracing` and re-exports the `tracing` macros. It does not define shared macros of its own, a config type, or other helpers.
+`ferros-utils` is the workspace logging crate. It initializes `tracing` and re-exports the `tracing` macros. It does not define shared macros of its own or a config type. `session_files` holds the cache directory (`cache_directory()`) and the locks that mark the files a running session needs: `hold` takes one, and `claim_unused` is the check to make before removing a log or a cache work directory. That module needs no dependency; `default-features = false` leaves the logging out.
 
 ## Usage
 
@@ -49,6 +49,7 @@ fn main() {
 ```
 
 - The file is the `file` argument (the CLI's `--log-file`), else `FERROS_LOG_FILE` when set and not empty, else `YYYY-MM-DD-ferros-<pid>.log` in `log_directory()`. An explicit file is appended to and nothing is written to `log_directory()`.
+- While the session runs its log is locked (`session_files::hold`), so `ferros clean` keeps it. A log written by `init_logging`, which rotates daily, is not.
 - The filter is a `LogFilter`: a level (`debug`) or `RUST_LOG`-style directives (`info,ferros_core::session=trace`). A lone word that is not a level is rejected. Without one, `RUST_LOG` applies, defaulting to `INFO`.
 - `log_directory()` is `~/.ferros` when `HOME` is set and not empty, otherwise the OS temporary directory. It is always absolute: an empty `TMPDIR` means `/tmp`, and a relative one is joined onto the working directory. `ferros find-logs` prints this path's raw bytes.
 - The flush on drop is bounded (about 100 ms to queue the shutdown, then up to about one second to drain). A worker still behind after that, for example behind a blocked file, is abandoned with its remaining records, so exit never hangs.

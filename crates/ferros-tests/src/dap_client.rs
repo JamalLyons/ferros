@@ -169,7 +169,7 @@ impl DapClient
     pub fn start_with_args(extra_args: &[&str]) -> Self
     {
         let log_path = scratch::unique_path("ferros-dap-log", ".log");
-        harness::register_scratch_if_active(log_path.clone());
+        let _ = harness::register_scratch_if_active(log_path.clone());
         let mut child = transcript::ferros_command()
             .env("FERROS_LOG_FILE", &log_path)
             .args(extra_args)

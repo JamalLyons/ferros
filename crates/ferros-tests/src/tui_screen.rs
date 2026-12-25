@@ -363,7 +363,9 @@ impl TuiScreen
         command.args(args);
         command.env("TERM", "xterm-256color");
         // No config file unless `env` names a directory with one.
-        command.env("XDG_CONFIG_HOME", transcript::no_config_home());
+        for (name, value) in transcript::isolation() {
+            command.env(name, value);
+        }
         // The test's own environment never picks the look; `env` does.
         for name in LOOK_VARIABLES {
             command.env_remove(name);

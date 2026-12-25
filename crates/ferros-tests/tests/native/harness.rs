@@ -545,6 +545,77 @@ fn spawned_ferros_does_not_write_to_home_ferros_dir()
     );
 }
 
+/// Opt-in helper exercised by [`ferros_command_does_not_write_to_the_real_home`]: a session
+/// that logs and needs the debug-info cache, with no isolation of its own.
+#[test]
+fn home_isolation_probe()
+{
+    let Some(executable) = std::env::var_os("FERROS_TEST_HOME_ISOLATION_PROBE") else {
+        return;
+    };
+    let _ = transcript::ferros_bin();
+    harness::run(move |t| {
+        let tag = t.tag();
+        let output = transcript::ferros_command()
+            .args(["launch", "-c", "break main"])
+            .arg(&executable)
+            .args(["--", tag.as_str()])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run ferros launch");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("launched"), "{output:?}");
+        let isolation = transcript::isolation();
+        let [_, (_, cache), (_, log)] = isolation.as_slice() else {
+            panic!("config, cache and log: {isolation:?}");
+        };
+        assert!(log.is_file(), "no log at {}", log.display());
+        assert!(cache.join("ferros/debuginfo").is_dir(), "no cache at {}", cache.display());
+    });
+}
+
+/// `transcript::ferros_command` alone keeps the log and the cache out of the home directory,
+/// and their own directory goes with the test (#1442).
+#[test]
+fn ferros_command_does_not_write_to_the_real_home()
+{
+    let ferros = transcript::ferros_bin();
+    let root = scratch::create_dir("ferros-home-isolation");
+    let _cleanup = DropGuard::new(root.clone(), |path| {
+        let _ = fs::remove_dir_all(path);
+    });
+    let (home, temporary) = (root.join("home"), root.join("tmp"));
+    fs::create_dir(&home).expect("home directory");
+    fs::create_dir(&temporary).expect("temporary directory");
+    // Away from its dSYM, so ferros needs the cache.
+    let executable = root.join("program");
+    fs::copy(fixture!("hello").path(), &executable).expect("copy executable");
+    let output = Command::new(std::env::current_exe().expect("current test binary"))
+        .args(["harness::home_isolation_probe", "--exact"])
+        .env("FERROS_TEST_HOME_ISOLATION_PROBE", &executable)
+        .env("FERROS_BIN", ferros)
+        .env("HOME", &home)
+        .env("TMPDIR", &temporary)
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("FERROS_LOG_FILE")
+        .output()
+        .expect("run child home isolation probe");
+    assert!(
+        output.status.success(),
+        "home isolation probe failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for path in [".ferros", ".cache/ferros"] {
+        assert!(!home.join(path).exists(), "ferros wrote to ~/{path}");
+    }
+    let left: Vec<_> = fs::read_dir(&temporary)
+        .expect("temporary directory")
+        .map(|entry| entry.expect("entry").file_name())
+        .filter(|name| name.to_string_lossy().starts_with("ferros-test-home"))
+        .collect();
+    assert!(left.is_empty(), "{left:?} outlived the test");
+}
+
 /// The trace `harness::run` saves for this thread's test's first launch, removed first.
 fn fresh_trace_path() -> std::path::PathBuf
 {

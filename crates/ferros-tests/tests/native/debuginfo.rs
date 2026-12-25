@@ -41,6 +41,7 @@ impl Scratch
             cache_directory: self.0.join("cache"),
             dsymutil: None,
             tool_timeout: Duration::from_secs(10),
+            ..DebugInfoOptions::default()
         }
     }
 }
@@ -1702,5 +1703,117 @@ fn failed_public_loads_leave_symbol_cache_untouched()
             )
         });
         assert_eq!(observed, [(true, true); 2], "failed loads changed the cache");
+    });
+}
+
+fn cached_dwarf_files(cache_dir: &Path) -> Vec<(PathBuf, u64)>
+{
+    fs::read_dir(cache_dir)
+        .expect("read cache dir")
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dwarf"))
+                .then(|| (path.clone(), fs::metadata(&path).expect("meta").len()))
+        })
+        .collect()
+}
+
+fn copy_with_fake_dsymutil(scratch: &Path, index: usize, fixture: &Fixture) -> (PathBuf, PathBuf)
+{
+    let executable = scratch.join(format!("program-{index}"));
+    fs::copy(fixture.path(), &executable).expect("copy executable without companion");
+    let tool = scratch.join(format!("copy-dsymutil-{index}"));
+    let member = dwarf_member(fixture);
+    fs::write(&tool, format!("#!/bin/sh\nexec /bin/cp '{}' \"$3\"\n", member.display())).expect("write fake dsymutil");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).expect("make fake dsymutil executable");
+    (executable, tool)
+}
+
+#[test]
+fn cache_stays_under_its_limit()
+{
+    harness::run(|t| {
+        let scratch = Scratch::new();
+        t.remove_on_cleanup(scratch.0.clone());
+
+        let (f0, f1, f2) = (fixture!("hello"), fixture!("nested_calls"), fixture!("values_packed"));
+        let fixtures = [&f0, &f1, &f2];
+        let prepared: Vec<_> = fixtures
+            .iter()
+            .enumerate()
+            .map(|(index, fixture)| copy_with_fake_dsymutil(&scratch.0, index, fixture))
+            .collect();
+
+        let cache_dir = scratch.0.join("cache");
+        fs::create_dir_all(&cache_dir).expect("create cache dir");
+
+        // Plant a dead `.build-*` directory (left by a killed dsymutil) and a live held one.
+        let dead_build = cache_dir.join(".build-999999-0");
+        fs::create_dir_all(&dead_build).expect("create dead build dir");
+        fs::write(dead_build.join("symbols.dwarf"), b"leftover").expect("write leftover");
+
+        let live_build = cache_dir.join(".build-live-0");
+        fs::create_dir_all(&live_build).expect("create live build dir");
+        let live_guard = fs::File::open(&live_build).expect("open live build");
+        live_guard.lock_shared().expect("hold live build");
+
+        let load = |index: usize, dsymutil: Option<PathBuf>, max_cache_bytes: u64| {
+            let options = DebugInfoOptions {
+                cache_directory: cache_dir.clone(),
+                dsymutil,
+                tool_timeout: Duration::from_secs(10),
+                max_cache_bytes,
+            };
+            let mut cache = SymbolCache::new(MachOFormat::with_debug_info_options(options).into_shared());
+            cache
+                .load_image(descriptor(&prepared[index].0, 0x2_0000_0000))
+                .expect("load cache entry")
+        };
+
+        // Publish entries 0 and 1 with a generous limit; dead `.build-*` is swept, live stays.
+        load(0, Some(prepared[0].1.clone()), u64::MAX);
+        assert!(!dead_build.exists(), "dead .build-* directory should be swept");
+        assert!(live_build.exists(), "live .build-* directory must never be swept");
+        let entry0 = cached_dwarf_files(&cache_dir)[0].clone();
+
+        load(1, Some(prepared[1].1.clone()), u64::MAX);
+        let entry1 = cached_dwarf_files(&cache_dir)
+            .into_iter()
+            .find(|(path, _)| *path != entry0.0)
+            .expect("second cache entry");
+
+        // Age both entries so entry 0 is older than entry 1.
+        let base = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        fs::File::open(&entry0.0)
+            .unwrap()
+            .set_modified(base + Duration::from_secs(10))
+            .unwrap();
+        fs::File::open(&entry1.0)
+            .unwrap()
+            .set_modified(base + Duration::from_secs(20))
+            .unwrap();
+
+        // Hit entry 0 from cache (without dsymutil): this must touch its mtime so entry 1 becomes LRU.
+        let hit = load(0, None, u64::MAX);
+        assert_source_line(&hit, &prepared[0].0, fixtures[0]);
+
+        // Publish entry 2 with a limit that fits entry 0 + entry 2, but not all three.
+        let entry2_estimate = fs::metadata(dwarf_member(fixtures[2])).expect("member 2").len() + 16 * 1024;
+        let cap = entry0.1 + entry2_estimate;
+        assert!(cap < entry0.1 + entry1.1 + entry2_estimate, "cap must force eviction");
+        load(2, Some(prepared[2].1.clone()), cap);
+
+        let after = cached_dwarf_files(&cache_dir);
+        let total_bytes: u64 = after.iter().map(|(_, len)| *len).sum();
+        assert!(total_bytes <= cap, "cache size {total_bytes} exceeded limit {cap}: {after:?}");
+        assert!(entry0.0.exists(), "recently hit entry 0 must be kept");
+        assert!(!entry1.0.exists(), "least-recently-used entry 1 should be evicted");
+        assert!(live_build.exists(), "live .build-* directory must still exist");
+
+        // Entry 0 is still readable from cache without dsymutil.
+        let reloaded = load(0, None, cap);
+        assert_source_line(&reloaded, &prepared[0].0, fixtures[0]);
     });
 }

@@ -220,13 +220,13 @@ A `[tui]` table with any error (an unknown key, a bad value, a conflict) is not 
 
 ### `[log]`
 
-The log file. Logs never go to the terminal; `ferros find-logs` prints their directory.
+The log file. Logs never go to the terminal; `ferros find-logs` prints their directory. Default dated logs stay within 64 files and 128 MiB total (pruning the oldest unused files when a session starts), and each running session's log stays at or under 16 MiB.
 
 | Key | Type | Default | Overridden by | What it does |
 | --- | --- | --- | --- | --- |
 | `log.level` | string: a level (`error`, `warn`, `info`, `debug`, `trace`) or `RUST_LOG`-style directives | `"info"` | `--log-level`, `RUST_LOG` | What is logged, for example `"info,ferros_core=trace"`. |
 | `log.format` | `"pretty"` or `"json"` | `"pretty"` | `--log-format`, `FERROS_LOG_FORMAT` | The log file's format. |
-| `log.file` | path | a new `YYYY-MM-DD-ferros-<pid>.log` under `~/.ferros` | `--log-file`, `FERROS_LOG_FILE` | One file to append every run's log to. |
+| `log.file` | path | a new `YYYY-MM-DD-ferros-<pid>.log` under `~/.ferros` | `--log-file`, `FERROS_LOG_FILE` | One file to append every run's log to (also capped at 16 MiB per session when it is a regular file). |
 
 ### `[repl]`
 

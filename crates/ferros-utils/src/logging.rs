@@ -43,13 +43,25 @@
 //! // Initialize with JSON output for production
 //! init_logging_with_level(LogLevel::Info, LogFormat::Json).expect("Failed to initialize logging");
 //! ```
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Configuration and defaults ----`: `DEFAULT_MAX_LOG_FILES`, `DEFAULT_MAX_LOG_BYTES`, `DEFAULT_MAX_LOG_FILE_BYTES`, `LogFormat`, `LogLevel`, `LogFilter`.
+//! - `---- Library initialization ----`: `init_logging`, `init_logging_with_level`.
+//! - `---- Log files and pruning ----`: `log_directory`, `open_log_directory`, `dated_file_name`, `dated_file_name_with_sequence`, `civil_date`, `is_dated_log_name`, `LogFile`, `open_explicit_log`, `open_dated_log`, `hold_log`, `prune_logs`, `open_appender`.
+//! - `---- Session file logging ----`: `LoggingSession`, `start_file_logging`, `LOG_FILE_ENV`, `chosen_log_file`, `open_session_log`, `TEST_WRITE_DELAY`, `test_write_delay`, `SlowWrites`, `init_logging_for_tui`, `init_logging_to_file`, `init_synchronous_file_logging`.
+//! - `---- Subscriber installation and errors ----`: `init_logging_internal`, `initialization_failed`, `install`, `install_file_only`, `LoggingError`.
 
 use std::fs::{self as files, File};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
 #[cfg(any(test, feature = "test-log-write-delay"))]
 use std::time::Duration;
+use std::time::UNIX_EPOCH;
 use std::{env, io};
 
 use tracing::Level;
@@ -62,7 +74,18 @@ use tracing_subscriber::fmt::{self};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
-use crate::session_files::{absolute_directory, hold};
+use crate::session_files::{Claim, absolute_directory, claim_unused, hold};
+
+// ---- Configuration and defaults ----
+
+/// Default maximum number of dated session log files kept in [`log_directory`].
+pub const DEFAULT_MAX_LOG_FILES: usize = 64;
+
+/// Default maximum total size (in bytes) of dated session log files kept in [`log_directory`] (128 MiB).
+pub const DEFAULT_MAX_LOG_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Default maximum size (in bytes) of a single running session's log file (16 MiB).
+pub const DEFAULT_MAX_LOG_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Log output format
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,6 +230,8 @@ impl FromStr for LogFilter
     }
 }
 
+// ---- Library initialization ----
+
 /// Initialize logging with default settings
 ///
 /// Reads configuration from environment variables:
@@ -266,6 +291,8 @@ pub fn init_logging_with_level(level: LogLevel, format: LogFormat) -> Result<(),
     init_logging_internal(format, level.into())
 }
 
+// ---- Log files and pruning ----
+
 /// The directory that holds the Ferros log files, always an absolute path.
 ///
 /// `~/.ferros` when `HOME` is set and not empty, otherwise the OS temporary
@@ -295,13 +322,24 @@ fn open_log_directory() -> Result<PathBuf, LoggingError>
 /// `YYYY-MM-DD-<stem>-<pid>.log` for today (UTC) and this process.
 ///
 /// The process id keeps two concurrent sessions out of each other's file.
+#[cfg(test)]
 fn dated_file_name(stem: &str) -> String
 {
-    let since_epoch = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
+    dated_file_name_with_sequence(stem, 0)
+}
+
+/// `YYYY-MM-DD-<stem>-<pid>.log`, or with `-<sequence>` when an earlier session on the same
+/// UTC day already used this process id.
+fn dated_file_name_with_sequence(stem: &str, sequence: u32) -> String
+{
+    let since_epoch = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let (year, month, day) = civil_date(since_epoch.as_secs() / 86_400);
-    format!("{year:04}-{month:02}-{day:02}-{stem}-{}.log", std::process::id())
+    let pid = std::process::id();
+    if sequence == 0 {
+        format!("{year:04}-{month:02}-{day:02}-{stem}-{pid}.log")
+    } else {
+        format!("{year:04}-{month:02}-{day:02}-{stem}-{pid}-{sequence}.log")
+    }
 }
 
 /// The proleptic Gregorian `(year, month, day)` of `days` days after 1970-01-01.
@@ -325,54 +363,206 @@ fn civil_date(days: u64) -> (u64, u64, u64)
     (year, month, day)
 }
 
-/// Whether `name` is a log file name [`log_directory`] gets: `YYYY-MM-DD-ferros...-<pid>.log`.
+/// Whether `name` is a log file name [`log_directory`] gets: `YYYY-MM-DD-ferros...-<pid>.log`
+/// (with an optional `-<n>` suffix when a pid is reused on the same day).
 ///
 /// Tells the logs apart from other files when the directory is the OS temporary directory.
 #[must_use]
 pub fn is_dated_log_name(name: &str) -> bool
 {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    let Some((stem, pid)) = name.strip_suffix(".log").and_then(|name| name.rsplit_once('-')) else {
+    let Some(rest) = name.strip_suffix(".log") else {
         return false;
     };
-    let mut parts = stem.splitn(4, '-');
+    let mut parts = rest.splitn(4, '-');
     let date = [4, 2, 2]
         .into_iter()
         .all(|length| parts.next().is_some_and(|part| part.len() == length && digits(part)));
-    date && digits(pid) && matches!(parts.next(), Some("ferros" | "ferros-tui"))
+    if !date {
+        return false;
+    }
+    let Some(tail) = parts.next() else {
+        return false;
+    };
+    let Some(after_stem) = tail.strip_prefix("ferros-tui-").or_else(|| tail.strip_prefix("ferros-")) else {
+        return false;
+    };
+    match after_stem.split_once('-') {
+        Some((pid, sequence)) => digits(pid) && digits(sequence),
+        None => digits(after_stem),
+    }
 }
 
-/// An open log file, marked as in use so `ferros clean` keeps it while the session runs.
+/// An open log file, bounded in size and marked as in use so `ferros clean` and pruning
+/// keep it while the session runs.
+///
+/// For regular files, writes that would pass `max_bytes` compact the file in place, keeping
+/// the newest half from a line boundary so the inode and its advisory lock never change.
+/// Pipes and devices are written directly without seeking or truncating.
 struct LogFile
 {
-    appender: RollingFileAppender,
-    /// `None` for a device or a pipe, and where the lock cannot be had: logging goes on
-    /// without the mark.
-    _held: Option<File>,
+    file: File,
+    written: u64,
+    max_bytes: u64,
+    regular_file: bool,
+}
+
+impl LogFile
+{
+    fn from_regular(mut file: File, max_bytes: u64) -> io::Result<Self>
+    {
+        let written = file.seek(SeekFrom::End(0))?;
+        Ok(Self {
+            file,
+            written,
+            max_bytes,
+            regular_file: true,
+        })
+    }
+
+    fn from_non_regular(file: File) -> Self
+    {
+        Self {
+            file,
+            written: 0,
+            max_bytes: 0,
+            regular_file: false,
+        }
+    }
+
+    /// Keep the newest half of the file (aligned to a newline) so `written + incoming <= max_bytes`.
+    fn compact(&mut self, incoming: u64) -> io::Result<()>
+    {
+        let keep_budget = (self.max_bytes / 2).min(self.max_bytes.saturating_sub(incoming));
+        if keep_budget == 0 {
+            self.file.set_len(0)?;
+            self.file.seek(SeekFrom::Start(0))?;
+            self.written = 0;
+            return Ok(());
+        }
+        let start = self.written.saturating_sub(keep_budget);
+        self.file.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::new();
+        self.file.read_to_end(&mut tail)?;
+        let kept = if start > 0 {
+            tail.iter()
+                .position(|&byte| byte == b'\n')
+                .map_or(&[][..], |pos| &tail[pos + 1..])
+        } else {
+            &tail[..]
+        };
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(kept)?;
+        self.file.set_len(kept.len() as u64)?;
+        self.written = kept.len() as u64;
+        Ok(())
+    }
 }
 
 impl io::Write for LogFile
 {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize>
     {
-        self.appender.write(buf)
+        let incoming = buf.len() as u64;
+        if self.regular_file
+            && self.max_bytes > 0
+            && self.written > 0
+            && self.written.saturating_add(incoming) > self.max_bytes
+        {
+            // A failed compaction must not stop the session from writing logs.
+            if self.compact(incoming).is_err() {
+                let _ = self.file.seek(SeekFrom::End(0));
+            }
+        }
+        let n = self.file.write(buf)?;
+        if self.regular_file {
+            self.written = self.written.saturating_add(n as u64);
+        }
+        Ok(n)
     }
 
     fn flush(&mut self) -> io::Result<()>
     {
-        self.appender.flush()
+        self.file.flush()
     }
 }
 
-/// Open the log of a session: `file`, never rotated.
-fn open_log(file: &Path) -> Result<LogFile, LoggingError>
+/// Open an explicit log file, appending to it and holding a shared lock when it is a
+/// regular file.
+fn open_explicit_log(file: &Path, max_file_bytes: u64) -> Result<LogFile, LoggingError>
 {
-    // Held before the appender opens it, so both have the same file.
-    let held = hold_log(file);
-    Ok(LogFile {
-        appender: open_appender(file, Rotation::NEVER)?,
-        _held: held,
-    })
+    // A second open and close of a pipe would end its reader.
+    if files::metadata(file).is_ok_and(|found| !found.is_file()) {
+        let opened = File::options().append(true).open(file).map_err(LoggingError::FileError)?;
+        return Ok(LogFile::from_non_regular(opened));
+    }
+    let opened = hold_log(file).map_or_else(
+        || {
+            File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(file)
+                .map_err(LoggingError::FileError)
+        },
+        Ok,
+    )?;
+    LogFile::from_regular(opened, max_file_bytes).map_err(LoggingError::FileError)
+}
+
+/// Create a fresh dated log file in `directory` and hold a shared lock on it.
+///
+/// If a file for today's date and this process id already exists (same-day pid reuse),
+/// appends `-1`, `-2`, ... so the new session never appends to the old log.
+fn open_dated_log(directory: &Path, stem: &str, max_file_bytes: u64) -> Result<(PathBuf, LogFile), LoggingError>
+{
+    let mut sequence: u32 = 0;
+    let mut dir_retries: u32 = 0;
+    loop {
+        let path = directory.join(dated_file_name_with_sequence(stem, sequence));
+        match hold(&path, || File::options().read(true).write(true).create_new(true).open(&path)) {
+            Ok(Some(file)) => {
+                return Ok((
+                    path,
+                    LogFile::from_regular(file, max_file_bytes).map_err(LoggingError::FileError)?,
+                ));
+            }
+            // Removed before it was held (e.g. concurrent `ferros clean`).
+            Ok(None) if dir_retries < 10 => {
+                dir_retries += 1;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                sequence = sequence.checked_add(1).ok_or(LoggingError::FileError(error))?;
+            }
+            // Its directory was removed concurrently by `ferros clean`.
+            Err(error) if error.kind() == io::ErrorKind::NotFound && dir_retries < 10 => {
+                dir_retries += 1;
+                files::create_dir_all(directory).map_err(LoggingError::FileError)?;
+            }
+            // Locking unsupported or contested: create the file without a lock.
+            Err(error) if matches!(error.kind(), io::ErrorKind::Unsupported | io::ErrorKind::WouldBlock) => {
+                match File::options().read(true).write(true).create_new(true).open(&path) {
+                    Ok(file) => {
+                        return Ok((
+                            path,
+                            LogFile::from_regular(file, max_file_bytes).map_err(LoggingError::FileError)?,
+                        ));
+                    }
+                    Err(open_err) if open_err.kind() == io::ErrorKind::AlreadyExists => {
+                        sequence = sequence.checked_add(1).ok_or(LoggingError::FileError(open_err))?;
+                    }
+                    Err(open_err) => return Err(LoggingError::FileError(open_err)),
+                }
+            }
+            Err(error) => return Err(LoggingError::FileError(error)),
+            Ok(None) => {
+                return Err(LoggingError::FileError(io::Error::other(
+                    "log file was repeatedly removed while opening",
+                )));
+            }
+        }
+    }
 }
 
 fn hold_log(file: &Path) -> Option<File>
@@ -383,7 +573,9 @@ fn hold_log(file: &Path) -> Option<File>
     }
     // A few tries: each one lost means `ferros clean` ran at that very moment.
     for _ in 0..10 {
-        match hold(file, || File::options().append(true).create(true).open(file)) {
+        match hold(file, || {
+            File::options().read(true).write(true).create(true).truncate(false).open(file)
+        }) {
             Ok(Some(held)) => return Some(held),
             // Removed before it was held.
             Ok(None) => {}
@@ -397,6 +589,59 @@ fn hold_log(file: &Path) -> Option<File>
     None
 }
 
+/// Remove the oldest unused dated log files in `directory` until the count is at most
+/// `max_files` and the total size is at most `max_bytes`.
+///
+/// Files held by a running session (including this one) are never removed, and any error
+/// reading or removing files is ignored so pruning never fails a session.
+fn prune_logs(directory: &Path, max_files: usize, max_bytes: u64)
+{
+    let Ok(read_dir) = files::read_dir(directory) else {
+        return;
+    };
+    let mut entries = Vec::new();
+    for entry in read_dir.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if !is_dated_log_name(name_str) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = files::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+        entries.push((modified, name_str.to_owned(), path, meta.len()));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut remaining_files = entries.len();
+    let mut remaining_bytes: u64 = entries.iter().map(|entry| entry.3).sum();
+
+    for (_, _, path, len) in entries {
+        if remaining_files <= max_files && remaining_bytes <= max_bytes {
+            break;
+        }
+        let Ok(Claim::Unused(_claim)) = claim_unused(&path) else {
+            continue;
+        };
+        match files::remove_file(&path) {
+            Ok(()) => {
+                remaining_files = remaining_files.saturating_sub(1);
+                remaining_bytes = remaining_bytes.saturating_sub(len);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                remaining_files = remaining_files.saturating_sub(1);
+                remaining_bytes = remaining_bytes.saturating_sub(len);
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 /// Open `file` (appending, created if missing) with the given rotation.
 fn open_appender(file: &Path, rotation: Rotation) -> Result<RollingFileAppender, LoggingError>
 {
@@ -407,6 +652,8 @@ fn open_appender(file: &Path, rotation: Rotation) -> Result<RollingFileAppender,
         .build(file.parent().unwrap_or_else(|| Path::new(".")))
         .map_err(|error| LoggingError::FileError(io::Error::other(error)))
 }
+
+// ---- Session file logging ----
 
 /// A running file logger that owns its flush worker.
 ///
@@ -476,8 +723,7 @@ pub fn start_file_logging(
     file: Option<&Path>,
 ) -> Result<LoggingSession, LoggingError>
 {
-    let (file, directory) = session_log_file(file)?;
-    let appender = open_log(&file)?;
+    let (file, directory, appender) = open_session_log(file)?;
     #[cfg(any(test, feature = "test-log-write-delay"))]
     let appender = SlowWrites {
         inner: appender,
@@ -499,12 +745,17 @@ fn chosen_log_file(explicit: Option<&Path>, env_value: Option<std::ffi::OsString
         .or_else(|| env_value.filter(|value| !value.is_empty()).map(PathBuf::from))
 }
 
-/// The file a session logs to and the directory holding it, created if needed.
-fn session_log_file(explicit: Option<&Path>) -> Result<(PathBuf, PathBuf), LoggingError>
+/// Open the file a session logs to, returning `(file, directory, appender)`.
+///
+/// When using the default log directory, prunes old unused logs past
+/// [`DEFAULT_MAX_LOG_FILES`] / [`DEFAULT_MAX_LOG_BYTES`] after holding the new log file.
+fn open_session_log(explicit: Option<&Path>) -> Result<(PathBuf, PathBuf, LogFile), LoggingError>
 {
     let Some(file) = chosen_log_file(explicit, env::var_os(LOG_FILE_ENV)) else {
         let directory = open_log_directory()?;
-        return Ok((directory.join(dated_file_name("ferros")), directory));
+        let (path, appender) = open_dated_log(&directory, "ferros", DEFAULT_MAX_LOG_FILE_BYTES)?;
+        prune_logs(&directory, DEFAULT_MAX_LOG_FILES, DEFAULT_MAX_LOG_BYTES);
+        return Ok((path, directory, appender));
     };
     let file = std::path::absolute(&file).map_err(LoggingError::FileError)?;
     let (Some(directory), Some(_)) = (file.parent(), file.file_name()) else {
@@ -515,7 +766,8 @@ fn session_log_file(explicit: Option<&Path>) -> Result<(PathBuf, PathBuf), Loggi
     };
     let directory = directory.to_path_buf();
     std::fs::create_dir_all(&directory).map_err(LoggingError::FileError)?;
-    Ok((file, directory))
+    let appender = open_explicit_log(&file, DEFAULT_MAX_LOG_FILE_BYTES)?;
+    Ok((file, directory, appender))
 }
 
 /// Test-only: milliseconds the background worker waits before each write.
@@ -606,11 +858,14 @@ pub fn init_logging_to_file(level: Option<LogLevel>, format: LogFormat) -> Resul
 
 fn init_synchronous_file_logging(stem: &str, level: Option<LogLevel>, format: LogFormat) -> Result<PathBuf, LoggingError>
 {
-    let file = open_log_directory()?.join(dated_file_name(stem));
-    let appender = open_log(&file)?;
+    let directory = open_log_directory()?;
+    let (file, appender) = open_dated_log(&directory, stem, DEFAULT_MAX_LOG_FILE_BYTES)?;
+    prune_logs(&directory, DEFAULT_MAX_LOG_FILES, DEFAULT_MAX_LOG_BYTES);
     install_file_only(Mutex::new(appender), format, level.map(LogFilter::from).as_ref())?;
     Ok(file)
 }
+
+// ---- Subscriber installation and errors ----
 
 fn init_logging_internal(format: LogFormat, default_level: Level) -> Result<(), LoggingError>
 {

@@ -234,6 +234,8 @@ pub(crate) struct ExceptionSharedState
     /// The task the process has since an `exec`, until the backend takes it over with
     /// `StopEvent::Exec`. While set, `suspends` counts this task's suspends.
     pub(crate) new_task: Option<NewTask>,
+    /// The loop's port, for the exit watcher to wake it; null once the port is closing.
+    pub(crate) wake_port: mach_port_t,
     /// The `exec`s seen and followed, for the terminal event.
     pub(crate) execs: ExecNotes,
     /// The loop holds a batch it could not publish because its `task_suspend` failed,
@@ -297,8 +299,8 @@ mod suspend;
 pub(crate) use children::PlantedTraps;
 use children::release_child;
 pub(crate) use event::{EXC_SOFT_SIGNAL, stop_event_from_exception, thread_state_flavor_for_arch};
-use exec::release_dead;
 pub(crate) use exec::{ExecNotes, NewTask};
+use exec::{ExecTrap, release_dead};
 #[cfg(any(test, feature = "test-util"))]
 pub(crate) use fault_injector::set_single_step_while_suspended;
 #[cfg(any(test, feature = "test-util"))]

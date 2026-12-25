@@ -393,7 +393,18 @@ impl Backend for MacOSBackend
                     // `task_suspend` validates it and returns a `kern_return_t`.
                     let kr = unsafe { task_suspend(self.task) };
                     if kr != KERN_SUCCESS && crate::lifecycle::task_is_ending(self.task) {
-                        // The process ended or is replacing its program: that stop comes.
+                        // The process ended or is replacing its program: that stop comes,
+                        // unless nobody can follow the new program.
+                        drop(shared);
+                        let mut out_of_reach = None;
+                        wait_until(PROGRAM_END_TIMEOUT, || {
+                            let shared = lock_shared(&self.exception_state);
+                            out_of_reach = shared.execs.out_of_reach();
+                            out_of_reach.is_some() || shared.dead || shared.new_task.is_some()
+                        });
+                        if let Some(why) = out_of_reach {
+                            return Err(BackendError::Unsupported(why));
+                        }
                         self.interrupt_owed = true;
                         return Ok(());
                     }

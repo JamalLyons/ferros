@@ -222,6 +222,7 @@ fn watch(
     faults: &crate::exception::ReplyFaultInjector,
 ) -> BackendResult<()>
 {
+    let mut exec_noted = false;
     loop {
         if cancel.try_recv() != Err(mpsc::TryRecvError::Empty) {
             return Ok(());
@@ -241,6 +242,14 @@ fn watch(
             return Err(os_error("wait for process exit"));
         }
         if count == 0 {
+            if std::mem::take(&mut exec_noted) {
+                let mut state = lock_shared(shared);
+                if state.execs.unfollowed() {
+                    state.execs.overdue = true;
+                    // Under the lock: the port cannot be destroyed meanwhile.
+                    crate::exception::wake_loop(state.wake_port);
+                }
+            }
             continue;
         }
         if event.flags & libc::EV_ERROR != 0 {
@@ -254,6 +263,7 @@ fn watch(
             // at once: read it first.
             let program = crate::images::vnode_path(ferros_core::ProcessId::from(pid.cast_unsigned()));
             lock_shared(shared).execs.saw(program);
+            exec_noted = true;
         }
         if event.fflags & libc::NOTE_EXIT == 0 {
             continue;

@@ -97,7 +97,7 @@ pub(crate) fn run_exception_loop(
         events,
         faults,
         saved_ports,
-        exec_trap: None,
+        exec_trap: ExecTrap::None,
         deferred: std::collections::VecDeque::new(),
         retry: SuspendRetry::default(),
         frozen: Vec::new(),
@@ -143,14 +143,14 @@ pub(super) struct ExceptionLoop
     pub(super) task: mach_port_t,
     pub(super) pid: libc::pid_t,
     commands: mpsc::Receiver<ExceptionLoopCommand>,
-    shared: Arc<Mutex<ExceptionSharedState>>,
+    pub(super) shared: Arc<Mutex<ExceptionSharedState>>,
     pub(super) architecture: Architecture,
     pub(super) events: mpsc::Sender<LoopEvent>,
     pub(super) faults: ReplyFaultInjector,
     // The debuggee's own exception ports, for children that inherited the backend's.
     saved_ports: Arc<SavedExceptionPorts>,
-    // Set from an `exec` until its SIGTRAP: the signals that came before it (`exec.rs`).
-    pub(super) exec_trap: Option<Vec<c_int>>,
+    // What is still to come of the last `exec` (`exec.rs`).
+    pub(super) exec_trap: ExecTrap,
     pub(super) deferred: std::collections::VecDeque<(HeldException, StopEvent)>,
     // Consecutive failed `task_suspend`s of the batch now held at the front of
     // `deferred` (#191), the backoff between them and whether the loop gave up (#198);
@@ -273,6 +273,13 @@ impl ExceptionLoop
     /// either popped from `deferred` or newly received from the exception port.
     fn receive_next_stop(&mut self, snap: LoopSnapshot) -> ReceiveOutcome
     {
+        if let Some(first) = self.follow_silent_exec() {
+            return ReceiveOutcome::Received {
+                first,
+                popped: false,
+                early: false,
+            };
+        }
         // A pass before the backoff deadline (#198): an exception arrived during the wait.
         // It is held at once, its thread frozen and its exception answered, so it does
         // not hold back an external SIGKILL, but no `task_suspend` is attempted for it.

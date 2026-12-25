@@ -100,7 +100,8 @@ pub enum StopEvent
     },
 
     /// The process replaced its program (`exec`) and is stopped before the new program's
-    /// first instruction.
+    /// first instruction, or soon after when it hid the `exec` from the operating system's
+    /// debugging support.
     ///
     /// The process keeps its pid. Everything else is new: threads, memory, loaded images
     /// and debug registers, so nothing planted in or read from the old program may be used

@@ -17,6 +17,11 @@
 //! that is still running and reaches one afterwards ends with `SIGTRAP`, as one that outlives
 //! the session does (#1470).
 //!
+//! A program that blocked `SIGTRAP` keeps it blocked across `exec`: the new program runs on
+//! and may send nothing for long. When the exit watcher sees an `exec` that no message
+//! followed within one of its ticks, the loop looks the new task up by pid and stops it
+//! where it is ([`ExceptionLoop::follow_silent_exec`]).
+//!
 //! macOS resets the exception ports when the new program is one it protects from debuggers
 //! (a platform binary such as `/bin/sh`). No message arrives then, the kernel finds nobody
 //! to ask about the `SIGTRAP`, and the process dies of it. The exit watcher sees an `exec`
@@ -61,6 +66,19 @@ impl Drop for NewTask
     }
 }
 
+/// What the loop expects of a program that has just replaced another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ExecTrap
+{
+    /// Nothing.
+    #[default]
+    None,
+    /// The next message is the new program's first: its [`StopEvent::Exec`].
+    First,
+    /// That stop was reported for another message; the `SIGTRAP` may still come.
+    Late,
+}
+
 /// What the exit watcher and the loop know of the process's `exec`s, to tell a program that
 /// macOS ended because no debugger could follow it.
 #[derive(Debug, Default)]
@@ -72,6 +90,10 @@ pub(crate) struct ExecNotes
     followed: u32,
     /// The program of the last one, when it could still be read.
     program: Option<PathBuf>,
+    /// No message came of an `exec` the kernel reported a while ago: the loop must look.
+    pub(crate) overdue: bool,
+    /// The new program cannot be debugged, but is not ended by its `SIGTRAP` either.
+    lost: bool,
 }
 
 impl ExecNotes
@@ -90,6 +112,25 @@ impl ExecNotes
         self.seen > self.followed
     }
 
+    /// Why the process, still alive, is out of the debugger's reach.
+    pub(crate) fn out_of_reach(&self) -> Option<String>
+    {
+        (self.lost && self.unfollowed()).then(|| {
+            format!(
+                "the program replaced itself with {} (exec), which macOS protects from debuggers; it runs on without the \
+                 debugger",
+                self.program_name()
+            )
+        })
+    }
+
+    fn program_name(&self) -> String
+    {
+        self.program
+            .as_ref()
+            .map_or_else(|| "another program".to_owned(), |path| path.display().to_string())
+    }
+
     /// Why the process ended with `signal`, when that was the `SIGTRAP` of an `exec` that
     /// could not be followed.
     pub(crate) fn explain(&self, signal: c_int) -> Option<String>
@@ -97,10 +138,7 @@ impl ExecNotes
         if signal != libc::SIGTRAP || !self.unfollowed() {
             return None;
         }
-        let program = match &self.program {
-            Some(path) => path.display().to_string(),
-            None => "another program".to_owned(),
-        };
+        let program = self.program_name();
         Some(format!(
             "it replaced itself with {program} (exec), which macOS protects from debuggers, so the new program could not \
              start under ferros"
@@ -158,6 +196,14 @@ impl ExceptionLoop
                 return false;
             }
         };
+        self.move_to(new_task, state);
+        self.exec_trap = ExecTrap::First;
+        true
+    }
+
+    /// Leave the old task for `new_task`, which is suspended.
+    fn move_to(&mut self, new_task: NewTask, state: &mut ExceptionSharedState)
+    {
         debug!("process {} replaced its program", self.pid);
         for (exception, _) in self.deferred.drain(..) {
             release_dead(exception);
@@ -178,15 +224,15 @@ impl ExceptionLoop
         }
         state.new_task = Some(new_task);
         state.execs.followed += 1;
-        self.exec_trap = Some(Vec::new());
-        true
     }
 
-    /// The stop record of `request`, or `None` when it is no stop yet.
+    /// The stop record of `request`, or `None` when it is no stop.
     ///
-    /// Between an `exec` and its `SIGTRAP` the new program has not run. A signal with a lower
-    /// number that was pending comes first; it is taken back and sent again behind the
-    /// `SIGTRAP`, so [`StopEvent::Exec`] is the first stop of the new program.
+    /// The new program's first message is its [`StopEvent::Exec`], also when it is not the
+    /// `SIGTRAP`: a pending signal with a lower number comes before that, and a program with
+    /// `SIGTRAP` blocked runs on to whatever stops it first. The signal is sent again and a
+    /// fault happens again, so both are reported after the `exec`. The `SIGTRAP` that comes
+    /// later is dropped.
     pub(super) fn hold(
         &mut self,
         request: &MachExceptionRaiseRequest,
@@ -202,37 +248,91 @@ impl ExceptionLoop
             release_dead(exception);
             return None;
         }
-        let StopEvent::Signal { thread, signal } = event else {
-            return Some((exception, event));
+        let signal = match event {
+            StopEvent::Signal { signal, .. } if exception.soft_signal => Some(signal),
+            _ => None,
         };
-        if !exception.soft_signal {
-            return Some((exception, event));
-        }
-        let Some(mut early) = self.exec_trap.take() else {
-            return Some((exception, event));
-        };
-        if signal == libc::SIGTRAP {
-            for signal in early {
-                // SAFETY: the exception holds a right to this thread of our tracee, which
-                // waits in the kernel for its reply.
-                if unsafe { crate::ffi::__pthread_kill(exception.thread, signal) } != 0 {
+        let is_trap = signal == Some(libc::SIGTRAP);
+        match self.exec_trap {
+            ExecTrap::Late if is_trap => {
+                self.exec_trap = ExecTrap::None;
+                if let Err(err) = prepare_stop(&mut exception, self.pid, &self.faults) {
+                    let _ = self.events.send(Err(err));
+                }
+                deallocate_right(exception.thread);
+                None
+            }
+            // An attach that raced the exec waits for this signal, and no trap comes.
+            ExecTrap::First if !is_trap && state.handshake_signals.is_some() => {
+                self.exec_trap = ExecTrap::None;
+                Some((exception, event))
+            }
+            ExecTrap::First => {
+                self.exec_trap = if is_trap { ExecTrap::None } else { ExecTrap::Late };
+                if let Some(signal) = signal
+                    && !is_trap
+                    // SAFETY: the exception holds a right to this thread of our tracee, which
+                    // waits in the kernel for its reply.
+                    && unsafe { crate::ffi::__pthread_kill(exception.thread, signal) } != 0
+                {
                     warn!("signal {signal} was lost in an exec: {}", std::io::Error::last_os_error());
                 }
+                let event = self.exec_event(exception.thread);
+                Some((exception, event))
             }
-            let program = crate::images::vnode_path(ProcessId::from(self.pid.cast_unsigned()));
-            return Some((exception, StopEvent::Exec { thread, program }));
+            ExecTrap::None | ExecTrap::Late => Some((exception, event)),
         }
-        if state.handshake_signals.is_some() {
-            // An attach that raced the exec waits for this signal, and no trap comes.
-            return Some((exception, event));
+    }
+
+    fn exec_event(&self, thread: thread_act_t) -> StopEvent
+    {
+        StopEvent::Exec {
+            thread: ThreadId::from(u64::from(thread)),
+            program: crate::images::vnode_path(ProcessId::from(self.pid.cast_unsigned())),
         }
-        if let Err(err) = prepare_stop(&mut exception, self.pid, &self.faults) {
-            let _ = self.events.send(Err(err));
+    }
+
+    /// The stop of a new program that sent nothing, which the exit watcher asked for
+    /// ([`ExecNotes::overdue`]): it runs with `SIGTRAP` blocked. Its task is looked up by pid.
+    pub(super) fn follow_silent_exec(&mut self) -> Option<(HeldException, StopEvent)>
+    {
+        let shared = Arc::clone(&self.shared);
+        let mut state = lock_shared(&shared);
+        if !std::mem::take(&mut state.execs.overdue) || !state.execs.unfollowed() || state.handshake_signals.is_some() {
+            return None;
         }
-        deallocate_right(exception.thread);
-        early.push(signal);
-        self.exec_trap = Some(early);
-        None
+        let mut task = MACH_PORT_NULL;
+        // SAFETY: `task` is a valid out-pointer; the call validates the pid.
+        let kr = unsafe { crate::ffi::task_for_pid(mach_task_self(), self.pid, &raw mut task) };
+        if kr != KERN_SUCCESS {
+            debug!(
+                "process {} replaced its program with one that cannot be debugged: {kr}",
+                self.pid
+            );
+            state.execs.lost = true;
+            return None;
+        }
+        let new_task = NewTask(task);
+        if task == self.task {
+            return None;
+        }
+        let mut threads = crate::threads::ThreadManager::refresh_thread_list(task, &[]).unwrap_or_default();
+        if threads.is_empty() {
+            return None;
+        }
+        self.move_to(new_task, &mut state);
+        self.exec_trap = ExecTrap::Late;
+        let thread = threads.remove(0);
+        for other in threads {
+            deallocate_right(other);
+        }
+        let exception = HeldException {
+            header: None,
+            thread,
+            soft_signal: false,
+            handshake: state.handshake_generation,
+        };
+        Some((exception, self.exec_event(thread)))
     }
 }
 

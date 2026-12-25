@@ -4,6 +4,7 @@
 //!
 //! - `exec`: `CommandExt::exec`, on marker `call_exec`.
 //! - `setexec`: `posix_spawn` with `POSIX_SPAWN_SETEXEC`, as Homebrew's `python3` does.
+//! - `blocked`: as `exec`, with every signal blocked, which the new program inherits.
 //! - `thread`: a second thread calls `exec` while two more call `tick` (marker `in_tick`) in a
 //!   loop and `main` waits.
 //! - `gated <gate file>`: waits until the file exists, then as `exec`: the full form is
@@ -27,6 +28,15 @@ fn main()
     println!("before exec");
     match how.as_str() {
         "exec" | "gated" => exec(&program, &args),
+        "blocked" => {
+            // SAFETY: both sets are initialized before use; only this thread's mask changes.
+            unsafe {
+                let mut signals = std::mem::zeroed();
+                libc::sigfillset(&raw mut signals);
+                libc::pthread_sigmask(libc::SIG_BLOCK, &raw const signals, std::ptr::null_mut());
+            }
+            exec(&program, &args);
+        }
         "setexec" => set_exec(&program, &args),
         "thread" => {
             for _ in 0..2 {

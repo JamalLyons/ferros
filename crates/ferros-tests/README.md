@@ -208,7 +208,7 @@ in its own directory, so the table does not list it).
   `fork-handler`, `pre-exec` and `crash`. Used for
   children of the debugged process (issue #1392).
 - `ferros-fixture-exec_program`: Replaces its program: `exec_program <how> <program> [args...]`,
-  where `<how>` is `exec` (marker `call_exec`), `setexec`, `thread` (while other threads run
+  where `<how>` is `exec` (marker `call_exec`), `blocked` (signals blocked), `setexec`, `thread` (while other threads run
   marker `in_tick`) or `gated <file>`. A failed `exec` reaches marker `old_program` and status 3
   (macOS, issue #1394).
 - `ferros-fixture-thread_signals`: Two workers raise thread-directed SIGUSR1 independently and report

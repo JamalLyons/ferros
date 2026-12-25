@@ -261,6 +261,7 @@ impl MacOSBackend
             let _ = handle.join();
         }
 
+        lock_shared(&self.exception_state).wake_port = MACH_PORT_NULL;
         if self.exception_port != MACH_PORT_NULL {
             // SAFETY: `self.exception_port` was allocated in `mach_task_self()` by
             // `start_exception_handler` and is cleared immediately after destruction.

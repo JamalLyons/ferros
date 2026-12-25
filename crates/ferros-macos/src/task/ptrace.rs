@@ -207,6 +207,7 @@ impl MacOSBackend
         self.requeue_handshake_signals(true)?;
         // The process may have replaced its program while it was being attached.
         self.adopt_new_task();
+        lock_shared(&self.exception_state).wake_port = self.exception_port;
         self.exit_watcher = Some(crate::lifecycle::ExitWatcher::start(
             self.pid.raw() as libc::pid_t,
             Arc::clone(&self.exception_state),

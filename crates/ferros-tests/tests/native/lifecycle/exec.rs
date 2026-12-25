@@ -367,3 +367,45 @@ fn interrupts_and_signals_around_an_exec_lose_nothing()
         assert_eq!(execs, EXECS);
     });
 }
+
+/// With `SIGTRAP` blocked the kernel announces no new program. It is found all the same, and
+/// its breakpoints are set while it runs.
+#[test]
+fn a_program_with_signals_blocked_is_found_after_its_exec()
+{
+    harness::run(|t| {
+        let fixture = fixture!("exec_program");
+        let program = fixture!("loop_counter");
+        let mut d = t.launch_with_args(&fixture, &["blocked", path(&program), "100000"]);
+        let tick = d.set_breakpoint(at_marker(&program, "tick_body")).expect("breakpoint");
+        resume_to_exec(&mut d, &program);
+        for _ in 0..2 {
+            d.resume().expect("resume");
+            let stop = next_stop(&mut d);
+            assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+        }
+        d.delete_breakpoint(tick).expect("delete");
+        d.resume().expect("resume");
+        d.interrupt().expect("interrupt");
+        let stop = next_stop(&mut d);
+        assert!(matches!(stop, StopEvent::Interrupted { .. }), "got {stop:?}");
+    });
+}
+
+/// A protected program with `SIGTRAP` blocked is not ended by macOS. It runs on out of reach:
+/// an interrupt says so instead of waiting, and its own status is reported.
+#[test]
+fn a_protected_program_with_signals_blocked_runs_on()
+{
+    harness::run(|t| {
+        let fixture = fixture!("exec_program");
+        let args = vec!["blocked", "/bin/sh", "-c", "echo after exec; sleep 0.5; exit 7"];
+        let mut d = t.launch_with_args(&fixture, &args);
+        d.resume().expect("resume");
+        assert!(d.wait_for_stdout("after exec", TIMEOUT), "stdout: {}", d.stdout());
+        let error = d.interrupt().expect_err("nothing can stop it").to_string();
+        // `/bin/sh` replaces itself with the shell the system uses.
+        assert!(error.contains("macOS protects"), "{error}");
+        assert_eq!(next_stop(&mut d), StopEvent::Exited { code: 7 });
+    });
+}

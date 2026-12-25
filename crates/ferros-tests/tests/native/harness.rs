@@ -564,7 +564,10 @@ fn home_isolation_probe()
             .output()
             .expect("run ferros launch");
         assert!(String::from_utf8_lossy(&output.stdout).contains("launched"), "{output:?}");
-        let [_, (_, cache), (_, log)] = transcript::isolation();
+        let isolation = transcript::isolation();
+        let [_, (_, cache), (_, log)] = isolation.as_slice() else {
+            panic!("config, cache and log: {isolation:?}");
+        };
         assert!(log.is_file(), "no log at {}", log.display());
         assert!(cache.join("ferros/debuginfo").is_dir(), "no cache at {}", cache.display());
     });

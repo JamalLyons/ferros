@@ -156,8 +156,9 @@ fn execute(
                 let _ = fs::remove_dir(parent);
             }
             let verb = if options.dry_run { "Would remove" } else { "Removed" };
+            let action = format!("{verb} {}", item.label);
             let size = format_bytes(sweep.bytes);
-            let _ = writeln!(stdout, "{verb} {}: {display_path} ({size})", item.label);
+            let _ = writeln!(stdout, "{action}: {display_path} ({size})");
             count += 1;
             total_bytes = total_bytes.saturating_add(sweep.bytes);
         }

@@ -1395,7 +1395,7 @@ fn clean_keeps_the_log_of_a_running_session()
         };
 
         let explicit = logs.join("mine.log");
-        let mut sessions = [start(&[]), start(&["--log-file", explicit.to_str().expect("utf-8 path")])];
+        let mut sessions = vec![start(&[]), start(&["--log-file", explicit.to_str().expect("utf-8 path")])];
         let dated = std::fs::read_dir(&logs)
             .expect("the log directory")
             .map(|entry| entry.expect("log entry").path())
@@ -1427,5 +1427,106 @@ fn clean_keeps_the_log_of_a_running_session()
         let text = clean(&[]);
         assert!(!text.contains("a running session"), "{text}");
         assert!(!logs.exists(), "{text}");
+    });
+}
+
+/// An empty `XDG_CACHE_HOME` counts as unset: the cache goes to `HOME`, not to the directory
+/// ferros runs in (#1442).
+#[test]
+fn an_empty_cache_variable_keeps_the_cache_out_of_the_working_directory()
+{
+    run(|t| {
+        let scratch = TempDir::new("cache");
+        let (project, home) = (scratch.0.join("project"), scratch.0.join("home"));
+        std::fs::create_dir(&project).expect("project directory");
+        std::fs::create_dir(&home).expect("home directory");
+        // Away from its dSYM, so ferros looks in the cache and then runs `dsymutil`.
+        let executable = scratch.0.join("program");
+        std::fs::copy(fixture!("hello").path(), &executable).expect("copy executable");
+        let tag = t.tag();
+        let output = transcript::ferros_command()
+            .current_dir(&project)
+            .env("XDG_CACHE_HOME", "")
+            .env("HOME", &home)
+            .args(["launch", "-c", "break main"])
+            .arg(&executable)
+            .args(["--", tag.as_str()])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run ferros launch");
+        assert!(home.join(".cache/ferros/debuginfo").is_dir(), "{output:?}");
+        assert_eq!(std::fs::read_dir(&project).expect("project").count(), 0, "{output:?}");
+    });
+}
+
+/// `ferros clean` keeps the directory a running session's `dsymutil` writes to, and removes one
+/// that a killed session left (#1442).
+#[test]
+fn clean_keeps_the_work_directory_of_a_running_dsymutil()
+{
+    run(|t| {
+        let scratch = TempDir::new("cache");
+        let executable = scratch.0.join("program");
+        std::fs::copy(fixture!("hello").path(), &executable).expect("copy executable");
+        // Runs until the test creates `release`, then fails.
+        let (started, release) = (scratch.0.join("started"), scratch.0.join("release"));
+        let tools = scratch.0.join("bin");
+        std::fs::create_dir(&tools).expect("tool directory");
+        let tool = tools.join("dsymutil");
+        let script = format!(
+            "#!/bin/sh\n: > '{}'\nwhile [ ! -e '{}' ]; do /bin/sleep 0.02; done\nexit 1\n",
+            started.display(),
+            release.display()
+        );
+        std::fs::write(&tool, script).expect("tool script");
+        std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("executable script");
+        let cache = scratch.0.join("cache/ferros/debuginfo");
+        let left_behind = cache.join(".build-1-0");
+        std::fs::create_dir_all(&left_behind).expect("a killed session's directory");
+
+        let ferros = || {
+            let mut command = transcript::ferros_command();
+            command
+                .env("HOME", &scratch.0)
+                .env("XDG_CONFIG_HOME", scratch.0.join("config"))
+                .env("XDG_CACHE_HOME", scratch.0.join("cache"))
+                .env("FERROS_RESIGN_DIR", scratch.0.join("resign"))
+                .env("PATH", &tools)
+                .env_remove("FERROS_HISTORY")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped());
+            command
+        };
+        let tag = t.tag();
+        let session = ferros()
+            .args(["launch", "-c", "break main"])
+            .arg(&executable)
+            .args(["--", tag.as_str()])
+            .spawn()
+            .expect("start ferros");
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while !started.exists() {
+            assert!(std::time::Instant::now() < deadline, "ferros did not run dsymutil");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let output = ferros().arg("clean").output().expect("run ferros clean");
+        let text = String::from_utf8_lossy(&output.stdout);
+        let builds: Vec<_> = std::fs::read_dir(&cache)
+            .expect("the cache stays")
+            .map(|entry| entry.expect("cache entry").path())
+            .collect();
+        std::fs::write(&release, "").expect("release dsymutil");
+        let _ = session.wait_with_output().expect("wait for ferros");
+        assert!(output.status.success(), "{output:?}");
+        let [build] = builds.as_slice() else {
+            panic!("only the running tool's directory stays: {builds:?}\n{text}");
+        };
+        assert_ne!(build, &left_behind);
+        let name = build.file_name().and_then(|name| name.to_str()).expect("directory name");
+        assert!(
+            text.contains(&format!("Kept ~/cache/ferros/debuginfo/{name}: a running session uses it\n")),
+            "{text}"
+        );
     });
 }

@@ -1457,8 +1457,11 @@ fn exception_queued_before_teardown_without_held_exception_is_answered()
         let mut intruder = MacOSBackend::new().expect("intruder backend");
         let faults = intruder.reply_fault_injector();
         faults.queue_exception_before_next_teardown();
+        // Attach normally refuses a traced target before it touches the ports (#1441).
+        intruder.miss_next_tracer();
         let err = ferros_core::spi::Backend::attach(&mut intruder, pid)
             .expect_err("second attach should fail while another debugger traces the target");
+        assert!(err.to_string().contains("another debugger is already attached"), "{err}");
         assert!(
             faults.exception_was_queued_before_teardown(),
             "the hook did not queue a real exception before teardown (attach error: {err})"

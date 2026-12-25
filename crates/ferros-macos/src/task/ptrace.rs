@@ -152,7 +152,11 @@ impl MacOSBackend
     {
         let (ready, wait) = mpsc::channel();
         lock_shared(&self.exception_state).arm_handshake(ready);
-        self.ptrace(ffi::ptrace_requests::PT_ATTACHEXC, 0, 0)?;
+        self.ptrace(ffi::ptrace_requests::PT_ATTACHEXC, 0, 0)
+            .map_err(|err| match err {
+                BackendError::Os { code, .. } if code == i64::from(libc::EBUSY) => already_traced(self.pid),
+                err => err,
+            })?;
         self.traced = true;
         if self.launched {
             self.child_cleanup.traced();

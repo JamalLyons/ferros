@@ -2421,6 +2421,7 @@ fn ferros_macos_test_hooks_are_unreachable_without_test_util()
         "launch_task_fault_injector",
         "fail_next_exception_reply",
         "fail_next_task_for_pid",
+        "miss_next_tracer",
         "override_next_target_cpu_type",
         "fail_next_arm64_neon_write",
         "BirthEntryWrite",

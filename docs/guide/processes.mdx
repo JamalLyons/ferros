@@ -120,7 +120,9 @@ At `quit` or the end of input:
 
 `detach` ends the session without killing anything: it removes every breakpoint trap and releases the process, launched or attached, which keeps running. `detach --suspended` leaves it stopped instead (process state `T`) until something sends it `SIGCONT`, such as `kill -CONT <pid>`, so another debugger can pick it up. `--suspended` works for an attached process; a program launched by `ferros launch` shares Ferros's terminal session, and its stopped process group would be ended by the hangup it gets when Ferros exits, so Ferros refuses it there. A launched program whose output Ferros captured keeps writing after Ferros exits; that output is read and discarded.
 
-Ending Ferros itself does the same as `quit`: on `SIGTERM` or `SIGHUP`, and when its terminal is closed, it detaches an attached process, running or stopped, and kills a launched program. Without the terminal UI it then exits with a non-zero status: 143 for `SIGTERM`, 129 for `SIGHUP`. This holds for the REPL, `--json`, `ferros rpc` and `ferros dap`. If one of these front ends was started with `SIGHUP` ignored, as `nohup` does, it stays ignored.
+Ending Ferros itself does the same as `quit`: on `SIGTERM` or `SIGHUP`, and when its terminal is closed, it detaches an attached process, running or stopped, and kills a launched program. This holds for every way to run Ferros, `ferros tui` included, from its dialog to the debugger screen. Without the terminal UI it then exits with a non-zero status: 143 for `SIGTERM`, 129 for `SIGHUP`. These front ends are the REPL, `--json`, `ferros rpc` and `ferros dap`. If one of them was started with `SIGHUP` ignored, as `nohup` does, it stays ignored.
+
+The [MCP server](/docs/agents/) follows the same rule: when `ferros-mcp` is ended by `SIGTERM`, the session it opened ends as at `quit`, so an attached process keeps running and a launched program is killed.
 
 <Aside type="caution">
 `SIGKILL` (`kill -9`) of Ferros cannot be handled, and macOS ends the program Ferros was debugging, even one it only attached to. Use a plain `kill <pid>` to stop Ferros.

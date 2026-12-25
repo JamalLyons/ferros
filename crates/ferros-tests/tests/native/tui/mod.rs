@@ -20,7 +20,7 @@ mod open_file;
 mod output;
 mod panics;
 mod registers;
-mod restore;
+pub(crate) mod restore;
 mod run_control;
 mod source;
 mod stack;

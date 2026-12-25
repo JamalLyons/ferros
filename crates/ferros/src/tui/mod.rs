@@ -143,11 +143,60 @@ pub fn run(
     run_inner(debugger, started, startup, settings, None, termination)
 }
 
-/// Run the TUI over a started `debugger` reusing an already-entered [`Tui`] (for example
-/// handed off from [`launcher::run`] without leaving the alternate screen).
-pub fn run_on(debugger: Debugger, started: &str, startup: Vec<String>, settings: Settings, tui: Tui) -> bool
+/// Run the TUI over a started `debugger` reusing the terminal and message queue of
+/// [`launcher::run`], without leaving the alternate screen. A signal that arrived since the
+/// launcher last read `inbox` is served first.
+pub fn run_on(debugger: Debugger, started: &str, startup: Vec<String>, settings: Settings, tui: Tui, inbox: Inbox) -> bool
 {
-    run_inner(debugger, started, startup, settings, Some(tui), None)
+    signals::hold_handoff();
+    run_inner(debugger, started, startup, settings, Some((tui, inbox)), None)
+}
+
+/// The UI thread's message queue with the [`SignalWatch`] that feeds it. The launcher hands
+/// it to the debugging TUI whole, so `SIGTERM` and `SIGHUP` are caught, and kept, at every
+/// moment between the two (issue #1438).
+pub struct Inbox
+{
+    tx: mpsc::Sender<Msg>,
+    rx: Receiver<Msg>,
+    signals: SignalWatch,
+}
+
+impl Inbox
+{
+    /// A new queue that receives process signals from now on.
+    ///
+    /// # Errors
+    ///
+    /// The signals cannot be caught.
+    fn open() -> io::Result<Self>
+    {
+        let (tx, rx) = mpsc::channel();
+        let signals = watch_signals(&tx)?;
+        Ok(Self { tx, rx, signals })
+    }
+}
+
+/// Send process signals to `tx` as [`Msg::Signal`] while the watch is alive.
+fn watch_signals(tx: &mpsc::Sender<Msg>) -> io::Result<SignalWatch>
+{
+    let tx = tx.clone();
+    platform::watch_tui_signals(move |signal| {
+        let _ = tx.send(Msg::Signal(signal));
+    })
+}
+
+/// Drop what is queued except signals: keys typed at the launcher are not meant for the
+/// debugging TUI.
+fn keep_signals(tx: &mpsc::Sender<Msg>, rx: &Receiver<Msg>)
+{
+    // Collected first: sending while draining would never end.
+    let queued: Vec<Msg> = rx.try_iter().collect();
+    for msg in queued {
+        if matches!(msg, Msg::Signal(_)) {
+            let _ = tx.send(msg);
+        }
+    }
 }
 
 fn run_inner(
@@ -155,7 +204,7 @@ fn run_inner(
     started: &str,
     startup: Vec<String>,
     settings: Settings,
-    existing_tui: Option<Tui>,
+    launcher: Option<(Tui, Inbox)>,
     termination: Option<termination::Watch>,
 ) -> bool
 {
@@ -164,12 +213,14 @@ fn run_inner(
     // crossterm reads `NO_COLOR` on its own; make it follow the theme instead, so
     // `--color always` overrides `NO_COLOR` and `--color never` writes no color reset either.
     crossterm::style::force_color_output(theme.has_color());
-    let (tx, rx) = mpsc::channel();
     // Before the driver runs the startup lines: a signal meanwhile waits for the UI loop.
-    let signal_tx = tx.clone();
-    let signals = platform::watch_tui_signals(move |signal| {
-        let _ = signal_tx.send(Msg::Signal(signal));
-    });
+    let (existing_tui, tx, rx, signals) = if let Some((tui, inbox)) = launcher {
+        (Some(tui), inbox.tx, inbox.rx, Ok(inbox.signals))
+    } else {
+        let (tx, rx) = mpsc::channel();
+        let signals = watch_signals(&tx);
+        (None, tx, rx, signals)
+    };
     drop(termination);
     let driver = match Driver::spawn_with(debugger, tx.clone(), startup) {
         Ok(driver) => driver,
@@ -499,6 +550,26 @@ mod tests
         assert_eq!(clock.wait(start + FRAME), Some(Duration::ZERO));
         clock.drawn(start + FRAME);
         assert_eq!(clock.wait(start + FRAME * 2), None);
+    }
+
+    #[test]
+    fn a_signal_the_launcher_did_not_read_survives_the_handoff_and_its_keys_do_not()
+    {
+        use crossterm::event::{Event, KeyCode};
+
+        use super::signals::Signal;
+
+        let (tx, rx) = mpsc::channel();
+        for msg in [
+            Msg::Input(Event::Key(KeyCode::Enter.into())),
+            Msg::Signal(Signal::Terminate),
+            Msg::Input(Event::Key(KeyCode::Char('c').into())),
+        ] {
+            tx.send(msg).expect("queue a message");
+        }
+        keep_signals(&tx, &rx);
+        assert!(matches!(rx.try_recv(), Ok(Msg::Signal(Signal::Terminate))));
+        assert!(rx.try_recv().is_err(), "a key reached the debugging TUI");
     }
 
     #[test]

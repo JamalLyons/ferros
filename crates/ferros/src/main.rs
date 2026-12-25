@@ -1108,13 +1108,14 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: N
             message,
             notices: start_notices,
             tui,
+            inbox,
             program_input,
         })) => {
             info!("{message}");
             settings.notices = notices.take();
             settings.notices.extend(start_notices);
             settings.program_input = program_input;
-            if tui::run_on(debugger, &message, options.commands, settings, tui) {
+            if tui::run_on(debugger, &message, options.commands, settings, tui, inbox) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE

@@ -12,7 +12,7 @@ use super::super::msg::Msg;
 use super::super::signals::Signal;
 use super::super::terminal::Tui;
 use super::super::theme::Theme;
-use super::super::{FrameClock, Settings};
+use super::super::{FrameClock, Inbox, Settings, keep_signals};
 use super::recent::RecentStore;
 use super::{Choice, LauncherAction, LauncherState, StartError};
 use crate::platform::{self, ProcessEntry};
@@ -30,6 +30,8 @@ pub struct Started
     /// Per-start notices to log in the TUI Console (such as a `--resign` copy path).
     pub notices: Vec<String>,
     pub tui: Tui,
+    /// The message queue and signal watch, for the debugging TUI to go on with.
+    pub inbox: Inbox,
     /// The program runs on a terminal of its own (`Interactive stdin`, `--stdin tty`).
     pub program_input: bool,
 }
@@ -82,13 +84,9 @@ where
     let recent = RecentStore::load(recent_path);
     let mut state = LauncherState::new(recent, work_dir, home_dir, theme, glyphs);
 
-    let (tx, rx) = mpsc::channel();
-    let signal_tx = tx.clone();
-    let _signals = platform::watch_tui_signals(move |signal| {
-        let _ = signal_tx.send(Msg::Signal(signal));
-    })?;
+    let inbox = Inbox::open()?;
     let mut tui = Tui::enter(mouse)?;
-    let mut input = InputThread::spawn(tx.clone())?;
+    let mut input = InputThread::spawn(inbox.tx.clone())?;
 
     let outcome = thread::scope(|scope| {
         let (job_tx, job_rx) = mpsc::channel::<Choice>();
@@ -105,22 +103,24 @@ where
             state: &mut state,
             tui: &mut tui,
             input: &mut input,
-            tx: &tx,
+            tx: &inbox.tx,
             jobs: &job_tx,
             program_input: false,
         };
-        looped.run(&rx, &done_rx, list_processes)
+        looped.run(&inbox.rx, &done_rx, list_processes)
     });
 
     input.stop();
     match outcome {
         Ok(Some((output, program_input))) => {
+            keep_signals(&inbox.tx, &inbox.rx);
             tui.clear()?;
             Ok(Some(Started {
                 debugger: output.debugger,
                 message: output.message,
                 notices: output.notices,
                 tui,
+                inbox,
                 program_input,
             }))
         }

@@ -44,23 +44,25 @@ impl MacOSBackend
             let result = ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task);
 
             if result != KERN_SUCCESS {
-                if result == libc::KERN_FAILURE {
-                    let process_exists = libc::kill(pid.raw() as libc::pid_t, 0) == 0;
-                    // Only ESRCH proves the pid is gone: EPERM means the process exists but
-                    // belongs to another user. Read errno before anything else can change it.
-                    let no_such_process =
-                        !process_exists && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+                // Only ESRCH proves the pid is gone: EPERM means the process exists but this
+                // user may not signal it. Read errno before anything else can change it.
+                let process_exists = libc::kill(pid.raw() as libc::pid_t, 0) == 0
+                    || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
 
+                if matches!(result, libc::KERN_FAILURE | libc::KERN_PROTECTION_FAILURE)
+                    && let Some(message) = crate::processes::other_user_message(pid)
+                {
+                    return Err(DebuggerError::PermissionDenied(message));
+                }
+
+                if result == libc::KERN_FAILURE {
                     if process_exists {
                         return Err(DebuggerError::PermissionDenied(format!(
                             "task_for_pid() failed with KERN_FAILURE, but process {pid} exists. {}",
                             crate::entitlement::task_for_pid_hint()
                         )));
                     }
-
-                    if no_such_process {
-                        return Err(BackendError::NotFound(format!("Process not found: PID {pid}")).into());
-                    }
+                    return Err(BackendError::NotFound(format!("Process not found: PID {pid}")).into());
                 }
 
                 if result == libc::KERN_PROTECTION_FAILURE {

@@ -58,8 +58,13 @@
 //!   [`SessionState::Exited`]: the pid, thread list and selection are cleared and the
 //!   breakpoint table is emptied (the process memory that held the traps is gone).
 //!
+//! - [`StopEvent::Exec`] keeps the process, its pid and its [ownership](self#ownership), and
+//!   the session is [`SessionState::Stopped`] as after `launch`, with the event as its last
+//!   stop. Everything about the old program is forgotten without writing to the new one:
+//!   its images, traps, watchpoints, held signals and a step in progress. File and function
+//!   breakpoints are resolved again in the new program; address breakpoints are deleted.
 //! - [`Session::kill`] also moves the session to [`SessionState::Exited`], with
-//!   [`Session::last_stop`] set to `StopEvent::Killed { signal: SIGKILL }` (the backend
+//!   [`Session::last_stop`] set to `StopEvent::killed(SIGKILL)` (the backend
 //!   reports no event for a kill).
 //!
 //! ## Ownership
@@ -94,6 +99,7 @@ mod listing;
 mod location;
 mod panics;
 mod passed_signals;
+mod replaced_program;
 mod stack;
 mod statics;
 mod step_closures;
@@ -179,6 +185,9 @@ pub struct Session
     last_signal_taken: bool,
     /// A stop event drained from the backend by `resume`, returned by the next `wait`.
     deferred: Option<StopEvent>,
+    /// The [`StopEvent::Exec`] taken from the backend and not reported yet (see
+    /// `replaced_program`).
+    replaced: Option<StopEvent>,
     step_plan: Option<stepping::StepPlan>,
     line_plan: Option<line_stepping::LinePlan>,
     /// The inlined call the last source step entered (see `Session::inline_step_position`).
@@ -399,6 +408,7 @@ impl Session
         };
         // The stop (or end) observed here is a new one.
         self.stop_generation = self.stop_generation.wrapping_add(1);
+        self.note_replaced_program(&event);
         if event.is_terminal() {
             self.state = SessionState::Exited;
             return;
@@ -411,6 +421,7 @@ impl Session
     fn drain_for_release(&mut self)
     {
         while let Ok(Some(event)) = self.backend.wait(Some(Duration::ZERO)) {
+            self.note_replaced_program(&event);
             if event.is_terminal() {
                 self.state = SessionState::Exited;
                 return;
@@ -442,6 +453,7 @@ impl Session
             last_stop: None,
             last_signal_taken: false,
             deferred: None,
+            replaced: None,
             step_plan: None,
             line_plan: None,
             inline_step: None,
@@ -712,10 +724,18 @@ impl Session
         self.stop_generation = self.stop_generation.wrapping_add(1);
         self.pid = None;
         self.ownership = None;
+        self.forget_program();
+    }
+
+    /// Forget everything tied to the program the process ran, without touching the target:
+    /// the process ended, was let go, or replaced its program.
+    fn forget_program(&mut self)
+    {
         self.threads.clear();
         self.selected = None;
         self.reset_selected_frame();
         self.deferred = None;
+        self.replaced = None;
         self.step_plan = None;
         self.line_plan = None;
         self.handler_return = None;

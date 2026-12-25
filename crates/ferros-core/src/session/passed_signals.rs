@@ -117,10 +117,11 @@ impl Session
         let mut remaining = if self.passing.rerun { Some(Duration::ZERO) } else { timeout };
         loop {
             let event = self.backend.wait(remaining)?;
-            if event.is_some() {
+            if let Some(event) = &event {
                 self.stop_generation = self.stop_generation.wrapping_add(1);
                 self.invalidate_stack_cache();
                 self.value_handles.clear();
+                self.note_replaced_program(event);
             }
             match (&event, self.stale_step) {
                 (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {

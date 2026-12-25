@@ -39,6 +39,9 @@ pub enum StoppedReason
     /// A hardware watchpoint caught an access.
     #[serde(rename = "data breakpoint")]
     DataBreakpoint,
+    /// The debuggee replaced its program (`exec`). Not a value DAP names; clients show an
+    /// unknown reason as it is.
+    Exec,
 }
 
 /// Body of the `stopped` event.
@@ -85,7 +88,7 @@ impl StoppedEventBody
     /// The `stopped` body for a non-terminal `event`, or `None` for `Exited` and `Killed`
     /// (those end the session: `exited` and `terminated`). The mapping is the one in
     /// `docs/design/interface-layer.md`: a signal or fault is an `exception` whose `text`
-    /// names it, an interrupt is a `pause`, and any other stop is a `pause` carrying the
+    /// names it, an interrupt is a `pause`, a replaced program is `exec`, and any other stop is a `pause` carrying the
     /// raw reason.
     #[must_use]
     pub fn from_stop(event: &StopEvent) -> Option<Self>
@@ -104,6 +107,10 @@ impl StoppedEventBody
             StopEvent::Signal { signal, .. } => (StoppedReason::Exception, Some(format!("signal {signal}"))),
             StopEvent::Fault { kind, detail, .. } if detail.is_empty() => (StoppedReason::Exception, Some(kind.to_string())),
             StopEvent::Fault { kind, detail, .. } => (StoppedReason::Exception, Some(format!("{kind}: {detail}"))),
+            StopEvent::Exec { program, .. } => (
+                StoppedReason::Exec,
+                program.as_ref().map(|program| format!("new program {}", program.display())),
+            ),
             StopEvent::Other { reason, .. } => (StoppedReason::Pause, Some(reason.clone())),
             StopEvent::Exited { .. } | StopEvent::Killed { .. } => return None,
             // `Interrupted`, and any stop kind added later: still a stop the client must see.

@@ -134,21 +134,21 @@ fn a_malformed_v1_stop_is_not_an_agent_record()
 #[test]
 fn an_unknown_reason_is_terminal_only_when_the_message_says_so()
 {
-    let exec = StopReason::Unrecognized("exec".into());
+    let forked = StopReason::Unrecognized("forked".into());
     for terminal in [false, true] {
         let mut stop = v1_stop();
-        stop["reason"] = json!("exec");
+        stop["reason"] = json!("forked");
         stop["terminal"] = json!(terminal);
         let stop: Stop = read(&stop).unwrap();
-        assert_eq!((&stop.reason, stop.terminal), (&exec, terminal));
-        assert_eq!(serde_json::to_value(&stop).unwrap()["reason"], "exec");
+        assert_eq!((&stop.reason, stop.terminal), (&forked, terminal));
+        assert_eq!(serde_json::to_value(&stop).unwrap()["reason"], "forked");
     }
     let mut stop = agent_stop();
-    stop["reason"] = json!("exec");
+    stop["reason"] = json!("forked");
     let back: Stop = read(&stop).unwrap();
-    assert_eq!((&back.reason, back.terminal), (&exec, false));
+    assert_eq!((&back.reason, back.terminal), (&forked, false));
     assert_eq!(serde_json::to_value(&back).unwrap(), stop);
-    assert!(!Stop::new(exec).terminal);
+    assert!(!Stop::new(forked).terminal);
 }
 
 /// One new value fails neither the stop around it nor the fields beside it.
@@ -342,7 +342,7 @@ fn unknown_values_do_not_convert_to_engine_types()
 #[test]
 fn an_unknown_error_code_keeps_its_text_message_and_remedy()
 {
-    let line = r#"{"version":1,"kind":"error","id":1,"command":"break","error":{"code":"quota_exceeded","message":"m","detail":{"remedy":"r","reason":"exec","added_later":1}}}"#;
+    let line = r#"{"version":1,"kind":"error","id":1,"command":"break","error":{"code":"quota_exceeded","message":"m","detail":{"remedy":"r","reason":"forked","added_later":1}}}"#;
     let Message::Error(ErrorEnvelope { error, .. }) = Message::from_line(line).unwrap() else {
         panic!("an error");
     };
@@ -351,7 +351,7 @@ fn an_unknown_error_code_keeps_its_text_message_and_remedy()
     assert_eq!(error.code.json_rpc_code(), ErrorCode::InternalError.json_rpc_code());
     assert_eq!(error.to_string(), "quota_exceeded: m");
     assert_eq!(error.remedy(), Some("r"));
-    assert_eq!(error.detail.unwrap().reason, Some(StopReason::Unrecognized("exec".into())));
+    assert_eq!(error.detail.unwrap().reason, Some(StopReason::Unrecognized("forked".into())));
 }
 
 /// The lists the contract closes.

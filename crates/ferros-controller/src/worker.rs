@@ -385,6 +385,10 @@ impl Worker
             self.drain_output();
             ControllerEvent::Exited(event)
         } else {
+            if matches!(event, StopEvent::Exec { .. }) {
+                // No stop of the old program is a base to compare this one with.
+                self.observer.on_process_end();
+            }
             inspect::select_stop_frame(&mut self.session, &event);
             self.settle_output();
             ControllerEvent::Stopped(event)

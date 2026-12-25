@@ -30,6 +30,11 @@ forked_child after_fork -- fork
 forked_child call_fork -- fork
 forked_child in_hit_me -- fork
 
+# A program that replaces itself (#1394), stopped before it does and after it could not.
+exec_program call_exec -- exec /usr/bin/true
+exec_program in_tick -- thread /no/such/program
+exec_program old_program -- exec /no/such/program
+
 # A library a dlopen call loads: markers in fixtures/dlopen_lib/main.rs and lib.rs.
 dlopen_lib after_dlopen
 dlopen_lib before_dlopen

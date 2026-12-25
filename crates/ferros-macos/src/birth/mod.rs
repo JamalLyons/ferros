@@ -42,7 +42,7 @@
 //! - `---- BirthPolicy ----`: stop classification (`is_birth_breakpoint`, `is_notifier`,
 //!   `running_thread_entry`, `emulate_entry`); masking engine reads and writes (`mask_read`,
 //!   `plan_engine_write`, `commit_engine_write`); held, stepping-off and frozen threads
-//!   (`hold`, `note_step_off`, `take_frozen`, `take_owned`); trap installation (`arm`,
+//!   (`hold`, `note_step_off`, `take_frozen`, `take_owned`, `into_rights`); trap installation (`arm`,
 //!   `install_entries`, the entry-notifier bridge) and removal (`disarm`, `disarm_address`,
 //!   `rearm_except`, `rearm_all`).
 //! - `---- Patches and entry emulation ----`: `patch`, `overlap`, `emulate_entry_writes` (byte patches and the emulated `stp`).
@@ -399,6 +399,12 @@ impl BirthPolicy
             }
         });
         dropped
+    }
+
+    /// The thread rights this policy owns, for a task that is gone.
+    pub(crate) fn into_rights(self) -> impl Iterator<Item = thread_act_t>
+    {
+        self.suspended.into_iter().chain(self.owned)
     }
 
     /// Install traps when they are not already armed.

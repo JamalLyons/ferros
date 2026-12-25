@@ -25,10 +25,7 @@ fn unix_signal_can_be_suppressed_or_delivered()
             ));
             if deliver {
                 d.resume_with_signal().expect("deliver signal");
-                assert_eq!(
-                    d.wait(Some(TIMEOUT)).expect("signal exit"),
-                    Some(StopEvent::Killed { signal: SIGUSR1 })
-                );
+                assert_eq!(d.wait(Some(TIMEOUT)).expect("signal exit"), Some(StopEvent::killed(SIGUSR1)));
                 assert_reaped(pid);
             } else {
                 d.resume().expect("suppress signal");
@@ -98,10 +95,7 @@ fn early_replied_signal_can_be_replaced_with_sigkill()
         d.backend_mut()
             .resume(&ResumeRequest::continue_all().with_signal(thread, 9))
             .expect("select SIGKILL");
-        assert_eq!(
-            d.wait(Some(TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
-        );
+        assert_eq!(d.wait(Some(TIMEOUT)).expect("terminal event"), Some(StopEvent::killed(9)));
         assert_reaped(pid);
     });
 }
@@ -295,7 +289,7 @@ fn signal_sent_while_stopped_is_reported_after_resume()
                     .expect("deliver SIGUSR1");
                 assert_eq!(
                     session.backend_mut().wait(Some(TIMEOUT)).expect("terminal event"),
-                    Some(StopEvent::Killed { signal: SIGUSR1 }),
+                    Some(StopEvent::killed(SIGUSR1)),
                     "{stop}: delivered signal"
                 );
             } else {
@@ -387,7 +381,7 @@ fn held_nonfatal_signal_can_be_replaced_with_a_fatal_signal()
             .expect("replace SIGCONT with SIGUSR1");
         assert_eq!(
             d.wait(Some(TIMEOUT)).expect("signal exit without duplicate stop"),
-            Some(StopEvent::Killed { signal: SIGUSR1 })
+            Some(StopEvent::killed(SIGUSR1))
         );
         assert_reaped(pid);
     });

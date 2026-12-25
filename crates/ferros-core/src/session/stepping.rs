@@ -494,6 +494,12 @@ impl Session
     #[tracing::instrument(level = "debug", name = "step_instruction", skip(self), fields(thread = thread.raw()))]
     pub fn step_instruction(&mut self, thread: ThreadId) -> Result<()>
     {
+        let started = self.start_instruction_step(thread);
+        self.defer_replaced(started)
+    }
+
+    fn start_instruction_step(&mut self, thread: ThreadId) -> Result<()>
+    {
         self.require_stopped()?;
         if !self.threads.contains(&thread) {
             return Err(DebuggerError::ThreadNotFound(thread.raw()));
@@ -554,7 +560,7 @@ impl Session
         }
     }
 
-    fn enter_running(&mut self) -> Result<()>
+    pub(super) fn enter_running(&mut self) -> Result<()>
     {
         self.state = SessionState::Running;
         self.last_stop = None;
@@ -620,6 +626,10 @@ impl Session
     #[tracing::instrument(level = "trace", skip(self))]
     pub(super) fn finish_step(&mut self, event: StopEvent) -> Result<Option<StopEvent>>
     {
+        // Whatever was running went with the old program (see `replaced_program`).
+        if matches!(event, StopEvent::Exec { .. }) {
+            return Ok(Some(event));
+        }
         // A watched access is stepped over first, with the trap of a step-over still out
         // of the way: the instruction under it is the one that made the access.
         let event = match self.finish_watchpoint(event) {

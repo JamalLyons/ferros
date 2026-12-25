@@ -89,6 +89,11 @@ impl Backend for MacOSBackend
         use tracing::info;
 
         self.require_stopped("detach")?;
+        if lock_shared(&self.exception_state).new_task.is_some() {
+            return Err(BackendError::InvalidState(
+                "the process replaced its program; take that stop with wait first".into(),
+            ));
+        }
         let alive = !lock_shared(&self.exception_state).dead && !crate::lifecycle::task_is_dead(self.task);
         if !alive {
             return Err(BackendError::NotFound(format!("process {} has exited", self.pid)));
@@ -103,6 +108,7 @@ impl Backend for MacOSBackend
 
     fn hold_attached_on_drop(&mut self)
     {
+        self.adopt_new_task();
         {
             let mut shared = lock_shared(&self.exception_state);
             if shared.dead || crate::lifecycle::task_is_dead(self.task) {
@@ -158,6 +164,7 @@ impl Backend for MacOSBackend
         if self.state == BackendState::NoProcess {
             return Err(self.invalid_state("kill"));
         }
+        self.adopt_new_task();
 
         let pid = self.pid.raw() as libc::pid_t;
         {
@@ -259,8 +266,13 @@ impl Backend for MacOSBackend
             };
             match received {
                 Ok(Ok(event)) if event.is_terminal() => return Ok(Some(self.deliver(event))),
+                // The old task is dead by now, and this event brings the new one.
+                Ok(Ok(event @ StopEvent::Exec { .. })) if !lock_shared(&self.exception_state).dead => {
+                    return Ok(Some(self.deliver(event)));
+                }
                 // A terminal event takes precedence over stale stops and reply failures
-                // from dead threads, even if those reached the channel first.
+                // from dead threads, even if those reached the channel first. So does an
+                // `exec` over what the old program left.
                 Ok(_) if dead || crate::lifecycle::task_is_dead(self.task) => continue,
                 Ok(Ok(event)) => {
                     let stray = self.is_stray_step(&event);
@@ -343,15 +355,288 @@ impl Backend for MacOSBackend
     /// resume drops it and goes on.
     fn resume(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
+        self.require_stopped("resume")?;
+        self.start_threads(request).map_err(|error| self.thread_error(error))
+    }
+
+    /// Stop a running target with `task_suspend()` and queue `Interrupted`.
+    ///
+    /// While the exception loop holds a batch whose own `task_suspend` failed (#191),
+    /// the interrupt's suspend is handed to the loop instead, which publishes that held
+    /// batch as the stop: a completed step or a breakpoint reported after a resume
+    /// would otherwise belong to a resume it did not come from.
+    fn interrupt(&mut self) -> BackendResult<()>
+    {
+        match self.state {
+            BackendState::NoProcess => Err(self.invalid_state("interrupt")),
+            // The session runs on when a resume found the program gone.
+            BackendState::Stopped if self.program_is_gone() => self.await_new_program(),
+            BackendState::Stopped => Ok(()),
+            BackendState::Running => {
+                if self.pending_interrupt {
+                    return Ok(());
+                }
+                {
+                    let mut shared = lock_shared(&self.exception_state);
+                    // An exception stop is already queued for `wait`, or a signal was
+                    // deferred because an earlier interrupt holds the task: the interrupt
+                    // lost the race and is consumed, as the contract requires.
+                    // So is one already handed to a held batch. It is noted because
+                    // `wait` may find only a stray step there (see `is_stray_step`).
+                    if shared.pending_exception || shared.interrupt_suspend || shared.new_task.is_some() {
+                        self.interrupt_owed = true;
+                        return Ok(());
+                    }
+                    #[cfg(any(test, feature = "test-util"))]
+                    if self.drop_next_interrupt.swap(false, Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    // SAFETY: `self.task` is a live task send right owned by this backend;
+                    // `task_suspend` validates it and returns a `kern_return_t`.
+                    let kr = unsafe { task_suspend(self.task) };
+                    if kr != KERN_SUCCESS && crate::lifecycle::task_is_ending(self.task) {
+                        // The process ended or is replacing its program: that stop comes,
+                        // unless nobody can follow the new program.
+                        drop(shared);
+                        self.await_new_program()?;
+                        self.interrupt_owed = true;
+                        return Ok(());
+                    }
+                    if kr != KERN_SUCCESS {
+                        return Err(mach_error(kr, "task_suspend failed"));
+                    }
+                    shared.suspends += 1;
+                    if shared.held_unsuspended {
+                        shared.interrupt_suspend = true;
+                        drop(shared);
+                        exception::wake_loop(self.exception_port);
+                        self.pending_interrupt = true;
+                        return Ok(());
+                    }
+                    if let Some(tx) = &self.events_tx {
+                        let _ = tx.send(Ok(StopEvent::Interrupted { thread: None }));
+                    }
+                }
+                self.pending_interrupt = true;
+                Ok(())
+            }
+        }
+    }
+
+    /// Enumerate the threads from the OS; a thread's id is its Mach thread port name.
+    fn threads(&mut self) -> BackendResult<Vec<ThreadId>>
+    {
+        self.require_stopped("threads")?;
+        self.threads = threads::ThreadManager::refresh_thread_list(self.task, &self.threads)
+            .map_err(|error| self.target_error(backend_error(error)))?;
+        #[cfg(any(test, feature = "test-util"))]
+        if self.reply_faults.sorted_threads.load(std::sync::atomic::Ordering::SeqCst) {
+            self.threads.sort_unstable();
+        }
+        Ok(self.threads.iter().map(|&port| ThreadId::from(u64::from(port))).collect())
+    }
+
+    /// The thread's `pthread` name, read from the OS on every call (a thread may rename
+    /// itself between stops).
+    fn thread_name(&mut self, thread: ThreadId) -> BackendResult<Option<String>>
+    {
+        self.require_stopped("thread_name")?;
+        let port = self.thread_port(thread)?;
+        threads::ThreadManager::thread_name(port).map_err(|error| self.target_error(backend_error(error)))
+    }
+
+    /// Moves every event the exception loop has published off the channel into the
+    /// backend's own queue, which `wait` takes from first, and reports the stops among
+    /// them. Threads that stop together are published as one batch. A stray step, which
+    /// `wait` drops, is left out.
+    fn pending_stops(&mut self) -> BackendResult<Vec<StopEvent>>
+    {
+        self.require_stopped("pending_stops")?;
+        if let Some(rx) = self.events_rx.as_ref() {
+            self.peeked.extend(rx.try_iter());
+        }
+        Ok(self
+            .peeked
+            .iter()
+            .filter_map(|event| event.as_ref().ok())
+            .filter(|event| !event.is_terminal() && !self.is_stray_step(event))
+            .cloned()
+            .collect())
+    }
+
+    fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
+    {
+        self.require_stopped("read_registers")?;
+        self.read_thread_registers(thread).map_err(|error| self.thread_error(error))
+    }
+
+    fn write_registers(&mut self, thread: ThreadId, registers: &Registers) -> BackendResult<()>
+    {
+        self.require_stopped("write_registers")?;
+        self.write_thread_registers(thread, registers)
+            .map_err(|error| self.thread_error(error))
+    }
+
+    fn read_memory(&mut self, address: Address, len: usize) -> BackendResult<Vec<u8>>
+    {
+        self.require_stopped("read_memory")?;
+        self.read_engine_memory(address, len)
+            .map_err(|error| self.target_error(error))
+    }
+
+    fn write_memory(&mut self, address: Address, data: &[u8]) -> BackendResult<()>
+    {
+        self.require_stopped("write_memory")?;
+        #[cfg(any(test, feature = "test-util"))]
+        if self.fail_memory_write.swap(false, Ordering::Relaxed) {
+            return Err(BackendError::Os {
+                code: -1,
+                message: "injected memory write failure".into(),
+            });
+        }
+        self.write_engine_memory(address, data)
+            .map_err(|error| self.target_error(backend_error(error)))
+    }
+
+    fn memory_regions(&mut self) -> BackendResult<Vec<MemoryRegion>>
+    {
+        self.require_stopped("memory_regions")?;
+        get_memory_regions(self.task).map_err(|error| self.target_error(backend_error(error)))
+    }
+
+    /// The executable and libraries reported by the target loader (see [`crate::images`]).
+    fn images(&mut self) -> BackendResult<Vec<LoadedImage>>
+    {
+        self.require_stopped("images")?;
+        let lookup = images::current_uuid_lookup();
+        if lookup == images::UuidLookup::Cache {
+            images::sync_test_epoch(&mut self.mapped_uuids);
+        }
+        images::loaded_images_with(self.task, self.pid, &mut self.mapped_uuids, lookup)
+            .map_err(|error| self.target_error(backend_error(error)))
+    }
+
+    fn image_load_notifier(&mut self) -> BackendResult<Option<ferros_core::backend::ImageLoadNotifier>>
+    {
+        self.require_stopped("image_load_notifier")?;
+        let notifier =
+            images::image_load_notifier(self.task, self.pid).map_err(|error| self.target_error(backend_error(error)))?;
+        let arch = self.arch()?;
+        Ok(notifier.map(|notifier| match notifier {
+            ferros_core::backend::ImageLoadNotifier::Bootstrap(address) => {
+                ferros_core::backend::ImageLoadNotifier::Bootstrap(arch.strip_pointer_auth(address))
+            }
+            ferros_core::backend::ImageLoadNotifier::Notifier(address) => {
+                ferros_core::backend::ImageLoadNotifier::Notifier(arch.strip_pointer_auth(address))
+            }
+            other => other,
+        }))
+    }
+
+    /// `hw.optional.watchpoint`: 4 on Apple silicon so far.
+    fn watchpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        self.require_stopped("watchpoint_slots")?;
+        Ok(crate::registers::hardware_watchpoint_slots())
+    }
+
+    /// Writes the watchpoints into every thread's `ARM_DEBUG_STATE64` and into the task's,
+    /// which XNU copies into threads created later. Each covers 1 to 8 bytes of one
+    /// 8-byte-aligned block.
+    fn set_watchpoints(&mut self, watchpoints: &[ferros_core::backend::HardwareWatchpoint]) -> BackendResult<()>
+    {
+        self.require_stopped("set_watchpoints")?;
+        let encoded = crate::registers::encode_watchpoints(watchpoints, crate::registers::hardware_watchpoint_slots())?;
+        let registers = crate::registers::DebugRegisters {
+            watchpoints: encoded,
+            breakpoints: self.debug_registers.breakpoints.clone(),
+        };
+        self.program_debug_registers(registers)
+            .map_err(|error| self.target_error(error))
+    }
+
+    /// `hw.optional.breakpoint`: 6 on Apple silicon so far.
+    fn hardware_breakpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        self.require_stopped("hardware_breakpoint_slots")?;
+        Ok(crate::registers::hardware_breakpoint_slots())
+    }
+
+    /// Writes an EL0 instruction-address match per address into every thread's
+    /// `ARM_DEBUG_STATE64` and into the task's, keeping the watchpoints.
+    fn set_hardware_breakpoints(&mut self, addresses: &[Address]) -> BackendResult<()>
+    {
+        self.require_stopped("set_hardware_breakpoints")?;
+        let encoded = crate::registers::encode_breakpoints(addresses, crate::registers::hardware_breakpoint_slots())?;
+        let registers = crate::registers::DebugRegisters {
+            watchpoints: self.debug_registers.watchpoints.clone(),
+            breakpoints: encoded,
+        };
+        self.program_debug_registers(registers)
+            .map_err(|error| self.target_error(error))
+    }
+
+    fn architecture(&self) -> Architecture
+    {
+        self.architecture
+    }
+
+    /// [`target_arch`] of the target's architecture: the xnu arm64 conventions.
+    fn arch(&self) -> BackendResult<Arc<dyn Arch>>
+    {
+        target_arch(self.architecture)
+    }
+}
+
+impl Drop for MacOSBackend
+{
+    fn drop(&mut self)
+    {
+        if self.state == BackendState::NoProcess {
+            self.exit_watcher = None;
+            let _ = self.stop_exception_handler(false);
+            self.release_ports();
+            return;
+        }
+        self.adopt_new_task();
+        if self.launched {
+            let _ = Backend::kill(self);
+        } else if lock_shared(&self.exception_state).dead || crate::lifecycle::task_is_dead(self.task) {
+            // Death may be observed before the status becomes waitable. Let the
+            // watcher finish handing the tracee back/reaping before cancelling it.
+            if let Some(watcher) = &self.exit_watcher {
+                let _ = watcher.wait(KILL_REAP_TIMEOUT);
+            }
+            self.exit_watcher = None;
+            let _ = self.stop_exception_handler(false);
+            self.release_ports();
+        } else if let Err(err) = self.detach_target(DetachMode::Resume) {
+            tracing::error!("backend drop could not detach: {err}");
+        }
+    }
+}
+
+impl MacOSBackend
+{
+    /// [`Backend::resume`] of a stopped target.
+    fn start_threads(&mut self, request: &ResumeRequest) -> BackendResult<()>
+    {
         use tracing::info;
 
-        self.require_stopped("resume")?;
         // Step bits, signals and the run itself change thread state from here on, even
         // when the resume fails partway, so nothing cached is returned again. The
         // registers read in this stop still give `prepare_birth_step_off` each pc: no
         // thread runs before it, and setting a step bit leaves the pc alone.
         self.memory_cache.clear();
         let stop_registers = std::mem::take(&mut self.register_cache);
+        if lock_shared(&self.exception_state).execs.out_of_reach().is_some() && self.program_is_gone() {
+            // The new program runs already; only its end is still to come.
+            self.state = BackendState::Running;
+            return Ok(());
+        }
+        if self.program_is_gone() {
+            return Err(BackendError::StopPending);
+        }
         if lock_shared(&self.exception_state).dead || crate::lifecycle::task_is_dead(self.task) {
             return Err(BackendError::InvalidState(
                 "process death is pending; drain it with wait".into(),
@@ -404,7 +689,10 @@ impl Backend for MacOSBackend
             backend.undo_thread_actions();
             backend.rearm_birth_if_active();
             let mut shared = lock_shared(&backend.exception_state);
-            shared.suspends += count;
+            // After an `exec` the count is the new task's, and these were the old one's.
+            if shared.new_task.is_none() {
+                shared.suspends += count;
+            }
             shared.preparing_resume = false;
         };
         let resume_failed = |backend: &mut Self, err| {
@@ -413,6 +701,8 @@ impl Backend for MacOSBackend
             let deadline = Instant::now() + Duration::from_millis(200);
             loop {
                 if lock_shared(&backend.exception_state).dead || crate::lifecycle::task_is_dead(backend.task) {
+                    // Dead, or replaced by an `exec` whose stop is on its way.
+                    lock_shared(&backend.exception_state).preparing_resume = false;
                     backend.state = BackendState::Running;
                     return Ok(());
                 }
@@ -602,103 +892,8 @@ impl Backend for MacOSBackend
         Ok(())
     }
 
-    /// Stop a running target with `task_suspend()` and queue `Interrupted`.
-    ///
-    /// While the exception loop holds a batch whose own `task_suspend` failed (#191),
-    /// the interrupt's suspend is handed to the loop instead, which publishes that held
-    /// batch as the stop: a completed step or a breakpoint reported after a resume
-    /// would otherwise belong to a resume it did not come from.
-    fn interrupt(&mut self) -> BackendResult<()>
+    fn read_thread_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
-        match self.state {
-            BackendState::NoProcess => Err(self.invalid_state("interrupt")),
-            BackendState::Stopped => Ok(()),
-            BackendState::Running => {
-                if self.pending_interrupt {
-                    return Ok(());
-                }
-                {
-                    let mut shared = lock_shared(&self.exception_state);
-                    // An exception stop is already queued for `wait`, or a signal was
-                    // deferred because an earlier interrupt holds the task: the interrupt
-                    // lost the race and is consumed, as the contract requires.
-                    // So is one already handed to a held batch. It is noted because
-                    // `wait` may find only a stray step there (see `is_stray_step`).
-                    if shared.pending_exception || shared.interrupt_suspend {
-                        self.interrupt_owed = true;
-                        return Ok(());
-                    }
-                    #[cfg(any(test, feature = "test-util"))]
-                    if self.drop_next_interrupt.swap(false, Ordering::Relaxed) {
-                        return Ok(());
-                    }
-                    // SAFETY: `self.task` is a live task send right owned by this backend;
-                    // `task_suspend` validates it and returns a `kern_return_t`.
-                    let kr = unsafe { task_suspend(self.task) };
-                    if kr != KERN_SUCCESS {
-                        return Err(mach_error(kr, "task_suspend failed"));
-                    }
-                    shared.suspends += 1;
-                    if shared.held_unsuspended {
-                        shared.interrupt_suspend = true;
-                        drop(shared);
-                        exception::wake_loop(self.exception_port);
-                        self.pending_interrupt = true;
-                        return Ok(());
-                    }
-                    if let Some(tx) = &self.events_tx {
-                        let _ = tx.send(Ok(StopEvent::Interrupted { thread: None }));
-                    }
-                }
-                self.pending_interrupt = true;
-                Ok(())
-            }
-        }
-    }
-
-    /// Enumerate the threads from the OS; a thread's id is its Mach thread port name.
-    fn threads(&mut self) -> BackendResult<Vec<ThreadId>>
-    {
-        self.require_stopped("threads")?;
-        self.threads = threads::ThreadManager::refresh_thread_list(self.task, &self.threads).map_err(backend_error)?;
-        #[cfg(any(test, feature = "test-util"))]
-        if self.reply_faults.sorted_threads.load(std::sync::atomic::Ordering::SeqCst) {
-            self.threads.sort_unstable();
-        }
-        Ok(self.threads.iter().map(|&port| ThreadId::from(u64::from(port))).collect())
-    }
-
-    /// The thread's `pthread` name, read from the OS on every call (a thread may rename
-    /// itself between stops).
-    fn thread_name(&mut self, thread: ThreadId) -> BackendResult<Option<String>>
-    {
-        self.require_stopped("thread_name")?;
-        let port = self.thread_port(thread)?;
-        threads::ThreadManager::thread_name(port).map_err(backend_error)
-    }
-
-    /// Moves every event the exception loop has published off the channel into the
-    /// backend's own queue, which `wait` takes from first, and reports the stops among
-    /// them. Threads that stop together are published as one batch. A stray step, which
-    /// `wait` drops, is left out.
-    fn pending_stops(&mut self) -> BackendResult<Vec<StopEvent>>
-    {
-        self.require_stopped("pending_stops")?;
-        if let Some(rx) = self.events_rx.as_ref() {
-            self.peeked.extend(rx.try_iter());
-        }
-        Ok(self
-            .peeked
-            .iter()
-            .filter_map(|event| event.as_ref().ok())
-            .filter(|event| !event.is_terminal() && !self.is_stray_step(event))
-            .cloned()
-            .collect())
-    }
-
-    fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
-    {
-        self.require_stopped("read_registers")?;
         let port = self.thread_port(thread)?;
         #[cfg(any(test, feature = "test-util"))]
         if self.fail_register_read.swap(false, Ordering::Relaxed) {
@@ -708,9 +903,8 @@ impl Backend for MacOSBackend
         self.cached_registers(thread, port)
     }
 
-    fn write_registers(&mut self, thread: ThreadId, registers: &Registers) -> BackendResult<()>
+    fn write_thread_registers(&mut self, thread: ThreadId, registers: &Registers) -> BackendResult<()>
     {
-        self.require_stopped("write_registers")?;
         if registers.architecture() != self.architecture {
             return Err(BackendError::Unsupported(format!(
                 "registers for {} cannot be written to a {} target",
@@ -724,9 +918,8 @@ impl Backend for MacOSBackend
         write_registers_to_port(self.architecture, port, registers).map_err(backend_error)
     }
 
-    fn read_memory(&mut self, address: Address, len: usize) -> BackendResult<Vec<u8>>
+    fn read_engine_memory(&mut self, address: Address, len: usize) -> BackendResult<Vec<u8>>
     {
-        self.require_stopped("read_memory")?;
         let mut bytes = self.memory_cache.read(self.task, address, len).map_err(backend_error)?;
         if bytes.len() != len {
             return Err(BackendError::NotFound(format!(
@@ -742,134 +935,6 @@ impl Backend for MacOSBackend
         Ok(bytes)
     }
 
-    fn write_memory(&mut self, address: Address, data: &[u8]) -> BackendResult<()>
-    {
-        self.require_stopped("write_memory")?;
-        #[cfg(any(test, feature = "test-util"))]
-        if self.fail_memory_write.swap(false, Ordering::Relaxed) {
-            return Err(BackendError::Os {
-                code: -1,
-                message: "injected memory write failure".into(),
-            });
-        }
-        self.write_engine_memory(address, data).map_err(backend_error)
-    }
-
-    fn memory_regions(&mut self) -> BackendResult<Vec<MemoryRegion>>
-    {
-        self.require_stopped("memory_regions")?;
-        get_memory_regions(self.task).map_err(backend_error)
-    }
-
-    /// The executable and libraries reported by the target loader (see [`crate::images`]).
-    fn images(&mut self) -> BackendResult<Vec<LoadedImage>>
-    {
-        self.require_stopped("images")?;
-        let lookup = images::current_uuid_lookup();
-        if lookup == images::UuidLookup::Cache {
-            images::sync_test_epoch(&mut self.mapped_uuids);
-        }
-        images::loaded_images_with(self.task, self.pid, &mut self.mapped_uuids, lookup).map_err(backend_error)
-    }
-
-    fn image_load_notifier(&mut self) -> BackendResult<Option<ferros_core::backend::ImageLoadNotifier>>
-    {
-        self.require_stopped("image_load_notifier")?;
-        let notifier = images::image_load_notifier(self.task, self.pid).map_err(backend_error)?;
-        let arch = self.arch()?;
-        Ok(notifier.map(|notifier| match notifier {
-            ferros_core::backend::ImageLoadNotifier::Bootstrap(address) => {
-                ferros_core::backend::ImageLoadNotifier::Bootstrap(arch.strip_pointer_auth(address))
-            }
-            ferros_core::backend::ImageLoadNotifier::Notifier(address) => {
-                ferros_core::backend::ImageLoadNotifier::Notifier(arch.strip_pointer_auth(address))
-            }
-            other => other,
-        }))
-    }
-
-    /// `hw.optional.watchpoint`: 4 on Apple silicon so far.
-    fn watchpoint_slots(&mut self) -> BackendResult<usize>
-    {
-        self.require_stopped("watchpoint_slots")?;
-        Ok(crate::registers::hardware_watchpoint_slots())
-    }
-
-    /// Writes the watchpoints into every thread's `ARM_DEBUG_STATE64` and into the task's,
-    /// which XNU copies into threads created later. Each covers 1 to 8 bytes of one
-    /// 8-byte-aligned block.
-    fn set_watchpoints(&mut self, watchpoints: &[ferros_core::backend::HardwareWatchpoint]) -> BackendResult<()>
-    {
-        self.require_stopped("set_watchpoints")?;
-        let encoded = crate::registers::encode_watchpoints(watchpoints, crate::registers::hardware_watchpoint_slots())?;
-        let registers = crate::registers::DebugRegisters {
-            watchpoints: encoded,
-            breakpoints: self.debug_registers.breakpoints.clone(),
-        };
-        self.program_debug_registers(registers)
-    }
-
-    /// `hw.optional.breakpoint`: 6 on Apple silicon so far.
-    fn hardware_breakpoint_slots(&mut self) -> BackendResult<usize>
-    {
-        self.require_stopped("hardware_breakpoint_slots")?;
-        Ok(crate::registers::hardware_breakpoint_slots())
-    }
-
-    /// Writes an EL0 instruction-address match per address into every thread's
-    /// `ARM_DEBUG_STATE64` and into the task's, keeping the watchpoints.
-    fn set_hardware_breakpoints(&mut self, addresses: &[Address]) -> BackendResult<()>
-    {
-        self.require_stopped("set_hardware_breakpoints")?;
-        let encoded = crate::registers::encode_breakpoints(addresses, crate::registers::hardware_breakpoint_slots())?;
-        let registers = crate::registers::DebugRegisters {
-            watchpoints: self.debug_registers.watchpoints.clone(),
-            breakpoints: encoded,
-        };
-        self.program_debug_registers(registers)
-    }
-
-    fn architecture(&self) -> Architecture
-    {
-        self.architecture
-    }
-
-    /// [`target_arch`] of the target's architecture: the xnu arm64 conventions.
-    fn arch(&self) -> BackendResult<Arc<dyn Arch>>
-    {
-        target_arch(self.architecture)
-    }
-}
-
-impl Drop for MacOSBackend
-{
-    fn drop(&mut self)
-    {
-        if self.state == BackendState::NoProcess {
-            self.exit_watcher = None;
-            let _ = self.stop_exception_handler(false);
-            self.release_ports();
-            return;
-        }
-        if self.launched {
-            let _ = Backend::kill(self);
-        } else if lock_shared(&self.exception_state).dead || crate::lifecycle::task_is_dead(self.task) {
-            // Death may be observed before the status becomes waitable. Let the
-            // watcher finish handing the tracee back/reaping before cancelling it.
-            if let Some(watcher) = &self.exit_watcher {
-                let _ = watcher.wait(KILL_REAP_TIMEOUT);
-            }
-            self.exit_watcher = None;
-            let _ = self.stop_exception_handler(false);
-            self.release_ports();
-        } else if let Err(err) = self.detach_target(DetachMode::Resume) {
-            tracing::error!("backend drop could not detach: {err}");
-        }
-    }
-}
-
-impl MacOSBackend
-{
     /// Write `registers` into the task's debug state and every thread's, then keep them.
     /// A thread that exited since the listing is skipped. On failure the kept registers
     /// stay as they were.

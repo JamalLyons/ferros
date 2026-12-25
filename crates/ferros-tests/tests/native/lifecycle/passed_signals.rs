@@ -99,10 +99,7 @@ fn a_signal_can_be_made_to_stop_or_pass()
         d.set_signal_pass(SIGUSR1, true);
         signal(pid, "-USR1");
         d.resume().expect("resume");
-        assert_eq!(
-            d.wait(Some(TIMEOUT)).expect("wait"),
-            Some(StopEvent::Killed { signal: SIGUSR1 })
-        );
+        assert_eq!(d.wait(Some(TIMEOUT)).expect("wait"), Some(StopEvent::killed(SIGUSR1)));
         assert_reaped(pid);
     });
 }

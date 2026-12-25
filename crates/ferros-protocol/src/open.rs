@@ -21,10 +21,10 @@
 //! ```
 //! use ferros_protocol::{EventData, Message, StopReason};
 //!
-//! let line = r#"{"version":1,"kind":"event","event":"stopped","data":{"reason":"exec","terminal":false}}"#;
+//! let line = r#"{"version":1,"kind":"event","event":"stopped","data":{"reason":"forked","terminal":false}}"#;
 //! let Ok(Message::Event(event)) = Message::from_line(line) else { panic!() };
 //! let EventData::Stopped(stop) = event.data else { panic!() };
-//! assert_eq!(stop.reason, StopReason::Unrecognized("exec".into()));
+//! assert_eq!(stop.reason, StopReason::Unrecognized("forked".into()));
 //! assert!(!stop.terminal);
 //! ```
 

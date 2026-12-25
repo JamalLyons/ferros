@@ -90,6 +90,10 @@ impl MacOSBackend
             // SAFETY: `port` is a thread right this backend holds; the suspend is recorded
             // and balanced exactly once by `release_thread_suspends`.
             let kr = unsafe { ffi::thread_suspend(port) };
+            if kr != KERN_SUCCESS && crate::lifecycle::thread_is_ending(port) {
+                tracing::debug!("thread {port} ended before it was suspended for a resume");
+                continue;
+            }
             if kr != KERN_SUCCESS {
                 self.release_thread_suspends();
                 return Err(mach_error(kr, &format!("thread_suspend of thread {port} failed")));

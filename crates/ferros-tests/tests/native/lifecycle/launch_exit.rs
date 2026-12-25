@@ -49,8 +49,8 @@ fn kill_terminates_and_reaps_at_entry_and_while_running()
             if running {
                 d.resume().expect("resume");
             }
-            assert_eq!(d.kill().expect("kill"), StopEvent::Killed { signal: 9 });
-            assert_eq!(d.last_stop(), Some(&StopEvent::Killed { signal: 9 }));
+            assert_eq!(d.kill().expect("kill"), StopEvent::killed(9));
+            assert_eq!(d.last_stop(), Some(&StopEvent::killed(9)));
             assert_eq!(d.state(), SessionState::Exited);
             assert_reaped(pid);
         }

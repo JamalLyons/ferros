@@ -35,6 +35,23 @@ fn position() -> CoreSourcePosition
     }
 }
 
+/// `detail` names the new program of an `exec`, and says why a process was killed.
+#[test]
+fn an_exec_and_an_explained_kill_carry_a_detail()
+{
+    let exec = Stop::from(StopEvent::Exec {
+        thread: THREAD,
+        program: Some("/bin/new".into()),
+    });
+    assert_eq!((exec.detail.as_deref(), exec.terminal), (Some("/bin/new"), false));
+    let explained = StopEvent::Killed {
+        signal: 5,
+        detail: Some("why".into()),
+    };
+    assert_eq!(Stop::from(&explained).detail.as_deref(), Some("why"));
+    assert_eq!(Exited::from_stop(&explained).unwrap().detail.as_deref(), Some("why"));
+}
+
 #[test]
 fn stop_from_every_stop_event()
 {
@@ -71,8 +88,15 @@ fn stop_from_every_stop_event()
             StopReason::Fault,
         ),
         (StopEvent::Interrupted { thread: None }, StopReason::Interrupted),
+        (
+            StopEvent::Exec {
+                thread: THREAD,
+                program: Some("/bin/new".into()),
+            },
+            StopReason::Exec,
+        ),
         (StopEvent::Exited { code: 3 }, StopReason::Exited),
-        (StopEvent::Killed { signal: 9 }, StopReason::Killed),
+        (StopEvent::killed(9), StopReason::Killed),
         (
             StopEvent::Other {
                 thread: Some(THREAD),
@@ -123,7 +147,7 @@ fn stop_from_every_stop_event()
         (Some(FaultKind::Arithmetic), Some("div"))
     );
     assert_eq!(Stop::from(StopEvent::Exited { code: 3 }).exit_code, Some(3));
-    assert_eq!(Stop::from(StopEvent::Killed { signal: 9 }).signal, Some(9));
+    assert_eq!(Stop::from(StopEvent::killed(9)).signal, Some(9));
     let other = Stop::from(StopEvent::Other {
         thread: None,
         reason: "odd".into(),
@@ -757,10 +781,7 @@ fn payloads_from_core()
     status.running = true;
     assert_eq!(Status::from(&status).state, State::Running);
 
-    assert_eq!(
-        Exited::from_stop(&StopEvent::Killed { signal: 9 }).unwrap().reason,
-        ExitReason::Killed
-    );
+    assert_eq!(Exited::from_stop(&StopEvent::killed(9)).unwrap().reason, ExitReason::Killed);
     assert_eq!(Exited::from_stop(&StopEvent::SingleStep { thread: THREAD }), None);
 }
 
@@ -785,6 +806,7 @@ fn events_from_controller_events()
             reason: ExitReason::Exited,
             exit_code: Some(0),
             signal: None,
+            detail: None,
         }))
     );
     assert_eq!(

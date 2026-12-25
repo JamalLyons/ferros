@@ -162,7 +162,7 @@ Messages keep `"version": 1` while responses and events gain fields and values. 
 - Accept a `reason`, event name, error `code`, `fault_kind` or other listed value you do not know. An unknown `reason` is a stop with the program still alive; only `exited` and `killed` end it. Skip an unknown event. Treat an unknown error code as a failure and show its `message`.
 - Do not expect the same of requests: Ferros may refuse one with a field or argument it does not know.
 
-A session debugs one process. A child your program starts with `fork` sends no events, but what it writes to a captured stdout or stderr still arrives as `output`. A program that calls `exec` ends today with `"reason": "killed"` and `"signal": 5` ([#1394](https://github.com/JamalLyons/ferros/issues/1394)). The [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#how-v1-grows) has the full rules.
+A session debugs one process. A child your program starts with `fork` sends no events, but what it writes to a captured stdout or stderr still arrives as `output`. When your program replaces itself with `exec`, you get one stop with `"reason": "exec"`, and `detail` names the new program ([Processes](/docs/processes/#programs-that-call-exec)). The [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md#how-v1-grows) has the full rules.
 
 ### Batch `--json`
 

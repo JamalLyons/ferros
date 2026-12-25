@@ -436,7 +436,7 @@ fn external_kill_ends_a_target_whose_exception_suspend_keeps_failing()
         faults.fail_exception_suspends(0);
         assert_eq!(
             d.wait(Some(STOP_TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
+            Some(StopEvent::killed(9))
         );
     });
 }
@@ -684,7 +684,7 @@ fn external_kill_while_a_breakpoint_stop_is_held_is_reported()
         );
         assert_eq!(
             d.wait(Some(STOP_TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
+            Some(StopEvent::killed(9))
         );
         assert_eq!(d.state(), SessionState::Exited);
     });
@@ -731,7 +731,7 @@ fn external_kill_after_a_signal_arrives_at_a_breakpoint_is_reported()
         );
         assert_eq!(
             d.wait(Some(STOP_TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
+            Some(StopEvent::killed(9))
         );
         assert_eq!(d.state(), SessionState::Exited);
     });
@@ -861,10 +861,7 @@ fn resume_with_signal_from_breakpoint_then_passes_pending_signal()
         }
         d.delete_breakpoint(id).expect("remove breakpoint");
         d.resume_with_signal().expect("pass SIGUSR1");
-        assert_eq!(
-            d.wait(Some(STOP_TIMEOUT)).expect("termination"),
-            Some(StopEvent::Killed { signal: 30 })
-        );
+        assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("termination"), Some(StopEvent::killed(30)));
     });
 }
 
@@ -978,7 +975,7 @@ fn failing_exception_suspend_backs_off_then_gives_up_once()
         faults.fail_exception_suspends(0);
         assert_eq!(
             d.wait(Some(STOP_TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
+            Some(StopEvent::killed(9))
         );
     });
 }
@@ -1012,7 +1009,7 @@ fn interrupt_after_a_suspend_give_up_publishes_the_held_stop()
             assert_eq!(thread.expect("thread suspend count").suspend_count, 0, "a thread stayed held");
         }
         faults.fail_exception_suspends(0);
-        assert_eq!(d.kill().expect("kill"), StopEvent::Killed { signal: 9 });
+        assert_eq!(d.kill().expect("kill"), StopEvent::killed(9));
     });
 }
 
@@ -1074,7 +1071,7 @@ fn failed_thread_freeze_leaves_the_exception_unanswered_until_a_retry_holds_it()
         faults.fail_exception_suspends(0);
         assert_eq!(
             d.wait(Some(STOP_TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
+            Some(StopEvent::killed(9))
         );
     });
 }
@@ -1628,7 +1625,7 @@ fn exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry()
         faults.fail_exception_suspends(0);
         assert_eq!(
             d.wait(Some(STOP_TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
+            Some(StopEvent::killed(9))
         );
     });
 }

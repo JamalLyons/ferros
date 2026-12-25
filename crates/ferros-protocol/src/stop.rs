@@ -37,6 +37,9 @@ pub enum StopReason
     Fault,
     /// The target was interrupted on request.
     Interrupted,
+    /// The process replaced its program and is stopped before the new one runs (added after
+    /// v1 shipped).
+    Exec,
     /// The process exited.
     Exited,
     /// The process was killed by a signal.
@@ -51,7 +54,7 @@ pub enum StopReason
 impl StopReason
 {
     /// Every reason this build knows, in contract order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Breakpoint,
         Self::Panic,
         Self::SingleStep,
@@ -59,6 +62,7 @@ impl StopReason
         Self::Signal,
         Self::Fault,
         Self::Interrupted,
+        Self::Exec,
         Self::Exited,
         Self::Killed,
         Self::Other,
@@ -171,7 +175,8 @@ pub struct Stop
     pub exit_code: Option<i32>,
     /// For `fault`, `other`, and `panic`: the description or decoded panic message. For
     /// `breakpoint`: why the breakpoint's value condition could not be evaluated, when
-    /// that is why it stopped.
+    /// that is why it stopped. For `exec`: the new program's path, when known. For
+    /// `killed`: why, when ferros knows more than the signal.
     pub detail: Option<String>,
     /// The function and source line of the pc, when known.
     pub location: Option<SourcePosition>,
@@ -425,12 +430,17 @@ impl From<&StopEvent> for Stop
                 ..Self::new(StopReason::Fault)
             },
             StopEvent::Interrupted { .. } => Self::new(StopReason::Interrupted),
+            StopEvent::Exec { program, .. } => Self {
+                detail: program.as_ref().map(|program| program.display().to_string()),
+                ..Self::new(StopReason::Exec)
+            },
             StopEvent::Exited { code } => Self {
                 exit_code: Some(*code),
                 ..Self::new(StopReason::Exited)
             },
-            StopEvent::Killed { signal } => Self {
+            StopEvent::Killed { signal, detail } => Self {
                 signal: Some(*signal),
+                detail: detail.clone(),
                 ..Self::new(StopReason::Killed)
             },
             StopEvent::Other { reason, .. } => Self {

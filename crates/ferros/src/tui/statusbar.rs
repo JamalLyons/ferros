@@ -337,11 +337,21 @@ fn event_reason(model: &Model, signals: SignalNames, event: &StopEvent) -> Strin
         },
         StopEvent::Fault { detail, .. } => format!("fault: {detail}"),
         StopEvent::Interrupted { .. } => "interrupted".to_owned(),
-        StopEvent::Exited { code } => format!("code {code}"),
-        StopEvent::Killed { signal } => match signals(*signal) {
-            Some(name) => format!("killed by {name}"),
-            None => format!("killed by signal {signal}"),
+        StopEvent::Exec { program, .. } => match program.as_deref().and_then(std::path::Path::file_name) {
+            Some(name) => format!("exec: new program {}", name.display()),
+            None => "exec: new program".to_owned(),
         },
+        StopEvent::Exited { code } => format!("code {code}"),
+        StopEvent::Killed { signal, detail } => {
+            let head = match signals(*signal) {
+                Some(name) => format!("killed by {name}"),
+                None => format!("killed by signal {signal}"),
+            };
+            match detail {
+                Some(why) => format!("{head}: {why}"),
+                None => head,
+            }
+        }
         StopEvent::Other { reason, .. } => reason.clone(),
         _ => "stopped".to_owned(),
     }

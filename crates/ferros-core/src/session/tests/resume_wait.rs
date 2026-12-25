@@ -96,16 +96,16 @@ fn selection_is_kept_when_the_event_names_no_thread()
 fn terminal_event_exits_clears_process_and_allows_relaunch()
 {
     let mock = process();
-    mock.script(MockStop::new(StopEvent::Killed { signal: 9 }));
+    mock.script(MockStop::new(StopEvent::killed(9)));
     let mut session = launched(&mock);
     session.add_address_breakpoint(software(BP)).expect("add");
     session.resume().expect("resume");
-    assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::Killed { signal: 9 }));
+    assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::killed(9)));
 
     assert_eq!(session.state(), SessionState::Exited);
     assert_eq!(session.pid(), None);
     assert_eq!(session.selected_thread(), None);
-    assert_eq!(session.last_stop(), Some(&StopEvent::Killed { signal: 9 }));
+    assert_eq!(session.last_stop(), Some(&StopEvent::killed(9)));
     // The traps went away with the process: the table is cleared.
     assert!(session.address_traps().is_empty());
 

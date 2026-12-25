@@ -581,8 +581,18 @@ pub fn describe_stop(stop: &Stop) -> String
             Some(pc) => with_position(on_thread(format!("stopped: interrupted at {pc}")), stop),
             None => with_position(on_thread("stopped: interrupted".to_owned()), stop),
         },
+        StopReason::Exec => on_thread(match stop.detail.as_deref() {
+            Some(program) => format!("stopped: exec: new program {program}"),
+            None => "stopped: exec: new program".to_owned(),
+        }),
         StopReason::Exited => format!("process exited with status {}", stop.exit_code.unwrap_or(0)),
-        StopReason::Killed => format!("process killed by signal {}", stop.signal.unwrap_or(0)),
+        StopReason::Killed => {
+            let head = format!("process killed by signal {}", stop.signal.unwrap_or(0));
+            match stop.detail.as_deref() {
+                Some(why) => format!("{head}: {why}"),
+                None => head,
+            }
+        }
         // `Other`, and any reason a later contract adds (`StopReason` is `#[non_exhaustive]`).
         _ => on_thread(format!("stopped: {}", stop.detail.as_deref().unwrap_or("unknown"))),
     }

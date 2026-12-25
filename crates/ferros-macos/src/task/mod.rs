@@ -72,6 +72,7 @@
 //! - [Apple Mach Kernel Programming](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/KernelProgramming/Mach/Mach.html)
 //! - [XNU Kernel Source](https://github.com/apple-oss-distributions/xnu) (for `task_for_pid` and `task_threads` implementation)
 
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::mem::ManuallyDrop;
 #[cfg(any(test, feature = "test-util"))]
@@ -87,11 +88,6 @@ use ferros_core::backend::{
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
 use libc::{c_int, mach_msg_type_number_t, mach_port_t, thread_act_t};
-#[cfg(target_os = "macos")]
-use mach2::exception_types::{
-    EXC_MASK_ARITHMETIC, EXC_MASK_BAD_ACCESS, EXC_MASK_BAD_INSTRUCTION, EXC_MASK_BREAKPOINT, EXC_MASK_SOFTWARE,
-    EXCEPTION_DEFAULT, MACH_EXCEPTION_CODES, exception_behavior_t, exception_mask_t,
-};
 #[cfg(target_os = "macos")]
 use mach2::kern_return::KERN_SUCCESS;
 #[cfg(target_os = "macos")]
@@ -142,6 +138,13 @@ const DETACH_STOP_RECHECK: Duration = Duration::from_secs(3);
 
 /// How long `kill` waits for a launched process to be reaped.
 const KILL_REAP_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long a failed call waits for a program that is ending to be gone, so its failure can
+/// be told from an ordinary one. It takes a few milliseconds.
+const PROGRAM_END_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// The same for a failure that an ordinary thread exit explains as well.
+const LONE_THREAD_TIMEOUT: Duration = Duration::from_millis(20);
 
 /// Poll `done` every millisecond until it holds or `timeout` passes; whether it held.
 /// A `timeout` too long to add to now (`Duration::MAX`) has no deadline.
@@ -299,6 +302,16 @@ fn process_cpu_type(pid: ProcessId) -> BackendResult<u32>
         code: -1,
         message: format!("proc_pidinfo returned {written} bytes of architecture data for process {pid}"),
     })
+}
+
+/// The architecture of the program `pid` runs now, when the kernel tells it.
+pub(crate) fn process_architecture(pid: libc::pid_t) -> Option<Architecture>
+{
+    match process_cpu_type(ProcessId::from(pid.cast_unsigned())).ok().map(CpuType) {
+        Some(CPU_TYPE_ARM64) => Some(Architecture::Arm64),
+        Some(CPU_TYPE_X86_64) => Some(Architecture::X86_64),
+        _ => None,
+    }
 }
 
 /// Most stray steps that one `wait` resumes past (see
@@ -475,6 +488,9 @@ pub struct MacOSBackend
     /// may run or a stop is delivered, by `write_registers`, and after any step-bit change
     /// (XNU mirrors `MDSCR_EL1.SS` into the saved `PSTATE.SS`).
     register_cache: HashMap<ThreadId, Registers>,
+    /// Whether a failed call of this stop already found the program still there (see
+    /// `target_error`). Cleared with [`Self::memory_cache`].
+    program_lives: Cell<bool>,
     /// Mapped `LC_UUID` values by load address. Headers stay valid while the image stays
     /// mapped, so this survives stops and is cleared when the task goes away (#182).
     mapped_uuids: images::MappedUuidCache,
@@ -618,6 +634,7 @@ impl MacOSBackend
             interrupt_owed: false,
             memory_cache: MemoryCache::new(),
             register_cache: HashMap::new(),
+            program_lives: Cell::new(false),
             mapped_uuids: images::MappedUuidCache::default(),
             suspended_threads: Vec::new(),
             stepping_threads: Vec::new(),

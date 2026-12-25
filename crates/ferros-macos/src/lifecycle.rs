@@ -1,6 +1,7 @@
 //! Process death notification and reaping for the Mach backend.
 //!
-//! Each traced pid has one kqueue watcher (`EVFILT_PROC`, `NOTE_EXIT | NOTE_EXITSTATUS`).
+//! Each traced pid has one kqueue watcher (`EVFILT_PROC`, `NOTE_EXIT | NOTE_EXITSTATUS`,
+//! and `NOTE_EXEC` to explain a death that an `exec` caused, see `exception/exec.rs`).
 //! The watcher alone calls `waitpid`: launch children are reaped and attached targets
 //! are returned to their original parent by Darwin's tracer wait semantics. Only terminal
 //! statuses become events; ptrace's intermediate signal stops are handled by the Mach
@@ -30,6 +31,33 @@ pub(crate) fn task_is_dead(task: mach_port_t) -> bool
     // SAFETY: `kind` is writable and `task` belongs to this process's IPC space.
     let kr = unsafe { crate::ffi::mach_port_type(mach2::traps::mach_task_self(), task, &raw mut kind) };
     kr != mach2::kern_return::KERN_SUCCESS || kind & (1 << (mach2::port::MACH_PORT_RIGHT_DEAD_NAME + 16)) != 0
+}
+
+/// Whether `task` is being torn down, or gone: the kernel answers for a live task only, and
+/// an `exec` removes all memory of the old one first.
+pub(crate) fn task_is_ending(task: mach_port_t) -> bool
+{
+    use mach2::task_info::{MACH_TASK_BASIC_INFO, MACH_TASK_BASIC_INFO_COUNT, mach_task_basic_info};
+
+    let mut basic = mach_task_basic_info::default();
+    let mut count = MACH_TASK_BASIC_INFO_COUNT;
+    // SAFETY: `basic` has room for `count` words; the call validates the port name.
+    let kr = unsafe { mach2::task::task_info(task, MACH_TASK_BASIC_INFO, (&raw mut basic).cast(), &raw mut count) };
+    kr != mach2::kern_return::KERN_SUCCESS || basic.virtual_size == 0
+}
+
+/// Whether `thread` is being torn down, or gone (see [`task_is_ending`]).
+pub(crate) fn thread_is_ending(thread: libc::thread_act_t) -> bool
+{
+    /// `THREAD_BASIC_INFO` of `<mach/thread_info.h>` and its size in words.
+    const THREAD_BASIC_INFO: libc::natural_t = 3;
+    const THREAD_BASIC_INFO_COUNT: usize = 10;
+
+    let mut basic = [0; THREAD_BASIC_INFO_COUNT];
+    let mut count = 10;
+    // SAFETY: `basic` has room for `count` words; the call validates the port name.
+    let kr = unsafe { crate::ffi::thread_info(thread, THREAD_BASIC_INFO, basic.as_mut_ptr(), &raw mut count) };
+    kr != mach2::kern_return::KERN_SUCCESS
 }
 
 /// Whether a signal stop has both published BSD `SSTOP` and placed its task hold.
@@ -132,7 +160,7 @@ impl ExitWatcher
             ident: pid as usize,
             filter: libc::EVFILT_PROC,
             flags: libc::EV_ADD | libc::EV_ENABLE | libc::EV_CLEAR,
-            fflags: libc::NOTE_EXIT | libc::NOTE_EXITSTATUS,
+            fflags: libc::NOTE_EXIT | libc::NOTE_EXITSTATUS | libc::NOTE_EXEC,
             data: 0,
             udata: std::ptr::null_mut(),
         };
@@ -194,6 +222,7 @@ fn watch(
     faults: &crate::exception::ReplyFaultInjector,
 ) -> BackendResult<()>
 {
+    let mut exec_noted = false;
     loop {
         if cancel.try_recv() != Err(mpsc::TryRecvError::Empty) {
             return Ok(());
@@ -213,6 +242,14 @@ fn watch(
             return Err(os_error("wait for process exit"));
         }
         if count == 0 {
+            if std::mem::take(&mut exec_noted) {
+                let mut state = lock_shared(shared);
+                if state.execs.unfollowed() {
+                    state.execs.overdue = true;
+                    // Under the lock: the port cannot be destroyed meanwhile.
+                    crate::exception::wake_loop(state.wake_port);
+                }
+            }
             continue;
         }
         if event.flags & libc::EV_ERROR != 0 {
@@ -220,6 +257,16 @@ fn watch(
                 code: event.data as i64,
                 message: "process exit notification failed".into(),
             });
+        }
+        if event.fflags & libc::NOTE_EXEC != 0 {
+            // The name is wanted only if nobody can follow the new program, which then dies
+            // at once: read it first.
+            let program = crate::images::vnode_path(ferros_core::ProcessId::from(pid.cast_unsigned()));
+            lock_shared(shared).execs.saw(program);
+            exec_noted = true;
+        }
+        if event.fflags & libc::NOTE_EXIT == 0 {
+            continue;
         }
         // NOTE_EXIT can precede the status becoming waitable. No other path reaps
         // while this watcher exists, so retry until terminal status or cancellation.
@@ -245,8 +292,10 @@ fn watch(
                         code: libc::WEXITSTATUS(status),
                     }
                 } else {
+                    let signal = libc::WTERMSIG(status);
                     StopEvent::Killed {
-                        signal: libc::WTERMSIG(status),
+                        signal,
+                        detail: lock_shared(shared).execs.explain(signal),
                     }
                 };
                 // A launch child has a tracer status and a parent status. Stop

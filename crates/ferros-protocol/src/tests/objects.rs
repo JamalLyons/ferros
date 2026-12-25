@@ -76,6 +76,7 @@ fn stop_reason_and_fault_kind_names()
         (StopReason::Signal, "signal"),
         (StopReason::Fault, "fault"),
         (StopReason::Interrupted, "interrupted"),
+        (StopReason::Exec, "exec"),
         (StopReason::Exited, "exited"),
         (StopReason::Killed, "killed"),
         (StopReason::Other, "other"),

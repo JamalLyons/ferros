@@ -87,6 +87,7 @@ fn stop_reason_name(reason: &StopReason) -> &'static str
         StopReason::Signal => "signal",
         StopReason::Fault => "fault",
         StopReason::Interrupted => "interrupted",
+        StopReason::Exec => "exec",
         StopReason::Exited => "exited",
         StopReason::Killed => "killed",
         StopReason::Other => "other",

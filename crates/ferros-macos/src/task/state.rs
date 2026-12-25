@@ -29,6 +29,7 @@ impl MacOSBackend
     {
         self.memory_cache.clear();
         self.register_cache.clear();
+        self.program_lives.set(false);
     }
 
     /// The registers of `thread`, from this stop's cache when it was read already.
@@ -60,6 +61,87 @@ impl MacOSBackend
         }
     }
 
+    /// Whether the program this backend holds is gone and its last stop not taken yet: the
+    /// process replaced it (see `exception/exec.rs`), or is ending.
+    pub(super) fn program_is_gone(&self) -> bool
+    {
+        let shared = lock_shared(&self.exception_state);
+        !shared.dead
+            && (shared.new_task.is_some()
+                || crate::lifecycle::task_is_dead(self.task)
+                || (shared.execs.unfollowed() && crate::lifecycle::task_is_ending(self.task)))
+    }
+
+    /// Wait for the end of a program that is gone to be settled: a stop of the new one, or
+    /// the end of the process, is on its way to `wait`.
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError::Unsupported`] when neither comes: the new program runs on where no
+    /// debugger can reach it.
+    pub(super) fn await_new_program(&self) -> BackendResult<()>
+    {
+        let mut out_of_reach = None;
+        wait_until(PROGRAM_END_TIMEOUT, || {
+            let shared = lock_shared(&self.exception_state);
+            out_of_reach = shared.execs.out_of_reach();
+            out_of_reach.is_some() || shared.dead || shared.new_task.is_some()
+        });
+        out_of_reach.map_or(Ok(()), |why| Err(BackendError::Unsupported(why)))
+    }
+
+    /// How many of the threads listed last still run or wait.
+    fn live_threads(&self) -> usize
+    {
+        self.threads
+            .iter()
+            .filter(|&&port| !crate::lifecycle::thread_is_ending(port))
+            .count()
+    }
+
+    /// Why a call on the target failed: `error`, unless there is no such program any more
+    /// and `wait` has a stop to say so.
+    ///
+    /// The program goes in steps, while this backend believes it stopped: its threads end,
+    /// then its memory, its task, and the names of both. A failure in between waits for the
+    /// last step.
+    pub(super) fn target_error(&self, error: BackendError) -> BackendError
+    {
+        let thread_ends =
+            matches!(error, BackendError::Os { code, .. } if code == i64::from(mach2::kern_return::KERN_TERMINATED));
+        if thread_ends || crate::lifecycle::task_is_ending(self.task) {
+            self.wait_until_gone(PROGRAM_END_TIMEOUT);
+        }
+        if self.program_is_gone() {
+            tracing::debug!("a call for a program that is gone failed: {error}");
+            BackendError::StopPending
+        } else {
+            error
+        }
+    }
+
+    /// [`target_error`](Self::target_error) of a call on threads. One that is missing beside
+    /// the last one may be the first sign, or have ended by itself: that wait is short, and
+    /// made once in a stop.
+    pub(super) fn thread_error(&self, error: BackendError) -> BackendError
+    {
+        let missing = match &error {
+            BackendError::NotFound(_) => true,
+            BackendError::Os { code, .. } => *code == i64::from(mach2::message::MACH_SEND_INVALID_DEST),
+            _ => false,
+        };
+        if missing && !self.program_lives.replace(true) && self.live_threads() <= 1 {
+            self.wait_until_gone(LONE_THREAD_TIMEOUT);
+        }
+        self.target_error(error)
+    }
+
+    /// A process that is known to be dead needs no wait: its terminal event is queued.
+    fn wait_until_gone(&self, timeout: Duration)
+    {
+        wait_until(timeout, || self.program_is_gone() || lock_shared(&self.exception_state).dead);
+    }
+
     /// Record that `event` was returned by `wait` and update the state.
     ///
     /// A thread the event names that is not in the thread list yet (it started after the
@@ -71,8 +153,13 @@ impl MacOSBackend
     /// so the `thread_suspend`s of that resume are balanced now, and the single-step bit
     /// of every thread it asked to step is cleared (cancelling a step that did not
     /// complete).
+    ///
+    /// [`StopEvent::Exec`] first moves the backend on to the new program's task.
     pub(super) fn deliver(&mut self, event: StopEvent) -> StopEvent
     {
+        if matches!(event, StopEvent::Exec { .. }) {
+            self.adopt_new_task();
+        }
         self.pending_interrupt = false;
         self.interrupt_owed = false;
         self.clear_stop_caches();
@@ -96,6 +183,36 @@ impl MacOSBackend
             self.state = BackendState::Stopped;
         }
         event
+    }
+
+    /// Take over the task an `exec` gave the process (see `exception/exec.rs`), if the
+    /// exception loop found one: every right, cache and record of the old task goes.
+    ///
+    /// Called when `wait` returns the event, and before a teardown, which must act on the
+    /// process as it is now. Until then calls reach only the old, dead task.
+    pub(super) fn adopt_new_task(&mut self)
+    {
+        let Some(new_task) = lock_shared(&self.exception_state).new_task.take() else {
+            return;
+        };
+        tracing::debug!(pid = %self.pid, "taking over the task of the new program");
+        let old_task = std::mem::replace(&mut self.task, new_task.into_port());
+        // The old threads are gone: there is nothing to resume, only names to release.
+        self.suspended_threads.clear();
+        self.stepping_threads.clear();
+        match threads::ThreadManager::refresh_thread_list(self.task, &self.threads) {
+            Ok(threads) => self.threads = threads,
+            Err(error) => tracing::debug!("could not list the new program's threads: {error}"),
+        }
+        // SAFETY: the backend owned this right and has just replaced it.
+        unsafe {
+            let _ = ffi::mach_port_deallocate(mach_task_self(), old_task);
+        }
+        self.architecture = process_architecture(self.pid.raw() as libc::pid_t).unwrap_or(self.architecture);
+        self.last_resume = None;
+        self.debug_registers = crate::registers::DebugRegisters::default();
+        self.mapped_uuids.clear();
+        self.clear_stop_caches();
     }
 
     /// Whether `event` is a stray step: a [`StopEvent::SingleStep`] of a thread the last

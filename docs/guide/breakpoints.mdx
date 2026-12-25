@@ -209,6 +209,8 @@ Source breakpoints (`file:line` and function) survive a relaunch. After the prog
 
 A source breakpoint that cannot be resolved stays in the list as pending, with the reason.
 
+The same happens when the program [replaces itself with `exec`](/docs/processes/#programs-that-call-exec).
+
 ## Breakpoints in libraries that load later
 
 You can set a breakpoint in a library before it loads. While the program is stopped, a `file:line` naming a file no loaded image has, or a function name no loaded image has, is not an error. The breakpoint is added as pending (`... in the loaded images; it may resolve when a library loads`).

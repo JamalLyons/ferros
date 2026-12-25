@@ -564,7 +564,7 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                 stop_generation: None,
             }
         }
-        StopEvent::Fault { thread, .. } => StopDetails {
+        StopEvent::Fault { thread, .. } | StopEvent::Exec { thread, .. } => StopDetails {
             pc: session.read_registers_for(*thread).ok().map(|registers| registers.pc),
             ..StopDetails::default()
         },

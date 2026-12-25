@@ -733,8 +733,16 @@ mod tests
             StopEvent::Interrupted {
                 thread: Some(ThreadId::new(6)),
             },
+            StopEvent::Exec {
+                thread: ThreadId::new(9),
+                program: Some("/bin/new".into()),
+            },
             StopEvent::Exited { code: 42 },
-            StopEvent::Killed { signal: 9 },
+            StopEvent::Killed {
+                signal: 5,
+                detail: Some("why".into()),
+            },
+            StopEvent::killed(9),
             StopEvent::Other {
                 thread: None,
                 reason: "custom".into(),

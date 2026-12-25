@@ -106,7 +106,7 @@ fn interrupt_and_kill_without_a_process_are_not_attached()
 fn assert_killed(session: &Session)
 {
     assert_eq!(session.state(), SessionState::Exited);
-    assert_eq!(session.last_stop(), Some(&StopEvent::Killed { signal: SIGKILL }));
+    assert_eq!(session.last_stop(), Some(&StopEvent::killed(SIGKILL)));
     assert_eq!(session.pid(), None);
     assert_eq!(session.selected_thread(), None);
     assert!(session.address_traps().is_empty());
@@ -120,7 +120,7 @@ fn kill_while_stopped_exits_and_allows_relaunch()
     session.add_address_breakpoint(software(BP)).expect("add");
     let _ = mock.take_calls();
 
-    assert_eq!(session.kill().expect("kill"), StopEvent::Killed { signal: 9 });
+    assert_eq!(session.kill().expect("kill"), StopEvent::killed(9));
     // No trap is restored: the memory that held it is gone.
     assert_eq!(mock.take_calls(), [MockCall::Kill]);
     assert_killed(&session);

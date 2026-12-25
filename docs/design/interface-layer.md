@@ -226,7 +226,8 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 A session debugs one process at a time. Every `stop`, `continued` and `exited` is about that process, and only `run` or `start` after it ended gives the session another one.
 
 - **`fork` (and `posix_spawn`):** the client gets no event. The child runs without the debugger: it does not stop at breakpoints, a crash in it is not a stop, and its exit is not reported. A child that inherits the captured stdout or stderr still writes to it, so its text arrives in `output` events, which do not say which process wrote it.
-- **`exec`:** today the process ends when it replaces its program: the client gets a terminal stop (in the interactive modes, an `exited` event) with `"reason": "killed"` and `"signal": 5`, and the new program never runs. This is a bug ([#1394](https://github.com/JamalLyons/ferros/issues/1394)). Once it is fixed, `exec` will be a stop with a new `reason` and `terminal` `false`, and the process keeps its `pid`.
+- **`exec` (and `posix_spawn` with `POSIX_SPAWN_SETEXEC`):** the client gets one stop with `"reason": "exec"` (`terminal` `false`; added after v1 shipped), before the new program's first instruction (about 20 ms later when the process had blocked `SIGTRAP`). `detail` is the new program's path when known. The process keeps its `pid`; thread ids, addresses and handles of the old program name nothing any more. Source breakpoints are resolved again in the new program, each reported by a `breakpoint` event before the stop; address breakpoints and watchpoints are gone. A failed `exec` is not reported.
+- **`exec` of a program macOS protects** (its own programs, such as `/bin/sh`): macOS takes it away from the debugger and ends it, unless the process had blocked `SIGTRAP`: then it runs on without the debugger, `interrupt` fails with `unsupported`, and its end is reported as usual. Otherwise the client gets the terminal `"reason": "killed"` with `"signal": 5`, and `detail` says why.
 
 ### Envelopes
 
@@ -316,7 +317,7 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 
 | Field | Type | Description |
 |---|---|---|
-| `reason` | `string` | One of `"breakpoint"`, `"panic"`, `"single_step"`, `"watchpoint"`, `"signal"`, `"fault"`, `"interrupted"`, `"exited"`, `"killed"`, `"other"`. |
+| `reason` | `string` | One of `"breakpoint"`, `"panic"`, `"single_step"`, `"watchpoint"`, `"signal"`, `"fault"`, `"interrupted"`, `"exec"`, `"exited"`, `"killed"`, `"other"`. |
 | `terminal` | `bool` | `true` for `"exited"` and `"killed"` (`StopEvent::is_terminal()`), `false` otherwise. |
 | `thread_id` | `u64 \| null` | Stopping thread (`StopEvent::thread()`), if any. |
 | `pc` | `string \| null` | Hex PC at stop. For `Breakpoint` and `Panic` this is the trap address `Session::wait` returns after `Arch::pc_after_trap` (the address `breakpoint_hit` matches), not the raw `Backend::wait` value; for `SingleStep`/`Fault`, the thread's PC when available. |
@@ -325,7 +326,7 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `suppressed` | `bool \| null` | Present on `"signal"` when terminal job-control policy suppresses delivery on continue. |
 | `fault_kind` | `string \| null` | For `"fault"`: `"memory_access"`, `"illegal_instruction"`, `"arithmetic"`, or `"other"` (`FaultKind`). |
 | `exit_code` | `i32 \| null` | Process exit status for `"exited"`. |
-| `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`), or the decoded panic message for `"panic"`. |
+| `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`), or the decoded panic message for `"panic"`. The new program's path for `"exec"`. For `"killed"`, why, when ferros knows more than the signal. |
 | `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. |
 | `source_line` | `string \| null` | The raw source line text, trailing whitespace trimmed, when `location.file` is absolute and readable; `null` otherwise. Unlike the REPL, JSON does not prefix the line number. |
 | `watchpoint` | `object` | For `"watchpoint"`: `{ "id": u64, "expression": string, "hit_count": u64, "old": string, "new": string }`, the watchpoint and the value before and after the access. Absent otherwise. |
@@ -579,7 +580,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 
 - **`launched` / `attached`:** `{ "pid": u32, "pending_breakpoints": Breakpoint[] }` (event `"launched"` or `"attached"` at session start; `run` after exit returns response `type: "launched"`).
 - **`continued` (event):** `{ "all_threads": bool, "thread_id": u64 | null }`.
-- **`exited` (event):** `{ "reason": "exited" | "killed", "exit_code": i32 | null, "signal": i32 | null }`.
+- **`exited` (event):** `{ "reason": "exited" | "killed", "exit_code": i32 | null, "signal": i32 | null, "detail"?: string }`. `detail` is that of the `stop` (added after v1 shipped).
 - **`output_dropped` (event):** `{ "bytes": u64 }` (program output dropped at this point in the stream to keep the controller queue within its memory bound).
 - **`log` (event):** `{ "breakpoint_id": u64, "thread_id": u64, "text": string, "dropped_before": u64 }` (a logpoint hit; the program did not stop; [#594](https://github.com/JamalLyons/ferros/issues/594)). A `breakpoint` object adds `"condition"` and `"log_message"` strings when set, and a breakpoint stop whose condition could not be evaluated says why in `detail`.
 - **`log_report` (event):** `{ "breakpoint_id": u64, "hits": u64, "series"?: [{ "path", "first", "last": string, "distinct": usize, "distinct_capped"?: bool, "runs"?: [{ "value": string, "count": u64 }] }], "samples"?: [{ "hit": u64, "thread_id": u64, "text": string }], "samples_dropped"?: u64 }` (the hits of a `collect` logpoint since its last report). It is sent at the next stop or exit, and also when a breakpoint is edited while the program runs, so one run can send several: add them up.
@@ -712,7 +713,7 @@ There is no adapter capability for paging `variables`: `supportsVariablePaging` 
   - `initialized`: emitted after `initialize` response.
   - `stopped`: emitted on entry (if `stopOnEntry`) and whenever the controller reports a non-terminal stop (`allThreadsStopped: true`, `threadId` set when known).
   - `continued`: emitted when execution resumes. `allThreadsContinued: true` for `continue` and `run` from entry; for `next`/`stepIn`/`stepOut`, `allThreadsContinued: false` with `threadId` set to the stepped thread, since peers stay suspended.
-  - `exited`: emitted with `exitCode` on `StopEvent::Exited`. `StopEvent::Killed` has no exit code, so it emits no `exited` event, only `terminated`.
+  - `exited`: emitted with `exitCode` on `StopEvent::Exited`. `StopEvent::Killed` has no exit code, so it emits no `exited` event, only `terminated`, after a `console` output line with its `detail` when it has one.
   - `terminated`: emitted after process exit/kill and stdio drain.
   - `output`: emitted for captured debuggee output (`category: "stdout" | "stderr"`, `output: text`).
 
@@ -730,7 +731,7 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#452](https:/
   - `stepOut`: calls explicit-`ThreadId` `step_out` ([#449](https://github.com/JamalLyons/ferros/issues/449)) for `arguments.threadId`.
   - `pause`: sends controller `interrupt`; emits `stopped` with `reason: "pause"`.
 - **Events:**
-  - `breakpoint`: emitted with `reason: "changed"` when pending breakpoints resolve at launch/image load.
+  - `breakpoint`: emitted with `reason: "changed"` when pending breakpoints resolve at launch/image load, or the program is replaced (`exec`).
 - **Stop-reason mapping (`StopEvent` → DAP `stopped.reason`):**
   - `StopEvent::Breakpoint` → `"breakpoint"` (`hitBreakpointIds` holds the single id `breakpoint_hit()` returns: the lowest enabled id at that pc)
   - `StopEvent::SingleStep` → `"step"`

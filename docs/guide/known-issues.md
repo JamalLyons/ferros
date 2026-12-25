@@ -43,7 +43,7 @@ Every item below links to the documentation or GitHub issue that explains it. Qu
 
 ## Child processes and `exec`
 
-- **A program that calls `exec` is killed.** When the debugged process replaces its program (as launcher programs and Rust's `CommandExt::exec` do), it ends with signal 5 and the new program never runs ([#1394](https://github.com/JamalLyons/ferros/issues/1394)).
+- **A program that replaces itself with one of macOS's own ends.** macOS protects programs such as `/bin/sh` and `/usr/bin/env` from debuggers. When the debugged process calls `exec` on one, macOS ends it with signal 5, and Ferros says so (one that blocked `SIGTRAP` lives on without the debugger). Other programs work ([Processes](/docs/processes/#programs-that-call-exec), [#1477](https://github.com/JamalLyons/ferros/issues/1477)).
 - **Children are not followed.** Ferros debugs one process. Children it starts run without the debugger ([Processes](/docs/processes/#child-processes), [#1454](https://github.com/JamalLyons/ferros/issues/1454)).
 - **A forked child can die after the session ends.** If it outlives the session and then reaches a breakpoint that was set when it was forked, it ends with `SIGTRAP` ([#1470](https://github.com/JamalLyons/ferros/issues/1470)).
 

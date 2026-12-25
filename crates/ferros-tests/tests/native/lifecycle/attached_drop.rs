@@ -184,10 +184,7 @@ fn external_kill_while_stopped_is_a_pending_terminal_event()
                 d.backend_mut().detach(ferros_core::DetachMode::Resume),
                 Err(BackendError::NotFound(_))
             ));
-            assert_eq!(
-                d.wait(Some(TIMEOUT)).expect("terminal event"),
-                Some(StopEvent::Killed { signal: 9 })
-            );
+            assert_eq!(d.wait(Some(TIMEOUT)).expect("terminal event"), Some(StopEvent::killed(9)));
             assert_eq!(d.state(), SessionState::Exited);
         }
     });
@@ -253,10 +250,7 @@ fn external_kill_while_a_signal_stop_is_held_is_reported()
         ));
         signal(pid, "-9");
         assert_reaped(pid);
-        assert_eq!(
-            d.wait(Some(TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
-        );
+        assert_eq!(d.wait(Some(TIMEOUT)).expect("terminal event"), Some(StopEvent::killed(9)));
         assert_eq!(d.state(), SessionState::Exited);
     });
 }
@@ -280,7 +274,7 @@ fn external_kill_of_an_attached_signal_stop_is_reported()
         signal(pid.raw(), "-9");
         assert_eq!(
             session.wait(Some(TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
+            Some(StopEvent::killed(9))
         );
         assert_eq!(session.state(), SessionState::Exited);
         drop(target); // The original parent owns final reaping after the tracer wait.
@@ -298,10 +292,7 @@ fn external_kill_while_running_reports_only_the_terminal_event()
         assert!(d.wait_for_stdout("tick:", TIMEOUT), "fixture did not run");
         signal(pid, "-9");
         assert_reaped(pid);
-        assert_eq!(
-            d.wait(Some(TIMEOUT)).expect("terminal event"),
-            Some(StopEvent::Killed { signal: 9 })
-        );
+        assert_eq!(d.wait(Some(TIMEOUT)).expect("terminal event"), Some(StopEvent::killed(9)));
         assert_eq!(d.state(), SessionState::Exited);
     });
 }

@@ -12,6 +12,8 @@
 //! - `fork-thread`: the forked child starts a thread, which calls `hit_me("child thread")`.
 //! - `fork-handler`: the forked child sets an exception port of its own for bad accesses, calls
 //!   `hit_me("child")` and prints `own handler kept: <bool>`.
+//! - `own-handler`: no child; sets that exception port in this process and prints the same
+//!   line 200 ms later.
 //! - `pre-exec`: `std::process::Command` with a `pre_exec` closure that calls
 //!   `hit_me("pre_exec")`, starting this program again with `exec-child`.
 //! - `crash`: `std::process::Command` without a closure, starting this program again with
@@ -45,6 +47,11 @@ fn main()
             hit_me("child");
             println!("own handler kept: {}", own_exception_port::current() == port);
         }),
+        "own-handler" => {
+            let port = own_exception_port::install();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            println!("own handler kept: {}", own_exception_port::current() == port);
+        }
         "pre-exec" => run_command("exec-child", true),
         "crash" => run_command("crash-child", false),
         other => panic!("unknown mode {other:?}"),

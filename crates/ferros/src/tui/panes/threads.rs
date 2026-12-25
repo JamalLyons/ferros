@@ -603,6 +603,7 @@ fn stop_mark(view: &View<'_>, event: &StopEvent, breakpoint: Option<LogicalBreak
         StopEvent::Signal { signal, .. } => format!("signal {signal}"),
         StopEvent::Fault { .. } => "fault".to_owned(),
         StopEvent::Interrupted { .. } => "interrupted".to_owned(),
+        StopEvent::Exec { .. } => "exec".to_owned(),
         _ => return None,
     };
     Some(mark)

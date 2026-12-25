@@ -20,7 +20,7 @@
 //! fits stays pending with that reason.
 
 use super::location::{BreakpointLocation, BreakpointSite};
-use super::stepping::StepSite;
+use super::stepping::{StepSite, is_stop_pending};
 use super::{HitCondition, LogicalBreakpointId, Session, SessionState};
 use crate::breakpoints::{BreakpointEntry, BreakpointKind};
 use crate::error::{DebuggerError, Result};
@@ -205,8 +205,11 @@ impl Session
     {
         let trap = self.arch()?.trap_instruction();
         if let Err(error) = self.write_backend_memory(entry.info.address, trap) {
-            // Memory still contains originals. Disable the entry and all logical owners.
-            self.mark_disabled(entry.info.id);
+            // Memory still contains originals. Disable the entry and all logical owners,
+            // unless the program is gone (see `replaced_program`): they are for the next one.
+            if !is_stop_pending(&error) {
+                self.mark_disabled(entry.info.id);
+            }
             return Err(error);
         }
         Ok(())

@@ -1240,7 +1240,8 @@ pub enum ControllerEvent
     /// An aggregated summary of a `collect` logpoint, flushed at the next stop or exit.
     /// Published in breakpoint id order, before the stop or exit that triggered the flush.
     LogReport(LogpointReport),
-    /// A pending logical breakpoint resolved (for example when a shared library loaded).
+    /// A pending logical breakpoint resolved (for example when a shared library loaded), or
+    /// the process replaced its program and the breakpoint was looked up again there.
     /// Published in id order, before any stop or exit that follows.
     BreakpointChanged(Box<LogicalBreakpoint>),
     /// The launched program wrote to a captured stream ([`Controller::spawn_capturing`]).

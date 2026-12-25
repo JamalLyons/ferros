@@ -111,7 +111,7 @@ pub enum ExitReason
 }
 
 /// The process ended (`exited` event).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exited
 {
     /// How it ended.
@@ -120,6 +120,10 @@ pub struct Exited
     pub exit_code: Option<i32>,
     /// The killing signal, for `killed`.
     pub signal: Option<i32>,
+    /// For `killed`: why, when ferros knows more than the signal (added after v1 shipped;
+    /// readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl Exited
@@ -128,16 +132,18 @@ impl Exited
     #[must_use]
     pub fn from_stop(event: &StopEvent) -> Option<Self>
     {
-        match *event {
+        match event {
             StopEvent::Exited { code } => Some(Self {
                 reason: ExitReason::Exited,
-                exit_code: Some(code),
+                exit_code: Some(*code),
                 signal: None,
+                detail: None,
             }),
-            StopEvent::Killed { signal } => Some(Self {
+            StopEvent::Killed { signal, detail } => Some(Self {
                 reason: ExitReason::Killed,
                 exit_code: None,
-                signal: Some(signal),
+                signal: Some(*signal),
+                detail: detail.clone(),
             }),
             _ => None,
         }

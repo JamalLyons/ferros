@@ -35,6 +35,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `image_loads.rs`: dynamic loader image-load hook and pending breakpoint re-resolution.
 - `exits.rs`: non-local exits for step-out (`TargetRuntime`).
 - `passed_signals.rs`: signals passed on without a stop (`Session::set_signal_pass`): taking the stop, delivering the signal, running on.
+- `replaced_program.rs`: the process replaced its program (`StopEvent::Exec`): forgetting the old one without writing to the new one, also in the middle of a step.
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
 - `async_frames.rs`: `Session::async_frames` (and the place-based `async_frames_at`) and `AsyncFrame`: a future's logical async call chain as frame metadata (function, `CoroutineState`, `.await` file and line, address); `Session::async_frame_variables` reads a frame's locals, upvars and awaitee on demand.
@@ -49,6 +50,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `tests/logical.rs`: logical-breakpoint unit tests.
 - `tests/passthrough.rs`: register and memory passthrough unit tests.
 - `tests/process_control.rs`: process-control unit tests.
+- `tests/replaced_program.rs`: `StopEvent::Exec` unit tests.
 - `tests/resume_wait.rs`: resume and wait unit tests.
 - `tests/stack.rs`: stack unit tests.
 - `tests/stepping.rs`: stepping unit tests.

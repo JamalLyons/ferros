@@ -10,14 +10,16 @@ A Ferros session debugs one process. You get it by launching a program or by att
 ## Launch
 
 ```sh
-ferros launch <program> [-- args...]
+ferros launch [options] <program> [args...]
 ```
 
-The program starts suspended at its entry, before any of its code runs, and the session opens: in the [terminal UI](/docs/tui/) when stdin and stdout are a terminal, otherwise in the line REPL. `--no-tui` keeps the line REPL on a terminal. Arguments for the program go after `--`:
+The program starts suspended at its entry, before any of its code runs, and the session opens: in the [terminal UI](/docs/tui/) when stdin and stdout are a terminal, otherwise in the line REPL. `--no-tui` keeps the line REPL on a terminal. Everything after the program goes to the program, so put Ferros's own options before it:
 
 ```sh
-ferros launch ./prog -- --flag value
+ferros launch --no-tui ./prog --flag value
 ```
+
+A `--` right after the program is optional and is not passed on: `./prog -- --flag value` means the same.
 
 Set breakpoints, then `run` (alias `r`) or `continue` (alias `c`) to start it.
 
@@ -183,7 +185,7 @@ printf 'break main.rs:9\ncontinue\nbt\n' | ferros launch ./prog
 The `--batch` file's lines, then each `--command`, run in order. Stdin is not read for commands. Each command is printed as `(ferros) <command>` before its output. The session ends after the last command.
 
 ```sh
-ferros launch --batch script.ferros --command registers ./prog -- arg1 arg2
+ferros launch --batch script.ferros --command registers ./prog arg1 arg2
 ```
 </TabItem>
 </Tabs>
@@ -239,10 +241,10 @@ To launch a test binary by hand instead: each test target is its own binary unde
 cargo test --no-run --message-format=json | jq -r 'select(.executable != null) | .target.name + " " + .executable'
 ```
 
-Each line is a target name and its binary. Launch the one you want, with the test's name after `--` so only that test runs:
+Each line is a target name and its binary. Launch the one you want, with the test's name after it so only that test runs:
 
 ```sh
-ferros launch --stop-at-main target/debug/deps/my_crate-1a2b3c4d5e6f7a8b -- tests::parses_empty_input
+ferros launch --stop-at-main target/debug/deps/my_crate-1a2b3c4d5e6f7a8b tests::parses_empty_input
 ```
 
 Set breakpoints in the test or the code it calls, then `continue`. To stop where an `assert!` or `unwrap` fails, `catch panic` before you continue: the stop carries the assertion message and selects the first frame in your code, so `locals` shows the values. Add `--nocapture` after the test name to see the test's own prints as they happen, and `--test-threads=1` to keep other tests from running beside it.

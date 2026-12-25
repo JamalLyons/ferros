@@ -410,7 +410,7 @@ fn resign_is_a_launch_option_and_off_by_default()
     let mut notices = Notices::new(true);
     assert_eq!(prepare_launch_options(&mut cli.command, &mut notices), Ok(false));
     assert!(notices.take().is_empty(), "no --resign, no note");
-    assert!(matches!(&cli.command, Commands::Launch { program, .. } if program == Path::new("/bin/echo")));
+    assert!(matches!(&cli.command, Commands::Launch { line, .. } if line.program == Path::new("/bin/echo")));
 }
 
 #[test]
@@ -457,4 +457,61 @@ fn resigned_copy_notice_matches_cli_format()
         resigned_copy_notice(Path::new("/bin/echo"), Path::new("/tmp/ferros-resign/echo")),
         "note: debugging a re-signed copy of /bin/echo: /tmp/ferros-resign/echo"
     );
+}
+
+/// The program and arguments `ferros <command_line>` launches.
+fn launched(command_line: &[&str]) -> (PathBuf, Vec<String>)
+{
+    let words = ["ferros"].iter().chain(command_line);
+    let cli = Cli::try_parse_from(words).unwrap_or_else(|error| panic!("{command_line:?}: {error}"));
+    let json = matches!(cli.command, Commands::Rpc { .. });
+    let (_, target, _, _, _) = parts(cli.command, json);
+    let Target::Launch(spec) = target else {
+        panic!("expected a launch target: {command_line:?}");
+    };
+    (spec.program, spec.args)
+}
+
+/// Every word after PROGRAM is the program's (issue #1395), Ferros's own flags included;
+/// one `--` right after PROGRAM, or one before it, is only a separator.
+#[test]
+fn everything_after_the_program_belongs_to_the_program()
+{
+    let cases: &[(&[&str], &[&str])] = &[
+        (&["/bin/true"], &[]),
+        (&["/bin/true", "--exact", "NAME"], &["--exact", "NAME"]),
+        (&["/bin/true", "NAME", "--exact"], &["NAME", "--exact"]),
+        (&["/bin/true", "-x", ""], &["-x", ""]),
+        (&["/bin/true", "--cwd", "/tmp"], &["--cwd", "/tmp"]),
+        (&["/bin/true", "--log-level", "trace"], &["--log-level", "trace"]),
+        (&["/bin/true", "--help"], &["--help"]),
+        (&["/bin/true", "-h"], &["-h"]),
+        (&["/bin/true", "--"], &[]),
+        (&["/bin/true", "--", "--exact", "NAME"], &["--exact", "NAME"]),
+        (&["/bin/true", "--", "--", "a"], &["--", "a"]),
+        (&["/bin/true", "a", "--", "b"], &["a", "--", "b"]),
+        (&["--", "/bin/true", "--exact", "NAME"], &["--exact", "NAME"]),
+    ];
+    for command in [&["launch"][..], &["launch", "--no-tui", "-c", "continue"], &["rpc", "launch"]] {
+        for (words, expected) in cases {
+            let (program, args) = launched(&[command, words].concat());
+            assert_eq!(program, PathBuf::from("/bin/true"), "{command:?} {words:?}");
+            assert_eq!(args, *expected, "{command:?} {words:?}");
+        }
+    }
+}
+
+/// Ferros's options before PROGRAM are still checked, and a missing PROGRAM is still an error.
+#[test]
+fn launch_still_checks_what_comes_before_the_program()
+{
+    use clap::error::ErrorKind;
+    let kind = |words: &[&str]| Cli::try_parse_from(words).expect_err("a usage error").kind();
+    for command in [&["ferros", "launch"][..], &["ferros", "rpc", "launch"]] {
+        let kind = |words: &[&str]| kind(&[command, words].concat());
+        assert_eq!(kind(&["--exact", "/bin/true"]), ErrorKind::UnknownArgument);
+        assert_eq!(kind(&[]), ErrorKind::MissingRequiredArgument);
+        assert_eq!(kind(&["--"]), ErrorKind::MissingRequiredArgument);
+        assert_eq!(kind(&[""]), ErrorKind::InvalidValue);
+    }
 }

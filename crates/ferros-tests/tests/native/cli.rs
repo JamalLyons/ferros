@@ -88,6 +88,38 @@ fn launch_and_continue_runs_hello_to_exit()
     });
 }
 
+/// `ferros launch PROGRAM ARGS...` with no `--`, as Cargo calls a runner and nextest a
+/// debugger (issue #1395): every word after PROGRAM reaches the program, even one that is
+/// also a Ferros flag. The `--` form passes the same arguments.
+#[test]
+fn launch_accepts_program_arguments_without_separator()
+{
+    run(|t| {
+        let fixture = fixture!("launch_env");
+        for separator in [None, Some("--")] {
+            let tag = t.tag();
+            // `launch_env` prints one `env:<argument>=<unset>` line for each argument.
+            let output = transcript::ferros_command()
+                .args(["launch", "--no-tui", "-c", "continue"])
+                .arg(fixture.path())
+                .args(separator)
+                .args(["--exact", "NAME", "--json", tag.as_str()])
+                .stdin(Stdio::null())
+                .output()
+                .expect("run ferros launch");
+            assert!(output.status.success(), "{separator:?}: {output:?}");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let printed: Vec<&str> = stdout.lines().filter(|line| line.starts_with("env:")).collect();
+            assert_eq!(
+                printed,
+                ["env:--exact=<unset>", "env:NAME=<unset>", "env:--json=<unset>"],
+                "{separator:?}\n{stdout}"
+            );
+            assert!(stdout.contains("process exited with status 0"), "{separator:?}\n{stdout}");
+        }
+    });
+}
+
 /// `break *<address>` at the `hello_print` marker, then `continue` stops there and
 /// `registers` shows the pc at exactly that address.
 #[test]

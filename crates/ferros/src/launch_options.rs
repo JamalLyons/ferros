@@ -1,9 +1,11 @@
-//! `--cwd`, `--env`, `--resign` and `--stop-at-main`: how `ferros launch` and `ferros rpc launch` start the
-//! program.
+//! What `ferros launch` and `ferros rpc launch` start and how: the program and its arguments
+//! ([`ProgramLine`]), `--cwd`, `--env`, `--resign` and `--stop-at-main`.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use clap::Args;
+use clap::error::ErrorKind;
+use clap::{Arg, ArgAction, ArgMatches, Args, Command, FromArgMatches};
 
 use crate::platform;
 
@@ -29,6 +31,85 @@ pub struct LaunchOptions
     /// program without a `main` stays at its entry point and a warning says so
     #[arg(long)]
     pub stop_at_main: bool,
+}
+
+/// The program to launch and its arguments: `PROGRAM [ARGS]...`, the last words of the
+/// command line.
+///
+/// Every word after PROGRAM is the program's, even one that names a Ferros flag, so Cargo
+/// (`target.<triple>.runner`) and nextest (`--debugger`) can call `ferros launch` as
+/// `runner PROGRAM ARGS...`. One `--` right after PROGRAM is dropped: the older
+/// `PROGRAM -- ARGS` form.
+///
+/// It is one clap argument, not two: clap stops looking for flags only once a
+/// `trailing_var_arg` has its first value, so with a separate PROGRAM a first program
+/// argument such as `--json` would still be taken as Ferros's.
+#[derive(Debug)]
+pub struct ProgramLine
+{
+    /// Path to the executable to launch.
+    pub program: PathBuf,
+    /// Arguments passed to the program.
+    pub args: Vec<String>,
+}
+
+/// The clap id of [`ProgramLine`]'s one argument.
+const PROGRAM_LINE: &str = "program";
+
+impl Args for ProgramLine
+{
+    fn augment_args(command: Command) -> Command
+    {
+        command.arg(
+            Arg::new(PROGRAM_LINE)
+                .value_name("PROGRAM")
+                .help(
+                    "Path to the executable to launch, then its arguments: everything after PROGRAM goes to the program, \
+                     so Ferros's own options come before it. A `--` right after PROGRAM is dropped",
+                )
+                .action(ArgAction::Append)
+                .value_parser(clap::value_parser!(OsString))
+                .num_args(1..)
+                .trailing_var_arg(true)
+                .required(true),
+        )
+    }
+
+    fn augment_args_for_update(command: Command) -> Command
+    {
+        Self::augment_args(command)
+    }
+}
+
+impl FromArgMatches for ProgramLine
+{
+    fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error>
+    {
+        let mut words = matches.get_many::<OsString>(PROGRAM_LINE).into_iter().flatten().peekable();
+        let program = words
+            .next()
+            .filter(|program| !program.is_empty())
+            .ok_or_else(|| clap::Error::raw(ErrorKind::InvalidValue, "PROGRAM cannot be empty"))?;
+        let _ = words.next_if(|word| *word == "--");
+        let args = words
+            .map(|word| {
+                word.to_str().map(str::to_owned).ok_or_else(|| {
+                    let message = format!("program argument {} is not valid UTF-8", word.display());
+                    clap::Error::raw(ErrorKind::InvalidUtf8, message)
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            program: program.into(),
+            args,
+        })
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error>
+    {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
 }
 
 /// Parse a `KEY=VALUE` argument for `--env`.

@@ -16,13 +16,13 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 <!-- BEGIN GENERATED: cli-subcommands -->
 | Subcommand | What it does |
 | --- | --- |
-| `ferros launch [options] <PROGRAM> [-- <ARGS>...]` | Launch a program, stopped at its entry, and debug it |
+| `ferros launch [options] <PROGRAM> [<ARGS>...]` | Launch a program, stopped at its entry, and debug it |
 | `ferros run [options] [-- <ARGS>...]` | Build the Cargo project's binary and debug it, stopped at its entry |
 | `ferros test [options] [<FILTER>] [-- <ARGS>...]` | Build a Cargo test binary and debug it, stopped at its entry |
 | `ferros attach [options] <PID>` | Attach to a running process by PID and debug it |
 | `ferros tui [options]` | Open the terminal UI launcher to pick a binary to launch or a running process to attach to |
 | `ferros dap [options]` | Serve the Debug Adapter Protocol for an editor or IDE |
-| `ferros rpc launch [options] <PROGRAM> [-- <ARGS>...]` | Launch a program, stopped at its entry; its stdout and stderr become `event/output` notifications |
+| `ferros rpc launch [options] <PROGRAM> [<ARGS>...]` | Launch a program, stopped at its entry; its stdout and stderr become `event/output` notifications |
 | `ferros rpc attach <PID>` | Attach to a running process by PID |
 | `ferros find-logs` | Print the directory that holds the Ferros log files |
 | `ferros clean [options]` | Remove Ferros logs, caches, and saved session state |
@@ -40,7 +40,7 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 - `ferros run` runs `cargo build` and launches the binary it built.
 - `ferros test [<FILTER>]` runs `cargo test --no-run` and launches the test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows.
 
-Cargo's progress and errors print on stderr first. Every `launch` flag works with both commands, and program arguments go after `--`.
+Cargo's progress and errors print on stderr first. Every `launch` flag works with both commands, and program arguments go after `--`. (`ferros launch` needs no `--`: everything after the program is its own.)
 
 When a project has several binaries or test binaries, the command stops with an error that lists the flag picking each one. There is one exception: if all the binaries come from one package that sets Cargo's `default-run`, `ferros run` launches that binary, as `cargo run` does.
 
@@ -53,6 +53,28 @@ error: ferros test: the build produced 3 test binaries; pick one:
 ```
 
 `--package`, `--release` and `--manifest-path` are passed to Cargo as they are.
+
+### As a Cargo runner or nextest debugger
+
+`ferros launch` passes everything after PROGRAM to the program, even a word that is also a Ferros flag. That is how Cargo calls a [`runner`](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner) and nextest calls a [`--debugger`](https://nexte.st/docs/integrations/debuggers-tracers/), so either can start your program or test under Ferros.
+
+With nextest, name one test:
+
+```sh
+cargo nextest run --debugger "ferros launch" parses_empty_input
+```
+
+With Cargo, set the runner for one command:
+
+```sh
+cargo test --config 'target.aarch64-apple-darwin.runner=["ferros","launch"]' --lib parses_empty_input
+cargo run --config 'target.aarch64-apple-darwin.runner=["ferros","launch"]' -- --flag value
+```
+
+- Ferros's options go before PROGRAM, so add them to the runner or debugger: `--debugger "ferros launch --no-tui -c 'break my_crate::parse' -c continue"`.
+- `cargo test` calls the runner once for each test binary. Pick one with `--lib`, `--bin` or `--test`.
+- Cargo and nextest set the working directory and the environment, and the program gets the same ones.
+- A `--` right after PROGRAM is dropped. To pass a first argument that is itself `--`, write it twice.
 
 `ferros --version` prints the version and `ferros --help` prints usage.
 
@@ -209,7 +231,7 @@ Each line on stdout is one message, and its `kind` is `response`, `event` or `er
 ### JSON-RPC 2.0 (`ferros rpc`)
 
 ```sh
-ferros rpc launch ./target/debug/my_app -- --flag value
+ferros rpc launch ./target/debug/my_app --flag value
 ferros rpc launch --stdin input.txt ./target/debug/my_app
 ferros rpc attach <pid>
 ```

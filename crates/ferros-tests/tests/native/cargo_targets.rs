@@ -1,10 +1,11 @@
 //! `ferros run` and `ferros test` (#1142): build a Cargo project's binary or test binary
 //! and launch it, with no `target/debug/...` path typed; several candidates are an error
 //! that names the `--bin` / `--test` flag for each, unless the package sets `default-run`.
+//! The other way round, Cargo and nextest start `ferros launch` themselves (#1395).
 #![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::{scratch, transcript};
@@ -202,5 +203,82 @@ fn a_failed_build_launches_nothing()
         assert!(!stdout.contains("launched process"), "{stdout}");
         assert!(stderr.contains("not_a_function"), "Cargo's diagnostic: {stderr}");
         assert!(stderr.contains("error: ferros run: cargo build failed"), "{stderr}");
+    });
+}
+
+/// `cargo <args>` in `dir`, without the settings of the nextest run and the Cargo runner this
+/// test itself runs under.
+fn cargo_in(dir: &Path, args: &[&str]) -> Output
+{
+    let mut command = Command::new("cargo");
+    for (name, _) in std::env::vars_os() {
+        let ours = name
+            .to_str()
+            .is_some_and(|name| name.starts_with("NEXTEST") || name.ends_with("_RUNNER"));
+        if ours {
+            command.env_remove(name);
+        }
+    }
+    command
+        .current_dir(dir)
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run cargo")
+}
+
+/// Assert that `output` is a Ferros session that stopped in `prints_in_a_test` and then ran
+/// that one test to its end.
+fn assert_stopped_in_the_test(output: &Output)
+{
+    let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("stopped: breakpoint 1 at "), "{stdout}\n{stderr}");
+    assert!(stdout.contains("1 passed"), "{stdout}\n{stderr}");
+    assert!(!stdout.contains("fails_when_run"), "only the named test: {stdout}");
+    assert!(stdout.contains("process exited with status 0"), "{stdout}\n{stderr}");
+}
+
+/// `cargo nextest run --debugger "ferros launch ..." NAME` runs `ferros launch BINARY --exact
+/// NAME --nocapture`, and stops at a breakpoint in the test (#1395).
+#[test]
+fn launch_works_as_the_nextest_debugger()
+{
+    run(|t| {
+        let dir = cargo_project(t, &[]);
+        let ferros = transcript::ferros_bin().display();
+        let debugger = format!("'{ferros}' launch --no-tui -c 'break app::prints_in_a_test' -c continue -c continue");
+        let output = cargo_in(&dir, &["nextest", "run", "--debugger", &debugger, "prints_in_a_test"]);
+        assert_stopped_in_the_test(&output);
+    });
+}
+
+/// `ferros launch` as Cargo's `target.<triple>.runner`: `cargo test NAME` stops at a
+/// breakpoint in the test, and `cargo run -- ARGS` passes ARGS to the program (#1395).
+#[test]
+fn launch_works_as_a_cargo_runner()
+{
+    run(|t| {
+        let dir = cargo_project(t, &[]);
+        let runner = |commands: &[&str]| {
+            let mut words = vec![transcript::ferros_bin().display().to_string()];
+            words.extend(["launch", "--no-tui"].map(str::to_owned));
+            for command in commands {
+                words.extend(["-c".to_owned(), (*command).to_owned()]);
+            }
+            // A Rust list of strings prints as a TOML array.
+            format!("target.aarch64-apple-darwin.runner={words:?}")
+        };
+
+        let config = runner(&["break app::prints_in_a_test", "continue", "continue"]);
+        let output = cargo_in(&dir, &["test", "--config", &config, "prints_in_a_test"]);
+        assert_stopped_in_the_test(&output);
+
+        let config = runner(&["continue"]);
+        let output = cargo_in(&dir, &["run", "--config", &config, "--", "--json", "two"]);
+        let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(stdout.contains("app ran with [\"--json\", \"two\"]"), "{stdout}");
     });
 }

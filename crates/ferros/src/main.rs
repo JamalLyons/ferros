@@ -42,7 +42,7 @@ use ferros_core::{LaunchSpec, ProcessId};
 use ferros_protocol::{ErrorCode, ErrorObject};
 use ferros_utils::{LogFilter, LogFormat, info, log_directory, start_file_logging};
 
-use crate::launch_options::{LaunchOptions, absolute};
+use crate::launch_options::{LaunchOptions, ProgramLine, absolute};
 use crate::platform::create_session;
 use crate::repl::jobs::JobControl;
 use crate::repl::{Debugger, Input, OutputFormat, SessionDefaults, Target};
@@ -95,7 +95,12 @@ enum Commands
 {
     /// Launch a program, stopped at its entry, and debug it
     ///
-    /// Program arguments go after `--`: `ferros launch ./prog -- --flag value`.
+    /// Everything after PROGRAM goes to the program: `ferros launch ./prog --flag value`
+    /// (`./prog -- --flag value` is the same). Ferros's own options come before PROGRAM.
+    ///
+    /// So it also works as a Cargo runner and as nextest's debugger:
+    /// `cargo nextest run --debugger "ferros launch" <TEST>`.
+    #[command(override_usage = "ferros launch [OPTIONS] <PROGRAM> [ARGS]...")]
     Launch
     {
         #[command(flatten)]
@@ -104,11 +109,8 @@ enum Commands
         streams: Streams,
         #[command(flatten)]
         launch: LaunchOptions,
-        /// Path to the executable to launch
-        program: PathBuf,
-        /// Arguments passed to the program (after `--`)
-        #[arg(last = true, value_name = "ARGS")]
-        args: Vec<String>,
+        #[command(flatten)]
+        line: ProgramLine,
     },
     /// Build the Cargo project's binary and debug it, stopped at its entry
     ///
@@ -263,6 +265,9 @@ enum RpcTarget
 {
     /// Launch a program, stopped at its entry; its stdout and stderr become
     /// `event/output` notifications
+    ///
+    /// Everything after PROGRAM goes to the program, as for `ferros launch`.
+    #[command(override_usage = "ferros rpc launch [OPTIONS] <PROGRAM> [ARGS]...")]
     Launch
     {
         /// Feed FILE to the program's stdin (otherwise /dev/null)
@@ -270,11 +275,8 @@ enum RpcTarget
         stdin: Option<PathBuf>,
         #[command(flatten)]
         launch: LaunchOptions,
-        /// Path to the executable to launch
-        program: PathBuf,
-        /// Arguments passed to the program (after `--`)
-        #[arg(last = true, value_name = "ARGS")]
-        args: Vec<String>,
+        #[command(flatten)]
+        line: ProgramLine,
     },
     /// Attach to a running process by PID
     Attach
@@ -570,8 +572,7 @@ fn build_cargo_target(command: &mut Commands) -> Result<(), ExitCode>
         script,
         streams,
         launch,
-        program,
-        args,
+        line: ProgramLine { program, args },
     };
     Ok(())
 }
@@ -833,8 +834,10 @@ fn session_parts(
     config: config::Launch,
 ) -> (Script, Target, Option<PathBuf>, bool, bool)
 {
-    let launch = |program: &Path, args: Vec<String>, options: LaunchOptions| {
-        let mut spec = LaunchSpec::new(absolute(program)).args(args).process_group(ProcessGroup::New);
+    let launch = |line: ProgramLine, options: LaunchOptions| {
+        let mut spec = LaunchSpec::new(absolute(&line.program))
+            .args(line.args)
+            .process_group(ProcessGroup::New);
         if let Some(cwd) = options.cwd {
             spec = spec.cwd(absolute(&cwd));
         }
@@ -848,15 +851,14 @@ fn session_parts(
             script,
             streams,
             launch: options,
-            program,
-            args,
+            line,
         } => {
             let repl_on_terminal = !json && !script.tui && stdin_is_terminal && !streams.capture_output;
             let terminal = config::terminal(streams.terminal, streams.no_terminal, repl_on_terminal, config);
             let capture = config::capture_output(streams.capture_output, streams.no_capture_output, terminal, config)
                 || json
                 || script.tui;
-            (script, launch(&program, args, options), streams.stdin, terminal, capture)
+            (script, launch(line, options), streams.stdin, terminal, capture)
         }
         Commands::Attach { script, pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
         Commands::Rpc { target } => {
@@ -874,9 +876,8 @@ fn session_parts(
                 RpcTarget::Launch {
                     stdin,
                     launch: options,
-                    program,
-                    args,
-                } => (script, launch(&program, args, options), stdin, false, true),
+                    line,
+                } => (script, launch(line, options), stdin, false, true),
                 RpcTarget::Attach { pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
             }
         }
@@ -928,11 +929,11 @@ fn resigned_copy_notice(original: &std::path::Path, copy: &std::path::Path) -> S
 fn prepare_launch_options(command: &mut Commands, notices: &mut Notices) -> Result<bool, String>
 {
     match command {
-        Commands::Launch { program, launch, .. }
+        Commands::Launch { line, launch, .. }
         | Commands::Rpc {
-            target: RpcTarget::Launch { program, launch, .. },
+            target: RpcTarget::Launch { line, launch, .. },
         } => {
-            if let Some((original, copy)) = launch.resign_program(program)? {
+            if let Some((original, copy)) = launch.resign_program(&mut line.program)? {
                 notices.push(resigned_copy_notice(&original, &copy));
             }
             Ok(launch.stop_at_main)

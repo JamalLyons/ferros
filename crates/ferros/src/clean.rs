@@ -143,12 +143,13 @@ fn execute(
             dry_run: options.dry_run,
             ..Sweep::default()
         };
-        let result = sweep.remove(&item.path);
-        let kept_all = !sweep.kept.is_empty() && sweep.removed == 0;
-        if let Err(error) = result {
-            let _ = writeln!(stderr, "error: failed to remove {display_path}: {error}");
+        sweep.remove(&item.path);
+        for (path, error) in &sweep.failed {
             had_error = true;
-        } else if !kept_all {
+            let path = display_with_tilde(path, home);
+            let _ = writeln!(stderr, "error: failed to remove {path}: {error}");
+        }
+        if sweep.removed > 0 {
             if item.prune_parent
                 && !options.dry_run
                 && let Some(parent) = item.path.parent()
@@ -204,35 +205,45 @@ struct Sweep
     removed: usize,
     bytes: u64,
     kept: Vec<PathBuf>,
+    /// What could not be removed, or not checked for a running session, and why.
+    failed: Vec<(PathBuf, io::Error)>,
 }
 
 impl Sweep
 {
     /// Remove a file, symlink, or directory tree without following symlinks. A file or
-    /// directory a running session holds stays, as do the directories above it.
-    fn remove(&mut self, path: &Path) -> io::Result<()>
+    /// directory a running session holds stays, as do the directories above it. So does one
+    /// that cannot be removed or checked; the rest still goes.
+    fn remove(&mut self, path: &Path)
     {
         match self.remove_unless_kept(path) {
+            Ok(()) => {}
             // Another process removed it first, such as a session that just ended.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => result,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => self.failed.push((path.to_path_buf(), error)),
         }
     }
 
     fn remove_unless_kept(&mut self, path: &Path) -> io::Result<()>
     {
         let meta = fs::symlink_metadata(path)?;
-        // Held until `path` is gone, so no session can start to use it meanwhile.
-        let Claim::Unused(_claim) = claim_unused(path)? else {
+        // Held until `path` is gone, so no session can start to use it meanwhile. Removing a
+        // symlink takes nothing from a session.
+        let claim = if meta.is_symlink() {
+            Claim::Unused(None)
+        } else {
+            claim_unused(path)?
+        };
+        let Claim::Unused(_claim) = claim else {
             self.kept.push(path.to_path_buf());
             return Ok(());
         };
         if meta.is_dir() {
-            let kept_before = self.kept.len();
+            let stayed_before = self.kept.len() + self.failed.len();
             for entry in fs::read_dir(path)? {
-                self.remove(&entry?.path())?;
+                self.remove(&entry?.path());
             }
-            if self.kept.len() > kept_before {
+            if self.kept.len() + self.failed.len() > stayed_before {
                 return Ok(());
             }
             if !self.dry_run {
@@ -464,6 +475,39 @@ mod tests
         drop(held);
         clean(false);
         assert!(!logs.exists() && !cache.exists());
+    }
+
+    /// A file that cannot be checked is reported and stays; the rest still goes, a symlink that
+    /// leads nowhere included.
+    #[cfg(unix)]
+    #[test]
+    fn one_unreadable_file_does_not_stop_the_rest()
+    {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let (home, _cleanup) = scratch("unreadable");
+        let logs = home.join(".ferros");
+        fs::create_dir_all(&logs).unwrap();
+        for name in ["a.log", "b.log", "c.log"] {
+            fs::write(logs.join(name), "1234").unwrap();
+        }
+        symlink("loop", logs.join("loop")).unwrap();
+        fs::set_permissions(logs.join("b.log"), fs::Permissions::from_mode(0o200)).unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = execute(
+            &log_items(&logs, true),
+            None,
+            Some(&home),
+            Options::default(),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        let err = String::from_utf8(err).unwrap();
+        assert!(err.starts_with("error: failed to remove ~/.ferros/b.log: "), "{err}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+        let left: Vec<_> = fs::read_dir(&logs).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(left, ["b.log"]);
     }
 
     /// Without `HOME` the logs are in the OS temporary directory, which ferros does not own.

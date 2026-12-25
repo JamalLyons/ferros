@@ -346,8 +346,8 @@ pub fn is_dated_log_name(name: &str) -> bool
 struct LogFile
 {
     appender: RollingFileAppender,
-    /// `None` for a device or a pipe, and where the file system has no locks: logging goes
-    /// on without the mark.
+    /// `None` for a device or a pipe, and where the lock cannot be had: logging goes on
+    /// without the mark.
     _held: Option<File>,
 }
 
@@ -381,14 +381,20 @@ fn hold_log(file: &Path) -> Option<File>
     if files::metadata(file).is_ok_and(|found| !found.is_file()) {
         return None;
     }
-    loop {
+    // A few tries: each one lost means `ferros clean` ran at that very moment.
+    for _ in 0..10 {
         match hold(file, || File::options().append(true).create(true).open(file)) {
             Ok(Some(held)) => return Some(held),
-            // Removed by `ferros clean` before it was held.
+            // Removed before it was held.
             Ok(None) => {}
+            // Its directory was removed.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                files::create_dir_all(file.parent()?).ok()?;
+            }
             Err(_) => return None,
         }
     }
+    None
 }
 
 /// Open `file` (appending, created if missing) with the given rotation.

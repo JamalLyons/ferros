@@ -25,6 +25,17 @@ fn dated_file_name_has_an_iso_date_prefix()
     assert!(date.chars().filter(|c| *c != '-').all(|c| c.is_ascii_digit()));
 }
 
+/// `ferros clean` can remove the log directory between its creation and the log's.
+#[test]
+fn a_log_is_held_although_its_directory_was_removed()
+{
+    let root = env::temp_dir().join(format!("ferros-logging-hold-{}", std::process::id()));
+    let _ = files::remove_dir_all(&root);
+    let held = hold_log(&root.join("logs/session.log"));
+    let _ = files::remove_dir_all(&root);
+    assert!(held.is_some());
+}
+
 #[test]
 fn a_dated_log_name_is_recognized()
 {

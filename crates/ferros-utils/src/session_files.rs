@@ -8,21 +8,33 @@
 use std::ffi::OsString;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::{env, io};
+use std::time::{Duration, Instant};
+use std::{env, io, thread};
+
+/// How long [`hold`] waits for a claim to end. A lock that lasts longer is another program's.
+const CLAIM_WAIT: Duration = Duration::from_secs(1);
 
 /// Mark `path` as in use by this process for as long as the returned handle lives.
 ///
 /// `open` opens (or creates) `path`; a file and a directory both work. `None` when `path` was
-/// removed or replaced before the lock was taken: create it again and retry. Waits while
-/// another process has [claimed](claim_unused) the path, which lasts as long as removing it.
+/// removed or replaced before the lock was taken: create it again and retry. Waits up to a
+/// second while another process has [claimed](claim_unused) the path, which lasts as long as
+/// removing it.
 ///
 /// # Errors
 ///
-/// `open` failed, or the file system has no locks.
+/// `open` failed, the file system has no locks, or another program kept the path locked.
 pub fn hold(path: &Path, open: impl FnOnce() -> io::Result<File>) -> io::Result<Option<File>>
 {
     let file = open()?;
-    file.lock_shared()?;
+    let started = Instant::now();
+    loop {
+        match file.try_lock_shared() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if started.elapsed() < CLAIM_WAIT => thread::sleep(Duration::from_millis(5)),
+            Err(error) => return Err(error.into()),
+        }
+    }
     Ok(is_at(&file, path)?.then_some(file))
 }
 
@@ -55,7 +67,8 @@ pub enum Claim
     /// A session that still runs, in this process or another, [holds](hold) the path.
     InUse,
     /// No session holds the path, and none can until this is dropped: remove it first.
-    /// Holds nothing for a path that no session can hold (a socket, a dangling symlink).
+    /// Holds nothing for a path that no session can hold (a socket, a dangling
+    /// symlink, a file system without locks).
     Unused(Option<File>),
 }
 
@@ -80,6 +93,8 @@ pub fn claim_unused(path: &Path) -> io::Result<Claim>
     match file.try_lock() {
         Ok(()) => Ok(Claim::Unused(Some(file))),
         Err(TryLockError::WouldBlock) => Ok(Claim::InUse),
+        // Without locks no session can hold it either.
+        Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => Ok(Claim::Unused(None)),
         Err(TryLockError::Error(error)) => Err(error),
     }
 }
@@ -178,6 +193,18 @@ mod tests
             claim_unused(&scratch.0.join("missing")).unwrap(),
             Claim::Unused(None)
         ));
+    }
+
+    /// Another program's lock on a chosen log file must not stop ferros from starting.
+    #[test]
+    fn a_lock_that_stays_is_an_error_and_not_a_hang()
+    {
+        let scratch = Scratch::new("foreign");
+        let path = scratch.0.join("session.log");
+        let foreign = File::create(&path).unwrap();
+        foreign.lock().unwrap();
+        let error = hold(&path, || File::open(&path)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
     }
 
     #[cfg(unix)]

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -431,7 +431,7 @@ fn dwarf_directory(path: &Path) -> PathBuf
 struct Workspace
 {
     path: PathBuf,
-    /// `None` where the file system has no locks.
+    /// `None` where the lock cannot be had.
     _held: Option<File>,
 }
 
@@ -446,22 +446,19 @@ impl Workspace
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
+            // Each `continue` but the first: `ferros clean` removed the root or the new
+            // directory before it was held.
+            fs::create_dir_all(root)?;
             match fs::create_dir(&path) {
                 Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             }
             let held = match hold(&path, || File::open(&path)) {
                 Ok(Some(held)) => Some(held),
-                // `ferros clean` removed it before it was held, perhaps with the root.
-                Ok(None) => {
-                    fs::create_dir_all(root)?;
-                    continue;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    fs::create_dir_all(root)?;
-                    continue;
-                }
+                Ok(None) => continue,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
                 Err(_) => None,
             };
             return Ok(Self { path, _held: held });
@@ -566,11 +563,16 @@ mod tests
         }
     }
 
+    /// Set in the child process of [`an_empty_cache_variable_counts_as_unset`].
+    const PRINT_CACHE: &str = "FERROS_TEST_PRINT_CACHE_DIRECTORY";
+
     /// Prints the default cache directory for the test below, which sets the environment.
     #[test]
-    #[ignore = "run by an_empty_cache_variable_counts_as_unset in a child process"]
     fn print_default_cache_directory()
     {
+        if std::env::var_os(PRINT_CACHE).is_none() {
+            return;
+        }
         println!("cache={}", DebugInfoOptions::default().cache_directory.display());
     }
 
@@ -580,7 +582,8 @@ mod tests
         let cache = |xdg: &str, home: &str| {
             let output = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "macho::debuginfo::tests::print_default_cache_directory"])
-                .args(["--ignored", "--nocapture"])
+                .arg("--nocapture")
+                .env(PRINT_CACHE, "1")
                 .env("XDG_CACHE_HOME", xdg)
                 .env("HOME", home)
                 .env("TMPDIR", "/temporary")

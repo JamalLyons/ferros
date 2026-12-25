@@ -6,6 +6,7 @@
 #![cfg(target_os = "macos")]
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -14,6 +15,10 @@ use std::time::Duration;
 use ferros_tests::transcript::{self, COMMAND_TIMEOUT};
 use ferros_tests::{fixture, harness};
 use serde_json::{Value, json};
+
+use crate::lifecycle::termination::{assert_runs_to_its_end, breakpoint, spawn_gated, wait_running};
+use crate::lifecycle::{TIMEOUT, signal};
+use crate::tui::restore::first_child;
 
 /// How long one MCP reply may take (a resume waits for its stop inside the call).
 const REPLY_TIMEOUT: Duration = Duration::from_secs(45);
@@ -511,5 +516,50 @@ fn mcp_resume_tools_support_delta_and_pins()
         drop(client.stdin.take());
         let status = client.child.wait().expect("wait for ferros-mcp");
         assert!(status.success(), "ferros-mcp exited with {status}");
+    });
+}
+
+/// Issue #1438: `ferros-mcp` does not catch `SIGTERM`. Its death closes the stdin of its
+/// `ferros rpc` child, which then releases the program as `quit` does: an attached one runs on
+/// with no trap left in it, whether it ran or was stopped at a breakpoint.
+#[test]
+fn an_attached_program_survives_sigterm_to_ferros_mcp()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|t| {
+        let fixture = fixture!("loop_counter");
+        for stopped in [false, true] {
+            let (mut target, gate) = spawn_gated(t, &fixture);
+            let mut client = Client::start();
+            client.request(
+                "initialize",
+                &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+            );
+            client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+            client.call_ok("attach", &json!({"pid": target.pid().raw()}));
+            client.call_ok("break", &json!({"location": breakpoint(&fixture)}));
+            // The program waits at its gate, so this returns with it running.
+            let running = client.call_ok("continue", &json!({"timeout_ms": 100}));
+            assert_eq!(running["state"], "running", "{running}");
+            if stopped {
+                std::fs::write(&gate, b"exit\n").expect("open exit gate");
+                let stop = client.call_ok("wait", &json!({}));
+                assert_eq!(stop["stopped"]["reason"], "breakpoint", "{stop}");
+            } else {
+                wait_running(target.pid());
+            }
+
+            let rpc = first_child(client.child.id());
+            signal(client.child.id(), "-TERM");
+            let status = client.child.wait().expect("wait for ferros-mcp");
+            assert_eq!(status.signal(), Some(15), "stopped: {stopped}: {status}");
+            // Until it is gone it may be the program's parent, and the test cannot wait for it.
+            assert!(
+                harness::wait_until_gone(rpc, TIMEOUT),
+                "stopped: {stopped}: ferros rpc {rpc} outlived ferros-mcp"
+            );
+            assert_runs_to_its_end(&mut target, &gate, &format!("stopped: {stopped}"));
+        }
     });
 }

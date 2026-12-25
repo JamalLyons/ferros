@@ -16,9 +16,11 @@
 //! [`debug_switch`] reads the variables real-process tests set, which only a debug build
 //! honors: `FERROS_TUI_TEST_PANIC=1` makes the UI loop panic, to prove the panic hooks restore
 //! the terminal, and `FERROS_TUI_TEST_MARKS=1` marks when the screen has settled
-//! ([`super::marks`]).
+//! ([`super::marks`]). [`hold_handoff`] holds the launcher's handoff open for a test.
 
 use std::ffi::OsStr;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The environment variable that makes a debug build's UI loop panic once it shows the
 /// first stop.
@@ -26,6 +28,13 @@ pub const TEST_PANIC_ENV: &str = "FERROS_TUI_TEST_PANIC";
 
 /// The message of the forced panic.
 pub const TEST_PANIC_MESSAGE: &str = "FERROS_TUI_TEST_PANIC is set: forced panic in the TUI loop";
+
+/// The environment variable that names a file with which a test holds the handoff from the
+/// launcher to the debugging TUI open ([`hold_handoff`]).
+const TEST_HANDOFF_ENV: &str = "FERROS_TUI_TEST_HANDOFF";
+
+/// How long a handoff is held at most, for a test that died meanwhile.
+const HANDOFF_LIMIT: Duration = Duration::from_secs(30);
 
 /// A signal the TUI acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +64,22 @@ fn switched_on(value: Option<&OsStr>, debug_build: bool) -> bool
 pub fn debug_switch(variable: &str) -> bool
 {
     switched_on(std::env::var_os(variable).as_deref(), cfg!(debug_assertions))
+}
+
+/// In a debug build with [`TEST_HANDOFF_ENV`] set: create that file, then wait until the test
+/// removes it. The real handoff is too short for a test to hit with a signal.
+pub fn hold_handoff()
+{
+    let Some(gate) = std::env::var_os(TEST_HANDOFF_ENV).filter(|_| cfg!(debug_assertions)) else {
+        return;
+    };
+    let gate = Path::new(&gate);
+    let deadline = Instant::now() + HANDOFF_LIMIT;
+    if std::fs::write(gate, []).is_ok() {
+        while gate.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 #[cfg(test)]

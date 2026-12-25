@@ -1,7 +1,7 @@
 //! Lifecycle tests: `termination`. `SIGTERM`, `SIGHUP` or a closed terminal ends ferros, in
 //! every front end without a terminal UI: an attached program is detached and runs on with no
 //! trap left in it, and a launched one is killed (issue #1389). The terminal UI's own tests
-//! are in `tui/restore.rs`.
+//! are in `tui/restore.rs` and `tui/launcher.rs`, and `ferros-mcp`'s in `mcp.rs`.
 //!
 //! The program waits at `loop_counter`'s exit gate, then passes the breakpoint's line
 //! [`PASSES`] times and exits with 0. A trap left behind would end it with `SIGTRAP`.
@@ -165,13 +165,13 @@ impl Ferros
 }
 
 /// The breakpoint every session sets, as `break` takes it.
-fn breakpoint(fixture: &Fixture) -> String
+pub(crate) fn breakpoint(fixture: &Fixture) -> String
 {
     format!("{}.rs:{}", fixture.name(), fixture.marker_line("tick_body"))
 }
 
 /// `loop_counter`, waiting for its exit gate.
-fn spawn_gated(t: &TestContext, fixture: &Fixture) -> (Spawned, PathBuf)
+pub(crate) fn spawn_gated(t: &TestContext, fixture: &Fixture) -> (Spawned, PathBuf)
 {
     let (_, gate) = t.scratch_file("ferros-termination", ".gate");
     let target = t.spawn(fixture, &[PASSES, "--exit-gate", gate.to_str().expect("UTF-8 gate path")]);
@@ -179,7 +179,7 @@ fn spawn_gated(t: &TestContext, fixture: &Fixture) -> (Spawned, PathBuf)
 }
 
 /// Wait until the attached program runs: its task is no longer suspended.
-fn wait_running(pid: ProcessId)
+pub(crate) fn wait_running(pid: ProcessId)
 {
     let deadline = Instant::now() + TIMEOUT;
     loop {
@@ -198,7 +198,7 @@ fn wait_running(pid: ProcessId)
 
 /// The program outlived ferros: with its gate open it passes the breakpoint's line and exits
 /// with 0.
-fn assert_runs_to_its_end(target: &mut Spawned, gate: &PathBuf, what: &str)
+pub(crate) fn assert_runs_to_its_end(target: &mut Spawned, gate: &PathBuf, what: &str)
 {
     std::fs::write(gate, b"exit\n").expect("open exit gate");
     let deadline = Instant::now() + TIMEOUT;

@@ -1,12 +1,15 @@
 //! Real-process pty tests for `ferros tui` launch dialog and attach process picker (#872).
 
 use std::fmt::Write as _;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
 use ferros_tests::{fixture, harness, scratch};
 
+use super::restore::{assert_restored, kill};
 use super::{COOKED, run};
+use crate::lifecycle::termination::{assert_runs_to_its_end, spawn_gated};
 
 #[test]
 fn ferros_tui_launch_dialog_picks_fixture_path_and_lands_at_entry()
@@ -273,5 +276,65 @@ fn the_resign_copy_toggle_logs_the_copy_path_notice_in_the_console()
             "a tagged process outlived the quit\n{}",
             tui.dump()
         );
+    });
+}
+
+/// Wait until ferros is between the launcher and the debugging TUI, send it `signal`, and let
+/// it go on; it must end. `gate` is the file `FERROS_TUI_TEST_HANDOFF` names.
+fn end_during_the_handoff(tui: &mut TuiScreen, gate: &Path, signal: &str)
+{
+    let deadline = Instant::now() + TIMEOUT;
+    while !gate.exists() {
+        assert!(Instant::now() < deadline, "no handoff began\n{}", tui.dump());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    kill(signal, &tui.ferros_pid().to_string());
+    std::fs::remove_file(gate).expect("let the handoff go on");
+    let status = tui.wait_exit();
+    assert!(status.success(), "{signal}: ferros exited with {status:?}\n{}", tui.dump());
+    assert_restored(tui);
+}
+
+/// A signal between the launcher and the debugging TUI is not lost (issue #1438): ferros
+/// ends, an attached program runs on, and a launched one is killed.
+#[test]
+fn sigterm_during_the_handoff_ends_ferros()
+{
+    run(|t| {
+        let fixture = fixture!("loop_counter");
+        for signal in ["TERM", "HUP"] {
+            let (_, gate) = t.scratch_file("ferros-tui-handoff", ".gate");
+            std::fs::remove_file(&gate).expect("ferros creates the gate");
+            let env = [("FERROS_TUI_TEST_HANDOFF", gate.to_str().expect("UTF-8 gate path"))];
+
+            let (mut target, exit_gate) = spawn_gated(t, &fixture);
+            let pid = target.pid().raw();
+            let mut tui = TuiScreen::tui_launcher(&t.tag(), &[], &env);
+            tui.wait_for(r"\[1 Launch\]", TIMEOUT);
+            tui.send_keys(b"\x1b2");
+            tui.wait_for(r"Processes \(", TIMEOUT);
+            tui.send_keys(b"loop_counter");
+            select_process(&mut tui, pid);
+            tui.send_keys(b"\r");
+            end_during_the_handoff(&mut tui, &gate, signal);
+            tui.wait_for(&format!(r"^detached from process {pid}$"), TIMEOUT);
+            assert_runs_to_its_end(&mut target, &exit_gate, signal);
+
+            let tag = t.tag();
+            let mut tui = TuiScreen::tui_launcher(&tag, &[], &env);
+            tui.wait_for(r"\[1 Launch\]", TIMEOUT);
+            tui.send_keys(fixture.path().display().to_string().as_bytes());
+            // Args: the harness tag, so cleanup tracks the launched fixture.
+            tui.send_keys(b"\x1b[B");
+            tui.send_keys(tag.as_str().as_bytes());
+            tui.send_keys(b"\r");
+            end_during_the_handoff(&mut tui, &gate, signal);
+            tui.wait_for(r"^killed process \d+$", TIMEOUT);
+            assert!(
+                harness::tagged_pids(tag.as_str()).is_empty(),
+                "{signal}: the launched program outlived ferros\n{}",
+                tui.dump()
+            );
+        }
     });
 }

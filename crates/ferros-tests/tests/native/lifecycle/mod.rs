@@ -7,7 +7,7 @@ mod holder;
 mod launch_exit;
 mod passed_signals;
 mod signals;
-mod termination;
+pub(crate) mod termination;
 
 use std::process::Command;
 use std::time::Duration;

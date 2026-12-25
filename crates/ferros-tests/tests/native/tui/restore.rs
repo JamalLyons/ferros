@@ -19,7 +19,7 @@ const HANG_UP_EXIT: Duration = Duration::from_secs(5);
 const CTRL_Z: &[u8] = b"\x1a";
 
 /// `kill -<signal> <target>`; `target` is a pid, or `-<pgid>` for a process group.
-fn kill(signal: &str, target: &str)
+pub(super) fn kill(signal: &str, target: &str)
 {
     let status = Command::new("/bin/kill")
         .args([&format!("-{signal}"), "--", target])
@@ -46,7 +46,7 @@ fn wait_for_state(pid: u32, letter: char, tui: &TuiScreen)
 }
 
 /// The first child of `parent`, as soon as there is one.
-fn first_child(parent: u32) -> u32
+pub(crate) fn first_child(parent: u32) -> u32
 {
     let deadline = Instant::now() + TIMEOUT;
     loop {
@@ -89,7 +89,7 @@ fn wait_gone(pid: u32, what: &str, within: Duration, tui: &TuiScreen)
 }
 
 /// `ferros` exited and left the pty cooked, with echo, every restore sequence written.
-fn assert_restored(tui: &TuiScreen)
+pub(super) fn assert_restored(tui: &TuiScreen)
 {
     assert_cooked(&tui.terminal_modes(), "after ferros exited", tui);
     let raw = tui.raw_output();

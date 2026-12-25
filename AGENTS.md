@@ -17,7 +17,7 @@ Cargo workspace members under `crates/`, one purpose each:
 - `ferros-macos`: macOS `Backend` and all Mach-O knowledge. The only crate allowed to use `unsafe`.
 - `ferros-tests`: integration harness and tests that debug real processes.
 - `ferros-tests/fixtures` (`ferros-fixtures`): standalone debuggee fixture binaries (packed DWARF profile; no dependency on `ferros-core` or `ferros-macos`).
-- `ferros-utils`: shared logging (`tracing`).
+- `ferros-utils`: shared logging (`tracing`), the cache directory, and the locks on files a running session needs (`src/session_files.rs`).
 - `ferros-protocol`: JSON contract v1 (envelopes, `stop`, `error`, payloads) and hand-written DAP types (`src/dap/`). Depends only on `ferros-core`, `ferros-controller`, `serde`, `serde_json`.
 - `ferros-sdk`: thin host-native embedder facade (ADR 0002). Re-exports `ferros_controller::*` and provides one-call host `Controller`/`Session`/`StdioCapture` constructors; selects the host platform crate via `cfg(target_os)` with `unsafe_code = "forbid"`.
 - `ferros-mir`: empty member, reserved for a future compiler-IR crate.

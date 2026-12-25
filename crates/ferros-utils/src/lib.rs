@@ -1,15 +1,21 @@
 //! # Ferros Utilities
 //!
-//! Logging for the Ferros workspace, built on `tracing`.
+//! Logging for the Ferros workspace, built on `tracing`, and the files a session keeps
+//! on disk ([`session_files`]).
 //!
-//! This crate initializes logging and re-exports the `tracing` macros. It does
-//! not define its own macros, a config type, or other helpers.
+//! The `logging` feature (on by default) initializes logging and re-exports the `tracing`
+//! macros. `session_files` needs no feature and no dependency.
 
+#[cfg(feature = "logging")]
 pub mod logging;
+pub mod session_files;
 
 // Re-export commonly used logging functions for convenience
+#[cfg(feature = "logging")]
 pub use logging::{
     LogFilter, LogFormat, LogLevel, LoggingError, LoggingSession, init_logging, init_logging_for_tui, init_logging_to_file,
-    init_logging_with_level, log_directory, start_file_logging,
+    init_logging_with_level, is_dated_log_name, log_directory, start_file_logging,
 };
+pub use session_files::cache_directory;
+#[cfg(feature = "logging")]
 pub use tracing::{debug, error, info, trace, warn};

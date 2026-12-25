@@ -15,7 +15,7 @@ fn ferros(bin: &Path, args: &[&str]) -> Output
 {
     Command::new(bin)
         .args(args)
-        .env("XDG_CONFIG_HOME", transcript::no_config_home())
+        .envs(transcript::isolation())
         .stdin(Stdio::null())
         .output()
         .unwrap_or_else(|err| panic!("run {} {args:?}: {err}", bin.display()))
@@ -75,7 +75,7 @@ fn setup_signs_an_unsigned_copy_then_it_reaches_a_breakpoint()
         let break_at = format!("break hello.rs:{}", hello.marker_line("hello_print"));
         let mut launch = Command::new(&bin);
         launch
-            .env("XDG_CONFIG_HOME", transcript::no_config_home())
+            .envs(transcript::isolation())
             .args(["launch", "--command"])
             .arg(&break_at)
             .args(["--command", "continue"])

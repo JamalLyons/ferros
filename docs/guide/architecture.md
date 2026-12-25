@@ -306,7 +306,7 @@ The macOS arm64 platform crate, and the only workspace crate permitted to use `u
 
 ### `ferros-utils` and `ferros-mir`
 
-- **`ferros-utils`** ([`crates/ferros-utils/src/logging.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-utils/src/logging.rs)): structured `tracing` logging that goes only to a file. `start_file_logging` starts it and returns a `LoggingSession` whose flush is bounded. `log_directory()` returns `~/.ferros`, or the OS temp dir.
+- **`ferros-utils`** ([`crates/ferros-utils/src/logging.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-utils/src/logging.rs)): structured `tracing` logging that goes only to a file. `start_file_logging` starts it and returns a `LoggingSession` whose flush is bounded. `log_directory()` returns `~/.ferros`, or the OS temp dir. [`session_files.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-utils/src/session_files.rs) has the cache directory and the file locks that mark what a running session needs: check `claim_unused` before removing a log or a cache work directory. `ferros-macos` uses only that module (`default-features = false`).
 - **`ferros-mir`** ([`crates/ferros-mir/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir)): empty placeholder reserved for future MIR integration.
 
 ## Data flow

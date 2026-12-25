@@ -1,11 +1,14 @@
 //! `ferros clean`: remove logs, caches, and saved session state.
 //!
 //! Keeps `config.toml` by default unless `--include-config` is passed. Never creates log
-//! files or directories.
+//! files or directories. Keeps what a session that still runs needs: its log, and the
+//! `.build-*` directory of its `dsymutil` ([`claim_unused`]).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{fs, io};
+
+use ferros_utils::session_files::{Claim, claim_unused};
 
 use crate::{config, platform};
 
@@ -41,18 +44,12 @@ pub fn run(options: Options) -> ExitCode
         .map(|dir| dir.join("recent.json"));
     let history_path = config::history(std::env::var_os("FERROS_HISTORY"), home.as_deref(), &loaded.config.repl);
 
-    let mut items = vec![
-        CleanItem {
-            label: "logs",
-            path: ferros_utils::log_directory(),
-            prune_parent: false,
-        },
-        CleanItem {
-            label: "debuginfo cache",
-            path: platform::debuginfo_cache_directory(),
-            prune_parent: true,
-        },
-    ];
+    let mut items = log_items(&ferros_utils::log_directory(), home.is_some());
+    items.push(CleanItem {
+        label: "debuginfo cache",
+        path: platform::debuginfo_cache_directory(),
+        prune_parent: true,
+    });
     if let Some(resign_dir) = platform::resign_cache_directory() {
         items.push(CleanItem {
             label: "resign cache",
@@ -100,6 +97,29 @@ pub fn run(options: Options) -> ExitCode
     )
 }
 
+/// The logs in `directory`: the directory itself when it belongs to ferros (`own`), else (no
+/// `HOME`, so it is the OS temporary directory) each file in it that ferros named.
+fn log_items(directory: &Path, own: bool) -> Vec<CleanItem>
+{
+    let item = |label, path| CleanItem {
+        label,
+        path,
+        prune_parent: false,
+    };
+    if own {
+        return vec![item("logs", directory.to_path_buf())];
+    }
+    let mut files: Vec<PathBuf> = fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(ferros_utils::is_dated_log_name))
+        .map(|entry| entry.path())
+        .collect();
+    files.sort();
+    files.into_iter().map(|path| item("log", path)).collect()
+}
+
 fn execute(
     items: &[CleanItem],
     kept_config: Option<&Path>,
@@ -112,41 +132,43 @@ fn execute(
     let mut count: usize = 0;
     let mut total_bytes: u64 = 0;
     let mut had_error = false;
+    let mut kept_in_use = false;
 
     for item in items {
         if !path_exists_no_follow(&item.path) {
             continue;
         }
-        let bytes = entry_size(&item.path);
         let display_path = display_with_tilde(&item.path, home);
-        let size = format_bytes(bytes);
-
-        if options.dry_run {
-            let _ = writeln!(stdout, "Would remove {}: {display_path} ({size})", item.label);
+        let mut sweep = Sweep {
+            dry_run: options.dry_run,
+            ..Sweep::default()
+        };
+        let result = sweep.remove(&item.path);
+        let kept_all = !sweep.kept.is_empty() && sweep.removed == 0;
+        if let Err(error) = result {
+            let _ = writeln!(stderr, "error: failed to remove {display_path}: {error}");
+            had_error = true;
+        } else if !kept_all {
+            if item.prune_parent
+                && !options.dry_run
+                && let Some(parent) = item.path.parent()
+            {
+                let _ = fs::remove_dir(parent);
+            }
+            let verb = if options.dry_run { "Would remove" } else { "Removed" };
+            let size = format_bytes(sweep.bytes);
+            let _ = writeln!(stdout, "{verb} {}: {display_path} ({size})", item.label);
             count += 1;
-            total_bytes = total_bytes.saturating_add(bytes);
-            continue;
+            total_bytes = total_bytes.saturating_add(sweep.bytes);
         }
-
-        match remove_path(&item.path) {
-            Ok(()) => {
-                if item.prune_parent
-                    && let Some(parent) = item.path.parent()
-                {
-                    let _ = fs::remove_dir(parent);
-                }
-                let _ = writeln!(stdout, "Removed {}: {display_path} ({size})", item.label);
-                count += 1;
-                total_bytes = total_bytes.saturating_add(bytes);
-            }
-            Err(error) => {
-                let _ = writeln!(stderr, "error: failed to remove {display_path}: {error}");
-                had_error = true;
-            }
+        for path in &sweep.kept {
+            kept_in_use = true;
+            let path = display_with_tilde(path, home);
+            let _ = writeln!(stdout, "Kept {path}: a running session uses it");
         }
     }
 
-    if count == 0 && !had_error {
+    if count == 0 && !had_error && !kept_in_use {
         let _ = writeln!(stdout, "Nothing to clean.");
     } else if count > 0 {
         let noun = if count == 1 { "item" } else { "items" };
@@ -172,34 +194,62 @@ fn path_exists_no_follow(path: &Path) -> bool
     fs::symlink_metadata(path).is_ok()
 }
 
-/// Remove a file, symlink, or directory tree without following a top-level symlink.
-fn remove_path(path: &Path) -> io::Result<()>
+/// Removal of one [`CleanItem`]: what went (or would go) and what a running session needs.
+#[derive(Debug, Default)]
+struct Sweep
 {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.file_type().is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
-    }
+    dry_run: bool,
+    /// Files, symlinks and directories removed.
+    removed: usize,
+    bytes: u64,
+    kept: Vec<PathBuf>,
 }
 
-/// Total byte size of `path` (recursing into real directories, never following symlinks).
-fn entry_size(path: &Path) -> u64
+impl Sweep
 {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if !meta.file_type().is_dir() {
-        return meta.len();
+    /// Remove a file, symlink, or directory tree without following symlinks. A file or
+    /// directory a running session holds stays, as do the directories above it.
+    fn remove(&mut self, path: &Path) -> io::Result<()>
+    {
+        match self.remove_unless_kept(path) {
+            // Another process removed it first, such as a session that just ended.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
-    let mut total: u64 = 0;
-    for entry in entries.flatten() {
-        total = total.saturating_add(entry_size(&entry.path()));
+
+    fn remove_unless_kept(&mut self, path: &Path) -> io::Result<()>
+    {
+        let meta = fs::symlink_metadata(path)?;
+        // Held until `path` is gone, so no session can start to use it meanwhile.
+        let Claim::Unused(_claim) = claim_unused(path)? else {
+            self.kept.push(path.to_path_buf());
+            return Ok(());
+        };
+        if meta.is_dir() {
+            let kept_before = self.kept.len();
+            for entry in fs::read_dir(path)? {
+                self.remove(&entry?.path())?;
+            }
+            if self.kept.len() > kept_before {
+                return Ok(());
+            }
+            if !self.dry_run {
+                match fs::remove_dir(path) {
+                    // A session that just started put a file here: the directory is its own.
+                    Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => return Ok(()),
+                    result => result?,
+                }
+            }
+        } else {
+            if !self.dry_run {
+                fs::remove_file(path)?;
+            }
+            self.bytes = self.bytes.saturating_add(meta.len());
+        }
+        self.removed += 1;
+        Ok(())
     }
-    total
 }
 
 fn display_with_tilde(path: &Path, home: Option<&Path>) -> String
@@ -355,6 +405,78 @@ mod tests
             "{text}"
         );
         assert!(text.contains("Kept config: ~/.config/ferros/config.toml"), "{text}");
+    }
+
+    /// Everything a running session holds stays, with the directories above it, and is named.
+    #[test]
+    fn what_a_running_session_holds_is_kept()
+    {
+        use ferros_utils::session_files::hold;
+
+        let (home, _cleanup) = scratch("held");
+        let logs = home.join(".ferros");
+        let cache = home.join(".cache/ferros/debuginfo");
+        let build = cache.join(".build-1-0");
+        fs::create_dir_all(logs.join("mine")).unwrap();
+        fs::create_dir_all(&build).unwrap();
+        let live_log = logs.join("mine/live.log");
+        for file in [&live_log, &logs.join("old.log"), &cache.join("old.dwarf"), &build.join("out")] {
+            fs::write(file, "1234").unwrap();
+        }
+        let held: Vec<_> = [&live_log, &build]
+            .map(|path| hold(path, || fs::File::open(path)).unwrap().unwrap())
+            .into();
+
+        let items = [("logs", &logs), ("debuginfo cache", &cache)].map(|(label, path)| CleanItem {
+            label,
+            path: path.clone(),
+            prune_parent: true,
+        });
+        let clean = |dry_run| {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let options = Options {
+                dry_run,
+                include_config: false,
+            };
+            let code = execute(&items, None, Some(&home), options, &mut out, &mut err);
+            assert_eq!((code, err.as_slice()), (ExitCode::SUCCESS, &[][..]));
+            String::from_utf8(out).unwrap()
+        };
+        let kept = "Kept ~/.ferros/mine/live.log: a running session uses it\n";
+        let text = clean(true);
+        assert!(text.contains("Would remove logs: ~/.ferros (4 B)\n"), "{text}");
+        assert!(text.contains(kept), "{text}");
+        assert!(logs.join("old.log").exists());
+
+        let text = clean(false);
+        assert!(text.contains("Removed logs: ~/.ferros (4 B)\n"), "{text}");
+        assert!(text.contains(kept), "{text}");
+        assert!(text.contains("Kept ~/.cache/ferros/debuginfo/.build-1-0: "), "{text}");
+        assert!(live_log.exists() && build.join("out").exists());
+        assert!(!logs.join("old.log").exists() && !cache.join("old.dwarf").exists());
+
+        // Nothing but the kept files is left: no "Removed", and not "Nothing to clean."
+        let text = clean(false);
+        assert_eq!(text.lines().count(), 2, "{text}");
+        assert!(text.lines().all(|line| line.starts_with("Kept ")), "{text}");
+
+        drop(held);
+        clean(false);
+        assert!(!logs.exists() && !cache.exists());
+    }
+
+    /// Without `HOME` the logs are in the OS temporary directory, which ferros does not own.
+    #[test]
+    fn only_ferros_logs_leave_a_directory_that_is_not_its_own()
+    {
+        let (dir, _cleanup) = scratch("not-own");
+        let log = dir.join("2026-01-02-ferros-123.log");
+        for name in ["2026-01-02-ferros-123.log", "notes.log", "2026-01-02-other-1.log"] {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        let paths: Vec<_> = log_items(&dir, false).into_iter().map(|item| item.path).collect();
+        assert_eq!(paths, [log]);
+        assert_eq!(log_items(&dir, true)[0].path, dir);
     }
 
     #[test]

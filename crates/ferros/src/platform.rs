@@ -241,12 +241,7 @@ pub fn debuginfo_cache_directory() -> PathBuf
 
     #[cfg(not(target_os = "macos"))]
     {
-        let root = std::env::var_os("XDG_CACHE_HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-            .unwrap_or_else(std::env::temp_dir);
-        root.join("ferros").join("debuginfo")
+        ferros_utils::cache_directory().join("debuginfo")
     }
 }
 

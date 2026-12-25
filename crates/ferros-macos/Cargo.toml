@@ -20,6 +20,7 @@ test-util = []
 # so every dependency is a macOS target dependency.
 [target.'cfg(target_os = "macos")'.dependencies]
 ferros-core = { path = "../ferros-core" }
+ferros-utils = { path = "../ferros-utils", default-features = false }
 gimli = "=0.32.3"
 libc = "0.2.177"
 libproc = "0.14"

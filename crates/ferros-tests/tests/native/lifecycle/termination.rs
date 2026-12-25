@@ -392,7 +392,9 @@ fn close_the_terminal(t: &TestContext, stopped: bool, ignore_hangup: bool) -> po
     command.args(["-c", &format!(r#"{trap}exec "$0" "$@""#)]);
     command.arg(transcript::ferros_bin());
     command.args(["attach", "--no-tui", &pid.raw().to_string()]);
-    command.env("XDG_CONFIG_HOME", transcript::no_config_home());
+    for (name, value) in transcript::isolation() {
+        command.env(name, value);
+    }
     command.env("FERROS_LOG_FILE", &log);
     command.env("FERROS_HISTORY", &history);
     command.env("TERM", "xterm-256color");

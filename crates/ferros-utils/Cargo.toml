@@ -12,15 +12,19 @@ categories = ["development-tools"]
 publish = false
 
 [features]
+default = ["logging"]
+# The log setup. Without it the crate has no dependencies: `ferros-macos` needs only
+# `session_files`.
+logging = ["dep:thiserror", "dep:tracing", "dep:tracing-subscriber", "dep:tracing-appender", "dep:tracing-log"]
 # Enabled by the CLI's dev-dependency for the process-exit regression test.
-test-log-write-delay = []
+test-log-write-delay = ["logging"]
 
 [dependencies]
-thiserror = { workspace = true }
-tracing = { workspace = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "ansi", "registry"] }
-tracing-appender = "0.2"
-tracing-log = { version = "0.2", default-features = false, features = ["log-tracer", "std"] }
+thiserror = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "ansi", "registry"], optional = true }
+tracing-appender = { version = "0.2", optional = true }
+tracing-log = { version = "0.2", default-features = false, features = ["log-tracer", "std"], optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"

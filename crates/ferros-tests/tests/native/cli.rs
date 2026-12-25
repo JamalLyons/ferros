@@ -1347,3 +1347,85 @@ fn a_replaced_program_is_reported_once_in_text_and_json()
         );
     });
 }
+
+/// `ferros clean` removes the log of a session that ended and keeps, and names, the log of one
+/// that still runs, whichever way that log got into `~/.ferros` (#1442).
+#[test]
+fn clean_keeps_the_log_of_a_running_session()
+{
+    run(|t| {
+        let home = scratch::create_dir("ferros-clean-home");
+        t.remove_on_cleanup(home.clone());
+        let logs = home.join(".ferros");
+        let ferros = |args: &[&str]| {
+            let mut command = transcript::ferros_command();
+            command
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join("config"))
+                .env("XDG_CACHE_HOME", home.join("cache"))
+                .env("FERROS_RESIGN_DIR", home.join("resign"))
+                .env_remove("FERROS_LOG_FILE")
+                .env_remove("FERROS_HISTORY")
+                .args(args)
+                .stdin(Stdio::null());
+            command
+        };
+        let clean = |args: &[&str]| {
+            let output = ferros(&[&["clean"], args].concat()).output().expect("run ferros clean");
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).expect("utf-8 output")
+        };
+        // Waits for requests until its stdin closes; its first line means the log is open.
+        let start = |flags: &[&str]| {
+            let tag = t.tag();
+            let fixture = fixture!("hello");
+            let mut child = ferros(flags)
+                .args(["launch", "--json"])
+                .arg(fixture.path())
+                .args(["--", tag.as_str()])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("start ferros");
+            let mut stdout = std::io::BufReader::new(child.stdout.take().expect("piped stdout"));
+            let mut line = String::new();
+            std::io::BufRead::read_line(&mut stdout, &mut line).expect("the launched event");
+            assert!(line.contains("launched"), "{line}");
+            (child, stdout, tag)
+        };
+
+        let explicit = logs.join("mine.log");
+        let mut sessions = [start(&[]), start(&["--log-file", explicit.to_str().expect("utf-8 path")])];
+        let dated = std::fs::read_dir(&logs)
+            .expect("the log directory")
+            .map(|entry| entry.expect("log entry").path())
+            .find(|path| {
+                path.to_string_lossy()
+                    .ends_with(&format!("-ferros-{}.log", sessions[0].0.id()))
+            })
+            .expect("the session's dated log");
+        let ended = logs.join("2026-01-02-ferros-1.log");
+        std::fs::write(&ended, "ended").expect("write an old log");
+
+        for args in [&["--dry-run"][..], &[]] {
+            let text = clean(args);
+            for log in [&dated, &explicit] {
+                let name = log.file_name().and_then(|name| name.to_str()).expect("log name");
+                assert!(
+                    text.contains(&format!("Kept ~/.ferros/{name}: a running session uses it\n")),
+                    "{text}"
+                );
+                assert!(log.exists(), "{text}");
+            }
+            assert_eq!(ended.exists(), !args.is_empty(), "{text}");
+        }
+
+        for (child, _, _) in &mut sessions {
+            drop(child.stdin.take());
+            assert!(child.wait().expect("wait for ferros").success());
+        }
+        let text = clean(&[]);
+        assert!(!text.contains("a running session"), "{text}");
+        assert!(!logs.exists(), "{text}");
+    });
+}

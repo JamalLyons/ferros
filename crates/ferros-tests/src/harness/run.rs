@@ -45,14 +45,17 @@ impl Drop for ActiveHarnessGuard
 }
 
 /// Registers `path` with the enclosing [`run`] harness for removal on cleanup, if called
-/// from inside a harness worker thread.
-pub(crate) fn register_scratch_if_active(path: PathBuf)
+/// from inside a harness worker thread. Returns whether it was.
+pub(crate) fn register_scratch_if_active(path: PathBuf) -> bool
 {
     ACTIVE_SHARED.with(|cell| {
-        if let Some(shared) = cell.borrow().as_ref() {
-            shared.register_scratch(path);
-        }
-    });
+        let active = cell.borrow();
+        let Some(shared) = active.as_ref() else {
+            return false;
+        };
+        shared.register_scratch(path);
+        true
+    })
 }
 
 /// Registers a captured stderr buffer with the enclosing [`run`] harness so it is dumped

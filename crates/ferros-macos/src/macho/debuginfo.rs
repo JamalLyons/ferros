@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ferros_core::error::{DebuggerError, Result};
+use ferros_utils::session_files::hold;
 use object::read::macho::{FatArch, MachHeader, MachOFatFile32, MachOFatFile64, MachOFile, Nlist};
 use object::{Object, ObjectSection, macho};
 
@@ -37,14 +38,12 @@ pub struct DebugInfoOptions
 
 impl Default for DebugInfoOptions
 {
+    /// `dsymutil` from `PATH` with 30 seconds per run, and the cache in `debuginfo` under
+    /// [`ferros_utils::cache_directory`], which is always an absolute path.
     fn default() -> Self
     {
-        let root = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-            .unwrap_or_else(std::env::temp_dir);
         Self {
-            cache_directory: root.join("ferros").join("debuginfo"),
+            cache_directory: ferros_utils::cache_directory().join("debuginfo"),
             dsymutil: Some(PathBuf::from("dsymutil")),
             tool_timeout: Duration::from_secs(30),
         }
@@ -343,8 +342,8 @@ pub(crate) fn discover_companion(
         .map_err(|error| no_debug_info(path, format!("cannot create debug cache: {error}")))?;
     let workspace = Workspace::create(&options.cache_directory)
         .map_err(|error| no_debug_info(path, format!("cannot create temporary debug cache: {error}")))?;
-    let output = workspace.0.join("symbols.dwarf");
-    let stderr_path = workspace.0.join("stderr");
+    let output = workspace.path.join("symbols.dwarf");
+    let stderr_path = workspace.path.join("stderr");
     let stderr = File::create(&stderr_path).map_err(|error| no_debug_info(path, error.to_string()))?;
     let mut child = Command::new(tool)
         .arg("--flat")
@@ -428,7 +427,13 @@ fn dwarf_directory(path: &Path) -> PathBuf
     PathBuf::from(bundle).join("Contents/Resources/DWARF")
 }
 
-struct Workspace(PathBuf);
+/// The directory one `dsymutil` run writes to, marked as in use so `ferros clean` keeps it.
+struct Workspace
+{
+    path: PathBuf,
+    /// `None` where the file system has no locks.
+    _held: Option<File>,
+}
 
 impl Workspace
 {
@@ -442,10 +447,24 @@ impl Workspace
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(path)),
+                Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
+            let held = match hold(&path, || File::open(&path)) {
+                Ok(Some(held)) => Some(held),
+                // `ferros clean` removed it before it was held, perhaps with the root.
+                Ok(None) => {
+                    fs::create_dir_all(root)?;
+                    continue;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    fs::create_dir_all(root)?;
+                    continue;
+                }
+                Err(_) => None,
+            };
+            return Ok(Self { path, _held: held });
         }
     }
 }
@@ -454,7 +473,7 @@ impl Drop for Workspace
 {
     fn drop(&mut self)
     {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.path);
     }
 }
 
@@ -547,13 +566,42 @@ mod tests
         }
     }
 
+    /// Prints the default cache directory for the test below, which sets the environment.
+    #[test]
+    #[ignore = "run by an_empty_cache_variable_counts_as_unset in a child process"]
+    fn print_default_cache_directory()
+    {
+        println!("cache={}", DebugInfoOptions::default().cache_directory.display());
+    }
+
+    #[test]
+    fn an_empty_cache_variable_counts_as_unset()
+    {
+        let cache = |xdg: &str, home: &str| {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "macho::debuginfo::tests::print_default_cache_directory"])
+                .args(["--ignored", "--nocapture"])
+                .env("XDG_CACHE_HOME", xdg)
+                .env("HOME", home)
+                .env("TMPDIR", "/temporary")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let (_, after) = stdout.split_once("cache=").expect("the child printed the directory");
+            PathBuf::from(after.lines().next().unwrap())
+        };
+        assert_eq!(cache("/xdg", "/home"), Path::new("/xdg/ferros/debuginfo"));
+        assert_eq!(cache("", "/home"), Path::new("/home/.cache/ferros/debuginfo"));
+        assert_eq!(cache("", ""), Path::new("/temporary/ferros/debuginfo"));
+    }
+
     #[test]
     fn embedded_dwarf_needs_neither_uuid_lookup_nor_tool()
     {
         let workspace = Workspace::create(&std::env::temp_dir()).unwrap();
         let bytes = image([1; 16], true);
         assert_eq!(
-            discover(&workspace.0.join("program"), &bytes, &options(&workspace.0)).unwrap(),
+            discover(&workspace.path.join("program"), &bytes, &options(&workspace.path)).unwrap(),
             bytes
         );
     }
@@ -562,26 +610,26 @@ mod tests
     fn adjacent_companion_must_match_uuid_and_architecture()
     {
         let workspace = Workspace::create(&std::env::temp_dir()).unwrap();
-        let executable = workspace.0.join("program");
-        let dwarf = workspace.0.join("program.dSYM/Contents/Resources/DWARF");
+        let executable = workspace.path.join("program");
+        let dwarf = workspace.path.join("program.dSYM/Contents/Resources/DWARF");
         fs::create_dir_all(&dwarf).unwrap();
         let member = dwarf.join("arbitrary-member-name");
         fs::write(&member, image([2; 16], true)).unwrap();
         assert!(matches!(
-            discover(&executable, &image([1; 16], false), &options(&workspace.0)),
+            discover(&executable, &image([1; 16], false), &options(&workspace.path)),
             Err(DebuggerError::NoDebugInfo { .. })
         ));
         let matching = image([1; 16], true);
         fs::write(&member, &matching).unwrap();
         assert_eq!(
-            discover(&executable, &image([1; 16], false), &options(&workspace.0)).unwrap(),
+            discover(&executable, &image([1; 16], false), &options(&workspace.path)).unwrap(),
             matching
         );
         let mut wrong_architecture = matching;
         wrong_architecture[4..8].copy_from_slice(&0x0100_0007_u32.to_le_bytes());
         fs::write(member, wrong_architecture).unwrap();
         assert!(matches!(
-            discover(&executable, &image([1; 16], false), &options(&workspace.0)),
+            discover(&executable, &image([1; 16], false), &options(&workspace.path)),
             Err(DebuggerError::NoDebugInfo { .. })
         ));
     }
@@ -610,7 +658,7 @@ mod tests
             }
             fat[offsets[index]..offsets[index] + data.len()].copy_from_slice(data);
         }
-        let path = workspace.0.join("universal.dwarf");
+        let path = workspace.path.join("universal.dwarf");
         fs::write(&path, fat).unwrap();
         assert_eq!(companion(&path, [1; 16], object::Architecture::Aarch64), Some(matching));
     }
@@ -653,7 +701,7 @@ mod tests
             }
         }
         fat[offset..].copy_from_slice(&matching);
-        let path = workspace.0.join("damaged.dwarf");
+        let path = workspace.path.join("damaged.dwarf");
         fs::write(&path, fat).unwrap();
         assert_eq!(companion(&path, [1; 16], object::Architecture::Aarch64), Some(matching));
     }
@@ -662,15 +710,15 @@ mod tests
     fn cache_is_validated_and_can_be_used_without_a_tool()
     {
         let workspace = Workspace::create(&std::env::temp_dir()).unwrap();
-        let options = options(&workspace.0);
+        let options = options(&workspace.path);
         fs::create_dir_all(&options.cache_directory).unwrap();
         let cache = options.cache_directory.join(format!("{}-Aarch64.dwarf", "01".repeat(16)));
         fs::write(&cache, image([2; 16], true)).unwrap();
-        assert!(discover(&workspace.0.join("program"), &image([1; 16], false), &options).is_err());
+        assert!(discover(&workspace.path.join("program"), &image([1; 16], false), &options).is_err());
         let matching = image([1; 16], true);
         fs::write(cache, &matching).unwrap();
         assert_eq!(
-            discover(&workspace.0.join("program"), &image([1; 16], false), &options).unwrap(),
+            discover(&workspace.path.join("program"), &image([1; 16], false), &options).unwrap(),
             matching
         );
     }
@@ -681,9 +729,9 @@ mod tests
     fn cache_entry_belongs_to_one_debug_map()
     {
         let workspace = Workspace::create(&std::env::temp_dir()).unwrap();
-        let options = options(&workspace.0);
+        let options = options(&workspace.path);
         fs::create_dir_all(&options.cache_directory).unwrap();
-        let program = workspace.0.join("program");
+        let program = workspace.path.join("program");
         let built = |name, modified| image_with_named_symbol(macho::N_OSO.0, name, modified);
         let first = built("/one/main.o", 1);
         let search = CompanionSearch::for_executable(&program, &object::File::parse(&*first).unwrap(), &options)
@@ -738,9 +786,9 @@ mod tests
     fn unavailable_tool_yields_typed_actionable_error_and_cleans_workspace()
     {
         let workspace = Workspace::create(&std::env::temp_dir()).unwrap();
-        let mut options = options(&workspace.0);
-        options.dsymutil = Some(workspace.0.join("missing-dsymutil"));
-        let error = discover(&workspace.0.join("program"), &image_with_symbol(macho::N_OSO.0), &options).unwrap_err();
+        let mut options = options(&workspace.path);
+        options.dsymutil = Some(workspace.path.join("missing-dsymutil"));
+        let error = discover(&workspace.path.join("program"), &image_with_symbol(macho::N_OSO.0), &options).unwrap_err();
         assert!(matches!(error, DebuggerError::NoDebugInfo { .. }));
         assert!(error.to_string().contains("split-debuginfo"));
         assert!(error.to_string().contains("dsymutil"));

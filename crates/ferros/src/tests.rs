@@ -459,10 +459,10 @@ fn resigned_copy_notice_matches_cli_format()
     );
 }
 
-/// The program and arguments `ferros <command_line>` launches.
-fn launched(command_line: &[&str]) -> (PathBuf, Vec<String>)
+/// The program and arguments that `ferros <command_line>`, split at each space, launches.
+fn launched(command_line: &str) -> (PathBuf, Vec<String>)
 {
-    let words = ["ferros"].iter().chain(command_line);
+    let words = std::iter::once("ferros").chain(command_line.split(' '));
     let cli = Cli::try_parse_from(words).unwrap_or_else(|error| panic!("{command_line:?}: {error}"));
     let json = matches!(cli.command, Commands::Rpc { .. });
     let (_, target, _, _, _) = parts(cli.command, json);
@@ -477,26 +477,31 @@ fn launched(command_line: &[&str]) -> (PathBuf, Vec<String>)
 #[test]
 fn everything_after_the_program_belongs_to_the_program()
 {
-    let cases: &[(&[&str], &[&str])] = &[
-        (&["/bin/true"], &[]),
-        (&["/bin/true", "--exact", "NAME"], &["--exact", "NAME"]),
-        (&["/bin/true", "NAME", "--exact"], &["NAME", "--exact"]),
-        (&["/bin/true", "-x", ""], &["-x", ""]),
-        (&["/bin/true", "--cwd", "/tmp"], &["--cwd", "/tmp"]),
-        (&["/bin/true", "--log-level", "trace"], &["--log-level", "trace"]),
-        (&["/bin/true", "--help"], &["--help"]),
-        (&["/bin/true", "-h"], &["-h"]),
-        (&["/bin/true", "--"], &[]),
-        (&["/bin/true", "--", "--exact", "NAME"], &["--exact", "NAME"]),
-        (&["/bin/true", "--", "--", "a"], &["--", "a"]),
-        (&["/bin/true", "a", "--", "b"], &["a", "--", "b"]),
-        (&["--", "/bin/true", "--exact", "NAME"], &["--exact", "NAME"]),
+    // The words after the subcommand, and the program's arguments joined with spaces.
+    const CASES: &[(&str, &str)] = &[
+        ("/bin/true --exact NAME", "--exact NAME"),
+        ("/bin/true NAME --exact", "NAME --exact"),
+        ("/bin/true --cwd /tmp", "--cwd /tmp"),
+        ("/bin/true --log-level trace", "--log-level trace"),
+        ("/bin/true --help", "--help"),
+        ("/bin/true -h", "-h"),
+        // A trailing space gives an empty last argument.
+        ("/bin/true -x ", "-x "),
+        ("/bin/true -- --exact NAME", "--exact NAME"),
+        ("/bin/true -- -- a", "-- a"),
+        ("/bin/true a -- b", "a -- b"),
+        ("-- /bin/true --exact NAME", "--exact NAME"),
     ];
-    for command in [&["launch"][..], &["launch", "--no-tui", "-c", "continue"], &["rpc", "launch"]] {
-        for (words, expected) in cases {
-            let (program, args) = launched(&[command, words].concat());
-            assert_eq!(program, PathBuf::from("/bin/true"), "{command:?} {words:?}");
-            assert_eq!(args, *expected, "{command:?} {words:?}");
+    for command in ["launch", "launch --no-tui -c continue", "rpc launch"] {
+        for (words, expected) in CASES {
+            let (program, args) = launched(&format!("{command} {words}"));
+            assert_eq!(program, PathBuf::from("/bin/true"), "{command} {words}");
+            assert_eq!(args, expected.split(' ').collect::<Vec<_>>(), "{command} {words}");
+        }
+        for words in ["/bin/true", "/bin/true --", "-- /bin/true"] {
+            let (program, args) = launched(&format!("{command} {words}"));
+            assert_eq!(program, PathBuf::from("/bin/true"), "{command} {words}");
+            assert_eq!(args, Vec::<String>::new(), "{command} {words}");
         }
     }
 }
@@ -506,12 +511,15 @@ fn everything_after_the_program_belongs_to_the_program()
 fn launch_still_checks_what_comes_before_the_program()
 {
     use clap::error::ErrorKind;
-    let kind = |words: &[&str]| Cli::try_parse_from(words).expect_err("a usage error").kind();
-    for command in [&["ferros", "launch"][..], &["ferros", "rpc", "launch"]] {
-        let kind = |words: &[&str]| kind(&[command, words].concat());
-        assert_eq!(kind(&["--exact", "/bin/true"]), ErrorKind::UnknownArgument);
-        assert_eq!(kind(&[]), ErrorKind::MissingRequiredArgument);
-        assert_eq!(kind(&["--"]), ErrorKind::MissingRequiredArgument);
-        assert_eq!(kind(&[""]), ErrorKind::InvalidValue);
+    for command in ["ferros launch", "ferros rpc launch"] {
+        let kind = |words: &str| {
+            let line = format!("{command}{words}");
+            Cli::try_parse_from(line.split(' ')).expect_err("a usage error").kind()
+        };
+        assert_eq!(kind(" --exact /bin/true"), ErrorKind::UnknownArgument);
+        assert_eq!(kind(""), ErrorKind::MissingRequiredArgument);
+        assert_eq!(kind(" --"), ErrorKind::MissingRequiredArgument);
+        // An empty PROGRAM.
+        assert_eq!(kind(" "), ErrorKind::InvalidValue);
     }
 }

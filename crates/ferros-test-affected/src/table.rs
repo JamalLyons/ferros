@@ -51,6 +51,7 @@ const DAP_AREAS: &[&str] = &[
     "dap_zed",
     "dlopen_breakpoints",
     "harness",
+    "launch_errors",
     "lifecycle",
     "threads_names",
 ];
@@ -64,6 +65,7 @@ const RPC_AREAS: &[&str] = &[
     "cli_rpc",
     "error_remedies",
     "harness",
+    "launch_errors",
     "lifecycle",
     "mcp",
     "setup",

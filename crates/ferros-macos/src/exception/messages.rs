@@ -253,6 +253,14 @@ pub(crate) struct SavedExceptionPorts
 #[cfg(target_os = "macos")]
 impl SavedExceptionPorts
 {
+    /// The exceptions the backend stops a task for.
+    const HANDLED: exception_mask_t = {
+        use mach2::exception_types::{
+            EXC_MASK_ARITHMETIC, EXC_MASK_BAD_ACCESS, EXC_MASK_BAD_INSTRUCTION, EXC_MASK_BREAKPOINT, EXC_MASK_SOFTWARE,
+        };
+        EXC_MASK_BREAKPOINT | EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC | EXC_MASK_SOFTWARE
+    };
+
     /// Install `port` as the handler of everything the backend stops `task` for, returning
     /// the ports it replaced.
     pub(crate) fn take_over(
@@ -261,13 +269,39 @@ impl SavedExceptionPorts
         architecture: Architecture,
     ) -> std::result::Result<Self, kern_return_t>
     {
-        use mach2::exception_types::{
-            EXC_MASK_ARITHMETIC, EXC_MASK_BAD_ACCESS, EXC_MASK_BAD_INSTRUCTION, EXC_MASK_BREAKPOINT, EXC_MASK_SOFTWARE,
-            EXCEPTION_DEFAULT, MACH_EXCEPTION_CODES,
-        };
+        Self::take_over_types(task, Self::HANDLED, port, architecture)
+    }
 
-        let mask =
-            EXC_MASK_BREAKPOINT | EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC | EXC_MASK_SOFTWARE;
+    /// As [`take_over`](Self::take_over), for the exceptions nobody handles: a handler the
+    /// running program installed itself stays, and so does `port`.
+    pub(super) fn take_over_unhandled(
+        task: mach_port_t,
+        port: mach_port_t,
+        architecture: Architecture,
+    ) -> std::result::Result<(), kern_return_t>
+    {
+        let mut unhandled = 0;
+        for entry in get_exception_ports(task, Self::HANDLED)? {
+            if entry.handler == MACH_PORT_NULL {
+                unhandled |= entry.mask;
+            }
+            deallocate_right(entry.handler);
+        }
+        if unhandled != 0 {
+            Self::take_over_types(task, unhandled, port, architecture)?;
+        }
+        Ok(())
+    }
+
+    fn take_over_types(
+        task: mach_port_t,
+        mask: exception_mask_t,
+        port: mach_port_t,
+        architecture: Architecture,
+    ) -> std::result::Result<Self, kern_return_t>
+    {
+        use mach2::exception_types::{EXCEPTION_DEFAULT, MACH_EXCEPTION_CODES};
+
         let behavior = (EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES) as exception_behavior_t;
         Self::install(task, mask, port, behavior, thread_state_flavor_for_arch(architecture))
     }

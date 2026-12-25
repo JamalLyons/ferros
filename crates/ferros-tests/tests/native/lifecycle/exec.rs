@@ -415,6 +415,20 @@ fn a_program_with_signals_blocked_is_found_after_its_exec()
     });
 }
 
+/// A new program found late may have installed an exception handler by then. It keeps it.
+#[test]
+fn a_program_found_after_its_exec_keeps_its_own_exception_handler()
+{
+    harness::run(|t| {
+        let fixture = fixture!("exec_program");
+        let program = fixture!("forked_child");
+        let mut d = t.launch_with_args(&fixture, &["blocked", path(&program), "own-handler"]);
+        resume_to_exec(&mut d, &program);
+        run_to_exit(&mut d, 0);
+        assert!(d.wait_for_stdout("own handler kept: true", TIMEOUT), "stdout: {}", d.stdout());
+    });
+}
+
 /// A protected program with `SIGTRAP` blocked is not ended by macOS. It runs on out of reach:
 /// an interrupt says so instead of waiting, and its own status is reported.
 #[test]

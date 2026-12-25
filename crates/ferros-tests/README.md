@@ -205,7 +205,7 @@ in its own directory, so the table does not list it).
   (`hit_me`, marker `in_hit_me`), prints its status and calls `hit_me("parent")` (macOS). The
   first argument picks the child: `fork` (the fork is on marker `call_fork`, the next line on
   `after_fork`), `fork-peer`, `fork-gated <file>`, `fork-thread`,
-  `fork-handler`, `pre-exec` and `crash`. Used for
+  `fork-handler`, `own-handler` (no child), `pre-exec` and `crash`. Used for
   children of the debugged process (issue #1392).
 - `ferros-fixture-exec_program`: Replaces its program: `exec_program <how> <program> [args...]`,
   where `<how>` is `exec` (marker `call_exec`), `blocked` (signals blocked), `setexec`, `thread` (while other threads run

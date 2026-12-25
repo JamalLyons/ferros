@@ -332,9 +332,8 @@ impl ExceptionLoop
         }
         self.move_to(new_task, &mut state);
         self.exec_trap = ExecTrap::Late;
-        // The port is lost on the way through a protected program. What this replaces is
-        // the port itself or nothing: the ports to give back at a detach are saved.
-        if let Err(kr) = SavedExceptionPorts::take_over(self.task, self.exception_port, self.architecture) {
+        // The port is lost on the way through a protected program.
+        if let Err(kr) = SavedExceptionPorts::take_over_unhandled(self.task, self.exception_port, self.architecture) {
             error!("could not take over the exception ports of the new program: {kr}");
         }
         let thread = threads.remove(0);

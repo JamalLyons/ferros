@@ -13,15 +13,16 @@
 //!
 //! In source order:
 //!
-//! - `---- Worker state ----`: `QUEUED_PER_SLICE`, `Worker`, `Flow`.
+//! - `---- Worker state ----`: `QUEUED_PER_SLICE`, `MAX_WAIT_FAILURES`, `MIN_WAIT_RETRY_DELAY`,
+//!   `MAX_WAIT_RETRY_DELAY`, `Worker`, `Flow`.
 //! - `---- Serving ----`: `impl Worker` (the loop, stops, requests, run control, `run_to`).
-//! - `---- Request helpers ----`: `is_step`, `as_read`, `renders_values`, `is_edit_message`.
+//! - `---- Request helpers ----`: `wait_retry_delay`, `is_step`, `as_read`, `renders_values`, `is_edit_message`.
 
 use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-util"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ferros_core::backend::{CapturedStream, DetachMode, OutputHandoff, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
@@ -42,6 +43,17 @@ use super::{
 /// Most requests already queued that the worker serves after one wait slice before it
 /// waits again, so a stream of requests cannot hold back the program's stop.
 const QUEUED_PER_SLICE: usize = 16;
+
+/// Consecutive failed [`Session::wait`] calls that leave the session running before the
+/// worker reports [`ControllerEvent::WaitFailed`] and slows down to [`MAX_WAIT_RETRY_DELAY`].
+pub(super) const MAX_WAIT_FAILURES: u32 = 5;
+
+/// Minimum delay before retrying a failed wait, so a zero `wait_slice` cannot spin.
+const MIN_WAIT_RETRY_DELAY: Duration = Duration::from_millis(5);
+
+/// Cap on the backoff between failed waits, and the poll interval once
+/// [`ControllerEvent::WaitFailed`] has been reported.
+const MAX_WAIT_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// State of the controller thread.
 #[expect(clippy::struct_excessive_bools, reason = "independent flags of the worker's run state")]
@@ -79,6 +91,11 @@ pub(super) struct Worker
     run_to_hit: Option<BreakpointHit>,
     /// End of the last wait slice that found nothing.
     idle_until: Instant,
+    /// Consecutive failed [`Session::wait`] calls that left the session running.
+    wait_failures: u32,
+    /// [`ControllerEvent::WaitFailed`] has already been published for the current run's
+    /// streak of wait failures, so later retries do not repeat it.
+    wait_failed_reported: bool,
     /// A [`Request::WithSession`] task panicked; the worker shuts down.
     poisoned: bool,
     /// Dropped once the session is gone, for the [`Requester::shutdown`](super::Requester::shutdown)
@@ -144,6 +161,8 @@ impl Worker
             run_to: None,
             run_to_hit: None,
             idle_until: Instant::now(),
+            wait_failures: 0,
+            wait_failed_reported: false,
             poisoned: false,
             shutdown_waiter: None,
             capture,
@@ -303,6 +322,8 @@ impl Worker
         self.user_interrupt = false;
         self.interrupt_outstanding = false;
         self.held_stop = None;
+        self.wait_failures = 0;
+        self.wait_failed_reported = false;
     }
 
     /// Wait for the running program for one slice and publish its stop, if any.
@@ -315,22 +336,73 @@ impl Worker
         let changed = self.publish_breakpoint_changes();
         match waited {
             // A wait a logpoint or resolved breakpoint ended early is due again at once.
-            Ok(None) if logged || reported || changed => self.idle_until = Instant::now(),
+            Ok(None) if logged || reported || changed => {
+                self.wait_failures = 0;
+                self.wait_failed_reported = false;
+                self.idle_until = Instant::now();
+            }
             // A slice too long to add (`Duration::MAX`) leaves the next wait due at once;
             // that wait blocks for the whole slice anyway.
-            Ok(None) => self.idle_until = started.checked_add(self.options.wait_slice).unwrap_or(started),
+            Ok(None) => {
+                self.wait_failures = 0;
+                self.wait_failed_reported = false;
+                self.idle_until = started.checked_add(self.options.wait_slice).unwrap_or(started);
+            }
             Ok(Some(event)) => {
+                self.wait_failures = 0;
+                self.wait_failed_reported = false;
                 self.running = false;
                 // The session is stopped. Plant held edits before the front end sees
                 // the stop, then answer those requests.
                 self.apply_held_edits();
                 self.publish_stop(event);
             }
-            Err(error) => {
-                self.running = false;
-                self.clear_run();
+            Err(error) => self.handle_wait_error(error, started),
+        }
+    }
+
+    /// Handle an error from [`Session::wait`], keeping `self.running` aligned with
+    /// [`Session::state`].
+    ///
+    /// When the session is no longer [`SessionState::Running`] (for example, a failure
+    /// after an internal stop left it [`SessionState::Stopped`]), the worker stops
+    /// waiting and publishes [`ControllerEvent::WaitStopped`].
+    ///
+    /// When the session is still [`SessionState::Running`], the worker keeps waiting
+    /// with bounded backoff. After [`MAX_WAIT_FAILURES`] consecutive failures, it
+    /// publishes [`ControllerEvent::WaitFailed`] once and slows down to
+    /// [`MAX_WAIT_RETRY_DELAY`] so it neither spins nor floods events while `kill` and
+    /// shutdown remain responsive.
+    fn handle_wait_error(&mut self, error: DebuggerError, started: Instant)
+    {
+        if self.session.state() != SessionState::Running {
+            self.running = false;
+            self.clear_run();
+            if self.session.state() == SessionState::Stopped {
+                self.apply_held_edits();
+            }
+            let _ = self.publish.send(ControllerEvent::WaitStopped(error));
+            return;
+        }
+        self.wait_failures = self.wait_failures.saturating_add(1);
+        if self.wait_failures >= MAX_WAIT_FAILURES {
+            self.idle_until = started.checked_add(MAX_WAIT_RETRY_DELAY).unwrap_or(started);
+            if !self.wait_failed_reported {
+                self.wait_failed_reported = true;
+                tracing::warn!(
+                    "waiting for the running program failed {} times in a row: {error}",
+                    self.wait_failures
+                );
                 let _ = self.publish.send(ControllerEvent::WaitFailed(error));
             }
+        } else {
+            let delay = wait_retry_delay(self.options.wait_slice, self.wait_failures);
+            self.idle_until = started.checked_add(delay).unwrap_or(started);
+            tracing::warn!(
+                "waiting for the running program failed ({}/{}), retrying in {delay:?}: {error}",
+                self.wait_failures,
+                MAX_WAIT_FAILURES,
+            );
         }
     }
 
@@ -479,6 +551,7 @@ impl Worker
                         self.interrupt_outstanding = true;
                     }
                     self.user_interrupt = true;
+                    self.idle_until = Instant::now();
                 } else {
                     self.session.interrupt()?;
                     // The request a breakpoint edit kept this stop for left the process
@@ -698,6 +771,8 @@ impl Worker
                 self.resume_mode = None;
                 self.user_interrupt = false;
                 self.interrupt_outstanding = false;
+                self.wait_failures = 0;
+                self.wait_failed_reported = false;
             }
         }
         Ok(Response::Done)
@@ -828,6 +903,8 @@ impl Worker
                 user_interrupt: &mut self.user_interrupt,
                 interrupt_outstanding: &mut self.interrupt_outstanding,
                 wait_slice: self.options.wait_slice,
+                wait_failures: &mut self.wait_failures,
+                wait_failed_reported: &mut self.wait_failed_reported,
             },
             request,
         );
@@ -855,11 +932,12 @@ impl Worker
                 result
             }
             super::breakpoints::Outcome::WaitFailed(error) => {
-                self.running = false;
-                self.clear_run();
-                let message = error.to_string();
-                let _ = self.publish.send(ControllerEvent::WaitFailed(error));
-                Err(DebuggerError::Io(std::io::Error::other(message)))
+                let _ = self.publish_logs();
+                let _ = self.publish_log_reports();
+                let _ = self.publish_breakpoint_changes();
+                let reply = error.duplicate();
+                self.handle_wait_error(error, Instant::now());
+                Err(reply)
             }
         }
     }
@@ -1038,6 +1116,14 @@ impl Worker
 }
 
 // ---- Request helpers ----
+/// Backoff before the next wait after `failures` consecutive wait failures (`failures >= 1`).
+pub(super) fn wait_retry_delay(wait_slice: Duration, failures: u32) -> Duration
+{
+    let base = wait_slice.clamp(MIN_WAIT_RETRY_DELAY, MAX_WAIT_RETRY_DELAY);
+    let shift = failures.saturating_sub(1).min(10);
+    base.saturating_mul(1u32 << shift).min(MAX_WAIT_RETRY_DELAY)
+}
+
 /// A source step or one instruction, as opposed to letting every thread run.
 fn is_step(mode: ResumeMode) -> bool
 {

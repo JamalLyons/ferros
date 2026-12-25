@@ -401,9 +401,12 @@ impl Server
             }
             ControllerEvent::Stopped(stop) => self.stopped(&stop),
             ControllerEvent::Exited(stop) => self.exited(&stop),
-            ControllerEvent::WaitFailed(error) => {
-                self.console(&format!("ferros dap: waiting for the program failed: {error}\n"))
-            }
+            ControllerEvent::WaitFailed(error) => self.console(&format!(
+                "ferros dap: waiting for the program failed; the program can no longer be followed: {error}\n"
+            )),
+            ControllerEvent::WaitStopped(error) => self.console(&format!(
+                "ferros dap: waiting for the program failed; the program is stopped: {error}\n"
+            )),
             ControllerEvent::OutputDropped { bytes } => {
                 self.console(&format!("[ferros: {bytes} bytes of program output dropped]\n"))
             }

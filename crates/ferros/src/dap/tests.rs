@@ -1613,3 +1613,38 @@ fn written_frames_are_byte_identical()
         r#"{"type":"response","seq":4,"request_seq":3,"success":true,"command":"threads","body":{"threads":[]}}"#
     );
 }
+
+#[test]
+fn wait_failed_and_wait_stopped_report_accurate_console_messages()
+{
+    let output = Shared::default();
+    let mut server = Server::new(Box::new(output.clone()), engine(&mock(), None));
+    server
+        .forward(ferros_controller::ControllerEvent::WaitStopped(
+            ferros_core::DebuggerError::NotRunning,
+        ))
+        .expect("forward WaitStopped");
+    server
+        .forward(ferros_controller::ControllerEvent::WaitFailed(
+            ferros_core::DebuggerError::NotRunning,
+        ))
+        .expect("forward WaitFailed");
+
+    let messages = frames(&output);
+    let console: Vec<&str> = messages
+        .iter()
+        .filter(|msg| msg["type"] == "event" && msg["event"] == "output")
+        .filter_map(|msg| msg["body"]["output"].as_str())
+        .collect();
+    assert_eq!(console.len(), 2, "{console:#?}");
+    assert!(
+        console[0].contains("the program is stopped") && !console[0].contains("no longer be followed"),
+        "WaitStopped must say stopped, not lost: {:?}",
+        console[0]
+    );
+    assert!(
+        console[1].contains("can no longer be followed"),
+        "WaitFailed must say can no longer be followed: {:?}",
+        console[1]
+    );
+}

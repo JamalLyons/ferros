@@ -689,3 +689,26 @@ fn async_tasks_and_backtrace_are_served_over_both_framings()
     assert_eq!(lines[2]["error"]["data"]["code"], "invalid_argument");
     assert!(lines[2]["error"]["message"].as_str().unwrap().contains("no async task 7"));
 }
+
+#[test]
+fn transient_wait_failure_keeps_interrupt_waiting_for_stop()
+{
+    let mock = mock();
+    let mut debugger = debugger(&mock);
+    let out = Shared::default();
+    let mut sink = out.clone();
+    let mut state = super::Loop::new(&mut debugger, Framing::JsonRpc, &mut sink);
+    state.serve(r#"{"jsonrpc":"2.0","id":1,"method":"continue"}"#);
+    mock.fail_next(
+        ferros_core::backend::mock::MockCallKind::Wait,
+        ferros_core::BackendError::Os {
+            code: 1,
+            message: "transient reply failure".into(),
+        },
+    );
+    state.serve(r#"{"jsonrpc":"2.0","id":2,"method":"interrupt"}"#);
+    pump_until(&mut state, &out, |line| line["id"] == 2);
+    let lines = out.lines();
+    let reply = lines.iter().find(|line| line["id"] == 2).expect("interrupt reply");
+    assert_eq!(reply["result"]["type"], "stop", "{lines:#?}");
+}

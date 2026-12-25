@@ -108,6 +108,7 @@ pub ferros_controller::ControllerEvent::OutputDropped
 pub ferros_controller::ControllerEvent::OutputDropped::bytes: u64
 pub ferros_controller::ControllerEvent::Stopped(ferros_core::backend::types::StopEvent)
 pub ferros_controller::ControllerEvent::WaitFailed(ferros_core::error::DebuggerError)
+pub ferros_controller::ControllerEvent::WaitStopped(ferros_core::error::DebuggerError)
 #[non_exhaustive] pub enum ferros_controller::DeltaFallback
 pub ferros_controller::DeltaFallback::BaseMismatch
 pub ferros_controller::DeltaFallback::ExplicitFull

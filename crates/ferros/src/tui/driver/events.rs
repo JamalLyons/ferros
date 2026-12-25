@@ -12,6 +12,9 @@ pub enum Next
     Send(Update),
     /// A stop: send its snapshot.
     Stop(StopEvent),
+    /// Waiting failed after an internal stop, leaving the program stopped (not lost):
+    /// send a fresh stop snapshot, then show this error.
+    WaitStopped(String),
 }
 
 /// Turn drained controller events into what the driver sends, in order: consecutive
@@ -29,9 +32,10 @@ pub fn coalesce(events: Vec<ControllerEvent>) -> Vec<Next>
             ControllerEvent::Continued { thread } => Next::Send(Update::Running { thread }),
             ControllerEvent::Stopped(stop) => Next::Stop(stop),
             ControllerEvent::Exited(stop) => Next::Send(Update::Exited(stop)),
-            ControllerEvent::WaitFailed(error) => {
-                Next::Send(Update::Lost(format!("waiting for the program failed: {error}")))
-            }
+            ControllerEvent::WaitFailed(error) => Next::Send(Update::Lost(format!(
+                "waiting for the program failed; the program can no longer be followed: {error}"
+            ))),
+            ControllerEvent::WaitStopped(error) => Next::WaitStopped(format!("waiting for the program failed: {error}")),
             ControllerEvent::Log(message) => Next::Send(Update::Log(message)),
             ControllerEvent::BreakpointChanged(breakpoint) => Next::Send(Update::BreakpointChanged(breakpoint)),
             ControllerEvent::OutputDropped { bytes } => Next::Send(Update::OutputDropped { bytes }),

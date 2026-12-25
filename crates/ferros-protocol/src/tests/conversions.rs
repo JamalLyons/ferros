@@ -858,6 +858,10 @@ fn events_from_controller_events()
         EventData::from_controller(&ControllerEvent::WaitFailed(DebuggerError::NotAttached)),
         None
     );
+    assert_eq!(
+        EventData::from_controller(&ControllerEvent::WaitStopped(DebuggerError::NotAttached)),
+        None
+    );
 }
 
 #[test]

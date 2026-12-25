@@ -83,7 +83,8 @@ pub struct ControllerOptions
     /// plus its text bytes. When new output would exceed this bound, the oldest queued
     /// output is dropped and replaced with [`ControllerEvent::OutputDropped`]; non-output
     /// events ([`ControllerEvent::Stopped`], [`ControllerEvent::Exited`],
-    /// [`ControllerEvent::Continued`], [`ControllerEvent::WaitFailed`]) and drop markers
+    /// [`ControllerEvent::Continued`], [`ControllerEvent::WaitFailed`],
+    /// [`ControllerEvent::WaitStopped`]) and drop markers
     /// are never dropped. Default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`].
     pub max_queued_output_bytes: usize,
     /// Optional callback invoked after an event is enqueued or when the controller's
@@ -1231,9 +1232,13 @@ pub enum ControllerEvent
     Stopped(StopEvent),
     /// The program ended ([`StopEvent::is_terminal`]), on its own or by a kill.
     Exited(StopEvent),
-    /// Waiting for the running program failed; the controller stops waiting until the
-    /// next resume.
+    /// Waiting for the running program failed repeatedly and the program can no longer
+    /// be followed. The session is still running; `kill` and shutting down still work.
     WaitFailed(DebuggerError),
+    /// Waiting for the running program failed after an internal stop, leaving the
+    /// session stopped ([`SessionState::Stopped`]). The program is not lost; inspection
+    /// and `continue` still work.
+    WaitStopped(DebuggerError),
     /// A logpoint was hit and printed its message; the program did not stop. Published
     /// in hit order, before the stop or exit that follows the hits.
     Log(LogpointMessage),

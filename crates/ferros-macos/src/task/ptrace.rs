@@ -12,14 +12,16 @@ impl MacOSBackend
         // Serialize with the loop's task_suspend, just as for a normal resume.
         let mut shared = lock_shared(&self.exception_state);
         let count = std::mem::take(&mut shared.suspends);
+        // The count is the new task's once an `exec` was seen.
+        let task = shared.new_task.as_ref().map_or(self.task, exception::NewTask::port);
         for _ in 0..count {
             // #366: sample the lock on the resume thread, immediately before the kernel
             // call. `shared` must still be alive here.
             self.reply_faults.pause_task_resume_lock_probe();
-            // SAFETY: balancing a `task_suspend` owned by this backend on `self.task`;
+            // SAFETY: balancing a `task_suspend` owned by this backend on `task`;
             // errors on teardown (e.g. dead task) are ignored.
             unsafe {
-                let _ = task_resume(self.task);
+                let _ = task_resume(task);
             }
         }
     }
@@ -203,6 +205,8 @@ impl MacOSBackend
             message: "attach reply timed out".into(),
         })?;
         self.requeue_handshake_signals(true)?;
+        // The process may have replaced its program while it was being attached.
+        self.adopt_new_task();
         self.exit_watcher = Some(crate::lifecycle::ExitWatcher::start(
             self.pid.raw() as libc::pid_t,
             Arc::clone(&self.exception_state),
@@ -370,6 +374,7 @@ impl MacOSBackend
             code: -1,
             message: "detach SIGSTOP did not arrive within 5s".into(),
         })??;
+        self.adopt_new_task();
         #[cfg(any(test, feature = "test-util"))]
         if fail_handshake {
             return Err(BackendError::Os {
@@ -474,6 +479,7 @@ impl MacOSBackend
     /// [`confirm_left_stopped`](Self::confirm_left_stopped)).
     pub(super) fn detach_target(&mut self, mode: DetachMode) -> BackendResult<()>
     {
+        self.adopt_new_task();
         let leave_stopped = mode == DetachMode::LeaveSuspended;
         // Before the private SIGSTOP: the kernel could otherwise pick a thread that is
         // still `thread_suspend`ed to take it, and the detach would time out. Restore

@@ -303,6 +303,7 @@ pub ferros_protocol::dap::events::StoppedReason::Breakpoint
 pub ferros_protocol::dap::events::StoppedReason::DataBreakpoint
 pub ferros_protocol::dap::events::StoppedReason::Entry
 pub ferros_protocol::dap::events::StoppedReason::Exception
+pub ferros_protocol::dap::events::StoppedReason::Exec
 pub ferros_protocol::dap::events::StoppedReason::Pause
 pub ferros_protocol::dap::events::StoppedReason::Step
 pub struct ferros_protocol::dap::events::ContinuedEventBody
@@ -498,6 +499,7 @@ pub ferros_protocol::dap::StoppedReason::Breakpoint
 pub ferros_protocol::dap::StoppedReason::DataBreakpoint
 pub ferros_protocol::dap::StoppedReason::Entry
 pub ferros_protocol::dap::StoppedReason::Exception
+pub ferros_protocol::dap::StoppedReason::Exec
 pub ferros_protocol::dap::StoppedReason::Pause
 pub ferros_protocol::dap::StoppedReason::Step
 pub enum ferros_protocol::dap::VariablesFilter
@@ -1226,6 +1228,7 @@ pub ferros_protocol::payloads::DeltaChange::new: alloc::string::String
 pub ferros_protocol::payloads::DeltaChange::old: alloc::string::String
 pub ferros_protocol::payloads::DeltaChange::path: alloc::string::String
 pub struct ferros_protocol::payloads::Exited
+pub ferros_protocol::payloads::Exited::detail: core::option::Option<alloc::string::String>
 pub ferros_protocol::payloads::Exited::exit_code: core::option::Option<i32>
 pub ferros_protocol::payloads::Exited::reason: ferros_protocol::payloads::ExitReason
 pub ferros_protocol::payloads::Exited::signal: core::option::Option<i32>
@@ -1461,6 +1464,7 @@ impl core::convert::From<ferros_core::backend::types::FaultKind> for ferros_prot
 pub fn ferros_protocol::stop::FaultKind::from(ferros_core::backend::types::FaultKind) -> Self
 #[non_exhaustive] pub enum ferros_protocol::stop::StopReason
 pub ferros_protocol::stop::StopReason::Breakpoint
+pub ferros_protocol::stop::StopReason::Exec
 pub ferros_protocol::stop::StopReason::Exited
 pub ferros_protocol::stop::StopReason::Fault
 pub ferros_protocol::stop::StopReason::Interrupted
@@ -1472,7 +1476,7 @@ pub ferros_protocol::stop::StopReason::SingleStep
 pub ferros_protocol::stop::StopReason::Unrecognized(alloc::string::String)
 pub ferros_protocol::stop::StopReason::Watchpoint
 impl ferros_protocol::stop::StopReason
-pub const ferros_protocol::stop::StopReason::ALL: [Self; 10]
+pub const ferros_protocol::stop::StopReason::ALL: [Self; 11]
 pub fn ferros_protocol::stop::StopReason::is_terminal(&self) -> bool
 pub struct ferros_protocol::stop::SourcePosition
 pub ferros_protocol::stop::SourcePosition::file: core::option::Option<alloc::string::String>
@@ -1785,6 +1789,7 @@ pub enum ferros_protocol::ResponseKind
 pub ferros_protocol::ResponseKind::Response
 #[non_exhaustive] pub enum ferros_protocol::StopReason
 pub ferros_protocol::StopReason::Breakpoint
+pub ferros_protocol::StopReason::Exec
 pub ferros_protocol::StopReason::Exited
 pub ferros_protocol::StopReason::Fault
 pub ferros_protocol::StopReason::Interrupted
@@ -1796,7 +1801,7 @@ pub ferros_protocol::StopReason::SingleStep
 pub ferros_protocol::StopReason::Unrecognized(alloc::string::String)
 pub ferros_protocol::StopReason::Watchpoint
 impl ferros_protocol::stop::StopReason
-pub const ferros_protocol::stop::StopReason::ALL: [Self; 10]
+pub const ferros_protocol::stop::StopReason::ALL: [Self; 11]
 pub fn ferros_protocol::stop::StopReason::is_terminal(&self) -> bool
 pub enum ferros_protocol::SymbolLanguage
 pub ferros_protocol::SymbolLanguage::C

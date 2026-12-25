@@ -346,7 +346,7 @@ fn held_signal_of_a_suspended_thread_survives_a_step_of_another()
             .resume(&ResumeRequest::continue_all().with_signal(signalled, SIGUSR1))
             .expect("pass the held signal on");
         match backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("wait for the end") {
-            Some(StopEvent::Killed { signal: SIGUSR1 }) => {}
+            Some(StopEvent::Killed { signal: SIGUSR1, .. }) => {}
             other => panic!("expected the fixture killed by SIGUSR1, got {other:?}"),
         }
     });

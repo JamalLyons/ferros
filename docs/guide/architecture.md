@@ -212,8 +212,9 @@ A stop is synchronous. `Session::wait` returns a [`StopEvent`](https://github.co
 | `Signal` | A signal is about to be delivered. The backend holds it; the engine decides whether the program sees it, and passes `SIGCHLD`, `SIGURG` and `SIGWINCH` on without reporting a stop. |
 | `Fault` | A thread raised a synchronous fault, such as a bad memory access. |
 | `Interrupted` | The debugger asked the process to stop. |
+| `Exec` | The process replaced its program (`exec`) and is stopped before the new one runs. The session has forgotten the old program and set the source breakpoints again. |
 | `Exited` | The process exited with a status. |
-| `Killed` | The process was killed by a signal. |
+| `Killed` | The process was killed by a signal, with the reason when Ferros knows it. |
 | `Other` | Anything else the backend reports. |
 
 On macOS, `MacOSBackend` produces these from a Mach exception-port loop that queues simultaneous stops across threads and restores original exception ports on detach.

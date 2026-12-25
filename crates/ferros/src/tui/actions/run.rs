@@ -299,7 +299,7 @@ mod tests
     {
         use ferros_controller::StopEvent;
 
-        let exited = Update::Exited(StopEvent::Killed { signal: 9 });
+        let exited = Update::Exited(StopEvent::killed(9));
         let refused = Update::Refused(String::new());
         let running = Update::Running { thread: None };
         assert!(!answered(Pending::Relaunch, &exited));

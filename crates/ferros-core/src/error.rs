@@ -350,7 +350,11 @@ pub(crate) mod backend
         /// caller's last zero-timeout [`wait`](crate::backend::Backend::wait) and before `resume`
         /// checks the queue. Nothing was resumed and the target is still *Stopped*; the
         /// next `wait` returns that event.
-        #[error("resume is not allowed while stop events are pending; drain them with wait")]
+        ///
+        /// Any other call on the target returns it too when the program that call was meant
+        /// for is gone because the process replaced it: that stop, or the end of the
+        /// process, is on its way to `wait`.
+        #[error("a stop event is pending; take it with wait first")]
         StopPending,
 
         /// The backend or architecture does not support the requested operation.

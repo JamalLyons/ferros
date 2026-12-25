@@ -267,7 +267,7 @@ fn control_c_stops_the_program_with_sigint()
         controller.resume(ResumeMode::Continue).expect("deliver SIGINT");
         let exit = collected.until_stop(&controller);
         assert!(
-            matches!(exit, ControllerEvent::Exited(StopEvent::Killed { signal: SIGINT })),
+            matches!(exit, ControllerEvent::Exited(StopEvent::Killed { signal: SIGINT, .. })),
             "{exit:?}"
         );
         assert_eq!(collected.stdout, "^C", "the terminal echoes the key");

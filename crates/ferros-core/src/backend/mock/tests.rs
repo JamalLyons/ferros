@@ -450,7 +450,7 @@ fn a_dropped_interrupt_queues_no_stop()
 fn kill_while_running_and_terminal_signal()
 {
     let mut mock = process();
-    mock.script(MockStop::new(StopEvent::Killed { signal: 9 }));
+    mock.script(MockStop::new(StopEvent::killed(9)));
     mock.launch(&spec()).expect("launch");
     mock.resume(&ResumeRequest::continue_all()).expect("resume");
     mock.kill().expect("kill while running");
@@ -459,7 +459,7 @@ fn kill_while_running_and_terminal_signal()
 
     mock.launch(&spec()).expect("relaunch");
     mock.resume(&ResumeRequest::continue_all()).expect("resume");
-    assert_eq!(mock.wait(None), Ok(Some(StopEvent::Killed { signal: 9 })));
+    assert_eq!(mock.wait(None), Ok(Some(StopEvent::killed(9))));
     assert_eq!(mock.state(), MockState::NoProcess);
 }
 
@@ -718,10 +718,10 @@ fn death_while_stopped_is_a_pending_terminal_event()
 {
     let mut mock = process();
     mock.launch(&spec()).expect("launch");
-    mock.die(StopEvent::Killed { signal: 9 });
+    mock.die(StopEvent::killed(9));
     assert_eq!(mock.state(), MockState::Stopped);
     assert_eq!(mock.resume(&ResumeRequest::continue_all()), Err(BackendError::StopPending));
-    assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(Some(StopEvent::Killed { signal: 9 })));
+    assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(Some(StopEvent::killed(9))));
     assert_eq!(mock.state(), MockState::NoProcess);
 
     // `kill` is the other way out, and discards the terminal event.
@@ -761,22 +761,22 @@ fn die_refusing_nth_resume_refuses_it_then_publishes_the_death_late()
 
     // With no delay the next wait takes it, and `kill` is the other way out.
     mock.launch(&spec()).expect("relaunch");
-    mock.die_refusing_nth_resume(1, StopEvent::Killed { signal: 9 }, Duration::ZERO);
+    mock.die_refusing_nth_resume(1, StopEvent::killed(9), Duration::ZERO);
     assert_eq!(mock.resume(&ResumeRequest::continue_all()), Err(BackendError::StopPending));
-    assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(Some(StopEvent::Killed { signal: 9 })));
+    assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(Some(StopEvent::killed(9))));
     mock.launch(&spec()).expect("relaunch");
-    mock.die_refusing_nth_resume(1, StopEvent::Killed { signal: 9 }, Duration::from_secs(60));
+    mock.die_refusing_nth_resume(1, StopEvent::killed(9), Duration::from_secs(60));
     assert_eq!(mock.resume(&ResumeRequest::continue_all()), Err(BackendError::StopPending));
     mock.kill().expect("kill a dying process");
     assert!(is_invalid_state(&mock.wait(Some(Duration::ZERO))));
 
     // `publish_death` ends the delay.
     mock.launch(&spec()).expect("relaunch");
-    mock.die_refusing_nth_resume(1, StopEvent::Killed { signal: 9 }, Duration::from_secs(60));
+    mock.die_refusing_nth_resume(1, StopEvent::killed(9), Duration::from_secs(60));
     assert_eq!(mock.resume(&ResumeRequest::continue_all()), Err(BackendError::StopPending));
     assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(None), "not published yet");
     mock.publish_death();
-    assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(Some(StopEvent::Killed { signal: 9 })));
+    assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(Some(StopEvent::killed(9))));
 }
 
 #[test]

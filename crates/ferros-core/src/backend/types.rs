@@ -99,6 +99,20 @@ pub enum StopEvent
         thread: Option<ThreadId>,
     },
 
+    /// The process replaced its program (`exec`) and is stopped before the new program's
+    /// first instruction.
+    ///
+    /// The process keeps its pid. Everything else is new: threads, memory, loaded images
+    /// and debug registers, so nothing planted in or read from the old program may be used
+    /// again. A failed `exec` changes nothing and is not reported.
+    Exec
+    {
+        /// The new program's only thread.
+        thread: ThreadId,
+        /// Path of the new program, when the operating system can name it.
+        program: Option<PathBuf>,
+    },
+
     /// The process exited normally. Terminal: the backend is back in the no-process state.
     Exited
     {
@@ -112,6 +126,8 @@ pub enum StopEvent
     {
         /// Signal that terminated the process.
         signal: i32,
+        /// Why, when the platform knows more than the signal says.
+        detail: Option<String>,
     },
 
     /// Any other stop, carrying the operating system's raw reason as text.
@@ -136,10 +152,18 @@ impl StopEvent
             | Self::SingleStep { thread }
             | Self::Watchpoint { thread, .. }
             | Self::Signal { thread, .. }
+            | Self::Exec { thread, .. }
             | Self::Fault { thread, .. } => Some(*thread),
             Self::Interrupted { thread } | Self::Other { thread, .. } => *thread,
             Self::Exited { .. } | Self::Killed { .. } => None,
         }
+    }
+
+    /// A process ended by `signal`, with nothing more to say about it.
+    #[must_use]
+    pub fn killed(signal: i32) -> Self
+    {
+        Self::Killed { signal, detail: None }
     }
 
     /// The signal a forwarding resume would deliver for this stop: `Some` only for

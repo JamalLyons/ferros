@@ -128,6 +128,11 @@
 //! detaches, or before the debuggee exits, keeps the traps and the dead port
 //! (#1470).
 //!
+//! ## A replaced program
+//!
+//! After an `exec` the debuggee has a new task with the same pid. The loop follows it and
+//! reports the `SIGTRAP` that comes with it as `StopEvent::Exec` (#1394, see `exec.rs`).
+//!
 //! ## Port rights
 //!
 //! Each exception message carries a send right for the faulting thread and one for its
@@ -226,6 +231,11 @@ pub(crate) struct ExceptionSharedState
     pub(crate) birth: crate::birth::BirthPolicy,
     /// What the engine's traps replaced, for children forked with them (#1392).
     pub(crate) planted: PlantedTraps,
+    /// The task the process has since an `exec`, until the backend takes it over with
+    /// `StopEvent::Exec`. While set, `suspends` counts this task's suspends.
+    pub(crate) new_task: Option<NewTask>,
+    /// The `exec`s seen and followed, for the terminal event.
+    pub(crate) execs: ExecNotes,
     /// The loop holds a batch it could not publish because its `task_suspend` failed,
     /// and retries that suspend (#191). Set and cleared by the loop only.
     pub held_unsuspended: bool,
@@ -274,6 +284,7 @@ pub(crate) fn lock_shared(shared: &Mutex<ExceptionSharedState>) -> std::sync::Mu
 
 mod children;
 mod event;
+mod exec;
 #[cfg(any(test, feature = "test-util"))]
 mod fault_injector;
 #[cfg(not(any(test, feature = "test-util")))]
@@ -286,6 +297,8 @@ mod suspend;
 pub(crate) use children::PlantedTraps;
 use children::release_child;
 pub(crate) use event::{EXC_SOFT_SIGNAL, stop_event_from_exception, thread_state_flavor_for_arch};
+use exec::release_dead;
+pub(crate) use exec::{ExecNotes, NewTask};
 #[cfg(any(test, feature = "test-util"))]
 pub(crate) use fault_injector::set_single_step_while_suspended;
 #[cfg(any(test, feature = "test-util"))]
@@ -298,6 +311,7 @@ pub(crate) use messages::SavedExceptionPorts;
 pub(crate) use messages::get_exception_ports;
 use messages::*;
 pub(crate) use messages::{ExceptionLoopCommand, HeldException, RequeuedSignal, wake_loop};
+use run::ExceptionLoop;
 #[cfg(target_os = "macos")]
 pub(crate) use run::{answer_held_exceptions, release_held_exceptions, run_exception_loop};
 use stops::*;

@@ -188,7 +188,7 @@ fn remote_path(task: mach_port_t, mut address: u64) -> Result<PathBuf>
 }
 
 /// The path of the executable's vnode. It is unavailable once that file is unlinked.
-fn vnode_path(pid: ProcessId) -> Option<PathBuf>
+pub(crate) fn vnode_path(pid: ProcessId) -> Option<PathBuf>
 {
     libproc::libproc::proc_pid::pidpath(pid.raw() as i32).ok().map(PathBuf::from)
 }

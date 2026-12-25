@@ -989,7 +989,7 @@ fn r_relaunches_after_an_exit_and_asks_first_while_the_program_lives()
     assert_eq!(state.update(key(KeyCode::Char('y'))), vec![Cmd::Relaunch]);
 
     // The kill's exit does not answer the relaunch; the new entry stop does.
-    state.update(Msg::Engine(Update::Exited(StopEvent::Killed { signal: 9 })));
+    state.update(Msg::Engine(Update::Exited(StopEvent::killed(9))));
     assert_eq!(state.pending, Some(crate::tui::actions::run::Pending::Relaunch));
     state.update(Msg::Engine(breakpoint_stop(3, MAIN_THREAD)));
     assert_eq!(state.pending, None);
@@ -1068,7 +1068,7 @@ fn an_exit_shows_its_code_keeps_the_panes_dimmed_and_offers_relaunch()
 fn a_kill_shows_the_signal_that_ended_the_program()
 {
     let mut state = stopped().with_signal_names(|signal| (signal == 9).then_some("SIGKILL"));
-    state.update(Msg::Engine(Update::Exited(StopEvent::Killed { signal: 9 })));
+    state.update(Msg::Engine(Update::Exited(StopEvent::killed(9))));
     let screen = text(&render(&state, 120, 34));
     assert!(screen.contains("□ EXITED  killed by SIGKILL"), "{screen}");
 }

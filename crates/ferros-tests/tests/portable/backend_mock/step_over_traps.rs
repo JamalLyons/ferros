@@ -389,7 +389,7 @@ fn refused_step_out_continue_on_a_dying_target_reports_its_death()
     let mock = returning_to_breakpoint();
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
-    let killed = StopEvent::Killed { signal: 9 };
+    let killed = StopEvent::killed(9);
     mock.die_refusing_nth_resume(1, killed.clone(), Duration::from_millis(50));
     let _ = mock.take_calls();
     session

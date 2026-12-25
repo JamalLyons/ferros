@@ -476,6 +476,13 @@ impl Server
     fn exited(&mut self, stop: &StopEvent) -> io::Result<()>
     {
         self.threads.clear();
+        if let StopEvent::Killed {
+            signal,
+            detail: Some(why),
+        } = stop
+        {
+            self.console(&format!("ferros: the program was killed by signal {signal}: {why}\n"))?;
+        }
         if let StopEvent::Exited { code } = stop {
             self.send_event(
                 "exited",

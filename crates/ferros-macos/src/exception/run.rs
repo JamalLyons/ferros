@@ -97,6 +97,7 @@ pub(crate) fn run_exception_loop(
         events,
         faults,
         saved_ports,
+        exec_trap: None,
         deferred: std::collections::VecDeque::new(),
         retry: SuspendRetry::default(),
         frozen: Vec::new(),
@@ -136,25 +137,27 @@ enum ReceiveOutcome
 }
 
 #[cfg(target_os = "macos")]
-struct ExceptionLoop
+pub(super) struct ExceptionLoop
 {
     exception_port: mach_port_t,
-    task: mach_port_t,
-    pid: libc::pid_t,
+    pub(super) task: mach_port_t,
+    pub(super) pid: libc::pid_t,
     commands: mpsc::Receiver<ExceptionLoopCommand>,
     shared: Arc<Mutex<ExceptionSharedState>>,
-    architecture: Architecture,
-    events: mpsc::Sender<LoopEvent>,
-    faults: ReplyFaultInjector,
+    pub(super) architecture: Architecture,
+    pub(super) events: mpsc::Sender<LoopEvent>,
+    pub(super) faults: ReplyFaultInjector,
     // The debuggee's own exception ports, for children that inherited the backend's.
     saved_ports: Arc<SavedExceptionPorts>,
-    deferred: std::collections::VecDeque<(HeldException, StopEvent)>,
+    // Set from an `exec` until its SIGTRAP: the signals that came before it (`exec.rs`).
+    pub(super) exec_trap: Option<Vec<c_int>>,
+    pub(super) deferred: std::collections::VecDeque<(HeldException, StopEvent)>,
     // Consecutive failed `task_suspend`s of the batch now held at the front of
     // `deferred` (#191), the backoff between them and whether the loop gave up (#198);
     // reset once a suspend succeeds or the batch is released.
-    retry: SuspendRetry,
+    pub(super) retry: SuspendRetry,
     // Threads of that batch held with a `thread_suspend` (and a right) of their own.
-    frozen: Vec<thread_act_t>,
+    pub(super) frozen: Vec<thread_act_t>,
 }
 
 #[cfg(target_os = "macos")]
@@ -180,12 +183,14 @@ impl ExceptionLoop
                 ReceiveOutcome::Retry => continue,
                 ReceiveOutcome::PortClosed => break,
             };
-            let injected_batch = self.inject_test_races(snap.pending, &mut first);
+            // A stop still awaiting its Continue ended with the old program.
+            let pending = snap.pending && !matches!(first.1, StopEvent::Exec { .. });
+            let injected_batch = self.inject_test_races(pending, &mut first);
             let Some(first) = self.preserve_if_handshake(first) else {
                 continue;
             };
-            self.pause_stop_publication(snap.pending);
-            let Some(first) = self.defer_if_held_or_pending(snap.pending, popped, first) else {
+            self.pause_stop_publication(pending);
+            let Some(first) = self.defer_if_held_or_pending(pending, popped, first) else {
                 continue;
             };
             self.suspend_and_publish(first, injected_batch, popped, early);
@@ -302,14 +307,16 @@ impl ExceptionLoop
             let Some(request) = decode_request(&buffer) else {
                 return ReceiveOutcome::Retry;
             };
-            let generation = {
-                let mut state = lock_shared(&self.shared);
-                if self.consume_internally(&request, &mut state) {
-                    return ReceiveOutcome::Retry;
-                }
-                state.handshake_generation
+            let shared = Arc::clone(&self.shared);
+            let mut state = lock_shared(&shared);
+            self.follow_exec(&request, &mut state);
+            if self.consume_internally(&request, &mut state) {
+                return ReceiveOutcome::Retry;
+            }
+            let Some(stop) = self.hold(&request, &state) else {
+                return ReceiveOutcome::Retry;
             };
-            hold_exception(&request, self.architecture, generation)
+            stop
         };
         ReceiveOutcome::Received { first, popped, early }
     }
@@ -338,12 +345,13 @@ impl ExceptionLoop
         match receive_exception_with_timeout(self.exception_port, Some(timeout)) {
             Ok(buffer) => {
                 if let Some(request) = decode_request(&buffer) {
-                    let mut state = lock_shared(&self.shared);
-                    if !self.consume_internally(&request, &mut state) {
-                        let generation = state.handshake_generation;
-                        drop(state);
-                        self.deferred
-                            .push_back(hold_exception(&request, self.architecture, generation));
+                    let shared = Arc::clone(&self.shared);
+                    let mut state = lock_shared(&shared);
+                    self.follow_exec(&request, &mut state);
+                    if !self.consume_internally(&request, &mut state)
+                        && let Some(stop) = self.hold(&request, &state)
+                    {
+                        self.deferred.push_back(stop);
                         arrived = true;
                     }
                 }
@@ -514,7 +522,12 @@ impl ExceptionLoop
             // stop queued after its drain. Once a resume is preparing, a new stop is
             // still published and refused (G8): its decision cannot be taken yet.
             let mut state = lock_shared(&self.shared);
-            if held_quietly(&state) && first.0.soft_signal && !is_internal_stop(&first.0, &first.1, &state) {
+            // An `exec` is a stop of its own, whatever the target was stopped for before.
+            if held_quietly(&state)
+                && first.0.soft_signal
+                && !matches!(first.1, StopEvent::Exec { .. })
+                && !is_internal_stop(&first.0, &first.1, &state)
+            {
                 let (mut exception, event) = first;
                 if let Err(err) = prepare_stop(&mut exception, self.pid, &self.faults) {
                     let _ = self.events.send(Err(err));
@@ -624,12 +637,16 @@ impl ExceptionLoop
         // handshake's SIGSTOP still gets one, so a detach can complete its handshake
         // if the task can be suspended again.
         let skipped = (self.retry.gave_up || early) && state.handshake_signals.is_none();
-        let kr = self.acquire_task_suspend(handover, skipped);
+        let mut kr = self.acquire_task_suspend(handover, skipped);
         if kr == KERN_SUCCESS && !handover {
             state.suspends += 1;
         }
 
-        let stops = self.drain_batch(&mut state, first, injected_batch);
+        let (stops, replaced) = self.drain_batch(&mut state, first, injected_batch);
+        if replaced {
+            // The suspend above was the old task's; `follow_exec` suspended the new one.
+            kr = KERN_SUCCESS;
+        }
         tracing::trace!(stops = stops.len(), handover, skipped, kr, "task suspend for the batch");
         if kr != KERN_SUCCESS {
             self.handle_suspend_failure(&mut state, stops, kr, skipped, early);
@@ -669,27 +686,38 @@ impl ExceptionLoop
     }
 
     /// Collect `first`, any test-injected peer stops, any deferred stops, and all
-    /// non-blocking messages already queued on the exception port.
+    /// non-blocking messages already queued on the exception port. Returns whether the
+    /// process replaced its program meanwhile, which leaves only the new program's stops.
     fn drain_batch(
         &mut self,
         state: &mut ExceptionSharedState,
         first: (HeldException, StopEvent),
         injected_batch: Vec<(HeldException, StopEvent)>,
-    ) -> Vec<(HeldException, StopEvent)>
+    ) -> (Vec<(HeldException, StopEvent)>, bool)
     {
+        let mut replaced = false;
         let mut stops = vec![first];
         stops.extend(injected_batch);
         stops.extend(self.deferred.drain(..));
         // `task_suspend` returned, so threads that raised an exception at the same
         // moment have queued their messages: take them without blocking.
         while let Ok(buffer) = receive_exception(self.exception_port, true) {
-            if let Some(request) = decode_request(&buffer)
-                && !self.consume_internally(&request, state)
+            let Some(request) = decode_request(&buffer) else {
+                continue;
+            };
+            if self.follow_exec(&request, state) {
+                replaced = true;
+                for (exception, _) in stops.drain(..) {
+                    release_dead(exception);
+                }
+            }
+            if !self.consume_internally(&request, state)
+                && let Some(stop) = self.hold(&request, state)
             {
-                stops.push(hold_exception(&request, self.architecture, state.handshake_generation));
+                stops.push(stop);
             }
         }
-        stops
+        (stops, replaced)
     }
 
     /// Hold an unsuspended batch after `task_suspend` failed, update backoff retry

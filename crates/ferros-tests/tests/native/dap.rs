@@ -422,3 +422,62 @@ fn child_exits_stop_only_when_the_launch_asks()
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }
+
+/// A program that replaces itself stops once, as `exec`, with the new program's name; its
+/// breakpoint is verified there. A protected one ends with a console line that says why (#1394).
+#[test]
+fn a_replaced_program_stops_once_and_a_protected_one_is_explained()
+{
+    run(|t| {
+        let fixture = fixture!("exec_program");
+        let hello = fixture!("hello");
+        let start = |program: &str, tag: &str| {
+            let mut dap = DapClient::start();
+            assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+            let launch = dap.request("launch", json!({"program": fixture.path(), "args": ["exec", program, tag]}));
+            assert_eq!(launch["success"], true, "{launch}");
+            dap
+        };
+
+        let path = hello.path().display().to_string();
+        // A tag kills its processes when it goes.
+        let tag = t.tag();
+        let mut dap = start(&path, tag.as_str());
+        let set = dap.request(
+            "setBreakpoints",
+            json!({
+                "source": {"path": hello.source_path()},
+                "breakpoints": [{"line": hello.marker_line("hello_print")}],
+            }),
+        );
+        assert_eq!(set["body"]["breakpoints"][0]["verified"], false, "{set}");
+        let done = dap.request("configurationDone", Value::Null);
+        assert_eq!(done["success"], true, "{done}");
+        let changed = dap.wait_event("breakpoint");
+        assert_eq!(changed["body"]["breakpoint"]["verified"], true, "{changed}");
+        let stopped = dap.wait_event("stopped");
+        assert_eq!(stopped["body"]["reason"], "exec", "{stopped}");
+        assert_eq!(stopped["body"]["text"], format!("new program {path}"), "{stopped}");
+        dap.request("continue", json!({"threadId": stopped["body"]["threadId"]}));
+        let stopped = dap.wait_event("stopped");
+        assert_eq!(stopped["body"]["reason"], "breakpoint", "{stopped}");
+        dap.request("continue", json!({"threadId": stopped["body"]["threadId"]}));
+        assert_eq!(dap.wait_event("exited")["body"]["exitCode"], 0);
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+
+        let mut dap = start("/usr/bin/true", tag.as_str());
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+        dap.wait_event("terminated");
+        assert!(
+            dap.received().iter().any(|message| {
+                message["body"]["category"] == "console"
+                    && message["body"]["output"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("/usr/bin/true") && text.contains("protects"))
+            }),
+            "{:#?}",
+            dap.received()
+        );
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}

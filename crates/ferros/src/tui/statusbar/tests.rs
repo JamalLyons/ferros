@@ -232,8 +232,17 @@ fn an_exit_shows_its_code_or_signal()
     let mut state = stopped().with_signal_names(names);
     state.update(Msg::Engine(Update::Exited(StopEvent::Exited { code: 0 })));
     assert!(bar(&state, 80).contains("□ EXITED  code 0"), "{}", bar(&state, 80));
-    state.update(Msg::Engine(Update::Exited(StopEvent::Killed { signal: 9 })));
+    state.update(Msg::Engine(Update::Exited(StopEvent::killed(9))));
     assert!(bar(&state, 80).contains("□ EXITED  killed by SIGKILL"), "{}", bar(&state, 80));
+    state.update(Msg::Engine(Update::Exited(StopEvent::Killed {
+        signal: 5,
+        detail: Some("it did".into()),
+    })));
+    assert!(
+        bar(&state, 80).contains("□ EXITED  killed by signal 5: it did"),
+        "{}",
+        bar(&state, 80)
+    );
     assert!(!bar(&state, 200).contains("#0"), "no frame once the program ended");
 }
 

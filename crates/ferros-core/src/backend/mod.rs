@@ -252,6 +252,13 @@ pub trait Backend: Send
     /// the target runs again: after an event, call `wait(Some(Duration::ZERO))` repeatedly
     /// to drain them; `Ok(None)` then means none is pending.
     ///
+    /// [`StopEvent::Exec`] means the target replaced its program. Until `wait` returns it
+    /// the backend must not let a call touch the new program: the engine still means the old
+    /// one. Afterwards every call is about the new program, stopped as after
+    /// [`launch`](Self::launch), and the debug registers are clear. Stops of the old program
+    /// still queued are dropped. A call that comes too late for the old program returns
+    /// [`BackendError::StopPending`].
+    ///
     /// While the target is *Stopped* with nothing pending, a finite timeout returns
     /// `Ok(None)` after at most that timeout (possibly immediately). A process that died
     /// while *Stopped* counts as a pending terminal event: `wait` checks for it and
@@ -831,7 +838,7 @@ mod tests
                 false,
             ),
             (StopEvent::Exited { code: 0 }, None, true),
-            (StopEvent::Killed { signal: 9 }, None, true),
+            (StopEvent::killed(9), None, true),
         ];
         for (event, thread, terminal) in cases {
             assert_eq!(event.thread(), thread, "{event:?}");

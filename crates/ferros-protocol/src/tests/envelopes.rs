@@ -524,6 +524,7 @@ fn every_event_type()
                 reason: ExitReason::Exited,
                 exit_code: Some(0),
                 signal: None,
+                detail: None,
             }),
             "exited",
             r#"{"reason":"exited","exit_code":0,"signal":null}"#.into(),

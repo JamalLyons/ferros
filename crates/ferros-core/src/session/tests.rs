@@ -96,6 +96,9 @@ mod logical;
 #[path = "tests/passthrough.rs"]
 mod passthrough;
 
+#[path = "tests/replaced_program.rs"]
+mod replaced_program;
+
 #[path = "tests/resume_wait.rs"]
 mod resume_wait;
 

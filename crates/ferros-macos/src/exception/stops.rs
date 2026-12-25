@@ -335,7 +335,8 @@ pub(super) fn preserve_handshake_stop(
             prepare_stop(&mut exception, pid, faults)?;
             state.handshake_signals.as_mut().expect("active handshake").push(queued);
         } else {
-            reply_to_held(&mut exception, faults)?;
+            // Answers a fault, and drops the SIGTRAP of an `exec`.
+            prepare_stop(&mut exception, pid, faults)?;
         }
         Ok(())
     })();

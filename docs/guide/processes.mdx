@@ -101,6 +101,37 @@ Ferros debugs the one process you launched or attached to. A child it starts run
 
 A forked child that is still running when the session ends is the exception: if it then reaches a place where a breakpoint was set when it was forked, macOS ends it with `SIGTRAP` ([#1470](https://github.com/JamalLyons/ferros/issues/1470)). Programs that move to the background this way are affected.
 
+### Programs that call `exec`
+
+A program can replace itself with another one and keep its pid, as launchers such as Homebrew's `python3` and Rust's `CommandExt::exec` do. Ferros stops once, before the new program's first instruction:
+
+```text
+(ferros) break main
+breakpoint 1 at 0x104b267b8: launcher::main at src/main.rs:3
+(ferros) continue
+stopped: breakpoint 1 at 0x104b267b8 (thread 3843)
+  launcher::main at src/main.rs:3
+(ferros) continue
+stopped: exec: new program /usr/local/bin/server (thread 3019)
+(ferros) continue
+stopped: breakpoint 1 at 0x1028bae40 (thread 3019)
+  server::main at src/main.rs:11
+```
+
+- `file:line` and function breakpoints are looked up again in the new program. One that is not there stays in the list as pending.
+- Address breakpoints and watchpoints belong to the old program and are deleted.
+- `next`, `step` and `finish` over the call end at this stop.
+- `run`, after the program has ended, starts the original program again.
+- When `exec` fails, for example because the file does not exist, nothing changes and Ferros does not stop.
+
+macOS protects its own programs, such as `/bin/sh` and `/usr/bin/env`, from debuggers. It ends a debugged process that replaces itself with one, and Ferros says so ([#1477](https://github.com/JamalLyons/ferros/issues/1477)):
+
+```text
+process killed by signal 5: it replaced itself with /bin/sh (exec), which macOS protects from debuggers, so the new program could not start under ferros
+```
+
+A child process is not affected: it can `exec` anything.
+
 ## Interrupting
 
 **Ctrl-C** never ends `ferros`. While the program runs (`continue`, `run`, `stepi`), it interrupts the program and returns to the prompt with `stopped: interrupted`. At an interactive prompt it discards the line.

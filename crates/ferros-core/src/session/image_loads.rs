@@ -57,7 +57,9 @@ impl ImageLoadHook
 
 impl Session
 {
-    /// Pending logical breakpoints that resolved since the last call, in id order.
+    /// Pending logical breakpoints that resolved since the last call, in id order. After the
+    /// process replaced its program ([`StopEvent::Exec`](crate::StopEvent::Exec)), every
+    /// logical breakpoint, as it stands in the new one.
     ///
     /// Image-load resolution happens while the program keeps running, so a front end takes
     /// these while it waits, alongside [`Session::take_logpoint_messages`].

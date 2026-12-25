@@ -3,6 +3,7 @@
 
 mod attached_drop;
 mod detach;
+mod exec;
 mod holder;
 mod launch_exit;
 mod passed_signals;
@@ -28,6 +29,13 @@ pub(crate) fn signal(pid: u32, name: &str)
             .expect("kill command")
             .success()
     );
+}
+
+/// A program that calls `exec` ends as the new program does (issue #1394).
+#[test]
+fn exec_keeps_the_program_alive()
+{
+    exec::with_every_kind_of_old_site();
 }
 
 pub(crate) fn assert_reaped(pid: u32)

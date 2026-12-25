@@ -1298,3 +1298,52 @@ fn continue_show_prints_the_bundle_under_the_stop()
         assert!(!plain.contains("locals:"), "{plain}");
     });
 }
+
+/// The REPL and `--json` report a replaced program once, and say why a protected one ended
+/// (#1394).
+#[test]
+fn a_replaced_program_is_reported_once_in_text_and_json()
+{
+    run(|t| {
+        let fixture = fixture!("exec_program");
+        let new = fixture!("exit_code").path().display().to_string();
+        let ferros = |mode: &str, program: &str| {
+            let output = transcript::ferros_command()
+                .args(["launch", mode])
+                .args(["-c", "continue"].repeat(2))
+                .arg(fixture.path())
+                .args(["--", "exec", program])
+                .arg(t.tag().as_str())
+                .stdin(Stdio::null())
+                .output()
+                .expect("run ferros launch");
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+
+        let text = ferros("--no-tui", &new);
+        assert_eq!(text.matches("stopped: ").count(), 1, "{text}");
+        assert!(text.contains(&format!("stopped: exec: new program {new} (thread ")), "{text}");
+        assert!(text.contains("process exited with status 7"), "{text}");
+
+        let json = ferros("--json", &new);
+        let stops: Vec<serde_json::Value> = json
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("a JSON line"))
+            .filter(|message: &serde_json::Value| message["type"] == "stop")
+            .collect();
+        let [exec, exited] = &stops[..] else {
+            panic!("expected two stops:\n{json}");
+        };
+        assert_eq!(exec["data"]["reason"], "exec", "{exec}");
+        assert_eq!(exec["data"]["terminal"], false, "{exec}");
+        assert_eq!(exec["data"]["detail"], new, "{exec}");
+        assert!(exec["data"]["pc"].is_string(), "{exec}");
+        assert_eq!(exited["data"]["exit_code"], 7, "{exited}");
+
+        let text = ferros("--no-tui", "/usr/bin/true");
+        assert!(
+            text.contains("process killed by signal 5: it replaced itself with /usr/bin/true (exec), which macOS protects"),
+            "{text}"
+        );
+    });
+}

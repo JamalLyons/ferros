@@ -65,6 +65,7 @@ fn exited()
             reason: ExitReason::Exited,
             exit_code: Some(0),
             signal: None,
+            detail: None,
         },
         r#"{"reason":"exited","exit_code":0,"signal":null}"#,
     );
@@ -73,8 +74,18 @@ fn exited()
             reason: ExitReason::Killed,
             exit_code: None,
             signal: Some(9),
+            detail: None,
         },
         r#"{"reason":"killed","exit_code":null,"signal":9}"#,
+    );
+    golden(
+        &Exited {
+            reason: ExitReason::Killed,
+            exit_code: None,
+            signal: Some(5),
+            detail: Some("why".into()),
+        },
+        r#"{"reason":"killed","exit_code":null,"signal":5,"detail":"why"}"#,
     );
 }
 

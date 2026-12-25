@@ -179,6 +179,13 @@ fn stopped_bodies_follow_the_design_mapping()
         &body(StopEvent::Interrupted { thread: None }),
         r#"{"reason":"pause","allThreadsStopped":true}"#,
     );
+    golden(
+        &body(StopEvent::Exec {
+            thread,
+            program: Some("/bin/new".into()),
+        }),
+        r#"{"reason":"exec","threadId":259,"allThreadsStopped":true,"text":"new program /bin/new"}"#,
+    );
     let other = body(StopEvent::Other {
         thread: Some(thread),
         reason: "odd".into(),
@@ -186,7 +193,7 @@ fn stopped_bodies_follow_the_design_mapping()
     assert_eq!((other.reason, other.text.as_deref()), (StoppedReason::Pause, Some("odd")));
 
     assert_eq!(StoppedEventBody::from_stop(&StopEvent::Exited { code: 0 }), None);
-    assert_eq!(StoppedEventBody::from_stop(&StopEvent::Killed { signal: 9 }), None);
+    assert_eq!(StoppedEventBody::from_stop(&StopEvent::killed(9)), None);
     golden(
         &StoppedEventBody::entry(Some(thread)),
         r#"{"reason":"entry","threadId":259,"allThreadsStopped":true}"#,

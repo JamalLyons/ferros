@@ -237,12 +237,14 @@ impl Session
         }
         let request = self.prepare_signals(ResumeRequest::continue_all(), signal_policy);
         self.interrupt_requested = false;
-        self.deferred = self.continue_after_drain(&request, signal_policy)?;
+        let started = self.continue_after_drain(&request, signal_policy);
+        self.deferred = self.or_replaced(started)?;
         self.state = SessionState::Running;
         self.last_stop = None;
         self.reset_selected_frame();
         self.invalidate_stack_cache();
-        self.drive_step_overs()
+        let driven = self.drive_step_overs();
+        self.defer_replaced(driven)
     }
 
     /// Transfer the last reported signal into the held list once, leaving the stop
@@ -312,7 +314,7 @@ impl Session
     ///
     /// The backend reports no terminal event for a kill, so the session makes one:
     /// afterwards it is [`SessionState::Exited`], [`last_stop`](Self::last_stop) is
-    /// `StopEvent::Killed { signal: SIGKILL }` (also the return value), and the pid,
+    /// `StopEvent::killed(SIGKILL)` (also the return value), and the pid,
     /// threads, selection and breakpoint table are cleared. Traps are not restored: the
     /// memory that held them is gone.
     ///
@@ -351,7 +353,7 @@ impl Session
             self.last_stop = None;
             return Err(err.into());
         }
-        let event = StopEvent::Killed { signal: SIGKILL };
+        let event = StopEvent::killed(SIGKILL);
         self.last_stop = Some(event.clone());
         Ok(event)
     }
@@ -410,6 +412,8 @@ impl Session
     fn wait_until(&mut self, started: Instant, timeout: Option<Duration>) -> Result<Option<StopEvent>>
     {
         let mut first = true;
+        // Changes a caller has not taken yet end no wait but the one that made them.
+        let known_changes = self.breakpoint_changes.len();
         loop {
             let remaining = if first {
                 timeout
@@ -439,7 +443,8 @@ impl Session
                 return Ok(None);
             };
             tracing::trace!(?event, "backend stop");
-            match self.finish_step(event) {
+            let finished = self.finish_step(event);
+            match self.or_replaced(finished) {
                 Ok(Some(event)) => {
                     let event = self.handle_stop(event);
                     tracing::debug!(?event, "reporting stop");
@@ -453,7 +458,7 @@ impl Session
                     // of at the end of its wait.
                     if timeout.is_some()
                         && (!self.logpoint_messages.is_empty()
-                            || !self.breakpoint_changes.is_empty()
+                            || self.breakpoint_changes.len() > known_changes
                             || started.elapsed() >= timeout.unwrap_or_default())
                     {
                         return Ok(None);
@@ -495,6 +500,9 @@ impl Session
         self.state = SessionState::Stopped;
         self.last_signal_taken = false;
         self.sync_threads(event.thread());
+        if matches!(event, StopEvent::Exec { .. }) {
+            self.begin_replaced_program();
+        }
         let event = match event {
             StopEvent::Breakpoint { thread, pc } if self.panic_trap_enabled_at(pc) => {
                 let message = self.read_panic_message(thread);

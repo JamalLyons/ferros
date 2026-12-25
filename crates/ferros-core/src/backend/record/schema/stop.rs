@@ -1,5 +1,7 @@
 //! Serializable stop-event and backend-error types for backend traces.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{BackendError, FaultKind, StopEvent};
@@ -107,6 +109,14 @@ pub enum TraceStopEvent
         /// Thread chosen to report the stop, if any.
         thread: Option<u64>,
     },
+    /// The process replaced its program.
+    Exec
+    {
+        /// The new program's only thread.
+        thread: u64,
+        /// Path of the new program, if known.
+        program: Option<PathBuf>,
+    },
     /// Process exited normally.
     Exited
     {
@@ -118,6 +128,9 @@ pub enum TraceStopEvent
     {
         /// Terminating signal number.
         signal: i32,
+        /// What the platform knows beyond the signal, if anything.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     /// Any other stop reason.
     Other
@@ -160,8 +173,15 @@ impl From<&StopEvent> for TraceStopEvent
             StopEvent::Interrupted { thread } => Self::Interrupted {
                 thread: thread.map(|id| id.raw()),
             },
+            StopEvent::Exec { thread, program } => Self::Exec {
+                thread: thread.raw(),
+                program: program.clone(),
+            },
             StopEvent::Exited { code } => Self::Exited { code: *code },
-            StopEvent::Killed { signal } => Self::Killed { signal: *signal },
+            StopEvent::Killed { signal, detail } => Self::Killed {
+                signal: *signal,
+                detail: detail.clone(),
+            },
             StopEvent::Other { thread, reason } => Self::Other {
                 thread: thread.map(|id| id.raw()),
                 reason: reason.clone(),
@@ -203,8 +223,12 @@ impl From<TraceStopEvent> for StopEvent
             TraceStopEvent::Interrupted { thread } => Self::Interrupted {
                 thread: thread.map(ThreadId::new),
             },
+            TraceStopEvent::Exec { thread, program } => Self::Exec {
+                thread: ThreadId::new(thread),
+                program,
+            },
             TraceStopEvent::Exited { code } => Self::Exited { code },
-            TraceStopEvent::Killed { signal } => Self::Killed { signal },
+            TraceStopEvent::Killed { signal, detail } => Self::Killed { signal, detail },
             TraceStopEvent::Other { thread, reason } => Self::Other {
                 thread: thread.map(ThreadId::new),
                 reason,

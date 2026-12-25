@@ -405,10 +405,7 @@ fn ordinary_signals_do_not_release_a_signal_stop()
             assert_eq!(d.state(), SessionState::Stopped);
             signal(pid, "-9");
             assert_reaped(pid);
-            assert_eq!(
-                d.wait(Some(TIMEOUT)).expect("terminal event"),
-                Some(StopEvent::Killed { signal: 9 })
-            );
+            assert_eq!(d.wait(Some(TIMEOUT)).expect("terminal event"), Some(StopEvent::killed(9)));
             assert_eq!(d.state(), SessionState::Exited);
         }
     });

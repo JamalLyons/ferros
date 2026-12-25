@@ -22,7 +22,7 @@
 //!
 //! - `---- Line plan ----`: `Mode`, `RunTo`, `LinePlan` and its site queries.
 //! - `---- Public steps ----`: `step_over`, `step_into`, `step_out` and their `_for` forms.
-//! - `---- Starting and running ----`: `start_line_step`, `on_stepped_line`, `step_avoids`,
+//! - `---- Starting and running ----`: `line_step`, `start_line_step`, `on_stepped_line`, `step_avoids`,
 //!   inline-frame queries, `line_ranges`, `advance_line`, `run_line_to`,
 //!   `run_over_request`, `continue_line_thread`.
 //! - `---- Stops and cleanup ----`: site release, `exit_stepped_in_line`, `run_on`,
@@ -213,7 +213,7 @@ impl Session
     /// `thread` is not one of the process's threads.
     pub fn step_over_for(&mut self, thread: ThreadId) -> Result<()>
     {
-        self.start_line_step(thread, Mode::Over)
+        self.line_step(thread, Mode::Over)
     }
 
     /// Advance the selected thread into a call that has source information.
@@ -250,7 +250,7 @@ impl Session
     /// As for [`step_over_for`](Self::step_over_for).
     pub fn step_into_for(&mut self, thread: ThreadId) -> Result<()>
     {
-        self.start_line_step(thread, Mode::Into)
+        self.line_step(thread, Mode::Into)
     }
 
     /// Run the selected thread to its caller, using the caller's SP to distinguish
@@ -296,10 +296,16 @@ impl Session
     /// `thread` is not one of the process's threads.
     pub fn step_out_for(&mut self, thread: ThreadId) -> Result<()>
     {
-        self.start_line_step(thread, Mode::Out)
+        self.line_step(thread, Mode::Out)
     }
 
     // ---- Starting and running ----
+
+    fn line_step(&mut self, thread: ThreadId, mode: Mode) -> Result<()>
+    {
+        let started = self.start_line_step(thread, mode);
+        self.defer_replaced(started)
+    }
 
     #[tracing::instrument(level = "debug", name = "line_step", skip(self), fields(thread = thread.raw()))]
     fn start_line_step(&mut self, thread: ThreadId, mode: Mode) -> Result<()>

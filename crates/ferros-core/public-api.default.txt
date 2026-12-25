@@ -166,6 +166,9 @@ pub ferros_core::backend::StdioSpec::Path(std::path::PathBuf)
 pub ferros_core::backend::StopEvent::Breakpoint
 pub ferros_core::backend::StopEvent::Breakpoint::pc: ferros_core::Address
 pub ferros_core::backend::StopEvent::Breakpoint::thread: ferros_core::ThreadId
+pub ferros_core::backend::StopEvent::Exec
+pub ferros_core::backend::StopEvent::Exec::program: core::option::Option<std::path::PathBuf>
+pub ferros_core::backend::StopEvent::Exec::thread: ferros_core::ThreadId
 pub ferros_core::backend::StopEvent::Exited
 pub ferros_core::backend::StopEvent::Exited::code: i32
 pub ferros_core::backend::StopEvent::Fault
@@ -175,6 +178,7 @@ pub ferros_core::backend::StopEvent::Fault::thread: ferros_core::ThreadId
 pub ferros_core::backend::StopEvent::Interrupted
 pub ferros_core::backend::StopEvent::Interrupted::thread: core::option::Option<ferros_core::ThreadId>
 pub ferros_core::backend::StopEvent::Killed
+pub ferros_core::backend::StopEvent::Killed::detail: core::option::Option<alloc::string::String>
 pub ferros_core::backend::StopEvent::Killed::signal: i32
 pub ferros_core::backend::StopEvent::Other
 pub ferros_core::backend::StopEvent::Other::reason: alloc::string::String
@@ -194,6 +198,7 @@ pub ferros_core::backend::StopEvent::Watchpoint::thread: ferros_core::ThreadId
 impl ferros_core::StopEvent
 pub fn ferros_core::StopEvent::deliverable_signal(&self) -> core::option::Option<(ferros_core::ThreadId, i32)>
 pub fn ferros_core::StopEvent::is_terminal(&self) -> bool
+pub fn ferros_core::StopEvent::killed(i32) -> Self
 pub fn ferros_core::StopEvent::thread(&self) -> core::option::Option<ferros_core::ThreadId>
 pub enum ferros_core::backend::ThreadAction
 pub ferros_core::backend::ThreadAction::Continue
@@ -1803,6 +1808,9 @@ pub fn ferros_core::StepFilter::from_str(&str) -> core::result::Result<Self, Sel
 pub ferros_core::StopEvent::Breakpoint
 pub ferros_core::StopEvent::Breakpoint::pc: ferros_core::Address
 pub ferros_core::StopEvent::Breakpoint::thread: ferros_core::ThreadId
+pub ferros_core::StopEvent::Exec
+pub ferros_core::StopEvent::Exec::program: core::option::Option<std::path::PathBuf>
+pub ferros_core::StopEvent::Exec::thread: ferros_core::ThreadId
 pub ferros_core::StopEvent::Exited
 pub ferros_core::StopEvent::Exited::code: i32
 pub ferros_core::StopEvent::Fault
@@ -1812,6 +1820,7 @@ pub ferros_core::StopEvent::Fault::thread: ferros_core::ThreadId
 pub ferros_core::StopEvent::Interrupted
 pub ferros_core::StopEvent::Interrupted::thread: core::option::Option<ferros_core::ThreadId>
 pub ferros_core::StopEvent::Killed
+pub ferros_core::StopEvent::Killed::detail: core::option::Option<alloc::string::String>
 pub ferros_core::StopEvent::Killed::signal: i32
 pub ferros_core::StopEvent::Other
 pub ferros_core::StopEvent::Other::reason: alloc::string::String
@@ -1831,6 +1840,7 @@ pub ferros_core::StopEvent::Watchpoint::thread: ferros_core::ThreadId
 impl ferros_core::StopEvent
 pub fn ferros_core::StopEvent::deliverable_signal(&self) -> core::option::Option<(ferros_core::ThreadId, i32)>
 pub fn ferros_core::StopEvent::is_terminal(&self) -> bool
+pub fn ferros_core::StopEvent::killed(i32) -> Self
 pub fn ferros_core::StopEvent::thread(&self) -> core::option::Option<ferros_core::ThreadId>
 pub enum ferros_core::SymbolLanguage
 pub ferros_core::SymbolLanguage::C

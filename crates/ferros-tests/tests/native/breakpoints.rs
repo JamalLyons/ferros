@@ -435,12 +435,7 @@ fn write_memory_over_a_breakpoint_keeps_it_armed()
         assert_eq!(raw(&mut d, tick), NOP, "remove restored the stale original bytes");
 
         // Its code was changed: never run it on.
-        assert_eq!(
-            d.kill().expect("kill"),
-            StopEvent::Killed {
-                signal: ferros_core::SIGKILL
-            }
-        );
+        assert_eq!(d.kill().expect("kill"), StopEvent::killed(ferros_core::SIGKILL));
     });
 }
 

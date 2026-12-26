@@ -528,9 +528,29 @@ values-bundle:
 # Does not change the committed pin. Refuses to move a submodule with local changes or commits
 # not on origin/trunk. Fetches every run; skips the checkout and install.sh when origin/trunk
 # has not moved since the last install. Runs from the SessionStart hook in .claude/settings.json.
+# With `git config ferros.agentSkillsDir <path>`, the global links point to that Agent-Skills clone
+# instead and the submodule is left alone. The clone is fast-forwarded only when it is clean and on
+# trunk; otherwise it stays as it is, because someone is working in it.
 skills-sync:
     #!/usr/bin/env sh
     set -eu
+    if clone=$(git config --type=path --get ferros.agentSkillsDir); then
+        if [ ! -f "$clone/install.sh" ]; then
+            echo "skills-sync: ferros.agentSkillsDir is $clone, which has no install.sh" >&2
+            exit 1
+        fi
+        if [ "$(git -C "$clone" branch --show-current)" != trunk ]; then
+            echo "skills-sync: $clone is not on trunk; not pulling"
+        elif [ -n "$(git -C "$clone" status --porcelain)" ]; then
+            echo "skills-sync: $clone has local changes; not pulling"
+        elif ! { git -C "$clone" fetch --quiet origin trunk && git -C "$clone" merge --quiet --ff-only FETCH_HEAD; }; then
+            echo "skills-sync: could not fast-forward $clone; not pulling"
+        fi
+        echo "skills-sync: $clone at $(git -C "$clone" rev-parse --short HEAD)"
+        # Every run, not only after a pull: an older worktree's skills-sync can point the links back
+        # at the submodule.
+        exec bash "$clone/install.sh" --replace-links
+    fi
     common=$(git rev-parse --path-format=absolute --git-common-dir)
     primary=$(dirname "$common")
     sub="$primary/vendor/agent-skills"

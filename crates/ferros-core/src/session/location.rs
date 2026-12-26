@@ -63,6 +63,7 @@ use std::sync::Arc;
 use super::Session;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::functions::normalized_path;
+use crate::symbols::lines::absolute_match;
 use crate::symbols::{BinaryImage, LineAddresses, SourceLookupError, SymbolFrame};
 use crate::types::Address;
 use crate::types::origin::{is_dependency_source, normalize_path};
@@ -72,7 +73,8 @@ use crate::types::origin::{is_dependency_source, normalize_path};
 pub enum BreakpointLocation
 {
     /// A source line. `file` is a full path or a path suffix matched on component
-    /// boundaries (`main.rs`, `src/main.rs`); `line` is 1-based.
+    /// boundaries (`main.rs`, `src/main.rs`); `line` is 1-based. A full path also finds a
+    /// file the debug info records under a relative path the full path ends in.
     Line
     {
         /// The file, as given.
@@ -432,10 +434,10 @@ type FoundLine = (Arc<BinaryImage>, Option<PathBuf>, LineAddresses);
 ///
 /// The images are one search: `file` must name one source path across them all; two
 /// different paths are [`SourceLookupError::AmbiguousFile`], like two in one image, except
-/// that dependency sources drop out when one of the paths is the program's own. The
-/// path's sites are the main executable's when it has the path, else those of every
-/// library that has it. An
-/// image where `file` names no path is skipped, and so is a library whose debug info cannot
+/// that an absolute `file` keeps only its closest match (the equal path, else the longest
+/// relative one), and that dependency sources drop out when one of the paths is the
+/// program's own. The path's sites are the main executable's when it has the path, else
+/// those of every library that has it. An image where `file` names no path is skipped, and so is a library whose debug info cannot
 /// be read. When no image has code for `line`, the first such image's
 /// [`SourceLookupError::NoCodeAtOrAfterLine`] or
 /// [`SourceLookupError::NoCodeInEnclosingFunction`] is returned.
@@ -447,7 +449,8 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
     }
     let mut found = Vec::new();
     let mut paths = BTreeSet::new();
-    let mut no_code = None;
+    // The path of each image that has the file but no code for `line`, and its error.
+    let mut no_code = Vec::new();
     for image in images {
         match image.symbols.line_addresses(file, line) {
             Ok(addresses) => {
@@ -457,33 +460,27 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
             Err(SourceLookupError::UnknownFile { .. }) => {}
             Err(SourceLookupError::AmbiguousFile { candidates, .. }) => paths.extend(candidates),
             Err(
-                error
-                @ (SourceLookupError::NoCodeAtOrAfterLine { .. } | SourceLookupError::NoCodeInEnclosingFunction { .. }),
+                ref error @ (SourceLookupError::NoCodeAtOrAfterLine { file: ref path, .. }
+                | SourceLookupError::NoCodeInEnclosingFunction { file: ref path, .. }),
             ) => {
-                if let SourceLookupError::NoCodeAtOrAfterLine { file: path, .. }
-                | SourceLookupError::NoCodeInEnclosingFunction { file: path, .. } = &error
-                {
-                    paths.insert(path.clone());
-                }
-                no_code.get_or_insert(error);
+                paths.insert(path.clone());
+                no_code.push((path.clone(), error.clone()));
             }
             Err(error) if image.library.is_none() => return Err(error.into()),
             Err(error) => skip_library(image, &error),
         }
     }
-    // Issue #772: across images too, the program's own files win over dependency sources.
-    if paths.len() > 1 && paths.iter().any(|path| !is_dependency_source(path)) {
-        paths.retain(|path| !is_dependency_source(path));
-        found.retain(|(_, _, addresses)| !is_dependency_source(&addresses.file));
-        if let Some(
-            SourceLookupError::NoCodeAtOrAfterLine { file: path, .. }
-            | SourceLookupError::NoCodeInEnclosingFunction { file: path, .. },
-        ) = &no_code
-            && is_dependency_source(path)
-        {
-            no_code = None;
-        }
+    // Issue #1451: across images too, an absolute path takes its closest match.
+    if file.starts_with('/') {
+        let closest = paths.iter().max_by_key(|path| absolute_match(file, path)).cloned();
+        paths.retain(|path| Some(path) == closest.as_ref());
     }
+    // Issue #772: across images too, the program's own files win over dependency sources.
+    if paths.iter().any(|path| !is_dependency_source(path)) {
+        paths.retain(|path| !is_dependency_source(path));
+    }
+    found.retain(|(_, _, addresses)| paths.contains(&addresses.file));
+    no_code.retain(|(path, _)| paths.contains(path));
     if paths.len() > 1 {
         return Err(SourceLookupError::AmbiguousFile {
             query: file.to_owned(),
@@ -492,7 +489,10 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
         .into());
     }
     if found.is_empty() {
-        let error = no_code.unwrap_or_else(|| SourceLookupError::UnknownFile { query: file.to_owned() });
+        let error = no_code.into_iter().next().map_or_else(
+            || SourceLookupError::UnknownFile { query: file.to_owned() },
+            |(_, error)| error,
+        );
         return Err(error.into());
     }
     prefer_main_executable(&mut found, |(_, library, _)| library.is_none());

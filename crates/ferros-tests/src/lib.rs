@@ -14,6 +14,8 @@ pub mod harness;
 pub mod host_policy;
 #[cfg(target_os = "macos")]
 mod isolation;
+#[cfg(target_os = "macos")]
+pub mod relative_paths;
 pub mod scratch;
 #[cfg(target_os = "macos")]
 mod staging;

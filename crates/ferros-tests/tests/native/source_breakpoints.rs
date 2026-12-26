@@ -19,6 +19,7 @@ use ferros_core::{
 };
 use ferros_tests::arm64::TRAP;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::relative_paths::{Member, RelativePaths};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::symbols::function_address;
 use ferros_tests::transcript::{self, Interactive, normalize};
@@ -1065,5 +1066,93 @@ fn stripped_host_stops_in_loaded_library()
             run.stdout.contains("input: u64 = 5\n") || run.stdout.contains("input = 5\n"),
             "{run:?}"
         );
+    });
+}
+
+/// Issue #1451: when the debug info records `src/main.rs`, as a `trim-paths` build does,
+/// `break /abs/src/main.rs:<line>` stops there. Of two crates that both have a
+/// `src/main.rs`, the longest recorded path the query ends in is the one. An absolute path
+/// to a file the program does not have stays pending with the usual reason.
+#[test]
+fn absolute_path_matches_a_relative_debug_info_path()
+{
+    run_cli(|t| {
+        let built = RelativePaths::build(t, Member::Relative);
+        let (main, in_main) = built.location("src/main.rs", "in_main");
+        let (member, in_member) = built.location("member/src/main.rs", "in_member");
+        let missing = built.directory.join("src/missing.rs").display().to_string();
+        let breaks =
+            [(&main, in_main), (&member, in_member), (&missing, 1)].map(|(file, line)| format!("break {file}:{line}"));
+        let mut commands: Vec<&str> = breaks.iter().map(String::as_str).collect();
+        commands.extend(["continue"; 3]);
+        let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &commands);
+        assert!(run.status.success(), "{run:?}");
+        assert!(
+            run.stdout.contains(&format!(
+                "breakpoint 3 at {missing}:1 (pending: no source file matching `{missing}` has line information in the \
+                 loaded images; it may resolve when a library loads)"
+            )),
+            "{run:?}"
+        );
+        // Each stop banner is followed by its position.
+        let lines: Vec<&str> = run.stdout.lines().collect();
+        let stops: Vec<(&str, &str)> = lines
+            .windows(2)
+            .filter(|pair| pair[0].starts_with("stopped: "))
+            .map(|pair| (pair[0], pair[1].trim()))
+            .collect();
+        let [first, second] = stops[..] else {
+            panic!("expected two stops: {run:?}");
+        };
+        assert!(first.0.starts_with("stopped: breakpoint 2 at "), "{run:?}");
+        assert_eq!(first.1, format!("member_add at member/src/main.rs:{in_member}"), "{run:?}");
+        assert!(second.0.starts_with("stopped: breakpoint 1 at "), "{run:?}");
+        assert_eq!(second.1, format!("app::main at src/main.rs:{in_main}"), "{run:?}");
+        assert!(run.stdout.contains("process exited with status 0"), "{run:?}");
+    });
+}
+
+/// Issue #1451: an equal absolute path wins over a relative path that also fits. Both
+/// files are in one program: `<dir>/member/src/main.rs` and `src/main.rs`.
+#[test]
+fn equal_absolute_path_wins_over_a_relative_one()
+{
+    harness::run(|t| {
+        let built = RelativePaths::build(t, Member::Absolute);
+        let (file, line) = built.location("member/src/main.rs", "in_member");
+        let mut d = t.launch(&built.fixture);
+        let id = set(
+            &mut d,
+            BreakpointLocation::Line {
+                file: file.clone(),
+                line,
+            },
+        );
+        let [site] = sites(&d, id).try_into().expect("one site");
+        assert_eq!(site.position.file, Some(file));
+        assert_eq!(site.position.line, Some(line));
+        assert_eq!(continue_to_hit(&mut d).id, id);
+    });
+}
+
+/// Issue #1451: the longest recorded path wins across images too. The program records
+/// `src/main.rs` and the library it loads `member/src/main.rs`; both fit the absolute path
+/// of the library's file, which is the library's alone. Set in `main`: before the library
+/// loads, only the program's file fits.
+#[test]
+fn absolute_path_picks_the_longest_relative_path_across_images()
+{
+    harness::run(|t| {
+        let built = RelativePaths::build(t, Member::SharedLibrary);
+        let (file, line) = built.location("member/src/main.rs", "in_member");
+        let mut d = t.launch(&built.fixture);
+        let in_main = set(&mut d, function("app::main"));
+        assert_eq!(continue_to_hit(&mut d).id, in_main);
+        let id = set(&mut d, BreakpointLocation::Line { file, line });
+        let [site] = sites(&d, id).try_into().expect("one site");
+        assert_eq!(site.position.file.as_deref(), Some("member/src/main.rs"));
+        assert_eq!(site.position.line, Some(line));
+        assert_eq!(site.image, Some(built.directory.join("libmember.dylib")));
+        assert_eq!(continue_to_hit(&mut d).id, id);
     });
 }

@@ -41,7 +41,8 @@
 //! - `---- Errors and skips ----`: `SkippedDebugInfo` (`SourceLookupError` is defined in
 //!   `crate::error` and re-exported by `symbols`).
 //! - `---- Results ----`: `LineAddresses`, `AddressLine`.
-//! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build`; `row_at`.
+//! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build`; `row_at`;
+//!   `absolute_match` (`AbsoluteMatch`).
 //! - `---- Path rendering and normalization ----`: `render_file`, `unit_file_path` (path normalization and the
 //!   dependency-source test are in `crate::types::origin`).
 //! - `---- impl BinaryImage ----`: `line_index`, `skipped_debug_info`, `line_addresses`,
@@ -401,27 +402,28 @@ impl LineIndex
         self.first_lines.get(&(file, address)).is_none_or(|&first| first <= line)
     }
 
-    /// Resolve a user-supplied path to one file index.
+    /// Resolve a user-supplied path to one file index: an absolute path by its closest
+    /// [`absolute_match`], any other by its trailing components.
     fn resolve_file(&self, query: &str) -> Result<u32, SourceLookupError>
     {
-        let wanted = components(query);
-        let absolute = query.starts_with('/');
-        let mut candidates = BTreeSet::new();
-        for (file, path) in self.files.iter().enumerate() {
-            // File indices are `u32`: a file past `u32::MAX` has no index to return.
-            let Ok(index) = u32::try_from(file) else { break };
-            if self.lines[file].is_empty() || wanted.is_empty() {
-                continue;
-            }
-            let have = components(path);
-            if absolute && path.starts_with('/') && have == wanted {
-                // An exact absolute match wins over any other suffix match.
-                return Ok(index);
-            }
-            if !absolute && have.ends_with(&wanted) {
-                candidates.insert(index);
-            }
+        // File indices are `u32`: a file past `u32::MAX` has no index to return.
+        let files = || {
+            (0_u32..)
+                .zip(self.files.iter().zip(&self.lines))
+                .filter(|(_, (_, lines))| !lines.is_empty())
+        };
+        if query.starts_with('/') {
+            return files()
+                .filter_map(|(index, (path, _))| Some((absolute_match(query, path)?, index)))
+                .max()
+                .map(|(_, index)| index)
+                .ok_or_else(|| SourceLookupError::UnknownFile { query: query.to_owned() });
         }
+        let wanted = components(query);
+        let mut candidates: BTreeSet<u32> = files()
+            .filter(|(_, (path, _))| !wanted.is_empty() && components(path).ends_with(&wanted))
+            .map(|(index, _)| index)
+            .collect();
         // Issue #772: a short suffix (`src/lib.rs`) also matches every dependency's file;
         // the program's own files win when any matches.
         if candidates
@@ -482,6 +484,31 @@ impl LineIndex
         let sequence = self.sequences.get(at).filter(|sequence| sequence.start <= address)?;
         let row = sequence.rows.partition_point(|row| row.address <= address).checked_sub(1)?;
         Some((sequence, row))
+    }
+}
+
+/// How closely a debug-info path matches an absolute query ([`absolute_match`]). Greater is
+/// closer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AbsoluteMatch
+{
+    /// `path` is relative and `query` ends in its components, of which there are this many.
+    Relative(usize),
+    /// `path` is `query`.
+    Exact,
+}
+
+/// How closely the debug-info path `path` matches the absolute path `query`, `None` when it
+/// does not (issue #1451). A build with remapped paths, such as Cargo's `trim-paths`, records
+/// `src/main.rs` where an editor asks for `/w/src/main.rs`. An absolute `path` matches only when it is equal. Two different
+/// normalized paths never match equally closely, so the greatest match is one path.
+pub(crate) fn absolute_match(query: &str, path: &str) -> Option<AbsoluteMatch>
+{
+    let (wanted, have) = (components(query), components(path));
+    if path.starts_with('/') {
+        (have == wanted).then_some(AbsoluteMatch::Exact)
+    } else {
+        (!have.is_empty() && wanted.ends_with(&have)).then_some(AbsoluteMatch::Relative(have.len()))
     }
 }
 
@@ -892,7 +919,9 @@ impl BinaryImage
     ///
     /// `file` matches a DWARF source path on path-component boundaries: `symbols.rs`,
     /// `fixtures/symbols.rs` and `src/main.rs` match any path ending in those components,
-    /// and `os.rs` does not match `macos.rs`. An absolute `file` must equal the full path.
+    /// and `os.rs` does not match `macos.rs`. An absolute `file` matches the equal path, or
+    /// else the longest relative path it ends in (`/w/src/main.rs` matches `src/main.rs`,
+    /// as a build with remapped paths records it); it never matches another absolute path.
     /// When a suffix matches both the program's own files and dependency sources (Cargo
     /// registry and git checkouts, the standard library), only the program's own count. If
     /// more than one distinct path is left, the lookup fails with
@@ -1516,6 +1545,32 @@ mod tests
                 candidates: vec!["/w/a/src/main.rs".into(), "/w/b/src/main.rs".into()],
             })
         );
+    }
+
+    /// Issue #1451: an absolute path matches the relative path a remapped build records.
+    /// An equal path wins, then the longest relative one, also over the #772 rule.
+    #[test]
+    fn an_absolute_path_matches_the_longest_relative_path()
+    {
+        let relative = index(&["src/main.rs", "b/src/main.rs", "/other/w/src/main.rs", ""]);
+        assert_eq!(relative.resolve_file("/w/src/main.rs"), Ok(0));
+        assert_eq!(relative.resolve_file("/w/./b//src/main.rs"), Ok(1));
+        assert_eq!(relative.resolve_file("/other/w/src/main.rs"), Ok(2));
+        // Whole components only, and the relative path must fit whole.
+        for query in ["/w/b/xsrc/main.rs", "/main.rs", "/w/src/lib.rs", "/"] {
+            assert_eq!(
+                relative.resolve_file(query),
+                Err(SourceLookupError::UnknownFile { query: query.into() })
+            );
+        }
+        // A relative query still matches by its own components.
+        assert!(matches!(
+            relative.resolve_file("src/main.rs"),
+            Err(SourceLookupError::AmbiguousFile { .. })
+        ));
+
+        let dependency = "/Users/me/.cargo/registry/src/index.crates.io-1/a-1.0.0/src/lib.rs";
+        assert_eq!(index(&["src/lib.rs", dependency]).resolve_file(dependency), Ok(1));
     }
 
     /// Issue #772: a suffix matching the program's own file and dependency sources picks

@@ -732,6 +732,30 @@ fn finish_of_an_inlined_frame_of_an_outer_function_stops_in_its_caller()
     });
 }
 
+/// Issue #1440: a panic in a call of the selected inlined `holds` lands in `holds`' own
+/// cleanup code. `finish` runs on until the unwinding has left `holds`.
+#[test]
+fn finish_of_an_inlined_frame_that_unwinds_runs_past_its_cleanup()
+{
+    harness::run(|t| {
+        let fixture = fixture!("caught_panic");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "in_burst");
+        let selected = select_function(&mut d, "::holds");
+        assert!(selected.is_inlined() && selected.index > 0, "{selected:?}");
+        let thread = thread_before_step(&d);
+        d.step_out().expect("finish the inlined frame");
+        stepped(&mut d, thread);
+        let logical = d.stack_trace(32).expect("trace");
+        assert!(
+            !logical.iter().any(|frame| names(frame, "::holds") || names(frame, "::burst")),
+            "{logical:?}"
+        );
+        assert!(logical.iter().any(|frame| names(frame, "::main")), "{logical:?}");
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
+    });
+}
+
 /// Issue #1440: `finish` of the outermost frame, which has no caller, is an error and
 /// leaves the program stopped where it is.
 #[test]

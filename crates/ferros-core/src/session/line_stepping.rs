@@ -708,6 +708,19 @@ impl Session
                 if self.armed_site_at(pc) {
                     return Ok(Some(StopEvent::Breakpoint { thread, pc }));
                 }
+                // A landing in the function that holds the inlined frame a `step_out` leaves
+                // can be that frame's own cleanup code: step on until it is left.
+                if sp == guarded
+                    && let Some(exit) = plan.inline_exit.take()
+                {
+                    let inside = self.in_inline_frame(&exit, pc);
+                    plan.inline_exit = Some(exit);
+                    if inside {
+                        self.release_line_site(plan)?;
+                        self.advance_line(plan)?;
+                        return Ok(None);
+                    }
+                }
                 if sp >= guarded {
                     return Ok(Some(StopEvent::SingleStep { thread }));
                 }

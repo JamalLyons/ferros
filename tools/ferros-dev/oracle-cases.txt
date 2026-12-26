@@ -99,6 +99,7 @@ async_stepping cancel_await -- cancel
 
 caught_panic after_catch
 caught_panic call_inner
+caught_panic in_burst
 caught_panic in_inner
 
 exit_code before_exit

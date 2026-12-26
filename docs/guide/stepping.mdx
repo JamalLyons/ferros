@@ -62,7 +62,7 @@ A program that embeds Ferros sets the level with `Session::set_step_filter`, `Co
 
 An `[inlined]` frame further out works too: the program first returns to the function that contains it, and `finish` then leaves the inlined call. When Ferros cannot find the caller of the selected frame, `finish` says so and the program stays where it is.
 
-In an editor, Step Out names a thread, not a frame. It always finishes the frame at the top of the call stack, whichever frame you clicked.
+In an editor, Step Out names a thread, not a frame. It finishes the frame the program stopped in, whichever caller you clicked in the call stack.
 
 `finish` tells recursive frames apart by their stack pointer, so `finish` inside a recursive function returns one level, even when every level has the same return address.
 

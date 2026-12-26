@@ -24,7 +24,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `stepping.rs`: step-over of software breakpoints and hardware breakpoint sites.
 - `line_stepping.rs`: source-line step over, into, and out.
 - `step_closures.rs`: `step_into`'s traps on the starting function's closures while it runs over a call.
-- `inline_exit.rs`: `step_out` of an inlined frame: the frame it leaves and when it has left.
+- `inline_exit.rs`: `step_out`: the return address that leaves a frame, and when an inlined frame has been left.
 - `listing.rs`: `Session::source_files` and `Session::functions`: paged, filtered listing across searched images.
 - `location.rs`: `BreakpointLocation` to sites in the main executable and loaded libraries with debug info.
 - `stack.rs`: `Session::stack_trace_with_registers`.

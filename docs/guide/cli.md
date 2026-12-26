@@ -37,7 +37,7 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 
 `ferros run` and `ferros test` build your Cargo project and debug what Cargo built, so you never look up a `target/debug/...` path:
 
-- `ferros run` launches the binary that `cargo run` would run.
+- `ferros run` builds and launches your project's binary.
 - `ferros test [<FILTER>]` launches one test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows. Doctests are not debugged.
 
 Cargo's progress and errors print on stderr first. Every `launch` flag works with both commands, and program arguments go after `--`. (`ferros launch` needs no `--`: everything after the program is its own.)
@@ -54,11 +54,11 @@ error: ferros test: the build produced 3 test binaries; pick one:
 
 The program starts the way Cargo starts it. Ferros asks Cargo through its [`runner`](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner) setting, so the program gets the same working directory (for a test, its package's directory), the same environment (`CARGO_MANIFEST_DIR`, `CARGO_PKG_NAME` and the rest) and the same library path. `--cwd` and `--env` change them for the program only. `0.1.0-beta.4` does not do this yet: there, a program that needs one of these can fail under `ferros run` and pass under `cargo run`.
 
-Cargo's own flags, such as `--features`, `--profile` and `--target`, are passed to Cargo as they are; the [table below](#subcommand-options) lists them. For any other Cargo flag, use `--cargo-arg`: `--cargo-arg=--keep-going`.
+Cargo's own flags, such as `--features`, `--profile` and `--target`, are passed to Cargo as they are; the [table below](#subcommand-options) lists them. For any other Cargo flag, use `--cargo-arg`: `--cargo-arg=--ignore-rust-version`.
 
 **Piped input goes to the program.** Give the commands with `-c` or `--batch`: `printf 'a b' | ferros run -c 'break main' -c continue`. With no commands, Ferros refuses piped input instead of reading it as commands. With `--json`, stdin carries requests.
 
-**A project with its own runner is refused.** Cargo runs a program through one runner at a time, so Ferros would have to replace the one your project sets. It stops instead, names the setting, and prints the `cargo --config` command that replaces it once. The next section shows that form.
+**A project with its own runner is refused.** Cargo runs a program through one runner at a time, so Ferros would have to replace the one your project sets. It stops instead, names the setting, and prints the `cargo` command that replaces it once. The next section shows that form.
 
 ### As a Cargo runner or nextest debugger
 
@@ -111,7 +111,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--color <WHEN>` | `launch`, `run`, `test`, `attach`, `tui` | In the TUI: when to use color [default: auto]. `auto` uses color unless `NO_COLOR` is set and non-empty; bold, reverse and glyphs carry the meaning without it. Overrides `NO_COLOR` and config `tui.color` |
 | `--ascii` | `launch`, `run`, `test`, `attach`, `tui` | In the TUI: draw ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing (also `FERROS_ASCII=1` and config `tui.ascii`) |
 | `--no-mouse` | `launch`, `run`, `test`, `attach`, `tui` | In the TUI: start with mouse capture off, so the terminal selects text as usual (the mouse is on by default; every mouse action also has a key; `:mouse on` turns it on). Overrides config `tui.mouse` |
-| `--stdin <FILE>` | `launch`, `run`, `test`, `rpc launch` | Feed FILE to the program's stdin. Terminal reads otherwise stop the background program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless `--stdin FILE` is passed; plain batch stdin is inherited. With --tui, `--stdin tty` runs the program on a terminal of its own that the Output pane types into (`Enter` there; `Esc` leaves) |
+| `--stdin <FILE>` | `launch`, `run`, `test`, `rpc launch` | Feed FILE to the program's stdin. Terminal reads otherwise stop the background program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless `--stdin FILE` is passed; plain batch stdin is inherited, and so is input piped to `run` or `test` with --json and commands. With --tui, `--stdin tty` runs the program on a terminal of its own that the Output pane types into (`Enter` there; `Esc` leaves) |
 | `--terminal` | `launch`, `run`, `test` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui; keeps the line REPL (config `launch.terminal` does this whenever the line REPL runs on a terminal) |
 | `--no-terminal` | `launch`, `run`, `test` | Keep the terminal from the program even when config `launch.terminal` is true |
 | `--capture-output` | `launch`, `run`, `test` | Capture the program's stdout and stderr instead of sharing ferros's: ferros reads both and prints them on its own stderr, in order with its output, so its stdout carries only ferros's lines. Not with --terminal: a program that owns the terminal writes to it directly (also config `launch.capture_output`) |
@@ -137,7 +137,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--offline` | `run`, `test` | Build without the network (Cargo's `--offline`) |
 | `--frozen` | `run`, `test` | `--locked` and `--offline` together (Cargo's `--frozen`) |
 | `-Z <FLAG>` | `run`, `test` | Use an unstable Cargo feature (Cargo's `-Z`, nightly only, repeatable) |
-| `--cargo-arg <ARG>` | `run`, `test` | Pass ARG to Cargo as it is, for a Cargo flag Ferros does not list (repeatable; write `--cargo-arg=--keep-going`) |
+| `--cargo-arg <ARG>` | `run`, `test` | Pass ARG to Cargo as it is, for a Cargo flag Ferros does not list (repeatable; write `--cargo-arg=--ignore-rust-version`) |
 | `--test <NAME>` | `test` | Build and launch the integration test target NAME (Cargo's `--test`) |
 | `--lib` | `test` | Build and launch the library's unit-test binary (Cargo's `--lib`) |
 | `--bench <NAME>` | `test` | Build and launch the benchmark target NAME (Cargo's `--bench`) |

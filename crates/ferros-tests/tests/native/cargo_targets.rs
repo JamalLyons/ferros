@@ -477,6 +477,11 @@ fn piped_input_reaches_the_program_or_is_refused()
         };
         let stdout = assert_ran(&piped("run --no-tui -c continue"));
         assert!(stdout.contains("read \"continue\\n\""), "{stdout}");
+        let output = piped("run --json -c continue");
+        // The program's output is a JSON string in an event.
+        let stdout = text(&output.stdout);
+        assert!(output.status.success(), "{stdout}\n{}", text(&output.stderr));
+        assert!(stdout.contains(r#"read \"continue\\n\""#), "{stdout}");
 
         for command in ["run", "test"] {
             let stderr = assert_refused(&piped(&format!("{command} --no-tui")));
@@ -497,6 +502,10 @@ fn a_projects_own_runner_is_not_replaced()
 {
     run(|t| {
         let dir = workspace(t, &[("src/main.rs", "fn main() {}\n")]);
+        write(
+            &dir.join("m/Cargo.toml"),
+            "[package]\nname = \"m\"\nversion = \"0.7.0\"\nedition = \"2021\"\n\n[features]\nextra = []\n",
+        );
         let root = dir.canonicalize().expect("the workspace");
         let called = root.join("runner-called");
         write(&dir.join("runner.sh"), &format!("#!/bin/sh\ntouch '{}'\n", called.display()));
@@ -510,13 +519,20 @@ fn a_projects_own_runner_is_not_replaced()
             let file = root.join(".cargo/config.toml");
             assert!(stderr.contains(&format!("{key} in {}", file.display())), "{stderr}");
             assert!(
-                stderr.contains(&format!("cargo run --config '{triple}={way_out}'")),
+                stderr.contains(&format!("cargo run --bin m --config '{triple}={way_out}'")),
                 "the way out: {stderr}"
             );
         };
         refused(triple, &format!("{runner:?}"), "\"ferros launch\"");
         refused(triple, &array, "[\"ferros\",\"launch\"]");
         refused("target.'cfg(unix)'.runner", &format!("{runner:?}"), "[\"ferros\",\"launch\"]");
+        // A build directory inside the target directory is no target triple.
+        let build = format!("build.build-dir = \"target/inner\"\n{triple} = {runner:?}\n");
+        write(&config, &build);
+        let stderr = assert_refused(&ferros_in(&dir, "test -F extra -c continue some_test"));
+        let way_out =
+            format!("cargo test --bin m --features extra --config '{triple}=\"ferros launch\"' -- some_test --nocapture");
+        assert!(stderr.contains(&way_out), "{stderr}");
         std::fs::remove_file(&config).expect("remove the config");
 
         let variable = "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER";

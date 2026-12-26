@@ -311,13 +311,18 @@ struct TuiOptions
 }
 
 /// Where a launched program's standard streams go.
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "the derived `Args` code builds arrays of `&str` (a known false positive)"
+)]
 #[expect(clippy::struct_excessive_bools, reason = "independent command-line flags, one field each")]
 #[derive(Args, Debug)]
 struct Streams
 {
     /// Feed FILE to the program's stdin. Terminal reads otherwise stop the background
     /// program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless
-    /// `--stdin FILE` is passed; plain batch stdin is inherited. With --tui, `--stdin tty`
+    /// `--stdin FILE` is passed; plain batch stdin is inherited, and so is input piped to
+    /// `run` or `test` with --json and commands. With --tui, `--stdin tty`
     /// runs the program on a terminal of its own that the Output pane types into
     /// (`Enter` there; `Esc` leaves)
     #[arg(long, value_name = "FILE")]
@@ -342,6 +347,10 @@ struct Streams
     /// `launch.capture_output` is true (--json and the TUI still capture)
     #[arg(long, conflicts_with = "capture_output")]
     no_capture_output: bool,
+    /// The program reads ferros's stdin even with `--json`: `ferros run` and `ferros test`
+    /// with commands and piped input.
+    #[arg(skip)]
+    pass_stdin: bool,
 }
 
 /// Commands to run instead of reading them interactively.
@@ -546,7 +555,7 @@ fn main() -> ExitCode
 fn build_cargo_target(command: &mut Commands) -> Result<(), ExitCode>
 {
     let placeholder = Commands::FindLogs;
-    let (build, script, streams, mut launch, args) = match std::mem::replace(command, placeholder) {
+    let (build, script, mut streams, mut launch, args) = match std::mem::replace(command, placeholder) {
         Commands::Run {
             target,
             script,
@@ -574,7 +583,9 @@ fn build_cargo_target(command: &mut Commands) -> Result<(), ExitCode>
         }
     };
     let wire = script.json.then_some(Framing::Lines);
-    if script.reads_commands_from(io::stdin().is_terminal()) {
+    let stdin_is_terminal = io::stdin().is_terminal();
+    streams.pass_stdin = !stdin_is_terminal && (script.batch.is_some() || !script.commands.is_empty());
+    if script.reads_commands_from(stdin_is_terminal) {
         report_error(
             wire,
             ErrorCode::InvalidArgument,
@@ -684,6 +695,7 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     };
 
     let stdin_is_terminal = io::stdin().is_terminal();
+    let pass_stdin = matches!(&cli.command, Commands::Launch { streams, .. } if streams.pass_stdin);
     let (script, mut target, mut stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
         Commands::Tui(options) => return run_tui_command(logging, &logs, terminals, &loaded, options, notices),
@@ -736,7 +748,7 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
         report_error(wire, ErrorCode::InvalidArgument, "--json cannot be used with --terminal");
         return ExitCode::FAILURE;
     }
-    if let Err(error) = prepare_launch_stdin(&mut target, stdin_file, &mode, json) {
+    if let Err(error) = prepare_launch_stdin(&mut target, stdin_file, &mode, json && !pass_stdin) {
         report_error(wire, ErrorCode::IoError, error);
         return ExitCode::FAILURE;
     }

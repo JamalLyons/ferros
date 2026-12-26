@@ -233,7 +233,7 @@ A package can have several test binaries: the library's unit tests, a binary's, 
 
 Arguments after `--` go to the test binary, such as `-- --test-threads=1`.
 
-`ferros run` does the same for the binary `cargo run` runs. See the [command reference](/docs/cli/#subcommands).
+`ferros run` does the same for your project's binary. See the [command reference](/docs/cli/#subcommands).
 
 To launch a test binary by hand instead: each test target is its own binary under `target/debug/deps/`, with a hash in its name. Build the tests without running them and let Cargo print the paths:
 

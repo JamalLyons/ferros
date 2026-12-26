@@ -87,7 +87,7 @@ pub struct CargoPackage
     #[arg(short = 'Z', value_name = "FLAG", help_heading = CARGO_OPTIONS)]
     pub unstable: Vec<String>,
     /// Pass ARG to Cargo as it is, for a Cargo flag Ferros does not list (repeatable; write
-    /// `--cargo-arg=--keep-going`)
+    /// `--cargo-arg=--ignore-rust-version`)
     #[arg(long, value_name = "ARG", allow_hyphen_values = true, help_heading = CARGO_OPTIONS)]
     pub cargo_arg: Vec<String>,
 }

@@ -103,7 +103,7 @@ pub(super) fn start(
     if let Some(triple) = &triple
         && let Some(own) = own_runner(cargo, build, triple)?
     {
-        return Err(refuse(build, triple, &own));
+        return Err(refuse(build, triple, &own, &build.run_args(chosen), args));
     }
 
     let ferros = std::env::current_exe().map_err(|error| CargoError::Spawn(format!("this ferros executable: {error}")))?;
@@ -121,7 +121,8 @@ pub(super) fn start(
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
         if let Some(own) = matching_cfg_runners(&stderr) {
-            return Err(refuse(build, triple.as_deref().unwrap_or("<triple>"), &own));
+            let triple = triple.as_deref().unwrap_or("<triple>");
+            return Err(refuse(build, triple, &own, &build.run_args(chosen), args));
         }
         // Held back until now: it repeats the build's output.
         eprint!("{stderr}");
@@ -238,22 +239,25 @@ fn matching_cfg_runners(stderr: &str) -> Option<OwnRunner>
     Some(OwnRunner { setting, string: false })
 }
 
-/// The error for a project with a runner of its own, and the command that replaces it.
-fn refuse(build: &Build, triple: &str, own: &OwnRunner) -> CargoError
+/// The error for a project with a runner of its own, and the command that replaces it: the
+/// one Ferros would have run (`cargo` with `run_args`, then the program's `args`).
+fn refuse(build: &Build, triple: &str, own: &OwnRunner, run_args: &[OsString], args: &[String]) -> CargoError
 {
     let value = if own.string {
         "\"ferros launch\""
     } else {
         "[\"ferros\",\"launch\"]"
     };
-    let replace = format!(
-        "cargo {} --config 'target.{}.runner={value}'",
-        build.subcommand(),
-        bare_key(triple)
-    );
+    let mut words: Vec<String> = run_args.iter().map(|arg| arg.display().to_string()).collect();
+    words.extend(["--config".to_owned(), format!("target.{}.runner={value}", bare_key(triple))]);
+    if !args.is_empty() {
+        words.push("--".to_owned());
+        words.extend(args.iter().cloned());
+    }
+    let replace = words.iter().map(|word| shell_word(word)).collect::<Vec<_>>().join(" ");
     CargoError::OwnRunner(format!(
         "{}: Cargo already starts this project's programs with another runner, {}. Ferros does not replace it by itself. \
-         To debug without it, replace it for one command (Ferros's options go after `launch`):\n  {replace}",
+         To debug without it, replace it for one command (Ferros's options go after `launch`):\n  cargo {replace}",
         build.command_name(),
         own.setting,
     ))
@@ -264,10 +268,13 @@ fn refuse(build: &Build, triple: &str, own: &OwnRunner) -> CargoError
 /// build directory `metadata` names, before the profile's. `None` for a plain host build.
 fn triple_in(metadata: &Value, executable: &Path) -> Option<String>
 {
+    // One directory can be inside the other (`build.build-dir`): the shortest rest is the one
+    // under the inner directory.
     let inside = ["target_directory", "build_directory"]
         .iter()
         .filter_map(|key| metadata[key].as_str())
-        .find_map(|dir| executable.strip_prefix(dir).ok())?;
+        .filter_map(|dir| executable.strip_prefix(dir).ok())
+        .min_by_key(|rest| rest.components().count())?;
     let mut parts = inside.components().map(Component::as_os_str);
     let (first, second) = (parts.next()?, parts.next()?);
     // `<profile>/<file>`, or `<profile>/{examples,deps,build}/..`.
@@ -290,6 +297,17 @@ fn host(cargo: &OsString) -> Option<String>
 fn toml_string(text: &str) -> String
 {
     Value::from(text).to_string().replace('\u{7f}', "\\u007F")
+}
+
+/// `word` as one word of a shell command line.
+fn shell_word(word: &str) -> String
+{
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=,:@%+".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
 }
 
 /// `key` as it is when TOML allows that, otherwise as a string.
@@ -330,6 +348,13 @@ mod tests
         ] {
             assert_eq!(triple(path).as_deref(), Some("x86_64-apple-darwin"), "{path}");
         }
+        for (target, build) in [("/w/target", "/w/target/inner"), ("/w/target/inner", "/w/target")] {
+            let nested = serde_json::json!({"target_directory": target, "build_directory": build});
+            assert_eq!(
+                triple_in(&nested, Path::new("/w/target/inner/debug/build/app/1/out/app-1")),
+                None
+            );
+        }
     }
 
     #[test]
@@ -352,10 +377,12 @@ mod tests
                 setting: "target.t.runner".to_owned(),
                 string,
             };
-            refuse(&build, "t", &own).to_string()
+            let run_args = ["run", "--bin", "it's"].map(OsString::from);
+            refuse(&build, "t", &own, &run_args, &["a b".to_owned()]).to_string()
         };
-        assert!(text(true).ends_with("\n  cargo run --config 'target.t.runner=\"ferros launch\"'"));
-        assert!(text(false).ends_with("\n  cargo run --config 'target.t.runner=[\"ferros\",\"launch\"]'"));
+        let command = |value: &str| format!("\n  cargo run --bin 'it'\\''s' --config 'target.t.runner={value}' -- 'a b'");
+        assert!(text(true).ends_with(&command("\"ferros launch\"")), "{}", text(true));
+        assert!(text(false).ends_with(&command("[\"ferros\",\"launch\"]")), "{}", text(false));
     }
 
     #[test]

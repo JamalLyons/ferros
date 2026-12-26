@@ -555,7 +555,7 @@ pub fn list() -> Value
             "step_into",
             resume("Run to the next source line, entering a called function."),
         ),
-        ("step_out", resume("Run until the current function returns.")),
+        ("step_out", resume("Run until the selected frame returns to its caller.")),
         (
             "wait",
             wait("Wait for a running program to stop, after a resume returned `state: running`."),

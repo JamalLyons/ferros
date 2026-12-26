@@ -343,7 +343,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | `quit` | `q`, `exit` | end the session: kill a launched program, detach from an attached one |
 | `next` | `n` | advance one source line, over calls |
 | `step` | `s` | advance one source line, into calls |
-| `finish` | `fin` | run to the caller of the current frame |
+| `finish` | `fin` | run to the caller of the selected frame |
 | `stepi` | `si` | execute one instruction of the selected thread |
 | `step-filter` |  | choose which calls step runs over: step-filter [off \| std \| deps] |
 | `break` | `b` | add a breakpoint: break [--hw] &lt;file:line \| function \| *address&gt; [hits &lt;op&gt; &lt;n&gt;] [if &lt;cond&gt;] [log &lt;msg&gt; [collect [where &lt;cond&gt;]]] |

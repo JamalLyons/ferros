@@ -155,10 +155,12 @@ impl AsyncStep
 
 impl Session
 {
-    /// Inspect `thread` at `pc` when a source step starts: if it is inside a Rust coroutine
-    /// (`async fn`, `async` block, or `async` closure), record its poll function and pinned
-    /// coroutine pointer so the step can follow it across `.await` suspensions.
-    pub(super) fn detect_async_step(&mut self, thread: ThreadId, pc: Address) -> AsyncStep
+    /// Inspect logical frame `frame` of `thread` when a source step starts: if it is inside
+    /// a Rust coroutine (`async fn`, `async` block, or `async` closure), record its poll
+    /// function and pinned coroutine pointer so the step can follow it across `.await`
+    /// suspensions. `pc` is where the frame's code is looked up: the thread's pc, or a
+    /// caller's call instruction.
+    pub(super) fn detect_async_step(&mut self, thread: ThreadId, frame: usize, pc: Address) -> AsyncStep
     {
         let Some(function) = self
             .symbols
@@ -167,7 +169,7 @@ impl Session
         else {
             return AsyncStep::default();
         };
-        let Some((image, coroutine_ptr, coroutine_type)) = self.coroutine_at_frame(thread, pc) else {
+        let Some((image, coroutine_ptr, coroutine_type)) = self.coroutine_at_frame(thread, frame, pc) else {
             return AsyncStep::default();
         };
         let dispatch_position = self.position_at(function.after_prologue, None);
@@ -240,7 +242,7 @@ impl Session
         let Some(ctx) = &async_step.context else {
             return false;
         };
-        let Some((image, coroutine_ptr, _)) = self.coroutine_at_frame(thread, pc) else {
+        let Some((image, coroutine_ptr, _)) = self.coroutine_at_frame(thread, 0, pc) else {
             return false;
         };
         image == ctx.image && coroutine_ptr == ctx.coroutine_ptr
@@ -283,16 +285,17 @@ impl Session
     }
 
     /// Read the coroutine instance (`(image, address, type)`) from the first formal
-    /// parameter of the physical frame at `pc` on `thread`.
-    fn coroutine_at_frame(&mut self, thread: ThreadId, pc: Address) -> Option<(ImageId, Address, TypeId)>
+    /// parameter of the physical frame that holds logical frame `frame` of `thread`, whose
+    /// code is at `pc`.
+    fn coroutine_at_frame(&mut self, thread: ThreadId, frame: usize, pc: Address) -> Option<(ImageId, Address, TypeId)>
     {
         let image = self.symbols.image_for_address(pc)?;
         if !image.has_debug_info() {
             return None;
         }
         let file_pc = image.file_address(pc)?;
-        let trace = self.stack_trace_with_registers_for(thread, 1).ok()?;
-        let regs = trace.frame_registers(0)?;
+        let trace = self.stack_trace_with_registers_for(thread, frame + 1).ok()?;
+        let regs = trace.frame_registers(frame)?;
         let frames = image.dwarf_frames(file_pc).ok()??;
         let (type_offset, value) = first_formal_parameter(
             frames,

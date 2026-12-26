@@ -665,8 +665,9 @@ fn aliases_p_fin_f_work_in_repl_json_and_rpc()
             .nth(1)
             .unwrap_or_else(|| panic!("missing fin section:\n{}", run.stdout));
         assert!(fin_section.contains("stopped: step at "), "{fin_section}");
+        // `f 1` selected `level_a`, so `fin` returns from it to `main` (issue #1440).
         assert!(
-            fin_section.contains(&format!("/fixtures/nested_calls.rs:{}", fixture.marker_line("call_b"))),
+            fin_section.contains(&format!("/fixtures/nested_calls.rs:{}", fixture.marker_line("call_a"))),
             "{fin_section}"
         );
 

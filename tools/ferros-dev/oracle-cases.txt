@@ -99,6 +99,7 @@ async_stepping cancel_await -- cancel
 
 caught_panic after_catch
 caught_panic call_inner
+caught_panic in_burst
 caught_panic in_inner
 
 exit_code before_exit
@@ -238,18 +239,23 @@ step_targets after_dependency
 step_targets after_format
 step_targets after_len
 step_targets after_map
+step_targets after_relay
 step_targets after_scale
 step_targets call_add
 step_targets call_closure
 step_targets call_collect
 step_targets call_dependency
 step_targets call_format
+step_targets call_leaf
+step_targets call_leaf_again
 step_targets call_len
 step_targets call_map
+step_targets call_relay
 step_targets call_scale
 step_targets call_trait
 step_targets in_add
 step_targets in_closure
+step_targets in_leaf
 step_targets in_map_closure
 step_targets in_scale
 step_targets in_trait

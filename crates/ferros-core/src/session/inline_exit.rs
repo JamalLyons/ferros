@@ -1,5 +1,10 @@
-//! `step_out` of an inlined frame (issue #935): which frame the step leaves, and when it
-//! has left it.
+//! `step_out`: which frame the step leaves (issue #1440), and when it has left an inlined
+//! one (issue #935).
+//!
+//! A physical frame is left at its return address, in its caller's frame
+//! ([`OutTarget`]). An inlined frame of an outer function is left in two parts: the thread
+//! first returns to the function that holds it, then leaves it as an inlined frame at the
+//! pc.
 //!
 //! An inlined frame has no return address of its own. The step runs over calls, as
 //! `step_over` does, until the frame is no longer among the logical frames at the pc and
@@ -7,8 +12,13 @@
 //! callers' call sites ([`FrameKey`]).
 
 use super::Session;
+use crate::error::{DebuggerError, Result};
 use crate::symbols::SymbolFrame;
-use crate::types::{Address, ThreadId};
+use crate::types::{Address, SourceLocation, StackFrame, SymbolName, ThreadId};
+
+/// Logical frames read past the frame a `step_out` leaves when looking for its caller. A
+/// longer inline chain is read again with twice as many.
+const CALLER_SEARCH: usize = 32;
 
 /// One logical frame at a pc, as a `step_out` of an inlined frame recognises it: its
 /// function and, for a frame with an inlined callee, the call site of that callee (its
@@ -24,11 +34,59 @@ impl FrameKey
 {
     pub(super) fn of(frame: &SymbolFrame) -> Self
     {
+        Self::new(&frame.symbol, frame.location.as_ref())
+    }
+
+    fn new(symbol: &SymbolName, location: Option<&SourceLocation>) -> Self
+    {
         Self {
-            function: frame.symbol.display_name().to_owned(),
-            call_site: frame.location.as_ref().map(|location| (location.file.clone(), location.line)),
+            function: symbol.display_name().to_owned(),
+            call_site: location.map(|location| (location.file.clone(), location.line)),
         }
     }
+}
+
+/// Where a `step_out` runs to, to leave a frame that is not an inlined frame at the pc.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct OutTarget
+{
+    /// The return address to run to.
+    pub(super) address: Address,
+    /// The stack pointer there, which tells the frame from a deeper recursion.
+    pub(super) sp: Address,
+    /// When the frame to leave is inlined into the function at `address`: that frame and
+    /// its callers, outermost first, still to be left from there.
+    pub(super) inline_exit: Option<Vec<FrameKey>>,
+}
+
+/// Where to run to leave frame `index` of `frames` (innermost first), or `None` when the
+/// frames do not show it.
+fn out_target(frames: &[StackFrame], index: usize) -> Option<OutTarget>
+{
+    let physical = index + frames.get(index..)?.iter().position(|frame| !frame.is_inlined())?;
+    // The physical frame just inside the function that holds frame `index`; none when that
+    // function is the innermost one.
+    let callee = frames[..index].iter().rfind(|frame| !frame.is_inlined());
+    if frames[index].is_inlined()
+        && let Some(callee) = callee
+    {
+        let exit = frames[index..=physical]
+            .iter()
+            .rev()
+            .map(|frame| Some(FrameKey::new(frame.symbol.as_ref()?, frame.location.as_ref())))
+            .collect::<Option<Vec<_>>>()?;
+        return Some(OutTarget {
+            address: callee.return_address?,
+            sp: frames[physical].sp,
+            inline_exit: Some(exit),
+        });
+    }
+    let caller = frames[physical + 1..].iter().find(|frame| !frame.is_inlined())?;
+    Some(OutTarget {
+        address: frames[physical].return_address?,
+        sp: caller.sp,
+        inline_exit: None,
+    })
 }
 
 /// Whether `outermost_first` (the logical frames at a pc) begins with `keys`: the same
@@ -44,6 +102,31 @@ fn begins_with(outermost_first: &[&SymbolFrame], keys: &[FrameKey]) -> bool
 
 impl Session
 {
+    /// Where a `step_out` of frame `index` of `thread` runs to (see [`OutTarget`]), reading
+    /// as much of the stack as that takes.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::InvalidArgument`] when unwinding cannot recover the frame's caller,
+    /// or an error from unwinding the stack.
+    pub(super) fn step_out_target(&mut self, thread: ThreadId, index: usize) -> Result<OutTarget>
+    {
+        let mut search = CALLER_SEARCH;
+        loop {
+            let limit = index.saturating_add(search);
+            let frames = self.stack_trace_for(thread, limit)?;
+            if let Some(target) = out_target(&frames, index) {
+                return Ok(target);
+            }
+            if frames.len() < limit {
+                return Err(DebuggerError::InvalidArgument(format!(
+                    "cannot recover the caller of frame {index}"
+                )));
+            }
+            search = search.saturating_mul(2);
+        }
+    }
+
     /// For a `step_out` of `thread` at `pc`: the selected frame and its callers, outermost
     /// first, when the selected frame is an inlined frame at `pc`. `None` for a physical
     /// frame, another thread than the selected one, or a pc without logical frames.

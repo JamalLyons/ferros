@@ -598,6 +598,206 @@ fn finish_from_recursive_depth_three_stops_at_depth_two()
     });
 }
 
+/// The number of `descend` frames on the stack of `recursion`.
+fn descend_frames(session: &mut Session) -> usize
+{
+    let trace = session.stack_trace(256).expect("trace");
+    trace.iter().filter(|frame| names(frame, "::descend")).count()
+}
+
+/// Whether `frame`'s function ends with `suffix`.
+fn names(frame: &ferros_core::StackFrame, suffix: &str) -> bool
+{
+    frame
+        .symbol
+        .as_ref()
+        .is_some_and(|symbol| symbol.display_name().ends_with(suffix))
+}
+
+/// Select the innermost frame whose function ends with `suffix`.
+fn select_function(session: &mut Session, suffix: &str) -> ferros_core::StackFrame
+{
+    let trace = session.stack_trace(64).expect("trace");
+    let index = trace
+        .iter()
+        .position(|frame| names(frame, suffix))
+        .unwrap_or_else(|| panic!("no frame of {suffix}: {trace:?}"));
+    session.select_frame(index).expect("select frame")
+}
+
+/// Issue #1440: with `level_b` selected in a stop in `level_c`, `finish` runs until
+/// `level_b` has returned to `level_a`.
+#[test]
+fn finish_after_up_returns_from_the_selected_frame()
+{
+    harness::run(|t| {
+        let fixture = fixture!("nested_calls");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "in_c");
+        let before = d.stack_trace(64).expect("trace").len();
+        select_function(&mut d, "::level_b");
+        let thread = thread_before_step(&d);
+        d.step_out().expect("finish");
+        stepped(&mut d, thread);
+        assert!(frame_name(&mut d).ends_with("::level_a"), "{}", frame_name(&mut d));
+        assert_eq!(line(&mut d), fixture.marker_line("call_b"));
+        assert_eq!(d.stack_trace(64).expect("trace").len(), before - 2);
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// Issue #1440: `step_out_for` (DAP `stepOut`) names a thread, not a frame, so it finishes
+/// the top frame though a caller is selected.
+#[test]
+fn finish_by_thread_ignores_the_selected_caller()
+{
+    harness::run(|t| {
+        let fixture = fixture!("nested_calls");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "in_c");
+        select_function(&mut d, "::level_b");
+        let thread = thread_before_step(&d);
+        d.step_out_for(thread).expect("finish the thread's top frame");
+        stepped(&mut d, thread);
+        assert!(frame_name(&mut d).ends_with("::level_b"), "{}", frame_name(&mut d));
+    });
+}
+
+/// Issue #1440: a breakpoint reached on the way to the selected frame's return ends the step.
+#[test]
+fn finish_of_a_selected_frame_stops_at_a_breakpoint_on_the_way()
+{
+    harness::run(|t| {
+        let fixture = fixture!("recursion");
+        let mut d = t.launch_with_args(&fixture, &["3"]);
+        start(&mut d, &fixture, "bottom");
+        let id = d
+            .set_breakpoint(location(&fixture, "after_recurse"))
+            .expect("breakpoint after the recursive call");
+        d.select_frame(2).expect("select the third call");
+        d.step_out().expect("finish");
+        assert!(matches!(stop(&mut d), StopEvent::Breakpoint { .. }));
+        assert_eq!(d.breakpoint_hit().expect("logical hit").id, id);
+        assert_eq!(descend_frames(&mut d), 3);
+    });
+}
+
+/// Issue #1440: every call of `descend` returns to the same address; `finish` of a selected
+/// call stops in that call's caller, not in a deeper one's. Also past 32 frames.
+#[test]
+fn finish_of_a_selected_recursive_call_stops_in_its_own_caller()
+{
+    for (depth, selected) in [("3", 2), ("60", 45)] {
+        harness::run(move |t| {
+            let fixture = fixture!("recursion");
+            let mut d = t.launch_with_args(&fixture, &[depth]);
+            start(&mut d, &fixture, "bottom");
+            let calls = descend_frames(&mut d);
+            let frame = d.select_frame(selected).expect("select a call");
+            assert!(names(&frame, "::descend"), "{frame:?}");
+            let thread = thread_before_step(&d);
+            d.step_out().expect("finish the selected call");
+            stepped(&mut d, thread);
+            assert_eq!(descend_frames(&mut d), calls - selected - 1);
+            assert_eq!(line(&mut d), fixture.marker_line("recurse"));
+        });
+    }
+}
+
+/// Issue #1440: with the inlined `relay` of the outer function `route` selected in a stop in
+/// `leaf`, `finish` leaves `relay` (over its second call of `leaf`) and stops in `route`.
+#[test]
+fn finish_of_an_inlined_frame_of_an_outer_function_stops_in_its_caller()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "in_leaf");
+        let selected = select_function(&mut d, "::relay");
+        assert!(selected.is_inlined() && selected.index > 0, "{selected:?}");
+        let thread = thread_before_step(&d);
+        d.step_out().expect("finish the inlined frame");
+        stepped(&mut d, thread);
+        let logical = d.stack_trace(16).expect("trace");
+        assert!(
+            !logical.iter().any(|frame| names(frame, "::relay") || names(frame, "::leaf")),
+            "{logical:?}"
+        );
+        let route = logical.iter().find(|frame| !frame.is_inlined()).expect("a physical frame");
+        assert!(names(route, "::route"), "{logical:?}");
+        let line = route.location.as_ref().and_then(|location| location.line).expect("line");
+        let lines = [fixture.marker_line("call_relay"), fixture.marker_line("after_relay")];
+        assert!(lines.contains(&line), "{line} not in {lines:?}");
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// Issue #1440: a panic in a call of the selected inlined `holds` lands in `holds`' own
+/// cleanup code. `finish` runs on until the unwinding has left `holds`.
+#[test]
+fn finish_of_an_inlined_frame_that_unwinds_runs_past_its_cleanup()
+{
+    harness::run(|t| {
+        let fixture = fixture!("caught_panic");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "in_burst");
+        let selected = select_function(&mut d, "::holds");
+        assert!(selected.is_inlined() && selected.index > 0, "{selected:?}");
+        let thread = thread_before_step(&d);
+        d.step_out().expect("finish the inlined frame");
+        stepped(&mut d, thread);
+        let logical = d.stack_trace(32).expect("trace");
+        assert!(
+            !logical.iter().any(|frame| names(frame, "::holds") || names(frame, "::burst")),
+            "{logical:?}"
+        );
+        assert!(logical.iter().any(|frame| names(frame, "::main")), "{logical:?}");
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// Issue #1440: `finish` of the outermost frame, which has no caller, is an error and
+/// leaves the program stopped where it is.
+#[test]
+fn finish_of_a_frame_without_a_caller_is_an_error()
+{
+    harness::run(|t| {
+        let fixture = fixture!("nested_calls");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "in_c");
+        let pc = d.read_registers().expect("registers").pc;
+        let last = d.stack_trace(256).expect("trace").len() - 1;
+        d.select_frame(last).expect("select the outermost frame");
+        let error = d.step_out().expect_err("no caller to finish to").to_string();
+        assert!(
+            error.contains(&format!("cannot recover the caller of frame {last}")),
+            "{error}"
+        );
+        assert_eq!(d.read_registers().expect("still stopped").pc, pc);
+        assert_eq!(d.selected_frame(), last, "the selection is kept");
+    });
+}
+
+/// Issue #1440: `up`, then `finish` at the prompt.
+#[test]
+fn finish_command_returns_from_the_frame_up_selected()
+{
+    harness::run(|t| {
+        let fixture = fixture!("nested_calls");
+        let tag = t.tag();
+        let break_at = format!("break nested_calls.rs:{}", fixture.marker_line("in_c"));
+        let commands = vec![break_at.as_str(), "continue", "up", "finish"];
+        let run = transcript::launch_batch(&tag, &fixture, &[], &commands);
+        assert!(run.status.success(), "status {}: {run:?}", run.status);
+        let (_, finished) = run.stdout.split_once("(ferros) finish\n").expect("a finish reply");
+        let place = format!("nested_calls.rs:{}", fixture.marker_line("call_b"));
+        assert!(
+            finished.contains("::level_a at ") && finished.contains(&place),
+            "not in level_a at {place}: {finished}"
+        );
+    });
+}
+
 #[test]
 fn next_stops_at_a_user_breakpoint_inside_the_call()
 {

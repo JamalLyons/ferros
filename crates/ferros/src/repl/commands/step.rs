@@ -79,8 +79,8 @@ source_command!(Next, StepOver, &["next", "n"], "advance one source line, over c
     "next [--show <items>] [--delta] [--base <n>] [--view agent] [--full] (alias: n)\n\nAdvance one source line, stepping over calls. Other threads run while the selected thread runs over a call, and stay suspended otherwise. A user breakpoint or other stop of any thread ends the step. --show, --delta, --base, --view and --full work as for 'continue'.");
 source_command!(Step, StepInto, &["step", "s"], "advance one source line, into calls",
     "step [--show <items>] [--delta] [--base <n>] [--view agent] [--full] (alias: s)\n\nEnter calls with line information, stopping after the prologue. Skip calls without line information and calls the step filter skips: the Rust standard library (std, core, alloc) by default; see 'help step-filter'. Other threads run only while a call is skipped. --show, --delta, --base, --view and --full work as for 'continue'.");
-source_command!(Finish, StepOut, &["finish", "fin"], "run to the caller of the current frame",
-    "finish [--show <items>] [--delta] [--base <n>] [--view agent] [--full] (alias: fin)\n\nRun to the caller of the selected thread's current frame. Other threads run meanwhile. A user breakpoint or other stop of any thread ends the step. --show, --delta, --base, --view and --full work as for 'continue'.");
+source_command!(Finish, StepOut, &["finish", "fin"], "run to the caller of the selected frame",
+    "finish [--show <items>] [--delta] [--base <n>] [--view agent] [--full] (alias: fin)\n\nRun until the selected frame returns to its caller: the innermost frame, or the one 'frame', 'up' or 'down' selected. Other threads run meanwhile. A user breakpoint or other stop of any thread ends the step. --show, --delta, --base, --view and --full work as for 'continue'.");
 
 /// `step-filter [off | std | deps]`: which callees `step` runs over.
 pub struct StepFilter;

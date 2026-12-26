@@ -612,6 +612,8 @@ To update the pin, run `git submodule update --remote vendor/agent-skills` and c
 
 `just skills-sync` (run by the Claude Code `SessionStart` hook in `.claude/settings.json`) moves the primary checkout's submodule to the latest `origin/trunk` and runs its `install.sh --replace-links`, which links every skill into `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/config/skills` for any agent. It never changes the committed pin, so the primary checkout shows `M vendor/agent-skills` while it is ahead. Do not commit that by accident. Agents without the hook still read the global links from the last sync.
 
+If you keep your own Agent-Skills clone, run `git config ferros.agentSkillsDir <path>` once. `just skills-sync` then links the global skills to that clone and leaves the submodule alone. It fast-forwards the clone only when it is clean and on `trunk`, so uncommitted edits and other branches stay as they are, and are live in your agents.
+
 **Claude Code hooks.** `.claude/settings.json` also runs, from `scripts/hooks/` (tests: `scripts/tests/hooks.sh`):
 
 - `session-env.sh` at session start: in zsh, an unquoted glob that matches nothing no longer aborts the command.

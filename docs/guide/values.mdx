@@ -162,6 +162,8 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 (4 matched, 3000 of 3000 visited)
 ```
 
+References, `Box`, `Rc`, `Arc`, a live `Weak`, `Mutex`, `RwLock` and their guards, a set `OnceCell` or `OnceLock`, and `Cow` are followed to the collection inside. `len` of a `String`, `&str` or other text is its length in bytes, and `len` of a raw slice pointer is the length the pointer holds; other stages report an error on both. A value with no elements, such as an integer, a null pointer or a dropped `Weak`, is an error, so `0` always means an empty collection or text.
+
 A query only reads memory: it calls no function and does no arithmetic. Matches take `#<handle>` as `print` does, so `expand_value` reaches their children.
 
 A walk stops at 100,000 elements, 16 MiB read or 250 ms. The answer then says `partial`, and names the budget and the `--start <n>` to resume from.

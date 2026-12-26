@@ -26,7 +26,11 @@
 //! What each stage does:
 //!
 //! - `len`: the number of elements of the value, read from its header without visiting
-//!   them; after another stage, the number of elements that reached it.
+//!   them; after another stage, the number of elements that reached it. For text (`String`,
+//!   `&str`, `PathBuf` and the like) it is the length in bytes, as Rust's `len()` returns, a
+//!   C string's without its NUL terminator. For a raw slice pointer it is the length the
+//!   pointer holds. Every other stage is an error on those two: text has no elements, and a
+//!   raw slice may dangle, so its elements are not read.
 //! - `keys`: the names of the elements: a map's keys, a struct's field names, `[n]` for a
 //!   sequence.
 //! - `first n`, `slice a..b`: elements by position. As the first stage they select source
@@ -47,7 +51,10 @@
 //!
 //! Elements are what a value tree expands the value to (see `values/tree`): a sequence's
 //! elements, a map's values named by key, a set's keys, a struct's fields. A reference,
-//! `Box`, `Rc` or `Arc` to a collection is followed first.
+//! `Box`, `Rc`, `Arc` or live `Weak` to a collection is followed first, and so are a `Mutex`,
+//! `RwLock` or its guard, a set `OnceCell` or `OnceLock`, and a `Cow`.
+//! A value that has no elements is an error that names its type, never an empty collection:
+//! a scalar, an atomic, a null pointer, a `Weak` whose value was dropped.
 //! A standard library value whose layout the printers do not know is an error: its raw
 //! fields are not its elements.
 //!
@@ -245,7 +252,8 @@ pub struct QueryOutput
     pub value: QueryValue,
     /// Elements visited from the source collection.
     pub visited: u64,
-    /// Elements the source collection holds, when the query walked one.
+    /// Elements the source collection holds, or the length `len` answers for text or a raw
+    /// slice pointer.
     pub total: Option<u64>,
     /// Set when a budget stopped the walk.
     pub budget_exceeded: Option<BudgetExceeded>,

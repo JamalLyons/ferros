@@ -8,7 +8,7 @@
 //!
 //! - `---- Outcome ----`: `Outcome`, `Output`, `run`.
 //! - `---- Walk ----`: `PAGE`, `Walk`, `Item`, `Flow`, `Terminal`, the per-element stages and `test`.
-//! - `---- Element helpers ----`: `collection`, `reader`, `eval_rel`, `variant_name`, `describe`, `failed`.
+//! - `---- Element helpers ----`: `collection`, `header_only`, `reader`, `eval_rel`, `variant_name`, `describe`, `failed`.
 
 use std::time::Instant;
 
@@ -19,7 +19,7 @@ use crate::values::condition::{Literal, compare_place, read_scalar};
 use crate::values::format::{ValueFormatter, unavailable_text, unsigned};
 use crate::values::path::{Place, evaluate};
 use crate::values::pretty::{variant_for_tag, variant_label};
-use crate::values::tree::{self, ChildKind, Described};
+use crate::values::tree::{self, Described, HeaderContent};
 use crate::values::types::{TypeKind, TypeTable};
 
 // ---- Outcome ----
@@ -72,14 +72,17 @@ pub(crate) fn run(
         outcome.value = Output::Root(tree::describe(query.path.to_string(), root, formatter));
         return Ok(outcome);
     }
-    let source =
-        collection(root, types, formatter).map_err(|reason| QueryError::new(format!("`{}`: {reason}", query.path)))?;
-    let total = source
-        .as_ref()
-        .and_then(|place| tree::children(place, formatter))
-        .map_or(0, |children| children.count());
+    let only_len = matches!(query.stages.as_slice(), [Stage::Len]);
+    let (source, total) = collection(root, types, formatter)
+        .and_then(|(place, children)| {
+            if let Some(content) = children.header().filter(|_| !only_len) {
+                return Err(header_only(&place, content, types));
+            }
+            Ok((place, children.count()))
+        })
+        .map_err(|reason| QueryError::new(format!("`{}`: {reason}", query.path)))?;
     outcome.total = Some(total);
-    if matches!(query.stages.as_slice(), [Stage::Len]) {
+    if only_len {
         outcome.value = Output::Count(total);
         return Ok(outcome);
     }
@@ -101,17 +104,13 @@ pub(crate) fn run(
         skipped: 0,
         first_error: None,
     };
-    let Some(source) = source else {
-        outcome.value = walk.terminal.finish(formatter);
-        return Ok(outcome);
-    };
     let started = Instant::now();
     let base_bytes = formatter.bytes_read();
     let mut index = low.max(options.start);
     let high = high.min(total);
     'walk: while index < high {
         let count = usize::try_from((high - index).min(PAGE)).unwrap_or(1);
-        let page = tree::children(&source, formatter)
+        let page = tree::query_children(&source, formatter)
             .ok_or_else(|| "the collection can no longer be read".to_owned())
             .and_then(|children| tree::page(children, index, count, formatter));
         let page = match page {
@@ -370,34 +369,48 @@ fn test(filter: &Filter, place: &Place, types: &TypeTable, formatter: &mut Value
 /// How many pointers a query follows to reach a collection or an enum.
 const MAX_DEREFS: usize = 8;
 
-/// The collection `place` is, after following references and owning pointers to it.
-/// `None` for an empty collection, which has no children. A value whose layout the printers
-/// do not know is an error, not an empty collection.
-fn collection(mut place: Place, types: &TypeTable, formatter: &mut ValueFormatter<'_>) -> Result<Option<Place>, String>
+/// The collection `place` leads to, after following pointers, locks and the like, and what it
+/// expands to: zero children for an empty collection. A value without elements, or whose
+/// layout the printers do not know, is an error, not an empty collection.
+fn collection(
+    mut place: Place,
+    types: &TypeTable,
+    formatter: &mut ValueFormatter<'_>,
+) -> Result<(Place, tree::Children), String>
 {
     for _ in 0..MAX_DEREFS {
         let scalar = types
             .get(types.strip_aliases(place.ty))
             .is_some_and(|ty| matches!(ty.kind, TypeKind::Base(_)));
         if scalar {
-            let name = types.get(place.ty).and_then(|ty| ty.name.clone());
-            return Err(format!("{} has no elements", name.as_deref().unwrap_or("the value")));
+            return Err(tree::no_elements(&place, formatter));
         }
-        let children = tree::children(&place, formatter);
+        let children = tree::query_children(&place, formatter);
         if let Some(reason) = tree::unreadable_elements(&place, children.as_ref(), formatter) {
             return Err(reason);
         }
         let Some(children) = children else {
-            return Ok(None);
+            return Err(tree::no_elements(&place, formatter));
         };
-        if children.kind() != ChildKind::Pointee {
-            return Ok(Some(place));
+        match children.followed() {
+            Ok(next) => place = next,
+            Err(children) => return Ok((place, children)),
         }
-        place = children
-            .into_pointee()
-            .ok_or_else(|| "the pointer cannot be followed".to_owned())?;
     }
     Err(format!("more than {MAX_DEREFS} pointers lead to the value"))
+}
+
+/// Why a stage other than `len` cannot use `place`, of which only a length is known.
+fn header_only(place: &Place, content: HeaderContent, types: &TypeTable) -> String
+{
+    let name = types.get(place.ty).and_then(|ty| ty.name.clone());
+    let name = name.as_deref().unwrap_or("the value");
+    match content {
+        HeaderContent::Text => format!("{name} is text, which has no elements; only `len` applies"),
+        HeaderContent::RawSlice => {
+            format!("{name} may dangle, so its elements are not read; only `len` applies")
+        }
+    }
 }
 
 /// A reader of target memory through `formatter`, as the path evaluator takes one.

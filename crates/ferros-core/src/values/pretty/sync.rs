@@ -297,6 +297,21 @@ impl PrettyPrinter for OnceCellPrinter
         };
         format!("{name}({shown})")
     }
+
+    // The value of a set cell, for a query; a tree shows the cell as a leaf.
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let types = formatter.types();
+        let state = if type_named(value, types, ONCE_CELL_NAME) {
+            once_cell_state(value, types, formatter.endian())
+        } else {
+            once_lock_state(value, types, formatter.endian())
+        };
+        match state? {
+            Once::Set(inner) => Some(Children::inside(inner)),
+            Once::Uninit | Once::Running | Once::Poisoned => None,
+        }
+    }
 }
 
 enum Once<'a>
@@ -407,13 +422,7 @@ impl PrettyPrinter for LockPrinter<'_>
         let is_mutex = types
             .get(types.strip_aliases(value.ty))
             .is_some_and(|ty| has_any_prefix(&ty, MUTEX_NAMES));
-        let Some((inner, data)) = field(value, "inner", types).zip(field(value, "data", types)) else {
-            return raw_layout(value, formatter);
-        };
-        if unsafe_cell_value(data, types).is_none() {
-            return raw_layout(value, formatter);
-        }
-        let Some(poisoned) = poison_flag_set(field(value, "poison", types), types, endian) else {
+        let Some(LockLayout { inner, data, poisoned }) = lock_layout(value, types, endian) else {
             return raw_layout(value, formatter);
         };
         let lock = if is_mutex {
@@ -434,6 +443,35 @@ impl PrettyPrinter for LockPrinter<'_>
             format!("{name}({}) {data}", states.join(", "))
         }
     }
+
+    // The value a lock guards, for a query; a tree shows the lock as a leaf.
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let types = formatter.types();
+        let layout = lock_layout(value, types, formatter.endian())?;
+        unsafe_cell_value(layout.data, types).map(Children::inside)
+    }
+}
+
+/// The parts of a `Mutex` or `RwLock`.
+struct LockLayout<'a>
+{
+    /// The system's or the standard library's own lock.
+    inner: ValueView<'a>,
+    /// The `UnsafeCell` around the guarded value.
+    data: ValueView<'a>,
+    poisoned: bool,
+}
+
+fn lock_layout<'a>(value: ValueView<'a>, types: &TypeTable, endian: RunTimeEndian) -> Option<LockLayout<'a>>
+{
+    let data = field(value, "data", types)?;
+    unsafe_cell_value(data, types)?;
+    Some(LockLayout {
+        inner: field(value, "inner", types)?,
+        data,
+        poisoned: poison_flag_set(field(value, "poison", types), types, endian)?,
+    })
 }
 
 /// Whether a lock's `poison` flag is set; `None` when it cannot be read.
@@ -517,17 +555,7 @@ impl PrettyPrinter for GuardPrinter
 
     fn format(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> String
     {
-        let Some(ty) = formatter.types().get(formatter.types().strip_aliases(value.ty)) else {
-            return raw_layout(value, formatter);
-        };
-        let shown = if has_any_prefix(&ty, READ_GUARD_NAMES) {
-            read_guard_data(value, formatter.types(), formatter.endian()).map(|data| ("RwLockReadGuard", false, data))
-        } else {
-            let is_mutex = has_any_prefix(&ty, MUTEX_GUARD_NAMES);
-            let name = if is_mutex { "MutexGuard" } else { "RwLockWriteGuard" };
-            guarded_lock(value, is_mutex, formatter).map(|(poisoned, data)| (name, poisoned, data))
-        };
-        let Some((name, poisoned, data)) = shown else {
+        let Some((name, poisoned, data)) = guard_data(value, formatter) else {
             return raw_layout(value, formatter);
         };
         let data = data.format(formatter);
@@ -537,6 +565,31 @@ impl PrettyPrinter for GuardPrinter
             format!("{name} {data}")
         }
     }
+
+    // The guarded value, for a query; a tree shows the guard as a leaf.
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let (_, _, data) = guard_data(value, formatter)?;
+        let children = match data.metadata {
+            PointerMetadata::Thin => Children::pointee(data.ty, data.address),
+            PointerMetadata::Length(len) => Children::contiguous(data.address, len, data.ty, formatter.types()),
+            PointerMetadata::Vtable(_) => None,
+        };
+        children.map(Children::for_query)
+    }
+}
+
+/// The guard's name, whether its mutex is poisoned, and the value it guards.
+fn guard_data(value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<(&'static str, bool, GuardPointer)>
+{
+    let ty = formatter.types().get(formatter.types().strip_aliases(value.ty))?;
+    if has_any_prefix(&ty, READ_GUARD_NAMES) {
+        let data = read_guard_data(value, formatter.types(), formatter.endian())?;
+        return Some(("RwLockReadGuard", false, data));
+    }
+    let is_mutex = has_any_prefix(&ty, MUTEX_GUARD_NAMES);
+    let name = if is_mutex { "MutexGuard" } else { "RwLockWriteGuard" };
+    guarded_lock(value, is_mutex, formatter).map(|(poisoned, data)| (name, poisoned, data))
 }
 
 enum PointerMetadata

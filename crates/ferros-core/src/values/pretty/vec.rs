@@ -14,6 +14,7 @@ const VEC_NAME: &str = "alloc::vec::Vec<";
 const INTO_ITER_NAME: &str = "alloc::vec::into_iter::IntoIter<";
 const ARRAY_INTO_ITER_NAME: &str = "core::array::iter::IntoIter<";
 const RAW_FAT_POINTERS: &[&str] = &["*const [", "*mut [", "*const str", "*mut str"];
+const RAW_TEXT_POINTERS: &[&str] = &["*const str", "*mut str"];
 
 pub(super) struct VecPrinter;
 
@@ -176,6 +177,22 @@ impl PrettyPrinter for RawSlicePrinter
             return raw_layout(value, formatter);
         };
         format!("{:#x} (len: {len})", address.value())
+    }
+
+    // Only the length, which the pointer itself holds.
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let types = formatter.types();
+        let (address, len, _) = fat_pointer(value, types, formatter.endian())?;
+        if address == Address::ZERO {
+            return None;
+        }
+        let text = types
+            .get(value.ty)?
+            .name
+            .as_deref()
+            .is_some_and(|name| RAW_TEXT_POINTERS.iter().any(|prefix| name.starts_with(prefix)));
+        Some(if text { Children::text(len) } else { Children::raw_slice(len) })
     }
 }
 

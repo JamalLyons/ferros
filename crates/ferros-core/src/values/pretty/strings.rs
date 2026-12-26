@@ -11,6 +11,7 @@ use gimli::RunTimeEndian;
 use super::{BOX_NAME, PrettyPrinter, enums, fat_pointer, field, raw_layout, vec};
 use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView};
+use crate::values::tree::Children;
 use crate::values::types::{BaseEncoding, Type, TypeId, TypeKind, TypeTable};
 
 const MAX_STRING_BYTES: u64 = 256;
@@ -41,34 +42,69 @@ impl PrettyPrinter for StringPrinter
     {
         let types = formatter.types();
         let endian = formatter.endian();
-        let owned = types.get(value.ty).is_some_and(|ty| ty.name.as_deref() == Some(STRING_NAME));
-        let layout = if owned {
-            let Some(vec) = field(value, "vec", types).and_then(|field| vec::layout(field, types, endian)) else {
-                return raw_layout(value, formatter);
-            };
-            if vec.len > vec.capacity {
-                return formatter.unavailable(format!("string length {} exceeds capacity {}", vec.len, vec.capacity));
-            }
-            Some((vec.address, vec.len, vec.element))
-        } else {
-            fat_pointer(value, types, endian)
-        };
-        let Some((address, len, element)) = layout else {
-            return raw_layout(value, formatter);
-        };
-        let Some(element) = unsized_element(element, types) else {
-            return raw_layout(value, formatter);
-        };
-        let is_byte = types.get(element).is_some_and(|ty| {
-            ty.name.as_deref() == Some("u8")
-                && ty.size == Some(1)
-                && matches!(ty.kind, TypeKind::Base(BaseEncoding::Unsigned | BaseEncoding::UnsignedChar))
-        });
-        if !is_byte {
-            return raw_layout(value, formatter);
+        match string_span(value, types, endian) {
+            Ok((address, len)) => format_string(address, len, formatter),
+            Err(broken) => broken.render(value, formatter),
         }
-        format_string(address, len, formatter)
     }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let (address, len) = string_span(value, formatter.types(), formatter.endian()).ok()?;
+        (address != Address::ZERO).then(|| Children::text(len))
+    }
+}
+
+/// Why a string's bytes cannot be located.
+enum Broken
+{
+    /// The layout is not one the printers know.
+    Layout,
+    Unavailable(String),
+}
+
+impl Broken
+{
+    fn render(self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> String
+    {
+        match self {
+            Self::Layout => raw_layout(value, formatter),
+            Self::Unavailable(reason) => formatter.unavailable(reason),
+        }
+    }
+}
+
+/// The start and length of the buffer of a string's `Vec<u8>`.
+fn buffer_span(vec: &vec::VecLayout) -> Result<(Address, u64, TypeId), Broken>
+{
+    if vec.len > vec.capacity {
+        return Err(Broken::Unavailable(format!(
+            "string length {} exceeds capacity {}",
+            vec.len, vec.capacity
+        )));
+    }
+    Ok((vec.address, vec.len, vec.element))
+}
+
+/// Where the bytes of a `String`, `&str` or `Box<str>` start, and how many there are.
+fn string_span(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Result<(Address, u64), Broken>
+{
+    let owned = types.get(value.ty).is_some_and(|ty| ty.name.as_deref() == Some(STRING_NAME));
+    let (address, len, element) = if owned {
+        let vec = field(value, "vec", types)
+            .and_then(|field| vec::layout(field, types, endian))
+            .ok_or(Broken::Layout)?;
+        buffer_span(&vec)?
+    } else {
+        fat_pointer(value, types, endian).ok_or(Broken::Layout)?
+    };
+    let element = unsized_element(element, types).ok_or(Broken::Layout)?;
+    let is_byte = types.get(element).is_some_and(|ty| {
+        ty.name.as_deref() == Some("u8")
+            && ty.size == Some(1)
+            && matches!(ty.kind, TypeKind::Base(BaseEncoding::Unsigned | BaseEncoding::UnsignedChar))
+    });
+    if is_byte { Ok((address, len)) } else { Err(Broken::Layout) }
 }
 
 /// Whether `ty` is a `String`, `&str`, `&mut str` or `Box<str>`.
@@ -273,51 +309,67 @@ impl PrettyPrinter for ByteStringPrinter
     {
         let types = formatter.types();
         let endian = formatter.endian();
-        let Some(is_c) = types.get(value.ty).and_then(|ty| ty.name.as_deref().and_then(Self::kind)) else {
-            return raw_layout(value, formatter);
-        };
-        let mut current = value;
-        let mut layout = None;
-        for _ in 0..MAX_INNER_DEPTH {
-            if let Some(vec) = vec::layout(current, types, endian) {
-                if vec.len > vec.capacity {
-                    return formatter.unavailable(format!("string length {} exceeds capacity {}", vec.len, vec.capacity));
-                }
-                layout = Some((vec.address, vec.len, vec.element));
-                break;
-            }
-            if let Some(slice) = fat_pointer(current, types, endian) {
-                layout = Some(slice);
-                break;
-            }
-            let Some(inner) = field(current, "inner", types) else {
-                break;
-            };
-            current = inner;
+        match byte_string_span(value, types, endian) {
+            Ok((address, len, is_c)) => format_byte_string(address, len, is_c, formatter),
+            Err(broken) => broken.render(value, formatter),
         }
-        let Some((address, len, element)) = layout else {
-            return raw_layout(value, formatter);
-        };
-        let Some(element) = unsized_element(element, types) else {
-            return raw_layout(value, formatter);
-        };
-        let is_byte = types.get(element).is_some_and(|ty| {
-            ty.size == Some(1)
-                && matches!(
-                    ty.kind,
-                    TypeKind::Base(
-                        BaseEncoding::Unsigned
-                            | BaseEncoding::UnsignedChar
-                            | BaseEncoding::Signed
-                            | BaseEncoding::SignedChar
-                    )
-                )
-        });
-        if !is_byte {
-            return raw_layout(value, formatter);
-        }
-        format_byte_string(address, len, is_c, formatter)
     }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let (address, len, is_c) = byte_string_span(value, formatter.types(), formatter.endian()).ok()?;
+        let len = byte_string_len(len, is_c)?;
+        (address != Address::ZERO).then(|| Children::text(len))
+    }
+}
+
+/// Where the bytes of an FFI or OS string start, how many there are, and whether it is a C
+/// string, whose count includes its NUL terminator.
+fn byte_string_span(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Result<(Address, u64, bool), Broken>
+{
+    let is_c = types
+        .get(value.ty)
+        .and_then(|ty| ty.name.as_deref().and_then(ByteStringPrinter::kind))
+        .ok_or(Broken::Layout)?;
+    let mut current = value;
+    let mut layout = None;
+    for _ in 0..MAX_INNER_DEPTH {
+        if let Some(vec) = vec::layout(current, types, endian) {
+            layout = Some(buffer_span(&vec)?);
+            break;
+        }
+        if let Some(slice) = fat_pointer(current, types, endian) {
+            layout = Some(slice);
+            break;
+        }
+        let Some(inner) = field(current, "inner", types) else {
+            break;
+        };
+        current = inner;
+    }
+    let (address, len, element) = layout.ok_or(Broken::Layout)?;
+    let element = unsized_element(element, types).ok_or(Broken::Layout)?;
+    let is_byte = types.get(element).is_some_and(|ty| {
+        ty.size == Some(1)
+            && matches!(
+                ty.kind,
+                TypeKind::Base(
+                    BaseEncoding::Unsigned | BaseEncoding::UnsignedChar | BaseEncoding::Signed | BaseEncoding::SignedChar
+                )
+            )
+    });
+    if is_byte {
+        Ok((address, len, is_c))
+    } else {
+        Err(Broken::Layout)
+    }
+}
+
+/// The bytes of text in an FFI or OS string of `len` bytes: without a C string's NUL
+/// terminator. `None` for a C string that has none.
+pub(super) fn byte_string_len(len: u64, is_c: bool) -> Option<u64>
+{
+    if is_c { len.checked_sub(1) } else { Some(len) }
 }
 
 /// Whether the unsized type named `name` is a C string (`CStr`), or `None` when it is no
@@ -335,13 +387,11 @@ pub(super) fn unsized_byte_string_kind(name: &str) -> Option<bool>
 /// counts its NUL terminator, `"..."` otherwise.
 pub(super) fn format_byte_string(address: Address, len: u64, is_c: bool, formatter: &mut ValueFormatter<'_>) -> String
 {
-    if !is_c {
-        return format_bytes(address, len, formatter);
-    }
-    let Some(len) = len.checked_sub(1) else {
+    let Some(len) = byte_string_len(len, is_c) else {
         return formatter.unavailable("C string has no NUL terminator");
     };
-    format!("c{}", format_bytes(address, len, formatter))
+    let text = format_bytes(address, len, formatter);
+    if is_c { format!("c{text}") } else { text }
 }
 
 /// The byte type behind a borrowed FFI or OS string's pointee. A reference to `Path`,

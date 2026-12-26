@@ -14,7 +14,7 @@ mod vec;
 use gimli::RunTimeEndian;
 
 pub(super) use self::collections::{CollectionKind, List, Ring, heap_layout, list_layout, ring_layout};
-pub(super) use self::enums::{variant_for_tag, variant_label, variant_payload};
+pub(super) use self::enums::{COW_NAME, variant_for_tag, variant_label, variant_payload};
 pub use self::futures::CoroutineState;
 pub(crate) use self::futures::{
     CoroutineFrame, FieldRole, coroutine_chain, coroutine_frame, coroutine_function, coroutine_place, resume_layout,
@@ -61,8 +61,8 @@ pub trait PrettyPrinter: Sync
         false
     }
 
-    /// What the value expands to in a value tree (see `values/tree.rs`), or
-    /// `None` for a leaf. Called only for a value [`format`](Self::format) would render.
+    /// What the value expands to in a value tree or a query (see `values/tree.rs`), or
+    /// `None` for a leaf. An empty collection expands to zero children. Called only for a value [`format`](Self::format) would render.
     /// Defaults to `None`; only built-in printers can construct [`Children`].
     fn children(&self, _value: ValueView<'_>, _formatter: &mut ValueFormatter<'_>) -> Option<Children>
     {

@@ -712,12 +712,10 @@ impl PrettyPrinter for CoroutinePrinter
             return None;
         }
         let place = tree::place_of(value);
-        Children::fields(tree::fields(
-            &place,
+        Children::fields(
+            tree::fields(&place, payload.fields(), payload.member.offset?, formatter.types()),
             payload.fields(),
-            payload.member.offset?,
-            formatter.types(),
-        ))
+        )
     }
 }
 

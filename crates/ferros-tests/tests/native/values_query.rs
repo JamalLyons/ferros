@@ -1,5 +1,6 @@
 //! Read-only value queries from a stopped Rust program: filter, project and count a
-//! collection in the debugger within budgets (issue #1276).
+//! collection in the debugger within budgets (issue #1276), and tell an empty collection
+//! from a value without elements (issue #1418).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
@@ -44,6 +45,20 @@ fn run(d: &mut harness::Debuggee, variables: &[Variable], text: &str, options: Q
         .unwrap_or_else(|| panic!("no local {}", query.path().root()));
     d.query(root, &query, options)
         .unwrap_or_else(|error| panic!("{text}: {error}"))
+}
+
+/// The error `text` ends in.
+fn failure(d: &mut harness::Debuggee, variables: &[Variable], text: &str) -> String
+{
+    let query = Query::parse(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+    let root = variables
+        .iter()
+        .find(|variable| variable.name == query.path().root())
+        .unwrap_or_else(|| panic!("no local {}", query.path().root()));
+    match d.query(root, &query, unhurried()) {
+        Ok(output) => panic!("{text}: answered {:?}", output.value),
+        Err(error) => error.to_string(),
+    }
 }
 
 fn nodes(output: &QueryOutput) -> Vec<(&str, &str)>
@@ -208,5 +223,125 @@ fn corrupt_lengths_and_cyclic_links_end_the_walk()
         let reason = output.incomplete.expect("the walk cannot finish");
         assert!(reason.contains("repeated LinkedList node"), "{reason}");
         assert_eq!(output.total, Some(3));
+    });
+}
+
+/// Text in the fixture and its length in bytes.
+const TEXTS: &[(&str, u64)] = &[
+    ("text", 4),
+    ("owned", 5),
+    ("empty_text", 0),
+    ("path", 6),
+    ("c_text", 3),
+    ("shared_text", 6),
+    ("raw_text", 4),
+    ("cow_text", 3),
+    ("cow_owned", 6),
+    ("locked_text", 5),
+    ("locked_cow", 3),
+];
+
+/// Values that lead to a collection of `1, 2, 3, ..`, and its length.
+const FOLLOWED: &[(&str, u64)] = &[
+    ("full", 3),
+    ("strong", 3),
+    ("locked", 3),
+    ("rw_locked", 3),
+    ("guard", 3),
+    ("weak", 3),
+    ("once", 3),
+    ("cow_slice", 4),
+];
+
+/// Empty collections.
+const EMPTY: &[&str] = &[
+    "empty",
+    "empty_map",
+    "empty_set",
+    "empty_tree",
+    "empty_deque",
+    "empty_list",
+    "empty_slice",
+    "empty_array",
+    "empty_locked",
+];
+
+/// Values without elements, and what the error says.
+const WITHOUT_ELEMENTS: &[(&str, &str)] = &[
+    ("dropped", "points to no live value"),
+    ("never", "points to no live value"),
+    ("null", "is null"),
+    ("null_slice", "is null"),
+    ("vec_ref", "is null"),
+    ("dangling", "0x0000000000000010 is not mapped"),
+    ("unset", "OnceLock"),
+    ("atomic", "has no elements"),
+    ("locked_number", "u32 has no elements"),
+];
+
+#[test]
+fn len_of_text_is_its_bytes_and_other_stages_are_errors()
+{
+    harness::run(|t| {
+        let (mut d, variables) = stop_at_query(t);
+        for &(name, bytes) in TEXTS {
+            let output = run(&mut d, &variables, &format!("{name} | len"), unhurried());
+            assert_eq!(count(&output), bytes, "{name}");
+            for stage in ["count", "keys", "first 1"] {
+                let error = failure(&mut d, &variables, &format!("{name} | {stage}"));
+                assert!(error.contains("is text, which has no elements"), "{name} | {stage}: {error}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_collection_inside_a_lock_a_weak_or_a_cow_is_followed()
+{
+    harness::run(|t| {
+        let (mut d, variables) = stop_at_query(t);
+        let options = unhurried();
+        for &(name, len) in FOLLOWED {
+            for stage in ["len", "count", "where > 0 | len"] {
+                let output = run(&mut d, &variables, &format!("{name} | {stage}"), options);
+                assert_eq!(count(&output), len, "{name} | {stage}");
+            }
+            let output = run(&mut d, &variables, &format!("{name} | slice 1..2"), options);
+            assert_eq!(nodes(&output), vec![("[1]", "2")], "{name}");
+        }
+
+        // A raw slice may dangle: only the length it holds.
+        assert_eq!(count(&run(&mut d, &variables, "raw | len", options)), 3);
+        for stage in ["count", "first 1"] {
+            let error = failure(&mut d, &variables, &format!("raw | {stage}"));
+            assert!(error.contains("may dangle, so its elements are not read"), "{error}");
+        }
+    });
+}
+
+#[test]
+fn only_an_empty_collection_has_length_zero()
+{
+    harness::run(|t| {
+        let (mut d, variables) = stop_at_query(t);
+        for &name in EMPTY {
+            for stage in ["len", "count"] {
+                let output = run(&mut d, &variables, &format!("{name} | {stage}"), unhurried());
+                assert_eq!((count(&output), output.total), (0, Some(0)), "{name} | {stage}");
+            }
+            let output = run(&mut d, &variables, &format!("{name} | first 1"), unhurried());
+            assert!(nodes(&output).is_empty(), "{name}");
+        }
+
+        // A null reference, which safe Rust cannot make.
+        let vec_ref = address_at(&mut d, &variables, "vec_ref");
+        d.write_memory(vec_ref, &0_u64.to_le_bytes()).expect("null the reference");
+        let variables = d.selected_frame_variables().expect("fixture locals");
+        for &(name, reason) in WITHOUT_ELEMENTS {
+            for stage in ["len", "count", "keys"] {
+                let error = failure(&mut d, &variables, &format!("{name} | {stage}"));
+                assert!(error.contains(reason), "{name} | {stage}: {error}");
+            }
+        }
     });
 }

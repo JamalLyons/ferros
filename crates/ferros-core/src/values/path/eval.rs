@@ -16,8 +16,8 @@ use crate::types::Address;
 use crate::values::format::{FormatOptions, ValueFormatter, ValueView, unsigned};
 use crate::values::location::value_size;
 use crate::values::pretty::{
-    CollectionKind, MapKind, SharedPointee, SharedTarget, fat_pointer, follow_shared, heap_layout, is_weak_pointer,
-    list_layout, ring_layout, variant_for_tag, variant_label, variant_payload, vec_layout,
+    COW_NAME, CollectionKind, MapKind, SharedPointee, SharedTarget, fat_pointer, follow_shared, heap_layout,
+    is_weak_pointer, list_layout, ring_layout, variant_for_tag, variant_label, variant_payload, vec_layout,
 };
 use crate::values::types::{Member, PointerKind, RustEnum, TypeId, TypeKind, TypeTable, Variant};
 
@@ -120,7 +120,6 @@ const STRING_NAME: &str = "alloc::string::String";
 const CELL_NAMES: &[&str] = &["core::cell::Cell<", "core::cell::RefCell<"];
 const RAW_SLICE_NAMES: &[&str] = &["*const [", "*mut [", "*const str", "*mut str"];
 const PIN_NAME: &str = "core::pin::Pin<";
-const COW_NAME: &str = "alloc::borrow::Cow<";
 
 fn starts_with_any(name: &str, prefixes: &[&str]) -> bool
 {

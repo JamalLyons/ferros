@@ -135,24 +135,23 @@ impl PrettyPrinter for SharedPrinter
         format!("{name}(strong: {strong}, weak: {weak}) {pointee}")
     }
 
-    // The payload of a live `Rc` or `Arc`; a `Weak` stays a leaf, as `print` does not
-    // follow it implicitly.
+    // The payload of a live `Rc` or `Arc`; a `Weak` stays a leaf in a tree, as a `print`
+    // path does not follow it implicitly, and only a query looks through it.
     fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
     {
         let types = formatter.types();
         let (is_weak, _) = split_name(types.get(value.ty)?.name.as_deref()?)?;
-        if is_weak {
-            return None;
-        }
         let target = formatter.with_reader(|types, endian, read| follow_shared(value, types, endian, read))?;
         let SharedTarget::Live { address, pointee } = target.ok()? else {
             return None;
         };
-        match pointee {
+        let children = match pointee {
             Pointee::Sized(ty) => Children::pointee(ty, address),
             Pointee::Slice(element, len) => Children::contiguous(address, len, element, formatter.types()),
-            Pointee::Str(_) | Pointee::ByteStr(..) => None,
-        }
+            Pointee::Str(len) => Some(Children::text(len)),
+            Pointee::ByteStr(_, len, is_c) => strings::byte_string_len(len, is_c).map(Children::text),
+        }?;
+        Some(if is_weak { children.for_query() } else { children })
     }
 }
 

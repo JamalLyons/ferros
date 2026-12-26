@@ -10,6 +10,8 @@ use crate::values::format::{ValueFormatter, ValueView, unsigned};
 use crate::values::tree::{self, Children};
 use crate::values::types::{Discriminant, Member, RustEnum, Type, TypeKind, TypeTable, Variant};
 
+pub(in crate::values) const COW_NAME: &str = "alloc::borrow::Cow<";
+
 pub(super) struct EnumPrinter;
 
 impl PrettyPrinter for EnumPrinter
@@ -51,11 +53,16 @@ impl PrettyPrinter for EnumPrinter
         };
         let variant = active_variant(value, layout, types, formatter.endian()).ok()?;
         let place = tree::place_of(value);
-        let fields = match variant_payload(variant, ty.name.as_deref(), types) {
-            Some(payload) => tree::fields(&place, payload.fields(), payload.member.offset?, types),
-            None => tree::fields(&place, &variant.members, 0, types),
-        };
-        Children::fields(fields)
+        let children = match variant_payload(variant, ty.name.as_deref(), types) {
+            Some(payload) => Children::fields(
+                tree::fields(&place, payload.fields(), payload.member.offset?, types),
+                payload.fields(),
+            ),
+            None => Children::fields(tree::fields(&place, &variant.members, 0, types), &variant.members),
+        }?;
+        // A query sees through a `Cow`, as `print` paths do.
+        let cow = ty.name.as_deref().is_some_and(|name| name.starts_with(COW_NAME));
+        Some(if cow { children.transparent() } else { children })
     }
 }
 

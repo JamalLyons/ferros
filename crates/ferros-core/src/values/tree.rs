@@ -29,13 +29,18 @@
 //! dangling pointers, empty containers, locks and atomics, and values whose layout is not
 //! recognized.
 //!
+//! A query (see `values/query`) also needs to tell an empty collection from a value that
+//! has no elements, and looks inside some leaves. [`query_children`] is that view: an empty
+//! collection expands to zero children, text and raw slices to the length in their header,
+//! and a lock, lock guard, set `OnceCell` or live `Weak` to the value it leads to.
+//!
 //! A handle names a value in the stop it was made in. It is invalid once the target
 //! resumes; expanding it after that is an error.
 
 use super::format::{ValueFormatter, ValueView, unsigned};
 use super::location::value_size;
 use super::path::{Place, Storage};
-use super::pretty::{List, MapKind, Ring, is_text, map_entries, text_data};
+use super::pretty::{List, MapKind, Ring, fat_pointer, is_text, is_weak_pointer, map_entries, text_data};
 use super::types::{Member, PointerKind, TypeId, TypeKind, TypeTable};
 use crate::types::Address;
 
@@ -110,6 +115,19 @@ pub struct ValueHandle
 pub struct Children
 {
     inner: Inner,
+    view: View,
+}
+
+/// Who sees a value's [`Children`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View
+{
+    /// Trees and queries.
+    Shared,
+    /// Queries only: a tree shows the value as a leaf.
+    Query,
+    /// A tree shows the one field; a query follows it, as it does a pointee.
+    Transparent,
 }
 
 impl std::fmt::Debug for Children
@@ -131,6 +149,11 @@ impl std::fmt::Debug for Children
                 .field("bytes", &bytes.len())
                 .finish_non_exhaustive(),
             Inner::Pointee(place) => f.debug_struct("Children").field("pointee", place).finish(),
+            Inner::Header { len, content } => f
+                .debug_struct("Children")
+                .field("len", len)
+                .field("content", content)
+                .finish(),
         }
     }
 }
@@ -152,6 +175,22 @@ enum Inner
         bytes: Vec<u8>,
     },
     Pointee(Place),
+    /// A length whose elements are not listed. Only ever a [`View::Query`].
+    Header
+    {
+        len: u64,
+        content: HeaderContent,
+    },
+}
+
+/// What a length without listed elements counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeaderContent
+{
+    /// The bytes of a string.
+    Text,
+    /// The elements a raw slice pointer says it points at. It may dangle, so they are not read.
+    RawSlice,
 }
 
 enum Elements
@@ -181,12 +220,59 @@ pub(crate) struct Child
 
 impl Children
 {
-    /// Named fields; `None` when there are none.
-    pub(in crate::values) fn fields(fields: Vec<Child>) -> Option<Self>
+    fn new(inner: Inner) -> Self
     {
-        (!fields.is_empty()).then_some(Self {
-            inner: Inner::Fields(fields),
+        Self {
+            inner,
+            view: View::Shared,
+        }
+    }
+
+    /// The fields of `members` that [`fields`](self::fields) placed; `None` when it could
+    /// place none of them.
+    pub(in crate::values) fn fields(fields: Vec<Child>, members: &[Member]) -> Option<Self>
+    {
+        (!fields.is_empty() || members.is_empty()).then(|| Self::new(Inner::Fields(fields)))
+    }
+
+    /// The length of a string of `len` bytes, for a query.
+    pub(in crate::values) fn text(len: u64) -> Self
+    {
+        Self::new(Inner::Header {
+            len,
+            content: HeaderContent::Text,
         })
+        .for_query()
+    }
+
+    /// The length a raw slice pointer holds, for a query.
+    pub(in crate::values) fn raw_slice(len: u64) -> Self
+    {
+        Self::new(Inner::Header {
+            len,
+            content: HeaderContent::RawSlice,
+        })
+        .for_query()
+    }
+
+    /// `view`, a value inside another one, for a query to follow.
+    pub(in crate::values) fn inside(view: ValueView<'_>) -> Self
+    {
+        Self::new(Inner::Pointee(place_of(view))).for_query()
+    }
+
+    /// These children, for a query only.
+    pub(in crate::values) fn for_query(mut self) -> Self
+    {
+        self.view = View::Query;
+        self
+    }
+
+    /// These children, whose one field a query follows.
+    pub(in crate::values) fn transparent(mut self) -> Self
+    {
+        self.view = View::Transparent;
+        self
     }
 
     /// `len` elements of `element` in target memory from `data`.
@@ -220,33 +306,52 @@ impl Children
 
     fn elements(len: u64, element: TypeId, layout: Elements) -> Option<Self>
     {
-        (len > 0).then_some(Self {
-            inner: Inner::Elements { len, element, layout },
-        })
+        Some(Self::new(Inner::Elements { len, element, layout }))
     }
 
     /// The `len` entries of the map or set `value` of `kind`.
     pub(in crate::values) fn entries(value: ValueView<'_>, kind: MapKind, len: u64) -> Option<Self>
     {
-        (len > 0).then(|| Self {
-            inner: Inner::Entries {
-                len,
-                kind,
-                ty: value.ty,
-                bytes: value.bytes.to_vec(),
-            },
-        })
+        Some(Self::new(Inner::Entries {
+            len,
+            kind,
+            ty: value.ty,
+            bytes: value.bytes.to_vec(),
+        }))
     }
 
     /// The value at `address`.
     pub(in crate::values) fn pointee(ty: TypeId, address: Address) -> Option<Self>
     {
-        (address != Address::ZERO).then_some(Self {
-            inner: Inner::Pointee(Place {
+        (address != Address::ZERO).then(|| {
+            Self::new(Inner::Pointee(Place {
                 ty,
                 storage: Storage::Memory(address),
-            }),
+            }))
         })
+    }
+
+    /// The value a query goes on with: a pointee or the field of a transparent value.
+    ///
+    /// # Errors
+    ///
+    /// These children, when they are the value's own elements.
+    pub(crate) fn followed(self) -> Result<Place, Self>
+    {
+        match self.inner {
+            Inner::Pointee(place) => Ok(place),
+            Inner::Fields(mut fields) if self.view == View::Transparent && fields.len() == 1 => Ok(fields.remove(0).place),
+            inner => Err(Self { inner, view: self.view }),
+        }
+    }
+
+    /// What the length counts, when these are a length without listed elements.
+    pub(crate) fn header(&self) -> Option<HeaderContent>
+    {
+        match self.inner {
+            Inner::Header { content, .. } => Some(content),
+            _ => None,
+        }
     }
 
     /// The one value a pointer's children are, or `None` for other children.
@@ -262,7 +367,7 @@ impl Children
     {
         match self.inner {
             Inner::Fields(_) => ChildKind::Fields,
-            Inner::Elements { .. } => ChildKind::Elements,
+            Inner::Elements { .. } | Inner::Header { .. } => ChildKind::Elements,
             Inner::Entries { .. } => ChildKind::Entries,
             Inner::Pointee(_) => ChildKind::Pointee,
         }
@@ -295,7 +400,7 @@ impl Children
     {
         match &self.inner {
             Inner::Fields(fields) => fields.len() as u64,
-            Inner::Elements { len, .. } | Inner::Entries { len, .. } => *len,
+            Inner::Elements { len, .. } | Inner::Entries { len, .. } | Inner::Header { len, .. } => *len,
             Inner::Pointee(_) => 1,
         }
     }
@@ -376,7 +481,8 @@ pub(crate) fn unreadable_elements(
 ) -> Option<String>
 {
     let older = formatter.older_release_reason(place.ty);
-    if older.is_some() || children.is_some() {
+    // An empty collection is still rendered: its layout may be one the printers misread.
+    if older.is_some() || children.is_some_and(|children| children.count() > 0) {
         return older;
     }
     formatter.unreadable_reason(|formatter| {
@@ -384,10 +490,50 @@ pub(crate) fn unreadable_elements(
     })
 }
 
-/// What `place` expands to, or `None` for a leaf.
+/// Why a query finds no elements in `place`, whose layout is known.
+pub(crate) fn no_elements(place: &Place, formatter: &mut ValueFormatter<'_>) -> String
+{
+    let types = formatter.types();
+    let endian = formatter.endian();
+    let ty = types.get(types.strip_aliases(place.ty));
+    let name = types
+        .get(place.ty)
+        .and_then(|ty| ty.name.clone())
+        .unwrap_or_else(|| "the value".to_owned());
+    if is_weak_pointer(&name) == Some(true) {
+        return format!("{name} points to no live value");
+    }
+    let pointer = ty.is_some_and(|ty| matches!(ty.kind, TypeKind::Pointer(_)));
+    let null = load(place, formatter).is_some_and(|bytes| {
+        let view = ValueView {
+            ty: place.ty,
+            bytes: &bytes,
+            address: None,
+        };
+        match fat_pointer(view, formatter.types(), endian) {
+            Some((address, ..)) => address == Address::ZERO,
+            None => pointer && bytes.iter().all(|&byte| byte == 0),
+        }
+    });
+    if null {
+        format!("{name} is null")
+    } else {
+        format!("{name} has no elements")
+    }
+}
+
+/// What `place` expands to in a tree, or `None` for a leaf.
 pub(crate) fn children(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<Children>
 {
-    let children = match formatter.active_printer(place.ty) {
+    query_children(place, formatter).filter(|children| children.view != View::Query && children.count() > 0)
+}
+
+/// What a query finds in `place`: its children as a tree shows them, zero of them for an
+/// empty collection, or what only a query sees (see the module documentation). `None` for a
+/// value that has no elements or cannot be read.
+pub(crate) fn query_children(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+{
+    match formatter.active_printer(place.ty) {
         Some((ty, printer)) => {
             let bytes = load(place, formatter)?;
             let view = ValueView {
@@ -395,11 +541,10 @@ pub(crate) fn children(place: &Place, formatter: &mut ValueFormatter<'_>) -> Opt
                 bytes: &bytes,
                 address: address(place),
             };
-            printer.children(view, formatter)?
+            printer.children(view, formatter)
         }
-        None => generic(place, formatter)?,
-    };
-    (children.count() > 0).then_some(children)
+        None => generic(place, formatter),
+    }
 }
 
 /// Children `start..start + count`, fewer at the end and at most [`MAX_PAGE`].
@@ -427,6 +572,7 @@ pub(crate) fn page(
             .skip(usize::try_from(start).unwrap_or(usize::MAX))
             .take(usize::try_from(count).unwrap_or(usize::MAX))
             .collect()),
+        Inner::Header { .. } => Err("the elements are not listed".to_owned()),
         Inner::Pointee(place) => Ok(vec![Child {
             name: "*".to_owned(),
             place,
@@ -514,7 +660,7 @@ fn generic(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<Children
     let ty = types.get(id)?;
     match &ty.kind {
         TypeKind::Struct(fields) | TypeKind::Tuple(fields) | TypeKind::Union(fields) if !ty.declaration => {
-            Children::fields(self::fields(place, &fields.members, 0, types))
+            Children::fields(self::fields(place, &fields.members, 0, types), &fields.members)
         }
         TypeKind::Array(array) => {
             let (Some(element), [Some(len)]) = (array.element, array.lengths.as_slice()) else {
@@ -586,10 +732,10 @@ pub(in crate::values) fn place_of(view: ValueView<'_>) -> Place
     }
 }
 
-/// The children of `view`, a value a wrapper holds, as the wrapper's own.
+/// The [`query_children`] of `view`, a value a wrapper holds, as the wrapper's own.
 pub(in crate::values) fn children_of(view: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
 {
-    children(&place_of(view), formatter)
+    query_children(&place_of(view), formatter)
 }
 
 pub(crate) fn address(place: &Place) -> Option<Address>

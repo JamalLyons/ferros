@@ -6,7 +6,7 @@
 //! In source order:
 //!
 //! - `---- CLI arguments ----`: `AFTER_HELP`, `Cli`, `Commands`, `RpcTarget`, `TuiOptions`, `Streams`, `Script`.
-//! - `---- Entry point and dispatch ----`: `choose_ui`, `QUICKSTART`, `parse_cli`, `main`, `build_cargo_target`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
+//! - `---- Entry point and dispatch ----`: `choose_ui`, `QUICKSTART`, `parse_cli`, `main`, `build_cargo_target`, `PIPED_COMMANDS`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
 //! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resigned_copy_notice`, `prepare_launch_options`, `LogSetup`, `opens_tui`, `Notices`.
 //! - `---- Subcommand runners ----`: `run_tui_command`, `run_tui_launcher`, `start_launcher_choice`, `run_dap`, `print_log_directory`, `start_error_hint`.
 //! - `---- Session execution ----`: `Mode`, `debuggee_stdin`, `Start`, `run_session`, `start_debugger`.
@@ -114,9 +114,10 @@ enum Commands
     },
     /// Build the Cargo project's binary and debug it, stopped at its entry
     ///
-    /// Runs `cargo build` in the current directory (or `--manifest-path`) and launches the
-    /// one binary it produced, as `ferros launch` would; `--bin` or `--example` picks one
-    /// when the project has several. Program arguments go after `--`.
+    /// Builds in the current directory (or `--manifest-path`) and launches the one binary
+    /// built; `--bin` or `--example` picks one when the project has several. The program gets
+    /// the working directory, environment and library path `cargo run` gives it. Program
+    /// arguments go after `--`.
     Run
     {
         #[command(flatten)]
@@ -133,9 +134,10 @@ enum Commands
     },
     /// Build a Cargo test binary and debug it, stopped at its entry
     ///
-    /// Runs `cargo test --no-run` and launches the one test binary it produced with
-    /// `[FILTER] --nocapture`, then the arguments after `--`; `--lib`, `--bin` or `--test`
-    /// picks one when the project has several.
+    /// Builds the tests and launches the one test binary built with `[FILTER] --nocapture`,
+    /// then the arguments after `--`; `--lib`, `--bin`, `--test`, `--bench` or `--example`
+    /// picks one when the project has several. The tests get the working directory,
+    /// environment and library path `cargo test` gives them. Doctests are not debugged.
     Test
     {
         #[command(flatten)]
@@ -309,13 +311,18 @@ struct TuiOptions
 }
 
 /// Where a launched program's standard streams go.
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "the derived `Args` code builds arrays of `&str` (a known false positive)"
+)]
 #[expect(clippy::struct_excessive_bools, reason = "independent command-line flags, one field each")]
 #[derive(Args, Debug)]
 struct Streams
 {
     /// Feed FILE to the program's stdin. Terminal reads otherwise stop the background
     /// program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless
-    /// `--stdin FILE` is passed; plain batch stdin is inherited. With --tui, `--stdin tty`
+    /// `--stdin FILE` is passed; plain batch stdin is inherited, and so is input piped to
+    /// `run` or `test` with --json and commands. With --tui, `--stdin tty`
     /// runs the program on a terminal of its own that the Output pane types into
     /// (`Enter` there; `Esc` leaves)
     #[arg(long, value_name = "FILE")]
@@ -340,6 +347,10 @@ struct Streams
     /// `launch.capture_output` is true (--json and the TUI still capture)
     #[arg(long, conflicts_with = "capture_output")]
     no_capture_output: bool,
+    /// The program reads ferros's stdin even with `--json`: `ferros run` and `ferros test`
+    /// with commands and piped input.
+    #[arg(skip)]
+    pass_stdin: bool,
 }
 
 /// Commands to run instead of reading them interactively.
@@ -406,6 +417,13 @@ impl Script
         }
         lines.extend(self.commands.iter().cloned());
         Ok(Some(lines))
+    }
+
+    /// Whether this session would read plain-text commands from a stdin that is not a
+    /// terminal (`stdin_is_terminal`).
+    const fn reads_commands_from(&self, stdin_is_terminal: bool) -> bool
+    {
+        !stdin_is_terminal && self.batch.is_none() && self.commands.is_empty() && !self.json && !self.tui
     }
 
     /// Whether this session opens the TUI: with `--tui`; otherwise when `terminals` (stdin
@@ -486,6 +504,10 @@ fn parse_cli() -> Result<Cli, ExitCode>
 
 fn main() -> ExitCode
 {
+    // Cargo calling back for `ferros run` or `ferros test`: not a command line of ours.
+    if let Some(code) = cargo::report_to_ferros(std::env::args_os()) {
+        return code;
+    }
     let mut cli = match parse_cli() {
         Ok(cli) => cli,
         Err(code) => return code,
@@ -526,13 +548,14 @@ fn main() -> ExitCode
     code
 }
 
-/// Turn `ferros run` or `ferros test` into the `ferros launch` of the executable Cargo
-/// built ([`cargo::build`]); any other command is left as it is. A failed build or an
-/// ambiguous pick is reported (in `--json`'s wire format when given) and exits non-zero.
+/// Turn `ferros run` or `ferros test` into the `ferros launch` of what Cargo starts
+/// ([`cargo::start`]): its program, arguments, working directory and environment, under
+/// `--cwd` and `--env`. Any other command is left as it is. A failed build or an ambiguous
+/// pick is reported (in `--json`'s wire format when given) and exits non-zero.
 fn build_cargo_target(command: &mut Commands) -> Result<(), ExitCode>
 {
     let placeholder = Commands::FindLogs;
-    let (build, script, streams, launch, args) = match std::mem::replace(command, placeholder) {
+    let (build, script, mut streams, mut launch, args) = match std::mem::replace(command, placeholder) {
         Commands::Run {
             target,
             script,
@@ -560,22 +583,45 @@ fn build_cargo_target(command: &mut Commands) -> Result<(), ExitCode>
         }
     };
     let wire = script.json.then_some(Framing::Lines);
-    let program = cargo::build(&build).map_err(|error| {
+    let stdin_is_terminal = io::stdin().is_terminal();
+    streams.pass_stdin = !stdin_is_terminal && (script.batch.is_some() || !script.commands.is_empty());
+    if script.reads_commands_from(stdin_is_terminal) {
+        report_error(
+            wire,
+            ErrorCode::InvalidArgument,
+            format!("{}: {PIPED_COMMANDS}", build.command_name()),
+        );
+        return Err(ExitCode::FAILURE);
+    }
+    let start = cargo::start(&build, &args).map_err(|error| {
         let code = match error {
-            cargo::CargoError::Ambiguous(_) | cargo::CargoError::NoExecutable(_) => ErrorCode::InvalidArgument,
+            cargo::CargoError::Ambiguous(_) | cargo::CargoError::NoExecutable(_) | cargo::CargoError::OwnRunner(_) => {
+                ErrorCode::InvalidArgument
+            }
             cargo::CargoError::Spawn(_) | cargo::CargoError::Failed(_) => ErrorCode::IoError,
         };
         report_error(wire, code, error.to_string());
         ExitCode::FAILURE
     })?;
+    launch.cwd.get_or_insert(start.cwd);
+    // A later entry overrides an earlier one, so `--env` wins.
+    launch.env.splice(0..0, start.env);
     *command = Commands::Launch {
         script,
         streams,
         launch,
-        line: ProgramLine { program, args },
+        line: ProgramLine {
+            program: start.program,
+            args: start.args,
+        },
     };
     Ok(())
 }
+
+/// Why `ferros run` and `ferros test` refuse piped input with no commands given: Cargo would
+/// hand it to the program, and the line REPL would read it as commands.
+const PIPED_COMMANDS: &str = "stdin is not a terminal, so there is nowhere to type commands; give them with -c CMD or \
+                              --batch FILE and the program reads this input, or use --json to send requests on stdin";
 
 /// Run `ferros config <action>` on this process's config file.
 fn run_config(action: ConfigAction) -> ExitCode
@@ -649,6 +695,7 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     };
 
     let stdin_is_terminal = io::stdin().is_terminal();
+    let pass_stdin = matches!(&cli.command, Commands::Launch { streams, .. } if streams.pass_stdin);
     let (script, mut target, mut stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
         Commands::Tui(options) => return run_tui_command(logging, &logs, terminals, &loaded, options, notices),
@@ -701,7 +748,7 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
         report_error(wire, ErrorCode::InvalidArgument, "--json cannot be used with --terminal");
         return ExitCode::FAILURE;
     }
-    if let Err(error) = prepare_launch_stdin(&mut target, stdin_file, &mode, json) {
+    if let Err(error) = prepare_launch_stdin(&mut target, stdin_file, &mode, json && !pass_stdin) {
         report_error(wire, ErrorCode::IoError, error);
         return ExitCode::FAILURE;
     }

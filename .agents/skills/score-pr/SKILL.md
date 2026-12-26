@@ -1,6 +1,6 @@
 ---
 name: score-pr
-description: Score a ferros pull request against the fixed rubric in rubric.md (boundary, checks on head, integration test for engine changes, no bare ignore, no dropped tests, fail-then-pass evidence, issue link, scope, docs drift, doc claims true at head, changelog entry) and report pass, fail or not applicable per rule with evidence. Use before merging an agent's PR, when asked to score, grade or rubric-check a PR, or as the workforce lead's pre-merge gate. The author agent never scores its own PR. Do not use for a bug-hunting review (code-review) or to fix the PR (pr-follow-through).
+description: Score a ferros pull request against the fixed rubric in rubric.md and report pass, fail or not applicable per rule with evidence. Use before merging an agent's PR, when asked to score, grade or rubric-check a PR, or as the workforce lead's pre-merge gate. The author agent never scores its own PR. Do not use for a bug-hunting review (code-review) or to fix the PR (pr-follow-through).
 ---
 
 # Score a PR
@@ -45,7 +45,7 @@ Lead with the verdict (any fail is fail, else any review is review, else pass), 
 
 Evidence is a file and line, a command with its exit status and the head SHA, or a CI URL. Mark every status you changed from the script's `review` as "(judged)".
 
-During the first five scored PRs the verdict is advisory: report it, don't block on it. After that, a fail blocks merge until fixed or a reviewer records why it does not apply. `just test-scripts` tests the scorer.
+A fail blocks merge until it is fixed or a reviewer records why it does not apply. `just test-scripts` tests the scorer.
 
 ## 4. Add a rule when the rubric missed something
 

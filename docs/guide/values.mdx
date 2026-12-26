@@ -162,7 +162,7 @@ As with `locals`, a static with children ends in `#<handle>`. The address is the
 (4 matched, 3000 of 3000 visited)
 ```
 
-References, `Box`, `Rc`, `Arc`, a live `Weak`, `Mutex`, `RwLock` and their guards, a set `OnceCell` or `OnceLock`, and `Cow` are followed to the collection inside. `len` of a `String`, `&str` or other text is its length in bytes, and `len` of a raw slice pointer is the length the pointer holds; other stages report an error on both. A value with no elements, such as an integer, a null pointer or a dropped `Weak`, is an error, so `0` always means an empty collection or text.
+References, `Box`, `Rc`, `Arc`, a live `Weak`, `Mutex`, `RwLock` and their guards, a set `OnceCell` or `OnceLock`, and `Cow` are followed to the collection inside. `len` of a `String`, `&str` or other text is its length in bytes, and `len` of a raw slice pointer is the length the pointer holds; other stages report an error on both. A value with no elements, such as an integer, a null pointer or a dropped `Weak`, is an error. `0` means an empty collection, empty text, or a struct or enum variant without fields, such as `None`.
 
 A query only reads memory: it calls no function and does no arithmetic. Matches take `#<handle>` as `print` does, so `expand_value` reaches their children.
 

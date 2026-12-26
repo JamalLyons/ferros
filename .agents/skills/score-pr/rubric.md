@@ -11,7 +11,7 @@ Statuses:
 
 Verdict: any `fail` is `fail`; else any `review` is `review`; else `pass`. Exit status 0, 1, 2 for those three verdicts.
 
-During the first five scored PRs the verdict is advisory. After that, a `fail` blocks merge until it is fixed or a reviewer records why it does not apply.
+A `fail` blocks merge until it is fixed or a reviewer records why it does not apply.
 
 ## Adding a rule
 

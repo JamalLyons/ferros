@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
+use ferros_tests::stale_source::StaleSource;
 use ferros_tests::transcript::{self, COMMAND_TIMEOUT};
 use ferros_tests::{fixture, harness};
 use serde_json::{Value, json};
@@ -561,5 +562,38 @@ fn an_attached_program_survives_sigterm_to_ferros_mcp()
             );
             assert_runs_to_its_end(&mut target, &gate, &format!("stopped: {stopped}"));
         }
+    });
+}
+
+/// Issue #1397: the `source_stale` notice reaches an MCP client in both views.
+#[test]
+fn an_mcp_client_sees_that_the_source_changed()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|t| {
+        let built = StaleSource::build(t);
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        let breakpoint = json!({"location": built.location("main.rs", "in_main")});
+        built.edit("main.rs", "app");
+        let notice = json!([{"code": "source_stale", "message": built.notice("main.rs", "app")}]);
+
+        let program = built.path("app");
+        client.call_ok("launch", &json!({"program": program}));
+        client.call_ok("break", &breakpoint);
+        let stop = client.call_ok("continue", &json!({}));
+        assert_eq!(stop["stopped"]["notices"], notice, "{stop}");
+        client.call_ok("quit", &json!({}));
+
+        client.call_ok("launch", &json!({"program": program}));
+        client.call_ok("break", &breakpoint);
+        let stop = client.call_ok("continue", &json!({"view": "agent"}));
+        assert_eq!(stop["stopped"]["notices"], notice, "{stop}");
+        client.call_ok("quit", &json!({}));
     });
 }

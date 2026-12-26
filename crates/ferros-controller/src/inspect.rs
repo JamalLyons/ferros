@@ -503,7 +503,7 @@ pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
         }
         return;
     }
-    let position = stop_details(session, event).position;
+    let position = stop_details(session, event).0.position;
     if position.function.is_none() {
         return;
     }
@@ -513,8 +513,10 @@ pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
 }
 
 /// What the session knows about `event`.
-pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDetails
+pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> (StopDetails, Option<Address>)
 {
+    // Where the code at the reported position is, when that is not the stopped pc.
+    let mut frame_pc = None;
     let mut details = match event {
         StopEvent::Breakpoint { pc, .. } => {
             let breakpoint = session.breakpoint_hit().filter(|hit| hit.site.address == *pc);
@@ -530,11 +532,13 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
             }
         }
         StopEvent::Panic { thread, pc, .. } => {
-            let position = session
-                .panic_origin(*thread)
-                .ok()
-                .flatten()
-                .map_or_default(|(_, position)| position);
+            let position = match session.panic_origin(*thread) {
+                Ok(Some((index, position))) => {
+                    frame_pc = pc_of_frame(session, *thread, index);
+                    position
+                }
+                _ => SourcePosition::default(),
+            };
             StopDetails {
                 pc: Some(*pc),
                 position,
@@ -568,7 +572,8 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
         },
         StopEvent::Interrupted { thread: Some(thread) } => {
             let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
-            let (_, position) = interrupt_position(session, *thread, pc);
+            let (frame_index, position) = interrupt_position(session, *thread, pc);
+            frame_pc = frame_index.and_then(|index| pc_of_frame(session, *thread, index));
             StopDetails {
                 pc,
                 position,
@@ -578,7 +583,18 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
         _ => StopDetails::default(),
     };
     details.stop_generation = Some(session.stop_generation());
-    details
+    let stopped_pc = match event {
+        StopEvent::Breakpoint { pc, .. } => Some(*pc),
+        _ => details.pc,
+    };
+    (details, frame_pc.or(stopped_pc))
+}
+
+/// The pc of frame `index` of `thread`.
+fn pc_of_frame(session: &mut Session, thread: ThreadId, index: usize) -> Option<Address>
+{
+    let frames = session.stack_trace_for(thread, index + 1).ok()?;
+    frames.get(index).map(|frame| frame.pc)
 }
 
 /// Best-effort source position for an interrupted thread: its own pc when that is user

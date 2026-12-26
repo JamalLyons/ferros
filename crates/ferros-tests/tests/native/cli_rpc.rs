@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::stale_source::{self, StaleSource};
 use ferros_tests::transcript::{self, JsonSession};
 use ferros_tests::{Fixture, fixture};
 use serde_json::{Value, json};
@@ -1277,5 +1278,36 @@ fn child_exits_stop_only_after_handle_says_so()
             assert_eq!((&stop["reason"], &stop["signal"]), (&json!("signal"), &json!(20)), "{stop}");
             client.request("quit", "");
         }
+    });
+}
+
+/// Issue #1397: a `stopped` event in a source edited after the build carries the
+/// `source_stale` notice, in both views, and no field of its own for it.
+#[test]
+fn json_rpc_marks_an_edited_source_stale()
+{
+    run(|t| {
+        let built = StaleSource::build(t);
+        let mut client = Client::launch(t, Framing::JsonRpc, &built.fixture, &[]);
+        client.expect_event("launched");
+        for (file, marker) in stale_source::STOPS {
+            let (kind, data) = client.request("break", &built.location(file, marker));
+            assert_eq!(kind, "breakpoint", "{data}");
+        }
+        built.edit("main.rs", "app");
+
+        let (kind, _) = client.request("continue", "");
+        assert_eq!(kind, "status");
+        client.expect_event("breakpoint"); // Its library is loaded now.
+        let fresh = client.expect_event("stopped");
+        assert!(fresh.get("notices").is_none(), "plugin.rs did not change: {fresh}");
+
+        let stale = resume_with_show(&mut client, "continue", &["locals"]);
+        let notice = json!([{"code": "source_stale", "message": built.notice("main.rs", "app")}]);
+        assert_eq!(stale["notices"], notice, "{stale}");
+        let (kind, _) = client.request("quit", "");
+        assert_eq!(kind, "quit");
+        let (status, _) = client.session.finish();
+        assert!(status.success(), "status {status}");
     });
 }

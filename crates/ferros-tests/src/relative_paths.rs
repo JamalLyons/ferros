@@ -113,14 +113,14 @@ impl RelativePaths
     }
 }
 
-fn write(path: &Path, text: &str)
+pub(crate) fn write(path: &Path, text: &str)
 {
     fs::create_dir_all(path.parent().expect("a parent")).expect("create a source directory");
     fs::write(path, text).expect("write a source file");
 }
 
 /// Build `source` of the workspace `directory` there, with the `rustc` Cargo would use.
-fn rustc(directory: &Path, name: &str, source: &str, kind: &str, flags: &[&str])
+pub(crate) fn rustc(directory: &Path, name: &str, source: &str, kind: &str, flags: &[&str])
 {
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
     let output = Command::new(rustc)

@@ -58,8 +58,9 @@ const CACHE_NAME: &str = "ferros-resign";
 
 /// Bumped when the layout or the signing of a copy changes, so older copies are not reused.
 ///
-/// Version 2 rewrites an arm64e slice to arm64 before signing.
-const FORMAT_VERSION: u32 = 2;
+/// Version 2 rewrites an arm64e slice to arm64 before signing. Version 3 keeps the
+/// executable's modification time.
+const FORMAT_VERSION: u32 = 3;
 
 /// Marker written into a staging directory once its copy is signed.
 const COMPLETE: &str = ".complete";
@@ -229,6 +230,12 @@ fn prepare(staging: &Path, source: &Source) -> io::Result<()>
             target.as_os_str(),
         ],
     )?;
+    // The copy is the same build: a source file is compared with when that was made.
+    let executable = copy_path(staging, source)?;
+    fs::metadata(source.executable())
+        .and_then(|original| original.modified())
+        .and_then(|modified| fs::File::open(&executable)?.set_modified(modified))
+        .map_err(|error| with_path(&executable, error))?;
     fs::write(staging.join(COMPLETE), b"").map_err(|error| with_path(staging, error))
 }
 
@@ -710,6 +717,9 @@ mod tests
         let dir = scratch("unfinished");
         let program = dir.join("true");
         fs::copy("/usr/bin/true", &program).expect("copy /usr/bin/true");
+        fs::File::open(&program)
+            .and_then(|file| file.set_modified(SystemTime::now() - Duration::from_secs(3600)))
+            .expect("an earlier build");
         let cache = dir.join("cache");
         let key = cache_key(&program, &fs::metadata(&program).expect("metadata"));
         let leftover = cache.join(&key);
@@ -719,6 +729,8 @@ mod tests
         let copy = resigned_copy(&program, &cache).expect("re-signed copy");
         assert_eq!(copy, leftover.join("true"));
         assert!(copy.is_file());
+        let modified = |path: &Path| fs::metadata(path).and_then(|file| file.modified()).expect("mtime");
+        assert_eq!(modified(&copy), modified(&program), "the time of the build it copies");
         assert!(leftover.join(COMPLETE).is_file());
         assert!(!leftover.join("junk").exists());
         // A second call reuses the published entry.

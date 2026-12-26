@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use ferros_core::Address;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::stale_source::StaleSource;
 use ferros_tests::symbols::{function_address, marker_address};
 use ferros_tests::transcript::{self, Interactive, JsonSession, normalize};
 use ferros_tests::{Fixture, fixture, golden, scratch};
@@ -1562,5 +1563,31 @@ fn clean_keeps_the_work_directory_of_a_running_dsymutil()
             text.contains(&format!("Kept ~/cache/ferros/debuginfo/{name}: a running session uses it\n")),
             "{text}"
         );
+    });
+}
+
+/// Issue #1397: the REPL notes under a stop that its source changed after the build. A
+/// program rebuilt while it runs is still compared with the build that runs.
+#[test]
+fn a_stop_in_an_edited_source_says_so()
+{
+    run(|t| {
+        let built = StaleSource::build(t);
+        let tag = t.tag();
+        let mut repl = Interactive::launch(&tag, &built.fixture, &[]);
+        repl.send(&format!("break {}", built.location("plugin.rs", "in_plugin")));
+        repl.send(&format!("break {}", built.location("main.rs", "in_main")));
+        let fresh = repl.send("continue");
+        assert!(fresh.contains("plugin_add") && !fresh.contains("note:"), "{fresh}");
+
+        built.edit("main.rs", "app");
+        std::fs::File::open(built.path("app"))
+            .and_then(|file| file.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600)))
+            .expect("a rebuild");
+        let edited = repl.send("continue");
+        let note = format!("note: {}\n", built.notice("main.rs", "app"));
+        assert!(edited.contains(&note), "{edited}");
+        let (status, _) = repl.finish();
+        assert!(status.success(), "status {status}");
     });
 }

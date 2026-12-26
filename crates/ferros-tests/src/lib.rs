@@ -20,6 +20,8 @@ pub mod scratch;
 #[cfg(target_os = "macos")]
 mod staging;
 #[cfg(target_os = "macos")]
+pub mod stale_source;
+#[cfg(target_os = "macos")]
 pub mod stripped;
 #[cfg(target_os = "macos")]
 pub mod symbols;

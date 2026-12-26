@@ -373,12 +373,16 @@ impl SymbolCache
         slice: Option<&ImageSlice>,
     ) -> Result<(Arc<BinaryImage>, BuildIdentity)>
     {
+        // Before the read: a file replaced during it then counts as built earlier, not later.
+        let modified = std::fs::metadata(&descriptor.path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
         let (contents, retry_debug) =
             self.format
                 .open_image_with_debug_retry(&descriptor.path, descriptor.load_address, slice)?;
         let build_id = contents.build_id;
         Ok((
-            Arc::new(BinaryImage::from_contents(descriptor, slice, contents, retry_debug)),
+            Arc::new(BinaryImage::from_contents(descriptor, slice, modified, contents, retry_debug)),
             build_id,
         ))
     }

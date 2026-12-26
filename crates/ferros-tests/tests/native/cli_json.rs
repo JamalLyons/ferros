@@ -5,8 +5,9 @@ use std::io::Write as _;
 use std::process::Stdio;
 
 use ferros_protocol::payloads::OutputStream;
-use ferros_protocol::{ErrorCode, EventData, Message, ResponseData, StopReason};
+use ferros_protocol::{ErrorCode, EventData, Message, Notice, NoticeCode, ResponseData, Stop, StopReason};
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::stale_source::StaleSource;
 use ferros_tests::{fixture, golden, transcript};
 
 /// Runs `body` under [`harness::run`] after `ferros` is built and signed.
@@ -605,5 +606,85 @@ fn batch_relaunches_after_exit_and_runs_later_commands()
             })
             .collect();
         assert_eq!(responses, vec!["run", "run", "break", "continue", "print", "quit"]);
+    });
+}
+
+/// The stops of a `--json` batch that ran `commands` on `built`.
+fn stops(t: &TestContext, built: &StaleSource, commands: &[&str]) -> Vec<Stop>
+{
+    let out = transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], commands, None);
+    assert!(out.status.success(), "status {}: {out:?}", out.status);
+    parse_messages(&out.stdout)
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::Response(response) => match response.data {
+                ResponseData::Stop(stop) => Some(stop),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// Issue #1397: a stop in a source file edited after the build carries a `source_stale`
+/// notice, in the v1 and the agent view, because `source_line` is then the text of another
+/// line. An unchanged file gets none.
+#[test]
+fn edited_source_is_marked_stale()
+{
+    run(|t| {
+        let built = StaleSource::build(t);
+        let breakpoint = format!("break {}", built.location("main.rs", "in_main"));
+        let commands = [breakpoint.as_str(), "continue"];
+        let fresh = stops(t, &built, &commands);
+        assert_eq!(fresh.len(), 1, "{fresh:#?}");
+        assert_eq!(fresh[0].notices, [], "an unchanged source");
+        assert!(
+            fresh[0].source_line.as_deref().is_some_and(|text| text.contains("println!")),
+            "{fresh:#?}"
+        );
+
+        built.edit("main.rs", "app");
+        let stale = Notice::new(NoticeCode::SourceStale, built.notice("main.rs", "app"));
+        let edited = stops(t, &built, &commands);
+        assert_eq!(edited[0].notices, std::slice::from_ref(&stale));
+        assert_eq!(
+            edited[0].source_line.as_deref(),
+            Some("    let sum = plugin_add(2);"),
+            "the wrong line"
+        );
+        let agent = stops(t, &built, &[breakpoint.as_str(), "continue --view agent"]);
+        assert_eq!(agent[0].notices, [stale]);
+    });
+}
+
+/// Issue #1397: the file is compared with the image that holds the code, so an edited
+/// library source is stale though the program is newer, and is not once the library is
+/// rebuilt after the edit.
+#[test]
+fn edited_library_source_is_compared_with_the_library()
+{
+    run(|t| {
+        let built = StaleSource::build(t);
+        let in_plugin = format!("break {}", built.location("plugin.rs", "in_plugin"));
+        let in_main = format!("break {}", built.location("main.rs", "in_main"));
+        let commands = vec![in_plugin.as_str(), in_main.as_str(), "continue", "continue"];
+        built.edit("plugin.rs", "libplugin.dylib");
+        let set_modified = |name: &str, seconds: u64| {
+            let library = std::fs::metadata(built.path("plugin.rs")).and_then(|file| file.modified());
+            let time = library.expect("mtime") + std::time::Duration::from_secs(seconds);
+            std::fs::File::open(built.path(name))
+                .and_then(|file| file.set_modified(time))
+                .expect("set the modification time");
+        };
+        set_modified("app", 60);
+        let edited = stops(t, &built, &commands);
+        let stale = Notice::new(NoticeCode::SourceStale, built.notice("plugin.rs", "libplugin.dylib"));
+        assert_eq!(edited.len(), 2, "{edited:#?}");
+        assert_eq!(edited[0].notices, [stale]);
+        assert_eq!(edited[1].notices, [], "the program's own source did not change");
+
+        set_modified("libplugin.dylib", 60);
+        assert_eq!(stops(t, &built, &commands)[0].notices, [], "built after the edit");
     });
 }

@@ -403,7 +403,7 @@ What each option does:
 - `--sweep` keeps the newest unit of each crate and deletes the others that have not been touched for `--stale-days` (default 2). Cargo rebuilds anything it needs.
 - `--worktrees` removes a worktree whose HEAD is an ancestor of `--base` (default `origin/trunk`; add `--fetch` to update it) and that has no uncommitted or untracked changes. A squash-merged branch is not an ancestor, so it stays.
 - `--discard-dirty` also removes merged worktrees that have changes. Each one's uncommitted and untracked changes are first saved to `.git/ferros-storage-backups/<worktree>.patch` (restore with `git apply`). A worktree whose patch cannot be written is kept. Changes inside submodules are not saved.
-- `--targets` deletes `target/` of merged worktrees, and of open ones idle for at least `--idle-days` (default 7). Idle time comes from git (the HEAD reflog and changed files), not from `target/`, which rust-analyzer touches.
+- `--targets` deletes `target/` of merged worktrees, and of open ones idle for at least `--idle-days` (default 7). Idle time comes from git (the last HEAD reflog entry and changed files), not from `target/`, which rust-analyzer touches.
 
 Some worktrees are never touched: the primary checkout and the worktree you run from (they are only swept), any worktree active in the last `--min-idle-hours` (default 24), and any worktree with a fixture process running from its `target/`.
 

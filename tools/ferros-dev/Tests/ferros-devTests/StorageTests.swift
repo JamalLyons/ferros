@@ -27,4 +27,23 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(o.ignore, ["a", "b"])
         XCTAssertEqual(o.idleDays, 3)
     }
+
+    /// Git's maintenance rewrites every worktree's reflog, so the file's own time says nothing.
+    func testReflogTimeIsTheLastEntrysNotTheFiles() throws {
+        let path = NSTemporaryDirectory() + "ferros-reflog-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let log = """
+        0000 aaaa A Name <a@example.com> 1700000000 -0500\tcheckout: moving from 1 to 2
+        aaaa bbbb A Name <a@example.com> 1700000900 -0500\tcommit: a\ttab and 99 numbers
+
+        """
+        try log.write(toFile: path, atomically: true, encoding: .utf8)
+        XCTAssertEqual(Storage.lastReflogEntry(path), Date(timeIntervalSince1970: 1_700_000_900))
+
+        // Nothing to read: the file's time, which counts as active.
+        try "".write(toFile: path, atomically: true, encoding: .utf8)
+        let written = try XCTUnwrap(Storage.lastReflogEntry(path))
+        XCTAssertLessThan(abs(written.timeIntervalSinceNow), 60)
+        XCTAssertNil(Storage.lastReflogEntry(path + "-missing"))
+    }
 }

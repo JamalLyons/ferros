@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::fixture::Fixture;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::relative_paths::{Member, RelativePaths};
 use ferros_tests::{fixture, transcript};
 use serde_json::{Value, json};
 
@@ -656,6 +657,43 @@ fn hardware_breakpoint_mode_stops_at_its_line()
         let exited = dap.wait_event("exited");
         assert_eq!(exited["body"]["exitCode"], 0, "{exited}");
         dap.wait_event("terminated");
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}
+
+/// Issue #1451: an editor's absolute path sets a breakpoint in a build whose debug info
+/// records relative paths, in the right one of two files named `src/main.rs`.
+#[test]
+fn absolute_path_matches_a_relative_debug_info_path()
+{
+    run(|t| {
+        let tag = t.tag();
+        let built = RelativePaths::build(t, Member::Relative);
+        let mut dap = DapClient::start();
+        initialize(&mut dap);
+        launch(&mut dap, &built.fixture, &[tag.as_str()]);
+        let mut ids = Vec::new();
+        for (file, marker) in [("member/src/main.rs", "in_member"), ("src/main.rs", "in_main")] {
+            let (path, line) = built.location(file, marker);
+            let response = dap.request(
+                "setBreakpoints",
+                json!({"source": {"path": path}, "breakpoints": [{"line": line}]}),
+            );
+            let breakpoint = &response["body"]["breakpoints"][0];
+            assert_eq!(breakpoint["verified"], true, "{response}");
+            assert_eq!(breakpoint["line"], line, "{response}");
+            ids.push(breakpoint["id"].as_i64().expect("an id"));
+        }
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+        for (id, function) in ids.into_iter().zip(["member_add at ", "app::main at "]) {
+            let hit = stopped(&mut dap);
+            assert_eq!(hit["hitBreakpointIds"], json!([id]), "{hit}");
+            let description = hit["description"].as_str().unwrap_or_default();
+            assert!(description.starts_with(function), "{hit}");
+            let resumed = dap.request("continue", json!({"threadId": thread_of(&hit)}));
+            assert_eq!(resumed["success"], true, "{resumed}");
+        }
+        assert_eq!(dap.wait_event("exited")["body"]["exitCode"], 0);
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }

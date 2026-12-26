@@ -25,6 +25,8 @@ break *<address>
 
 `<file>` is a full path or its last components, such as `main.rs` or `src/main.rs`. If the line has no code, Ferros uses the next line that has code in the same function and says which line it chose. It never slides into a later function: a line outside every function body, such as a doc comment or attribute above a `fn`, is an error. A trailing `:<column>` is accepted and ignored.
 
+Some builds record relative paths in the debug info, such as `src/main.rs` in a Cargo `trim-paths` build. A full path then finds the longest recorded path that it ends in, so `/work/app/src/main.rs` finds `src/main.rs`. A file recorded under its full path always wins. Ferros cannot tell which directory a relative path belongs to: a full path to another project's `src/main.rs` finds it too, and so does a full path to a library's `src/main.rs` while the library is not loaded.
+
 A short suffix such as `src/lib.rs` also matches the files of your dependencies. When it matches your project's own files, Ferros ignores matches in:
 
 - the Cargo registry and git checkouts (`~/.cargo/registry`, `~/.cargo/git`), also when remapped (`/cargo/registry`, `/cargo/git`, `/cargo/deps`);

@@ -178,7 +178,8 @@ in its own directory, so the table does not list it).
   method on `Gate` with a bracket const-generic argument (markers `call_trait`, `in_trait`) and
   a closure called through `&dyn Fn` (markers `call_closure`, `in_closure`). Also `with_owner`,
   whose call of `add` (marker `call_add`, callee line `in_add`, next line `after_add`) is a line
-  with two breakpoint locations, before the call and after its return (issue #580).
+  with two breakpoint locations, before the call and after its return (issue #580). `route`
+  holds the inlined `relay`, which calls `leaf` (issue #1440).
 - `ferros-fixture-join_worker`: `run_on_worker` (marker `in_scope`, called at `call_scope`, next
   line `after_scope`) waits for a worker through `std::thread::scope`; `join_spawned` (marker
   `in_join`, called at `call_join`, next line `after_join`) through `thread::spawn` and `join`;

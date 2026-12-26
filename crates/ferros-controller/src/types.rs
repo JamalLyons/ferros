@@ -262,7 +262,7 @@ pub enum ResumeMode
     StepOver,
     /// One source line into calls ([`Session::step_into`]).
     StepInto,
-    /// Run to the caller of the current frame ([`Session::step_out`]).
+    /// Run to the caller of the selected frame ([`Session::step_out`]).
     StepOut,
     /// One source line of this thread over calls ([`Session::step_over_for`]). The
     /// selected thread is unchanged until the stop selects the thread that stopped.

@@ -210,6 +210,41 @@ fn concurrent_tasks_do_not_hijack_step_continuation()
     });
 }
 
+/// Issue #1440: with the awaiting `outer_awaiter` selected in a stop in the future it
+/// awaits, `finish` follows `outer_awaiter` across the pending `.await`, until it is done.
+#[test]
+fn finish_of_a_selected_awaiting_caller_follows_it_until_it_completes()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_stepping");
+        let mut d = t.launch_with_args(&fixture, &["finish"]);
+        start_at(&mut d, &fixture, "finish_inner_start");
+        let trace = d.stack_trace(32).expect("trace");
+        let outer = trace
+            .iter()
+            .position(|frame| {
+                frame
+                    .symbol
+                    .as_ref()
+                    .is_some_and(|symbol| symbol.display_name().contains("outer_awaiter"))
+            })
+            .unwrap_or_else(|| panic!("no outer_awaiter frame: {trace:?}"));
+        d.select_frame(outer).expect("select the awaiting caller");
+
+        d.step_out().expect("finish the awaiting caller");
+        let event = stop(&mut d);
+        assert!(matches!(event, StopEvent::SingleStep { .. }), "{event:?}");
+        assert!(d.address_traps().is_empty(), "continuation trap leaked");
+
+        // `outer_awaiter` ran to its end, so its last lines never run again.
+        d.set_breakpoint(fixture.marker_location("finish_outer_after"))
+            .expect("breakpoint after the .await");
+        d.resume().expect("run to the exit");
+        let event = stop(&mut d);
+        assert!(matches!(event, StopEvent::Exited { .. }), "{event:?}");
+    });
+}
+
 #[test]
 fn finish_out_of_awaited_async_fn_stops_in_awaiting_caller()
 {

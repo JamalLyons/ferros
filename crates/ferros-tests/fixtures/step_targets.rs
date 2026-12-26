@@ -41,6 +41,11 @@
 //! callee `in_scale`, next line `after_scale`). Its overflow-checked arithmetic leaves, in
 //! a debug build, code without a source line in `boost` right after the inlined body:
 //! `finish` from `scale` steps on to a line of `boost` (issue #935).
+//!
+//! `route` calls the `#[inline(always)]` `relay` (marker `call_relay`, next line
+//! `after_relay`), which calls `leaf` twice (markers `call_leaf` and `call_leaf_again`, line in
+//! the callee `in_leaf`): in a stop in `leaf`, `relay` is an inlined frame of an outer
+//! function (issue #1440).
 
 trait Bump
 {
@@ -165,6 +170,27 @@ fn boost(value: u64) -> u64
     std::hint::black_box(boosted) // BREAK: after_scale
 }
 
+#[inline(never)]
+fn leaf(value: u64) -> u64
+{
+    std::hint::black_box(value).wrapping_add(5) // BREAK: in_leaf
+}
+
+#[expect(clippy::inline_always, reason = "the fixture needs an inlined frame in a debug build")]
+#[inline(always)]
+fn relay(value: u64) -> u64
+{
+    let first = leaf(value); // BREAK: call_leaf
+    leaf(first) // BREAK: call_leaf_again
+}
+
+#[inline(never)]
+fn route(value: u64) -> u64
+{
+    let relayed = relay(std::hint::black_box(value)); // BREAK: call_relay
+    std::hint::black_box(relayed) // BREAK: after_relay
+}
+
 fn main()
 {
     let mut open = Gate::<'<'>(1);
@@ -174,6 +200,7 @@ fn main()
     with_owner();
     describe("ferros");
     boost(4);
+    route(6);
     total(&[1, 2, 3]);
     collect_bumped(&[1, 2, 3]);
     count(&[1, 2, 3]);

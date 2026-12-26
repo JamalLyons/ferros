@@ -41,6 +41,30 @@ fn n_moves_the_current_line_and_c_runs_to_the_breakpoint_again()
     });
 }
 
+/// Issue #1440: `f` finishes the frame selected with `u`, as `finish` does after `up`.
+#[test]
+fn f_after_u_finishes_the_selected_frame()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("nested_calls");
+        let call_c = fixture.marker_line("call_c");
+        let call_b = fixture.marker_line("call_b");
+        let break_at = format!("break nested_calls.rs:{}", fixture.marker_line("in_c"));
+        let mut tui = TuiScreen::launch_running(&tag, &fixture, &[&break_at, "continue"]);
+        tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
+
+        tui.send_keys(b"u");
+        tui.wait_for(&format!(r"▶ +{call_c}  "), TIMEOUT);
+        tui.send_keys(b"f");
+        tui.wait_for(r"STOPPED +step", TIMEOUT);
+        tui.wait_for(&format!(r"▶ +{call_b}  "), TIMEOUT);
+
+        tui.send_keys(b"qy");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}
+
 #[test]
 fn ctrl_c_and_f6_interrupt_a_running_program()
 {

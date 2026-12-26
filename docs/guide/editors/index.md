@@ -56,7 +56,7 @@ The panic filter catches panics whether or not `catch_unwind` later recovers the
 | `attach` | Takes `pid` and `signals` |
 | `setBreakpoints`, `setFunctionBreakpoints` | Line and function breakpoints |
 | `setExceptionBreakpoints`, `exceptionInfo` | Panic stops |
-| `continue`, `next`, `stepIn`, `stepOut`, `pause` | Running and stepping |
+| `continue`, `next`, `stepIn`, `stepOut`, `pause` | Running and stepping. `stepOut` finishes the top frame of the thread, not the frame selected in the editor |
 | `threads`, `scopes` | The threads, and a frame's scopes |
 | `stackTrace` | Supports `startFrame` and `levels` |
 | `variables` | Supports `start` and `count` |

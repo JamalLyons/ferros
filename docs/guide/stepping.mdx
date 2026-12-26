@@ -11,7 +11,7 @@ Ferros has four stepping commands. Three work in source lines and one works in m
 | --- | --- | --- |
 | `next` | `n` | Advance one source line, stepping over calls. |
 | `step` | `s` | Advance one source line, entering a call that has line information. Stops after the callee's prologue. Calls without line information, and calls into the Rust standard library, are stepped over. |
-| `finish` | `fin` | Run until the current frame returns to its caller. |
+| `finish` | `fin` | Run until the selected frame returns to its caller. |
 | `stepi` | `si` | Execute one machine instruction. |
 
 ## Step over: `next`
@@ -58,7 +58,13 @@ A program that embeds Ferros sets the level with `Session::set_step_filter`, `Co
 
 ## Step out: `finish`
 
-`finish` runs until the selected thread's current frame returns, and stops in the caller at the instruction after the call. It tells recursive frames apart by their stack pointer, so `finish` inside a recursive function returns one level, even when every level has the same return address.
+`finish` runs until the selected frame returns, and stops in its caller at the instruction after the call. Right after a stop, that is the frame the stop names. After `up` or `frame 3` it is the frame you chose: the calls inside it run to their returns, and a breakpoint they reach still ends the step. `f` in the terminal UI does the same with the frame selected in the Stack pane.
+
+An `[inlined]` frame further out works too: the program first returns to the function that contains it, and `finish` then leaves the inlined call. When Ferros cannot find the caller of the selected frame, `finish` says so and the program stays where it is.
+
+In an editor, Step Out names a thread, not a frame. It always finishes the frame at the top of the call stack, whichever frame you clicked.
+
+`finish` tells recursive frames apart by their stack pointer, so `finish` inside a recursive function returns one level, even when every level has the same return address.
 
 A frame can also be left without returning: a panic caught further out unwinds through it, and `longjmp` jumps past it. Ferros traps those exits too, using the platform's knowledge of the system unwinder and `longjmp`, so `finish` stops where the thread lands instead of running on.
 

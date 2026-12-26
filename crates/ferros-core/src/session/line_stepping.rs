@@ -22,9 +22,9 @@
 //!
 //! - `---- Line plan ----`: `Mode`, `RunTo`, `LinePlan` and its site queries.
 //! - `---- Public steps ----`: `step_over`, `step_into`, `step_out` and their `_for` forms.
-//! - `---- Starting and running ----`: `line_step`, `start_line_step`, `on_stepped_line`, `step_avoids`,
-//!   inline-frame queries, `line_ranges`, `advance_line`, `run_line_to`,
-//!   `run_over_request`, `continue_line_thread`.
+//! - `---- Starting and running ----`: `line_step`, `start_line_step`, `start_step_out`,
+//!   `on_stepped_line`, `step_avoids`, inline-frame queries, `line_ranges`, `advance_line`,
+//!   `run_line_to`, `run_over_request`, `continue_line_thread`.
 //! - `---- Stops and cleanup ----`: site release, `exit_stepped_in_line`, `run_on`,
 //!   `cancel_line_step`, `retry_line_cleanup`, `finish_line_step`, `stale_trap`,
 //!   `line_stopped`.
@@ -213,7 +213,7 @@ impl Session
     /// `thread` is not one of the process's threads.
     pub fn step_over_for(&mut self, thread: ThreadId) -> Result<()>
     {
-        self.line_step(thread, Mode::Over)
+        self.line_step(thread, Mode::Over, 0)
     }
 
     /// Advance the selected thread into a call that has source information.
@@ -250,14 +250,17 @@ impl Session
     /// As for [`step_over_for`](Self::step_over_for).
     pub fn step_into_for(&mut self, thread: ThreadId) -> Result<()>
     {
-        self.line_step(thread, Mode::Into)
+        self.line_step(thread, Mode::Into, 0)
     }
 
-    /// Run the selected thread to its caller, using the caller's SP to distinguish
-    /// recursive invocations of the same return address.
+    /// Run the selected thread until the [selected frame](Self::selected_frame) has returned
+    /// to its caller, using the caller's SP to distinguish recursive invocations of the same
+    /// return address. The frames inside the selected one run to their returns on the way.
     ///
-    /// When the [selected frame](Self::selected_frame) is an inlined frame at the pc, the
-    /// step instead leaves that inlined call: it steps the thread, running over calls as
+    /// An inlined frame has no return address. When the selected one belongs to an outer
+    /// function, the thread first returns to that function (issue #1440), and the step ends
+    /// there if the return already left the frame. When the selected frame is an inlined
+    /// frame at the pc, the step leaves that call: it steps the thread, running over calls as
     /// [`step_over`](Self::step_over) does, until that frame is no longer among the
     /// logical frames at the pc, and stops there, in its (possibly inlined) caller, on the
     /// rest of the call's line or after it (issue #935). When that caller is itself
@@ -273,18 +276,20 @@ impl Session
     /// # Errors
     ///
     /// As for [`step_over`](Self::step_over), plus [`DebuggerError::InvalidArgument`]
-    /// when unwinding cannot recover a caller.
+    /// when unwinding cannot recover the frame's caller.
     pub fn step_out(&mut self) -> Result<()>
     {
         self.require_stopped()?;
         let thread = self.selected_or_error()?;
-        self.step_out_for(thread)
+        self.line_step(thread, Mode::Out, self.selected_frame)
     }
 
-    /// Run `thread` to its caller.
+    /// Run `thread` until its innermost function has returned to its caller.
     ///
     /// Follows the same policy as [`step_out`](Self::step_out), except that `thread`
-    /// rather than the selected thread is stepped out. In particular, other threads
+    /// rather than the selected thread is stepped out, and that it names no frame: a
+    /// selected caller's frame is ignored. Only a selected inlined frame at the pc of the
+    /// selected thread is left as `step_out` leaves it. In particular, other threads
     /// (including the selected thread) run while `thread` runs to its caller unless
     /// [`set_scheduler_locking`](Self::set_scheduler_locking) is on. The selected thread
     /// is unchanged while running and becomes the stopping thread once [`wait`](Self::wait)
@@ -296,19 +301,21 @@ impl Session
     /// `thread` is not one of the process's threads.
     pub fn step_out_for(&mut self, thread: ThreadId) -> Result<()>
     {
-        self.line_step(thread, Mode::Out)
+        self.line_step(thread, Mode::Out, 0)
     }
 
     // ---- Starting and running ----
 
-    fn line_step(&mut self, thread: ThreadId, mode: Mode) -> Result<()>
+    /// Start a source step of `thread`. `frame` is the frame a `Mode::Out` step leaves; the
+    /// other modes step the innermost frame.
+    fn line_step(&mut self, thread: ThreadId, mode: Mode, frame: usize) -> Result<()>
     {
-        let started = self.start_line_step(thread, mode);
+        let started = self.start_line_step(thread, mode, frame);
         self.defer_replaced(started)
     }
 
     #[tracing::instrument(level = "debug", name = "line_step", skip(self), fields(thread = thread.raw()))]
-    fn start_line_step(&mut self, thread: ThreadId, mode: Mode) -> Result<()>
+    fn start_line_step(&mut self, thread: ThreadId, mode: Mode, frame: usize) -> Result<()>
     {
         self.require_stopped()?;
         if !self.threads.contains(&thread) {
@@ -346,7 +353,7 @@ impl Session
         let registers = self.backend.read_registers(thread)?;
         let position = self.position_at(registers.pc, None);
         let ranges = self.line_ranges(registers.pc);
-        let async_step = self.detect_async_step(thread, registers.pc);
+        let async_step = self.detect_async_step(thread, 0, registers.pc);
         tracing::debug!(pc = %registers.pc, line = ?position.line, ranges = ranges.len(), "line step starts");
         let mut plan = LinePlan {
             thread,
@@ -380,16 +387,7 @@ impl Session
             plan.inline_exit = Some(exit);
             self.advance_line(&mut plan)
         } else if mode == Mode::Out {
-            let frames = self.stack_trace_for(thread, 32)?;
-            let mut physical = frames.iter().filter(|frame| !frame.is_inlined());
-            let current = physical.next();
-            let caller = physical.next();
-            match (current.and_then(|frame| frame.return_address), caller) {
-                (Some(address), Some(caller)) => self.run_line_to(&mut plan, address, caller.sp),
-                _ => Err(DebuggerError::InvalidArgument(
-                    "cannot recover the current frame's caller".into(),
-                )),
-            }
+            self.start_step_out(&mut plan, frame)
         } else {
             self.advance_line(&mut plan)
         };
@@ -401,6 +399,29 @@ impl Session
         self.line_plan = Some(plan);
         self.reset_selected_frame();
         Ok(())
+    }
+
+    /// Start `plan` leaving frame `frame`, which is not an inlined frame at the pc: run to
+    /// its return address or, for an inlined frame of an outer function, back into that
+    /// function first (issue #1440).
+    fn start_step_out(&mut self, plan: &mut LinePlan, frame: usize) -> Result<()>
+    {
+        let target = self.step_out_target(plan.thread, frame)?;
+        if frame > 0 {
+            // The future to follow across an `.await` is the one the frame polls.
+            let trace = self.stack_trace_with_registers_for(plan.thread, frame + 1)?;
+            plan.async_step = match trace.lookup_address(frame) {
+                Some(lookup) => self.detect_async_step(plan.thread, frame, lookup),
+                None => AsyncStep::default(),
+            };
+        }
+        if let Some(exit) = target.inline_exit {
+            tracing::debug!(frame, depth = exit.len(), "step out of an inlined frame of an outer function");
+            plan.mode = Mode::Over;
+            plan.ranges.clear();
+            plan.inline_exit = Some(exit);
+        }
+        self.run_line_to(plan, target.address, target.sp)
     }
 
     /// Whether `pc`, reached by an instruction step of `plan`, is still on the statement
@@ -1217,16 +1238,13 @@ impl Session
             self.release_async_trap(&mut plan.async_step)?;
             plan.thread = thread;
             if plan.mode == Mode::Out {
-                let frames = self.stack_trace_for(thread, 32)?;
-                let mut physical = frames.iter().filter(|frame| !frame.is_inlined());
-                let current = physical.next();
-                let caller = physical.next();
-                return match (current.and_then(|frame| frame.return_address), caller) {
-                    (Some(return_addr), Some(caller)) => {
-                        self.run_line_to(plan, return_addr, caller.sp)?;
+                return match self.step_out_target(thread, 0) {
+                    Ok(target) => {
+                        self.run_line_to(plan, target.address, target.sp)?;
                         Ok(None)
                     }
-                    _ => Ok(Some(StopEvent::SingleStep { thread })),
+                    Err(DebuggerError::InvalidArgument(_)) => Ok(Some(StopEvent::SingleStep { thread })),
+                    Err(error) => Err(error),
                 };
             }
             plan.async_step.set_resuming_await();

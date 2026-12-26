@@ -177,8 +177,8 @@ impl Text<'_>
         text
     }
 
-    /// The lines of a stop, its notices and its bundle, then a hint when it is a signal for using the terminal from
-    /// the background.
+    /// The lines of a stop, its notices and its bundle, then a hint when it is a signal for
+    /// using the terminal from the background.
     fn stop_lines(&self, text: &mut String, stop: &Stop)
     {
         line(text, format_args!("{}", describe_stop(stop)));

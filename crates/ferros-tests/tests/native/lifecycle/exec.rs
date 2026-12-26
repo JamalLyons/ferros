@@ -4,9 +4,12 @@
 //! the new program's first instruction, and everything known about the old program is gone.
 //! The issue's acceptance test, `lifecycle::exec_keeps_the_program_alive`, runs `with_every_kind_of_old_site`.
 
+use std::path::Path;
+
 use ferros_core::{BreakpointLocation, Session, SessionState, StopEvent, ThreadId, WatchAccess};
 use ferros_tests::control::ControlDir;
 use ferros_tests::harness::{self, Debuggee};
+use ferros_tests::host_policy::host_enforces_debugging_restrictions;
 use ferros_tests::symbols::function_address;
 use ferros_tests::{Fixture, fixture};
 
@@ -34,6 +37,12 @@ fn at_marker(fixture: &Fixture, marker: &str) -> BreakpointLocation
 fn path(fixture: &Fixture) -> &str
 {
     fixture.path().to_str().expect("a UTF-8 path")
+}
+
+/// `/bin/sh`, or the shell it replaces itself with.
+fn is_system_shell(program: &Path) -> bool
+{
+    program.parent() == Some(Path::new("/bin"))
 }
 
 /// Resume to the `exec` stop, which must name `program`, and return the new thread.
@@ -237,7 +246,8 @@ fn an_exec_from_another_thread_ends_the_busy_ones()
 }
 
 /// macOS takes the debugger's exception port away from a program it protects, and then ends it
-/// with the `SIGTRAP` of the `exec`. The end says so.
+/// with the `SIGTRAP` of the `exec`. The end says so. A host without debugging restrictions
+/// leaves the port, and the program is followed like any other.
 #[test]
 fn a_protected_program_ends_with_an_explanation()
 {
@@ -246,7 +256,16 @@ fn a_protected_program_ends_with_an_explanation()
         let mut d = t.launch_with_args(&fixture, &["exec", "/usr/bin/true"]);
         d.set_breakpoint(at_marker(&fixture, "old_program")).expect("breakpoint");
         d.resume().expect("resume");
-        match next_stop(&mut d) {
+        let stop = next_stop(&mut d);
+        if !host_enforces_debugging_restrictions() {
+            assert!(
+                matches!(&stop, StopEvent::Exec { program: Some(named), .. } if named == Path::new("/usr/bin/true")),
+                "got {stop:?}"
+            );
+            run_to_exit(&mut d, 0);
+            return;
+        }
+        match stop {
             StopEvent::Killed {
                 signal: SIGTRAP,
                 detail: Some(why),
@@ -370,7 +389,8 @@ fn interrupts_and_signals_around_an_exec_lose_nothing()
 
 /// With `SIGTRAP` blocked the kernel announces no new program. It is found all the same, and
 /// its breakpoints are set while it runs: also after two `exec`s in a row, and behind a
-/// protected program, which took the exception port away.
+/// protected program, which took the exception port away (or, on a host without debugging
+/// restrictions, was followed itself).
 #[test]
 fn a_program_with_signals_blocked_is_found_after_its_exec()
 {
@@ -379,6 +399,7 @@ fn a_program_with_signals_blocked_is_found_after_its_exec()
         let program = fixture!("loop_counter");
         let counts = [path(&program), "100000"];
         let through_shell = format!("sleep 0.1; exec {} 100000", path(&program));
+        let shells_are_followed = !host_enforces_debugging_restrictions();
         let chains = vec![
             counts.to_vec(),
             [&[path(&fixture), "blocked"][..], &counts].concat(),
@@ -397,7 +418,9 @@ fn a_program_with_signals_blocked_is_found_after_its_exec()
                     // The first of two in a row may be seen on its own.
                     StopEvent::Exec {
                         program: Some(named), ..
-                    } if named == fixture.path() => d.resume().expect("resume"),
+                    } if named == fixture.path() || (shells_are_followed && is_system_shell(&named)) => {
+                        d.resume().expect("resume");
+                    }
                     other => panic!("{chain:?}: got {other:?}"),
                 }
             }
@@ -430,7 +453,8 @@ fn a_program_found_after_its_exec_keeps_its_own_exception_handler()
 }
 
 /// A protected program with `SIGTRAP` blocked is not ended by macOS. It runs on out of reach:
-/// an interrupt says so instead of waiting, and its own status is reported.
+/// an interrupt says so instead of waiting, and its own status is reported. On a host without
+/// debugging restrictions it is followed, and ends with the same status.
 #[test]
 fn a_protected_program_with_signals_blocked_runs_on()
 {
@@ -439,6 +463,22 @@ fn a_protected_program_with_signals_blocked_runs_on()
         let args = vec!["blocked", "/bin/sh", "-c", "echo after exec; sleep 0.5; exit 7"];
         let mut d = t.launch_with_args(&fixture, &args);
         d.resume().expect("resume");
+        if !host_enforces_debugging_restrictions() {
+            let mut execs = 0;
+            loop {
+                match next_stop(&mut d) {
+                    StopEvent::Exec {
+                        program: Some(named), ..
+                    } if is_system_shell(&named) => execs += 1,
+                    StopEvent::Exited { code: 7 } => break,
+                    other => panic!("got {other:?} after {execs} execs"),
+                }
+                d.resume().expect("resume");
+            }
+            assert!(execs > 0, "the shell was not followed");
+            assert!(d.wait_for_stdout("after exec", TIMEOUT), "stdout: {}", d.stdout());
+            return;
+        }
         assert!(d.wait_for_stdout("after exec", TIMEOUT), "stdout: {}", d.stdout());
         let error = d.interrupt().expect_err("nothing can stop it").to_string();
         // `/bin/sh` replaces itself with the shell the system uses.

@@ -1375,6 +1375,12 @@ fn a_replaced_program_is_reported_once_in_text_and_json()
         assert_eq!(exited["data"]["exit_code"], 7, "{exited}");
 
         let text = ferros("--no-tui", "/usr/bin/true");
+        if !ferros_tests::host_policy::host_enforces_debugging_restrictions() {
+            // Nothing is protected on this host: it is followed like any other program.
+            assert!(text.contains("stopped: exec: new program /usr/bin/true (thread "), "{text}");
+            assert!(text.contains("process exited with status 0"), "{text}");
+            return;
+        }
         assert!(
             text.contains("process killed by signal 5: it replaced itself with /usr/bin/true (exec), which macOS protects"),
             "{text}"

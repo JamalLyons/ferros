@@ -2613,6 +2613,42 @@ fn a_failed_wait_during_breakpoint_edit_keeps_the_worker_waiting()
     assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
 }
 
+/// The sleeps after failed waits can use up the time an edit gives its interrupt. The stop is
+/// there by then, so the edit takes it instead of reporting a timeout.
+#[test]
+fn failed_waits_that_use_up_the_edits_time_do_not_fail_the_edit()
+{
+    let code = ferros_core::types::Address::new(0x1_0000_0000);
+    let mock = mock().with_region(code, "r-x", vec![0; 0x80]);
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let options = ControllerOptions::new().wait_slice(Duration::from_millis(20));
+    let controller = Controller::spawn(session, options).expect("spawn");
+    controller.start(launch()).expect("launch");
+    controller.resume(ResumeMode::Continue).expect("continue");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
+
+    // An edit waits eight slices. The sleeps after four failures are one, two and four slices,
+    // and then what is left: the last one always ends past the deadline.
+    controller
+        .with_session(move |_| {
+            for _ in 0..4 {
+                mock.fail_next(
+                    MockCallKind::Wait,
+                    ferros_core::BackendError::Os {
+                        code: 1,
+                        message: "transient reply failure during edit".into(),
+                    },
+                );
+            }
+        })
+        .expect("inject");
+    let bp = controller
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(code + 0x20))
+        .expect("the interrupt's stop was there");
+    assert_eq!(bp.sites.len(), 1);
+    assert!(controller.status().expect("status after edit").running);
+}
+
 /// Issue #1439: a wait that fails after an internal stop leaves the session stopped
 /// (`ControllerEvent::WaitStopped`), and `continue` works afterward.
 #[test]

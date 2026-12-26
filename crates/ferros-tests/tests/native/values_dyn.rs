@@ -67,9 +67,14 @@ fn shared_trait_objects_print()
         let prints: Vec<_> = SAMPLES.iter().map(|(name, _)| format!("print {name}")).collect();
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(prints.iter().map(String::as_str));
-        commands.push("quit");
+        commands.extend(["query arc_single | len", "query arc_weak | len", "quit"]);
         let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
+        // A query looks through the pointer to the concrete value's one field.
+        for name in ["arc_single", "arc_weak"] {
+            let answer = format!("(ferros) query {name} | len\n1\n");
+            assert!(run.stdout.contains(&answer), "{name}:\n{}", run.stdout);
+        }
         for &(name, expected) in SAMPLES {
             let prefix = format!("{name}: ");
             let value = run

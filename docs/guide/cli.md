@@ -56,7 +56,7 @@ The program starts the way Cargo starts it. Ferros asks Cargo through its [`runn
 
 Cargo's own flags, such as `--features`, `--profile` and `--target`, are passed to Cargo as they are; the [table below](#subcommand-options) lists them. For any other Cargo flag, use `--cargo-arg`: `--cargo-arg=--ignore-rust-version`.
 
-**Piped input goes to the program.** Give the commands with `-c` or `--batch`: `printf 'a b' | ferros run -c 'break main' -c continue`. With no commands, Ferros refuses piped input instead of reading it as commands. With `--json`, stdin carries requests.
+**Piped input goes to the program.** Give the commands with `-c` or `--batch`: `printf 'a b' | ferros run -c 'break main' -c continue`. With no commands, Ferros refuses piped input instead of reading it as commands. With `--json` and no commands, stdin carries requests.
 
 **A project with its own runner is refused.** Cargo runs a program through one runner at a time, so Ferros would have to replace the one your project sets. It stops instead, names the setting, and prints the `cargo` command that replaces it once. The next section shows that form.
 

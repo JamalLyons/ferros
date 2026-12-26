@@ -1081,15 +1081,10 @@ fn absolute_path_matches_a_relative_debug_info_path()
         let (main, in_main) = built.location("src/main.rs", "in_main");
         let (member, in_member) = built.location("member/src/main.rs", "in_member");
         let missing = built.directory.join("src/missing.rs").display().to_string();
-        let commands = [
-            format!("break {main}:{in_main}"),
-            format!("break {member}:{in_member}"),
-            format!("break {missing}:1"),
-            "continue".to_owned(),
-            "continue".to_owned(),
-            "continue".to_owned(),
-        ];
-        let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
+        let breaks =
+            [(&main, in_main), (&member, in_member), (&missing, 1)].map(|(file, line)| format!("break {file}:{line}"));
+        let mut commands: Vec<&str> = breaks.iter().map(String::as_str).collect();
+        commands.extend(["continue"; 3]);
         let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &commands);
         assert!(run.status.success(), "{run:?}");
         assert!(

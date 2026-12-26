@@ -672,8 +672,7 @@ fn absolute_path_matches_a_relative_debug_info_path()
         let mut dap = DapClient::start();
         initialize(&mut dap);
         launch(&mut dap, &built.fixture, &[tag.as_str()]);
-        let mut ids = Vec::new();
-        for (file, marker) in [("member/src/main.rs", "in_member"), ("src/main.rs", "in_main")] {
+        let mut set = |file: &str, marker: &str| {
             let (path, line) = built.location(file, marker);
             let response = dap.request(
                 "setBreakpoints",
@@ -682,8 +681,9 @@ fn absolute_path_matches_a_relative_debug_info_path()
             let breakpoint = &response["body"]["breakpoints"][0];
             assert_eq!(breakpoint["verified"], true, "{response}");
             assert_eq!(breakpoint["line"], line, "{response}");
-            ids.push(breakpoint["id"].as_i64().expect("an id"));
-        }
+            breakpoint["id"].as_i64().expect("an id")
+        };
+        let ids = [set("member/src/main.rs", "in_member"), set("src/main.rs", "in_main")];
         assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
         for (id, function) in ids.into_iter().zip(["member_add at ", "app::main at "]) {
             let hit = stopped(&mut dap);

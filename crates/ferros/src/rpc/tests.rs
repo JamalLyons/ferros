@@ -10,7 +10,7 @@ use ferros_controller::ResumeMode;
 use ferros_core::backend::mock::{MockBackend, MockStop, arm64_registers};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::{Address, LaunchSpec, ProcessId, Session, StopEvent, ThreadId};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::wire::Framing;
 use crate::repl::{Debugger, Target, TerminalSignals};
@@ -711,4 +711,44 @@ fn transient_wait_failure_keeps_interrupt_waiting_for_stop()
     let lines = out.lines();
     let reply = lines.iter().find(|line| line["id"] == 2).expect("interrupt reply");
     assert_eq!(reply["result"]["type"], "stop", "{lines:#?}");
+}
+
+/// The `locals` reply and the stop of a resume carry the engine's notices, in the agent view
+/// too.
+#[test]
+fn replies_and_stops_carry_notices()
+{
+    use crate::notices::tests::{FRAME, STOP, attach, wire};
+
+    let (session, mock, _image) = crate::repl::tests::dwarf_session();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 30,
+    }));
+    let target = Target::Launch(LaunchSpec::new("/bin/prog"));
+    let (mut debugger, _) = Debugger::start(session, target, SIGNALS, None).expect("start");
+    attach(&debugger.controller);
+    let out = Shared::default();
+    let mut sink = out.clone();
+    let mut state = super::Loop::new(&mut debugger, Framing::JsonRpc, &mut sink);
+    state.serve(r#"{"jsonrpc":"2.0","id":1,"method":"locals"}"#);
+    state.serve(r#"{"jsonrpc":"2.0","id":2,"method":"continue","params":{"show":["locals"],"view":"agent"}}"#);
+    pump_until(&mut state, &out, |line| line["method"] == "event/stopped");
+    let lines = out.lines();
+    let find = |name: &str| {
+        lines
+            .iter()
+            .find(|line| label(line) == name)
+            .unwrap_or_else(|| panic!("no {name}: {lines:#?}"))
+    };
+    assert_eq!(
+        find("reply 1")["result"]["data"]["notices"],
+        json!([wire("no_variable_info", FRAME)])
+    );
+    let stop = &find("event/stopped")["params"];
+    assert_eq!(stop.get("terminal"), None, "the agent view");
+    assert_eq!(
+        stop["notices"],
+        json!([wire("source_stale", STOP), wire("no_variable_info", FRAME)])
+    );
 }

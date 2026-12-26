@@ -47,6 +47,7 @@ impl ReplCommand for Locals
                     frame_index,
                     variables: Vec::new(),
                     stop: Some(status.stop_generation),
+                    notices: Vec::new(),
                 }));
             };
             let stamped = ctx.controller().async_frame_variables_stamped(frame)?;
@@ -66,6 +67,8 @@ impl ReplCommand for Locals
                 frame_index,
                 variables,
                 stop: Some(stamped.stop_generation),
+                // Notices are about a thread's frame.
+                notices: Vec::new(),
             }));
         }
         let values = ctx.controller().locals()?;
@@ -83,6 +86,7 @@ impl ReplCommand for Locals
             frame_index: status.selected_frame,
             variables,
             stop: Some(status.stop_generation),
+            notices: ctx.debugger.frame_notices(&status),
         }))
     }
 }

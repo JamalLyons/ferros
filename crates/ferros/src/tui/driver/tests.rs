@@ -888,3 +888,92 @@ fn listing_reads_the_files_and_functions_stamped_with_the_stop()
     assert_eq!(listing.total, listing.files.len() + listing.functions.len());
     driver.quit().expect("release");
 }
+
+/// Each notice is one Console line, before the update it goes with: the process and the start
+/// stop's frame at once, a stop's own at the first stop that has it. A later stop, a frame
+/// selected again and a relaunch do not repeat them, and a `:` line prints them as the REPL does.
+#[test]
+fn notices_reach_the_console_once_and_every_command_line_that_asks()
+{
+    use crate::notices::tests::{FRAME, PROCESS, STOP, attach};
+
+    let (session, mock, _image) = dwarf_session();
+    for _ in 0..3 {
+        mock.script(MockStop::new(StopEvent::Signal {
+            thread: THREAD,
+            signal: 30,
+        }));
+    }
+    let target = Target::Launch(LaunchSpec::new("/bin/prog"));
+    let (debugger, _) = Debugger::start(session, target, TEST_TERMINAL_SIGNALS, None).expect("start");
+    attach(&debugger.controller);
+    let (tx, rx) = mpsc::channel();
+    let driver = Driver::spawn(debugger, tx).expect("spawn the driver");
+    // Every update up to a stop, a Console one as its text.
+    let until_stop = |rx: &Receiver<Msg>| -> Vec<String> {
+        until(rx, |update| matches!(update, Update::Stopped(_)))
+            .iter()
+            .map(|update| match update {
+                Update::Console(entry) => entry.output.clone(),
+                other => label(other).to_owned(),
+            })
+            .collect()
+    };
+    let [process, stop, frame] = [PROCESS, STOP, FRAME].map(|text| format!("{text}\n"));
+    assert_eq!(until_stop(&rx), [process.as_str(), &frame, "stopped"]);
+
+    assert!(driver.send(Cmd::Resume(ResumeMode::Continue)));
+    assert_eq!(until_stop(&rx), ["running", &stop, "stopped"]);
+    assert!(driver.send(Cmd::Resume(ResumeMode::Continue)));
+    assert_eq!(until_stop(&rx), ["running", "stopped"]);
+    assert!(driver.send(Cmd::SelectFrame(0)));
+    assert_eq!(label(&next(&rx)), "frame");
+
+    let console = |rx: &Receiver<Msg>| match next(rx) {
+        Update::Console(entry) => entry.output,
+        other => panic!("expected a Console entry, got {other:?}"),
+    };
+    assert!(driver.send(Cmd::RunCommand("locals".to_owned())));
+    assert_eq!(console(&rx), format!("x: u8 = 7\n{frame}"));
+    assert!(driver.send(Cmd::RunCommand("continue".to_owned())));
+    assert_eq!(console(&rx), "", "the resume prints nothing");
+    assert_eq!(until_stop(&rx), ["running", "stopped"]);
+    assert_eq!(console(&rx), format!("stopped: signal 30 (thread 7)\n{stop}"));
+    assert!(driver.send(Cmd::Relaunch));
+    assert_eq!(until_stop(&rx), ["exited", "stopped"]);
+    driver.quit().expect("release");
+}
+
+/// The first stop a `:` line runs into has its notice in the stop's own lines, once.
+#[test]
+fn a_command_lines_stop_does_not_repeat_its_notice()
+{
+    use crate::notices::tests::{STOP, attach};
+
+    let (session, mock, _image) = dwarf_session();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 30,
+    }));
+    let target = Target::Launch(LaunchSpec::new("/bin/prog"));
+    let (debugger, _) = Debugger::start(session, target, TEST_TERMINAL_SIGNALS, None).expect("start");
+    attach(&debugger.controller);
+    let (tx, rx) = mpsc::channel();
+    let driver = Driver::spawn(debugger, tx).expect("spawn the driver");
+    until(&rx, |update| matches!(update, Update::Stopped(_)));
+    assert!(driver.send(Cmd::RunCommand("continue".to_owned())));
+    assert!(driver.send(Cmd::RunCommand("threads".to_owned())));
+    let updates = until(
+        &rx,
+        |update| matches!(update, Update::Console(entry) if entry.output.contains("stopped: signal")),
+    );
+    let notes: usize = updates
+        .iter()
+        .filter_map(|update| match update {
+            Update::Console(entry) => Some(entry.output.matches(STOP).count()),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(notes, 1, "{updates:#?}");
+    driver.quit().expect("release");
+}

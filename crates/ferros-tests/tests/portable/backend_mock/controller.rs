@@ -574,6 +574,40 @@ fn each_typed_inspection_request_is_served()
     assert_eq!(controller.breakpoints().expect("list")[0].hit_count, 1);
 }
 
+/// Issue #1452: the notices about the process, a stop and a frame's variables are answered
+/// where their message is read, and are empty without a warning. An exit has none.
+#[test]
+fn notices_are_answered_with_the_message_they_go_with()
+{
+    use ferros_controller::{Notice, NoticeCode, NoticePlace};
+
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("start");
+    let step = || StopEvent::SingleStep { thread: THREAD };
+    assert_eq!(controller.process_notices().expect("process"), []);
+    assert_eq!(controller.stop_details(step()).expect("details").notices, []);
+    assert_eq!(controller.frame_notices(THREAD, 0).expect("frame"), []);
+
+    let compiler = Notice::new(NoticeCode::UnverifiedCompiler, "newer compiler");
+    let stale = Notice::new(NoticeCode::SourceStale, "source changed");
+    let no_info = Notice::new(NoticeCode::NoVariableInfo, "no variable information");
+    for (place, notice) in [
+        (NoticePlace::Process, &compiler),
+        (NoticePlace::Stop, &stale),
+        (NoticePlace::Frame, &no_info),
+    ] {
+        controller.add_notice(place, notice.clone()).expect("add");
+    }
+    assert_eq!(controller.process_notices().expect("process"), [compiler]);
+    assert_eq!(controller.stop_details(step()).expect("details").notices, [stale]);
+    let read = controller.frame_notices_stamped(THREAD, 0).expect("frame");
+    assert_eq!(read.value, [no_info]);
+    assert_eq!(read.stop_generation, controller.status().expect("status").stop_generation);
+    let exit = controller.stop_details(StopEvent::Exited { code: 0 }).expect("details");
+    assert_eq!(exit.notices, []);
+}
+
 /// Issue #662: scheduler locking is set through the controller and reaches the session,
 /// and a format override is refused on a request that renders no values.
 #[test]

@@ -15,6 +15,7 @@ use crate::dap::requests::{AttachArguments, LaunchArguments};
 use crate::envelope::{ErrorEnvelope, Event, EventData, Message, Response, ResponseData};
 use crate::error::ErrorCode;
 use crate::frame::{FrameKind, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
+use crate::notice::{Notice, NoticeCode};
 use crate::params::{BacktraceParams, BreakParams, decode};
 use crate::payloads::{
     BreakpointEventReason, BuildIdInfo, DeltaFallback, ExitReason, HiddenFrames, ImageRole, OutputStream, Ownership,
@@ -32,7 +33,7 @@ fn v1_stop() -> Value
         "reason": "breakpoint", "terminal": false, "thread_id": 5, "pc": "0x1000", "breakpoint_id": 1,
         "signal": null, "suppressed": null, "fault_kind": null, "exit_code": null, "detail": "d",
         "location": {"function": "demo::main", "file": "/abs/main.rs", "line": 4}, "source_line": "let x = 1;",
-        "stop": 7,
+        "stop": 7, "notices": [{"code": "source_stale", "message": "m"}],
         "locals": [{
             "name": "x", "type_name": "i32", "value": "1", "available": true, "unavailable_reason": null,
             "address": null, "scope": "local", "children_handle": null, "has_children": false
@@ -45,6 +46,7 @@ fn agent_stop() -> Value
 {
     json!({
         "reason": "breakpoint", "breakpoint_id": 1, "function": "main", "at": "src/main.rs:4", "stop": 7,
+        "notices": [{"code": "source_stale", "message": "m"}],
         "operands": {"b": "2", "a": "1"},
         "frames": [{"index": 0, "function": "main", "at": "src/main.rs:4"}],
         "locals": [{"name": "x", "value": "1", "type": "i32", "h": "7.1"}],
@@ -124,6 +126,7 @@ fn a_malformed_v1_stop_is_not_an_agent_record()
         ("terminal", Value::Null),
         ("location", json!(3)),
         ("locals", json!(3)),
+        ("notices", json!([{"code": "source_stale"}])),
     ] {
         let mut stop = v1_stop();
         stop[field] = bad;
@@ -160,8 +163,13 @@ fn unknown_values_inside_a_stop_keep_the_rest()
     stop["fault_kind"] = json!("bus_error");
     stop["locals"][0]["scope"] = json!("upvalue");
     stop["delta_fallback"] = json!("evicted");
+    stop["notices"][0]["code"] = json!("added_later");
     let back: Stop = read(&stop).unwrap();
     assert_eq!(back.fault_kind, Some(FaultKind::Unrecognized("bus_error".into())));
+    assert_eq!(
+        back.notices,
+        [Notice::new(NoticeCode::Unrecognized("added_later".into()), "m")]
+    );
     let bundle = back.bundle.as_deref().expect("the bundle");
     assert_eq!(
         bundle.locals.as_ref().unwrap()[0].scope,
@@ -459,4 +467,6 @@ fn name_lists_hold_every_variant_and_match_the_design_document()
     assert_eq!(documented("| `event` | `string` | required |"), EventData::NAMES);
     let reasons = StopReason::ALL.map(|reason| serde_json::to_value(reason).unwrap());
     assert_eq!(documented("| `reason` | `string` | One of `\"breakpoint\"`"), reasons);
+    let codes = NoticeCode::ALL.map(|code| code.to_string());
+    assert_eq!(documented("- `code`: one of `\"source_stale\"`"), codes);
 }

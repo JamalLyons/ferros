@@ -6,7 +6,7 @@
 //! in a variant named `Unrecognized`, so one new value does not fail the whole message.
 //!
 //! - A plain list of names ([`StopReason`](crate::StopReason),
-//!   [`ErrorCode`](crate::ErrorCode), ...) keeps the text: `Unrecognized(String)`.
+//!   [`ErrorCode`](crate::ErrorCode), [`NoticeCode`](crate::NoticeCode), ...) keeps the text: `Unrecognized(String)`.
 //! - An object or envelope told apart by a tag ([`BreakpointLocation`](crate::BreakpointLocation),
 //!   [`EventData`](crate::EventData), ...) keeps the tag and the rest of the object.
 //!

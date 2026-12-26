@@ -19,7 +19,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::frame::Frame;
 use crate::hex::HexAddress;
-use crate::payloads::{DeltaFallback, HiddenFrames};
+use crate::notice::Notice;
+use crate::payloads::{DeltaFallback, HiddenFrames, PinnedValue};
 use crate::stop::{FaultKind, Stop, StopReason};
 use crate::variable::{Variable, VariableScope};
 use crate::watchpoint::WatchpointHit;
@@ -313,6 +314,9 @@ pub struct AgentStop
     /// The session's stop generation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<u64>,
+    /// Warnings about this stop and the variables it brings along.
+    #[serde(default, with = "crate::notice", skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
     /// The operands of the stopped source line: each path and its value, in source order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operands: Option<AgentOperands>,
@@ -368,6 +372,7 @@ impl From<&AgentStop> for Stop
         stop.source_line.clone_from(&agent.source_line);
         stop.watchpoint.clone_from(&agent.watchpoint);
         stop.stop = agent.stop;
+        stop.notices.clone_from(&agent.notices);
         stop.agent = Some(Box::new(agent.clone()));
         stop
     }
@@ -442,15 +447,9 @@ impl Stop
         let locals_rows = bundle.locals.as_ref().map(|_| locals.into_iter().map(&mut row).collect());
         let hidden = (!hidden.is_empty()).then(|| hidden.iter().map(|variable| variable.name.clone()).collect());
         let (delta_base, delta_changed, delta_new, delta_gone, delta_same) = split_agent_delta(bundle.delta, stop, &mut row);
-        let pins = bundle.pins.map(|pins| {
-            pins.into_iter()
-                .map(|pin| AgentPin {
-                    path: pin.path,
-                    value: pin.value,
-                    h: qualify_handle(pin.children_handle, stop),
-                })
-                .collect()
-        });
+        let pins = bundle
+            .pins
+            .map(|pins| pins.into_iter().map(|pin| agent_pin(pin, stop)).collect());
         let frames = bundle
             .frames
             .as_ref()
@@ -472,6 +471,7 @@ impl Stop
             source_line: source_line.filter(|line| !line.is_empty()),
             watchpoint: self.watchpoint.clone(),
             stop,
+            notices: self.notices.clone(),
             operands,
             frames,
             bt_hidden: bundle.bt_hidden,
@@ -507,6 +507,15 @@ fn agent_value(variable: &Variable, short_type: Option<String>, stop: Option<u64
         h: qualify_handle(variable.children_handle, stop),
         address: if full { variable.address } else { None },
         scope: if full { variable.scope.clone() } else { None },
+    }
+}
+
+fn agent_pin(pin: PinnedValue, stop: Option<u64>) -> AgentPin
+{
+    AgentPin {
+        path: pin.path,
+        value: pin.value,
+        h: qualify_handle(pin.children_handle, stop),
     }
 }
 

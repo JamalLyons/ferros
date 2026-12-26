@@ -1,0 +1,165 @@
+//! Notices: warnings that go with a message instead of failing it.
+//!
+//! A [`Notice`] is about the process ([`Requester::process_notices`]), a stop
+//! ([`StopDetails::notices`]) or a frame's variables ([`Requester::frame_notices`]). Every
+//! front end reads them there, prints the same text and, on the wire, sends the same code
+//! (`notices` in JSON contract v1), so a new warning is a new [`NoticeCode`] and nothing else.
+//!
+//! [`Requester::process_notices`]: crate::Requester::process_notices
+//! [`Requester::frame_notices`]: crate::Requester::frame_notices
+//! [`StopDetails::notices`]: crate::StopDetails::notices
+
+use std::fmt;
+
+/// A warning about what a message says. [`Display`](fmt::Display) is the line a text front
+/// end prints: `note: <message>`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Notice
+{
+    /// What it is about, for a program.
+    pub code: NoticeCode,
+    /// What it says, for a person: one line, without the code.
+    pub message: String,
+}
+
+impl Notice
+{
+    /// The notice `code` with `message`.
+    #[must_use]
+    pub fn new(code: NoticeCode, message: impl Into<String>) -> Self
+    {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for Notice
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "note: {}", self.message)
+    }
+}
+
+/// What a [`Notice`] is about. An open list: a later ferros may add codes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NoticeCode
+{
+    /// The source file changed after the program was built, so the text shown for a line may
+    /// not be what was compiled.
+    SourceStale,
+    /// The build has no variable information: an empty list does not mean that the function
+    /// has no variables.
+    NoVariableInfo,
+    /// The program comes from a compiler newer than the last one ferros was verified with.
+    UnverifiedCompiler,
+    /// A code this build does not know, as a protocol client received it. This crate never
+    /// makes one.
+    Unrecognized(String),
+}
+
+impl NoticeCode
+{
+    /// Every code this build knows, in contract order.
+    pub const ALL: [Self; 3] = [Self::SourceStale, Self::NoVariableInfo, Self::UnverifiedCompiler];
+
+    /// The code's stable name (`source_stale`), or an unrecognized one's text.
+    #[must_use]
+    pub fn as_str(&self) -> &str
+    {
+        match self {
+            Self::SourceStale => "source_stale",
+            Self::NoVariableInfo => "no_variable_info",
+            Self::UnverifiedCompiler => "unverified_compiler",
+            Self::Unrecognized(name) => name,
+        }
+    }
+}
+
+impl fmt::Display for NoticeCode
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The code named `name`; [`NoticeCode::Unrecognized`] keeps a name this build does not know.
+impl From<String> for NoticeCode
+{
+    fn from(name: String) -> Self
+    {
+        Self::ALL
+            .into_iter()
+            .find(|code| code.as_str() == name)
+            .unwrap_or(Self::Unrecognized(name))
+    }
+}
+
+/// What a [`Notice`] is attached to, for a test that adds one by hand
+/// ([`Requester::add_notice`](crate::Requester::add_notice)).
+#[cfg(any(test, feature = "test-util"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticePlace
+{
+    /// The process ([`Requester::process_notices`](crate::Requester::process_notices)).
+    Process,
+    /// Every stop ([`StopDetails::notices`](crate::StopDetails::notices)).
+    Stop,
+    /// Every frame's variables ([`Requester::frame_notices`](crate::Requester::frame_notices)).
+    Frame,
+}
+
+/// The notices the worker answers with. Nothing in this build finds any yet: the checks for
+/// the codes above fill these in.
+#[derive(Debug, Default)]
+pub(crate) struct Notices
+{
+    /// About the process.
+    pub process: Vec<Notice>,
+    /// About a stop that did not end the program.
+    pub stop: Vec<Notice>,
+    /// About a frame's variables.
+    pub frame: Vec<Notice>,
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl Notices
+{
+    /// Attach `notice` to `place`.
+    pub(crate) fn add(&mut self, place: NoticePlace, notice: Notice)
+    {
+        match place {
+            NoticePlace::Process => self.process.push(notice),
+            NoticePlace::Stop => self.stop.push(notice),
+            NoticePlace::Frame => self.frame.push(notice),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{Notice, NoticeCode};
+
+    #[test]
+    fn codes_round_trip_through_their_names()
+    {
+        for code in NoticeCode::ALL {
+            assert_eq!(NoticeCode::from(code.as_str().to_owned()), code);
+        }
+        let later = NoticeCode::from("added_later".to_owned());
+        assert_eq!(later, NoticeCode::Unrecognized("added_later".to_owned()));
+        assert_eq!(later.to_string(), "added_later");
+    }
+
+    #[test]
+    fn a_notice_prints_as_a_note_line()
+    {
+        let notice = Notice::new(NoticeCode::SourceStale, "main.rs changed after the build");
+        assert_eq!(notice.to_string(), "note: main.rs changed after the build");
+    }
+}

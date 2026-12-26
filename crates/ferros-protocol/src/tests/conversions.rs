@@ -177,6 +177,7 @@ fn stop_with_details_and_policy()
         position: position(),
         watchpoint: None,
         stop_generation: None,
+        notices: Vec::new(),
     };
     let stop = Stop::from(&event)
         .with_details(&details)

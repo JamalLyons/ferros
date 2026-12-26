@@ -12,7 +12,7 @@
 //! In source order:
 //!
 //! - `---- Renderer ----`: `AsyncRenderContext`, `Text`.
-//! - `---- Process and breakpoints ----`: `line`, `released`, `relaunched`, `requested`,
+//! - `---- Process and breakpoints ----`: `line`, `released`, `started`, `relaunched`, `requested`,
 //!   `condition_updated`, `conditions_suffix`, `added`, `breakpoints`, `format_log_report`,
 //!   `site_line`, `describe_position`, `describe_stop`, `watchpoints`, `fault_name`,
 //!   `with_position`, `source_text`.
@@ -27,6 +27,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use ferros_controller::Notice;
 use ferros_protocol::payloads::{
     Backtrace, BreakpointToggled, Catch, Globals, Help, HiddenFrames, ImagesList, Locals, Memory, Ownership, Print,
     QueryAnswer, QueryResult, Quit, QuitAction, RegisterSet, SignalAction, Signals, Started, State, Status, StepFilter,
@@ -37,6 +38,8 @@ use ferros_protocol::{
     BreakpointSite, CoroutineState, Disassembly, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
     StopReason, Variable, Watchpoint,
 };
+
+use crate::notices;
 
 /// Bytes shown by `memory` when no length is given.
 pub const DEFAULT_MEMORY_LEN: usize = 64;
@@ -174,11 +177,12 @@ impl Text<'_>
         text
     }
 
-    /// The lines of a stop, then a hint when it is a signal for using the terminal from
-    /// the background.
+    /// The lines of a stop, its notices and its bundle, then a hint when it is a signal for
+    /// using the terminal from the background.
     fn stop_lines(&self, text: &mut String, stop: &Stop)
     {
         line(text, format_args!("{}", describe_stop(stop)));
+        text.push_str(&notices::lines(&stop.notices));
         stop_bundle(text, stop);
         if stop.reason == StopReason::Signal && stop.signal.is_some_and(|signal| self.background_io.contains(&signal)) {
             text.push_str(
@@ -188,7 +192,7 @@ impl Text<'_>
         }
     }
 
-    /// `status: <state>`, then the last stop indented.
+    /// `status: <state>`, then the last stop indented and its notices.
     #[allow(clippy::unused_self, reason = "a method like its siblings in the renderer")]
     fn status(&self, text: &mut String, status: &Status)
     {
@@ -215,6 +219,9 @@ impl Text<'_>
         line(text, format_args!("{head}"));
         if let Some(detail) = detail {
             line(text, format_args!("  {detail}"));
+        }
+        if let Some(stop) = &status.last_stop {
+            text.push_str(&notices::lines(&stop.notices));
         }
     }
 }
@@ -267,7 +274,16 @@ pub fn released(quit: &Quit) -> Option<String>
     }
 }
 
-/// `run` after an exit: the new process, then each breakpoint left pending in it.
+/// The first lines of a session: `started` (`launched process <pid>`), then the notices about
+/// the process.
+#[must_use]
+pub fn started(started: &str, notices: &[Notice]) -> String
+{
+    format!("{started}\n{}", notices::lines(notices))
+}
+
+/// `run` after an exit: the new process and the notices about it, then each breakpoint left
+/// pending in it.
 fn relaunched(text: &mut String, started: &Started)
 {
     line(
@@ -277,6 +293,7 @@ fn relaunched(text: &mut String, started: &Started)
             started.pid
         ),
     );
+    text.push_str(&notices::lines(&started.notices));
     // A breakpoint that did not resolve in the new process would never stop it.
     for breakpoint in &started.pending_breakpoints {
         if let Some(reason) = &breakpoint.pending {
@@ -1107,7 +1124,7 @@ fn push_handle(text: &mut String, variable: &Variable)
     }
 }
 
-/// `locals`: one line per variable.
+/// `locals`: one line per variable, then the notices about them.
 fn locals(text: &mut String, locals: &Locals)
 {
     if locals.variables.is_empty() {
@@ -1116,6 +1133,7 @@ fn locals(text: &mut String, locals: &Locals)
     for variable in &locals.variables {
         variable_line(text, &variable.name, variable);
     }
+    text.push_str(&notices::lines(&locals.notices));
 }
 
 /// `print`: `<path>: <type> = <value>`, naming the static the root resolved to.

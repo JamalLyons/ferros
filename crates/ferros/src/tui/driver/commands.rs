@@ -190,6 +190,8 @@ impl Serve
             return None;
         }
         let stop = self.debugger.stop(event).unwrap_or_else(|_| Stop::from(event));
+        // These lines have the stop's notices: the snapshot must not log them again.
+        let _ = self.shown.new_lines(&stop.notices);
         let output = self.debugger.text().render("continue", "", &ResponseData::Stop(stop));
         Some(Update::Console(ConsoleText {
             input: None,

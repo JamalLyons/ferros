@@ -6,7 +6,7 @@
 //!
 //! In source order:
 //!
-//! - `---- Request channel ----`: `Message`, `disconnected`, `unexpected`, `nodes`, `call`.
+//! - `---- Request channel ----`: `Message`, `disconnected`, `unexpected`, `nodes`, `notices`, `call`.
 //! - `---- Controller ----`: `Controller`, `Deref<Target = Requester>`, `Drop`.
 //! - `---- Interrupter and Requester ----`: `interrupt`, `Interrupter`, `Requester`.
 
@@ -33,11 +33,11 @@ use ferros_core::{
 
 use crate::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, DeltaObservation, Evaluation, NamedThread,
-    NodeEvaluation, Pin, PinId, PinnedValue, ReadRequest, Released, RenderedValue, Request, Response, ResumeMode, Stamped,
-    Status, StopDetails, Target, ThreadInfo, events, worker,
+    NodeEvaluation, Notice, Pin, PinId, PinnedValue, ReadRequest, Released, RenderedValue, Request, Response, ResumeMode,
+    Stamped, Status, StopDetails, Target, ThreadInfo, events, worker,
 };
 #[cfg(any(test, feature = "test-util"))]
-use crate::{OutputStream, SessionTask};
+use crate::{NoticePlace, OutputStream, SessionTask};
 
 // ---- Request channel ----
 /// A message to the worker.
@@ -66,6 +66,15 @@ fn nodes(response: Response) -> Result<Vec<ValueNode>>
 {
     match response {
         Response::ValueNodes(nodes) => Ok(nodes),
+        other => Err(unexpected(&other)),
+    }
+}
+
+/// The notices of a [`Response::Notices`].
+fn notices(response: Response) -> Result<Vec<Notice>>
+{
+    match response {
+        Response::Notices(notices) => Ok(notices),
         other => Err(unexpected(&other)),
     }
 }
@@ -1370,6 +1379,53 @@ impl Requester
             Response::StopDetails(details) => Ok(details),
             other => Err(unexpected(&other)),
         }
+    }
+
+    /// The warnings about the process ([`Request::ProcessNotices`]), for the message that says
+    /// it started: read them after [`start`](Self::start) or [`relaunch`](Self::relaunch).
+    /// Empty when there is nothing to say.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn process_notices(&self) -> Result<Vec<Notice>>
+    {
+        notices(self.request(Request::ProcessNotices)?)
+    }
+
+    /// The warnings about the variables of frame `index` of `thread`
+    /// ([`ReadRequest::FrameNotices`]), for the message that lists them. Empty when there is
+    /// nothing to say.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn frame_notices(&self, thread: ThreadId, index: usize) -> Result<Vec<Notice>>
+    {
+        self.frame_notices_stamped(thread, index).map(Stamped::into_value)
+    }
+
+    /// [`frame_notices`](Self::frame_notices), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn frame_notices_stamped(&self, thread: ThreadId, index: usize) -> Result<Stamped<Vec<Notice>>>
+    {
+        self.stamped(ReadRequest::FrameNotices { thread, index }, notices)
+    }
+
+    /// Attach `notice` to `place`, as a check would, until the controller ends.
+    ///
+    /// Only with the `test-util` feature: a front end only reads notices.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn add_notice(&self, place: NoticePlace, notice: Notice) -> Result<()>
+    {
+        self.done(Request::AddNotice(place, notice))
     }
 
     /// At most `limit` frames of `thread` with their registers ([`Request::StackTrace`]).

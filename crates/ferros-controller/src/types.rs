@@ -35,10 +35,12 @@ use ferros_core::{
     AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication,
 };
 
+#[cfg(any(test, feature = "test-util"))]
+use crate::NoticePlace;
 #[cfg(doc)]
 use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD, Requester};
 use crate::{
-    DeltaObservation, Evaluation, NodeEvaluation, Output, Pin, PinId, PinnedValue, RenderedValue, StopDetails, stdio,
+    DeltaObservation, Evaluation, NodeEvaluation, Notice, Output, Pin, PinId, PinnedValue, RenderedValue, StopDetails, stdio,
 };
 
 // ---- Constants ----
@@ -839,6 +841,9 @@ pub enum Request
     /// What the session knows about a stop: the breakpoint hit, the pc and its source
     /// position. Answered with [`Response::StopDetails`].
     StopDetails(StopEvent),
+    /// The warnings about the process, as of its last start. Answered with
+    /// [`Response::Notices`].
+    ProcessNotices,
     /// At most `limit` frames of `thread`, with their registers
     /// ([`Session::stack_trace_with_registers_for`]). The selection is unchanged.
     /// Answered with [`Response::StackTrace`].
@@ -936,6 +941,10 @@ pub enum Request
     /// Answered with [`Response::Done`] after it ran. Only with the `test-util` feature.
     #[cfg(any(test, feature = "test-util"))]
     WithSession(SessionTask),
+    /// Attach a notice to a message, as a check would. Answered with [`Response::Done`].
+    /// Only with the `test-util` feature.
+    #[cfg(any(test, feature = "test-util"))]
+    AddNotice(NoticePlace, Notice),
 }
 
 /// An inspection read that can be stamped with the stop it was served in
@@ -970,6 +979,15 @@ pub enum ReadRequest
     /// ([`Session::frame_variables_for`], [`Session::variable_node`]). Answered with
     /// [`Response::ValueNodes`].
     FrameNodes
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// The warnings about the variables of frame `index` of `thread`. Answered with
+    /// [`Response::Notices`].
+    FrameNotices
     {
         /// The thread.
         thread: ThreadId,
@@ -1185,6 +1203,8 @@ pub enum Response
     Evaluation(Evaluation),
     /// What the session knows about a stop.
     StopDetails(StopDetails),
+    /// Warnings about the process or a frame's variables; empty when there is nothing to say.
+    Notices(Vec<Notice>),
     /// A thread's frames and their registers.
     StackTrace(StackTrace),
     /// The registers of one frame, or `None` past the end of the stack.

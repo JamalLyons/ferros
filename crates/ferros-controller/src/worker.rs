@@ -32,6 +32,7 @@ use ferros_core::session::{
 use ferros_core::values::FormatOptions;
 
 use super::events::EventSender;
+use super::notices::Notices;
 use super::observe::Observer;
 use super::stdio::{OutputStream, Readers};
 use super::{
@@ -119,6 +120,8 @@ pub(super) struct Worker
     input: Option<Box<dyn std::io::Write + Send>>,
     /// Cross-stop frame snapshot cache, delta diffing, and pinned expressions (ADR 0004).
     observer: Observer,
+    /// The warnings that go with the messages this worker answers.
+    notices: Notices,
     /// Test-only seam: force spawning the reader thread for this stream to fail.
     #[cfg(any(test, feature = "test-util"))]
     fail_reader_spawn: Option<OutputStream>,
@@ -172,6 +175,7 @@ impl Worker
             handoff: None,
             input: None,
             observer: Observer::new(),
+            notices: Notices::default(),
             #[cfg(any(test, feature = "test-util"))]
             fail_reader_spawn,
         }
@@ -498,7 +502,7 @@ impl Worker
     }
 
     /// [`Request::StopDetails`]: a stop at the deleted [`Request::RunTo`] breakpoint still
-    /// names it.
+    /// names it, and one that did not end the program carries its notices.
     fn stop_details(&mut self, event: &StopEvent) -> inspect::StopDetails
     {
         let mut details = inspect::stop_details(&mut self.session, event);
@@ -508,6 +512,9 @@ impl Worker
         {
             details.position = hit.site.position.clone();
             details.breakpoint = Some(hit.clone());
+        }
+        if !event.is_terminal() {
+            details.notices.clone_from(&self.notices.stop);
         }
         details
     }
@@ -627,6 +634,7 @@ impl Worker
             Request::Pins => Ok(Response::Pins(self.observer.pins())),
             Request::EvaluatePins => Ok(Response::PinnedValues(self.observer.evaluate_pins(&mut self.session, format))),
             Request::StopDetails(event) => Ok(Response::StopDetails(self.stop_details(&event))),
+            Request::ProcessNotices => Ok(Response::Notices(self.notices.process.clone())),
             read @ (Request::StackTrace { .. }
             | Request::ThreadRegisters(_)
             | Request::FrameRegisters { .. }
@@ -648,6 +656,11 @@ impl Worker
             Request::WithFormat { format, request } => self.serve_formatted(*request, format),
             #[cfg(any(test, feature = "test-util"))]
             Request::WithSession(task) => self.run_task(task),
+            #[cfg(any(test, feature = "test-util"))]
+            Request::AddNotice(place, notice) => {
+                self.notices.add(place, notice);
+                Ok(Response::Done)
+            }
         }
     }
 
@@ -730,6 +743,7 @@ impl Worker
             ReadRequest::FrameNodes { thread, index } => {
                 inspect::frame_nodes(&mut self.session, thread, index, format).map(Response::ValueNodes)
             }
+            ReadRequest::FrameNotices { .. } => Ok(Response::Notices(self.notices.frame.clone())),
             ReadRequest::StaticNodes { start, count } => inspect::static_nodes(&mut self.session, start, count, format)
                 .map(|(total, nodes)| Response::StaticNodes { total, nodes }),
             ReadRequest::ExpandValue { handle, start, count } => {

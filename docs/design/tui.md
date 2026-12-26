@@ -89,7 +89,7 @@ Later, not first release: registers and memory panes, disassembly, watch express
 | 4 | **Threads** | Every thread, index, id, name, top user frame, why each one stopped | `Threads`, `StackTrace { limit: 8 }` per visible row |
 | 5 | **Breakpoints** | id, glyph, location, condition or log message, hits, pending reason; catch panic state | `Breakpoints`, `BreakOnPanic`, `BreakpointChanged` |
 | 6 | **Output** | Captured stdout, stderr (marked), logpoint lines (marked), dropped-output markers | `Output`, `Log`, `OutputDropped` events |
-| 7 | **Console** | Transcript of `:` commands and their REPL text output | REPL command layer |
+| 7 | **Console** | Transcript of `:` commands and their REPL text output; the engine's `note:` lines (#1452), each once | REPL command layer |
 
 Plus a **status bar** (top line: program, pid, launched/attached, state word and glyph, stop reason, thread, frame) and a **message line + key hints** (bottom two lines; the message line becomes the `:` input).
 

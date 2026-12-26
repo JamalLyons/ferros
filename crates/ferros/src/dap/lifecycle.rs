@@ -210,6 +210,11 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool, signals: &[(i
         }
     };
     ferros_utils::info!("dap: {} process {pid}", if launched { "launched" } else { "attached to" });
+    #[cfg(test)]
+    if let Some(hook) = server.after_start.take() {
+        hook(&controller);
+    }
+    let notices = controller.process_notices().unwrap_or_default();
     server.handles.invalidate();
     server.debuggee = Some(Debuggee {
         controller,
@@ -227,6 +232,7 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool, signals: &[(i
         return Err(error);
     }
     server.terminated = false;
+    server.queue_notices(&notices);
     Ok(None)
 }
 

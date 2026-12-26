@@ -1,13 +1,18 @@
 //! `ferros run` and `ferros test` (#1142): build a Cargo project's binary or test binary
 //! and launch it, with no `target/debug/...` path typed; several candidates are an error
 //! that names the `--bin` / `--test` flag for each, unless the package sets `default-run`.
+//! The program runs as `cargo run` or `cargo test` runs it (#1396): the same directory,
+//! environment and library path, which Cargo hands over through its `runner` setting.
 //! The other way round, Cargo and nextest start `ferros launch` themselves (#1395).
 #![cfg(target_os = "macos")]
 
+use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
 use ferros_tests::{scratch, transcript};
 
 /// Runs `body` under [`harness::run`] after `ferros` is built and signed (see `cli.rs`).
@@ -64,14 +69,35 @@ fn write(path: &Path, contents: &str)
 /// directory keeps the build out of the workspace's.
 fn ferros_in(dir: &Path, args: &str) -> Output
 {
-    transcript::ferros_command()
+    ferros_command_in(dir, args).output().expect("run ferros")
+}
+
+/// The command [`ferros_in`] runs.
+fn ferros_command_in(dir: &Path, args: &str) -> Command
+{
+    let mut command = transcript::ferros_command();
+    for name in test_run_settings() {
+        command.env_remove(name);
+    }
+    command
         .current_dir(dir)
-        .env_remove("CARGO_TARGET_DIR")
         .env("CARGO_TARGET_DIR", dir.join("target"))
         .args(args.split_whitespace())
-        .stdin(Stdio::null())
-        .output()
-        .expect("run ferros")
+        .stdin(Stdio::null());
+    command
+}
+
+/// The variables of this test's own environment that a project's Cargo must not see: the
+/// settings of the nextest run, and the Cargo runner this test itself runs under.
+fn test_run_settings() -> Vec<OsString>
+{
+    std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| {
+            name.to_str()
+                .is_some_and(|name| name.starts_with("NEXTEST") || name.ends_with("_RUNNER"))
+        })
+        .collect()
 }
 
 fn text(bytes: &[u8]) -> String
@@ -211,13 +237,8 @@ fn a_failed_build_launches_nothing()
 fn cargo_in(dir: &Path, subcommand: &str, (flag, value): (&str, &str), rest: &str) -> Output
 {
     let mut command = Command::new("cargo");
-    for (name, _) in std::env::vars_os() {
-        let ours = name
-            .to_str()
-            .is_some_and(|name| name.starts_with("NEXTEST") || name.ends_with("_RUNNER"));
-        if ours {
-            command.env_remove(name);
-        }
+    for name in test_run_settings() {
+        command.env_remove(name);
     }
     command
         .current_dir(dir)
@@ -282,5 +303,287 @@ fn launch_works_as_a_cargo_runner()
         let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
         assert!(output.status.success(), "{stdout}\n{stderr}");
         assert!(stdout.contains("app ran with [\"--json\", \"two\"]"), "{stdout}");
+    });
+}
+
+/// The program's lines in a session that ran it to a successful end.
+fn assert_ran(output: &Output) -> String
+{
+    let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("process exited with status 0"), "{stdout}\n{stderr}");
+    stdout
+}
+
+/// The message of a session refused before anything was launched.
+fn assert_refused(output: &Output) -> String
+{
+    let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+    assert!(!output.status.success(), "{stdout}\n{stderr}");
+    assert!(!stdout.contains("launched process"), "{stdout}\n{stderr}");
+    stderr
+}
+
+/// A workspace with one member `m`, and `files` under it, started from the workspace root.
+fn workspace(t: &TestContext, files: &[(&str, &str)]) -> PathBuf
+{
+    let dir = scratch::create_dir("ferros-cargo-workspace");
+    t.remove_on_cleanup(dir.clone());
+    write(&dir.join("Cargo.toml"), "[workspace]\nmembers = [\"m\"]\nresolver = \"2\"\n");
+    write(
+        &dir.join("m/Cargo.toml"),
+        "[package]\nname = \"m\"\nversion = \"0.7.0\"\nedition = \"2021\"\n",
+    );
+    for (path, contents) in files {
+        write(&dir.join("m").join(path), contents);
+    }
+    dir
+}
+
+/// `cargo test` starts a test in its package's directory, wherever Cargo was called: a test
+/// that reads `data/f.txt` passes under `ferros test` from the workspace root too (#1396).
+#[test]
+fn workspace_test_reads_its_package_directory()
+{
+    run(|t| {
+        let test = "#[test]\nfn reads_file() {\n    assert_eq!(std::fs::read_to_string(\"data/f.txt\").unwrap().trim(), \
+                    \"hi\");\n}\n";
+        let dir = workspace(t, &[("tests/reads.rs", test)]);
+        write(&dir.join("m/data/f.txt"), "hi\n");
+        let output = ferros_in(&dir, "test --test reads -c continue reads_file");
+        assert!(assert_ran(&output).contains("1 passed"), "{}", text(&output.stdout));
+    });
+}
+
+/// A program linked to the standard library as a `dylib` finds it through the library path
+/// Cargo sets, and runs instead of dying in the loader (#1396).
+#[test]
+fn program_linking_a_dylib_starts()
+{
+    run(|t| {
+        let config = "[build]\nrustflags = [\"-C\", \"prefer-dynamic\"]\n";
+        let dir = cargo_project(t, &[(".cargo/config.toml", config)]);
+        let stdout = assert_ran(&ferros_in(&dir, "run -c continue -- one"));
+        assert!(stdout.contains("app ran with [\"one\"]"), "{stdout}");
+    });
+}
+
+/// A program that prints its working directory's name and what Cargo tells it at run time.
+const PRINTS_ITS_START: &str = r#"fn main()
+{
+    let var = |name| std::env::var(name).unwrap_or_else(|_| "unset".to_owned());
+    let dir = std::env::current_dir().unwrap();
+    println!("dir={}", dir.file_name().unwrap().to_str().unwrap());
+    println!("name={} version={}", var("CARGO_PKG_NAME"), var("CARGO_PKG_VERSION"));
+    println!("manifest={}", var("CARGO_MANIFEST_DIR"));
+}
+"#;
+
+/// The run-time `CARGO_*` variables are set and `ferros run` keeps the caller's directory, as
+/// `cargo run` does; `--cwd` and `--env` still win (#1396).
+#[test]
+fn run_sets_what_cargo_sets_and_ferros_flags_win()
+{
+    run(|t| {
+        let dir = workspace(t, &[("src/main.rs", PRINTS_ITS_START)]);
+        let root = dir.canonicalize().expect("the workspace");
+        let stdout = assert_ran(&ferros_in(&dir, "run -c continue"));
+        let name = root.file_name().and_then(|name| name.to_str()).expect("a name");
+        assert!(stdout.contains(&format!("dir={name}\n")), "{stdout}");
+        assert!(stdout.contains("name=m version=0.7.0\n"), "{stdout}");
+        let manifest = format!("manifest={}\n", root.join("m").display());
+        assert!(stdout.contains(&manifest), "{stdout}");
+
+        let stdout = assert_ran(&ferros_in(&dir, "run -c continue --cwd m/src --env CARGO_PKG_NAME=mine"));
+        assert!(stdout.contains("dir=src\n"), "{stdout}");
+        assert!(stdout.contains("name=mine version=0.7.0\n"), "{stdout}");
+    });
+}
+
+/// `--features`, `--profile` and `--target` reach Cargo for the build and the run (#1396).
+#[test]
+fn run_takes_cargos_build_flags()
+{
+    run(|t| {
+        let main = "fn main() { println!(\"extra={} debug={}\", cfg!(feature = \"extra\"), cfg!(debug_assertions)); }\n";
+        let dir = workspace(t, &[("src/main.rs", main)]);
+        write(
+            &dir.join("m/Cargo.toml"),
+            "[package]\nname = \"m\"\nversion = \"0.7.0\"\nedition = \"2021\"\n\n[features]\nextra = []\n",
+        );
+        let args = "run --features extra --profile release --target aarch64-apple-darwin -c continue";
+        let stdout = assert_ran(&ferros_in(&dir, args));
+        assert!(stdout.contains("extra=true debug=false"), "{stdout}");
+        assert!(dir.join("target/aarch64-apple-darwin/release/m").is_file());
+    });
+}
+
+/// `ferros test --bench NAME` debugs a benchmark target's tests, as `cargo test --bench` runs
+/// them (#1396).
+#[test]
+fn test_takes_a_bench_target()
+{
+    run(|t| {
+        let bench = "#[test]\nfn in_the_bench() { println!(\"bench ran\"); }\n";
+        let dir = cargo_project(t, &[("benches/speed.rs", bench)]);
+        let stdout = assert_ran(&ferros_in(&dir, "test --bench speed -c continue"));
+        assert!(stdout.contains("bench ran"), "{stdout}");
+    });
+}
+
+/// `cargo test NAME` starts every test binary; `ferros test --test it NAME` starts only `it`
+/// (#1396). The other target writes a file when it starts.
+#[test]
+fn a_filter_starts_only_the_chosen_test_program()
+{
+    run(|t| {
+        let other = "fn main() { std::fs::write(\"started\", \"\").unwrap(); }\n";
+        let it = "#[test]\nfn chosen() {}\n#[test]\nfn left_out() {}\n";
+        let dir = workspace(t, &[("tests/other.rs", other)]);
+        write(&dir.join("m/tests/it.rs"), it);
+        write(
+            &dir.join("m/Cargo.toml"),
+            "[package]\nname = \"m\"\nversion = \"0.7.0\"\nedition = \"2021\"\n\n[[test]]\nname = \"other\"\nharness = \
+             false\n",
+        );
+        let stdout = assert_ran(&ferros_in(&dir, "test --test it -c continue chosen"));
+        assert!(
+            stdout.contains("1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out"),
+            "{stdout}"
+        );
+        assert_eq!(stdout.matches("launched process").count(), 1, "{stdout}");
+        assert!(!dir.join("m/started").exists(), "the other test program started");
+    });
+}
+
+/// Input piped to `ferros run -c ...` is the program's; with no commands it is refused, and
+/// never read as commands (#1396).
+#[test]
+fn piped_input_reaches_the_program_or_is_refused()
+{
+    run(|t| {
+        let main = "fn main() { println!(\"read {:?}\", std::io::read_to_string(std::io::stdin()).unwrap()); }\n";
+        let dir = workspace(t, &[("src/main.rs", main)]);
+        let piped = |args: &str| {
+            let mut child = ferros_command_in(&dir, args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("run ferros");
+            // A refused session can be gone already: a broken pipe is fine.
+            let _ = child.stdin.take().expect("stdin").write_all(b"continue\n");
+            child.wait_with_output().expect("ferros output")
+        };
+        let stdout = assert_ran(&piped("run --no-tui -c continue"));
+        assert!(stdout.contains("read \"continue\\n\""), "{stdout}");
+
+        for command in ["run", "test"] {
+            let stderr = assert_refused(&piped(&format!("{command} --no-tui")));
+            assert!(
+                stderr.contains(&format!("error: ferros {command}: stdin is not a terminal")),
+                "{stderr}"
+            );
+            assert!(stderr.contains("-c CMD"), "the way out: {stderr}");
+        }
+    });
+}
+
+/// A project with its own Cargo runner, set for the target or by a matching `cfg()`, as a
+/// string or an array, in a file or the environment, is refused with the setting's name
+/// (#1396). The runner is never called.
+#[test]
+fn a_projects_own_runner_is_not_replaced()
+{
+    run(|t| {
+        let dir = workspace(t, &[("src/main.rs", "fn main() {}\n")]);
+        let root = dir.canonicalize().expect("the workspace");
+        let called = root.join("runner-called");
+        write(&dir.join("runner.sh"), &format!("#!/bin/sh\ntouch '{}'\n", called.display()));
+        let runner = format!("/bin/sh {}/runner.sh", root.display());
+        let array = format!("[\"/bin/sh\", \"{}/runner.sh\"]", root.display());
+        let config = dir.join(".cargo/config.toml");
+        let triple = "target.aarch64-apple-darwin.runner";
+        let refused = |key: &str, value: &str, way_out: &str| {
+            write(&config, &format!("{key} = {value}\n"));
+            let stderr = assert_refused(&ferros_in(&dir, "run -c continue"));
+            let file = root.join(".cargo/config.toml");
+            assert!(stderr.contains(&format!("{key} in {}", file.display())), "{stderr}");
+            assert!(
+                stderr.contains(&format!("cargo run --config '{triple}={way_out}'")),
+                "the way out: {stderr}"
+            );
+        };
+        refused(triple, &format!("{runner:?}"), "\"ferros launch\"");
+        refused(triple, &array, "[\"ferros\",\"launch\"]");
+        refused("target.'cfg(unix)'.runner", &format!("{runner:?}"), "[\"ferros\",\"launch\"]");
+        std::fs::remove_file(&config).expect("remove the config");
+
+        let variable = "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER";
+        let output = ferros_command_in(&dir, "run -c continue")
+            .env(variable, &runner)
+            .output()
+            .expect("run ferros");
+        assert!(assert_refused(&output).contains(variable));
+        assert!(!called.exists(), "the project's runner was called");
+    });
+}
+
+/// Only the runner of the target being built counts (#1396): another target's is ignored, and
+/// `--target` or `build.target` finds the one for that target.
+#[test]
+fn the_runner_of_the_built_target_counts()
+{
+    run(|t| {
+        let dir = workspace(t, &[("src/main.rs", "fn main() { println!(\"m ran\"); }\n")]);
+        let config = dir.join(".cargo/config.toml");
+        let other = "[target.x86_64-apple-darwin]\nrunner = \"/usr/bin/false\"\n[target.'cfg(windows)']\nrunner = \
+                     \"/usr/bin/false\"\n";
+        write(&config, other);
+        for args in ["run -c continue", "run --target aarch64-apple-darwin -c continue"] {
+            assert!(assert_ran(&ferros_in(&dir, args)).contains("m ran"));
+        }
+
+        write(&config, "[target.aarch64-apple-darwin]\nrunner = \"/usr/bin/false\"\n");
+        let stderr = assert_refused(&ferros_in(&dir, "run --target aarch64-apple-darwin -c continue"));
+        assert!(stderr.contains("target.aarch64-apple-darwin.runner in "), "{stderr}");
+    });
+}
+
+/// The terminal UI of a program Cargo described (`ferros run`) and of one Cargo starts itself
+/// (`ferros launch --tui` as its runner): it opens, runs the program, and gives the terminal
+/// back (#1396).
+#[test]
+fn the_terminal_ui_works_with_cargo()
+{
+    run(|t| {
+        let dir = cargo_project(t, &[]);
+        let target = dir.join("target").display().to_string();
+        let env = [("CARGO_TARGET_DIR", target.as_str())];
+        let unset = test_run_settings();
+        let words = |line: &str| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let ferros = transcript::ferros_bin();
+
+        let runner = format!(
+            "target.aarch64-apple-darwin.runner=[{:?}, \"launch\", \"--tui\"]",
+            ferros.display().to_string()
+        );
+        let mut through_cargo = words("run --config");
+        through_cargo.push(runner);
+        let opens = |program: &Path, mut args: Vec<String>| {
+            let tag = t.tag();
+            args.extend(["--".to_owned(), tag.as_str().to_owned()]);
+            let mut tui = TuiScreen::program_in(&tag, &dir, program, &args, &env, &unset);
+            tui.wait_for(r"STOPPED", TIMEOUT);
+            tui.send_keys(b"c");
+            tui.wait_for(r"EXITED", TIMEOUT);
+            tui.send_keys(b"6");
+            tui.wait_for(r"app ran with", TIMEOUT);
+            tui.send_keys(b"q");
+            assert!(tui.wait_exit().success(), "{}", tui.dump());
+            assert!(tui.terminal_modes().has("icanon"), "{}", tui.dump());
+        };
+        opens(ferros, words("run"));
+        opens(Path::new("cargo"), through_cargo);
     });
 }

@@ -223,7 +223,7 @@ With `--terminal`, the keys follow the terminal foreground. While the program ru
 
 ## Debugging `cargo test`
 
-`ferros test` builds the tests with `cargo test --no-run` and launches the test binary, with the filter you give and `--nocapture`, so only the matching tests run and their prints show:
+`ferros test` builds the tests with Cargo and launches the test binary as `cargo test` does: in its package's directory, with the same environment. It passes the filter you give and `--nocapture`, so only the matching tests run and their prints show:
 
 ```sh
 ferros test --stop-at-main tests::parses_empty_input
@@ -233,7 +233,7 @@ A package can have several test binaries: the library's unit tests, a binary's, 
 
 Arguments after `--` go to the test binary, such as `-- --test-threads=1`.
 
-`ferros run` does the same for `cargo build` and the binary it builds. See the [command reference](/docs/cli/#subcommands).
+`ferros run` does the same for the binary `cargo run` runs. See the [command reference](/docs/cli/#subcommands).
 
 To launch a test binary by hand instead: each test target is its own binary under `target/debug/deps/`, with a hash in its name. Build the tests without running them and let Cargo print the paths:
 

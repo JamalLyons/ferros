@@ -1,13 +1,24 @@
-//! `ferros run` and `ferros test`: build a Cargo target and find the executable to launch.
+//! `ferros run` and `ferros test`: build a Cargo target, pick the executable, and let Cargo
+//! say how it runs.
 //!
-//! `ferros run` runs `cargo build --message-format=json-render-diagnostics` and
-//! `ferros test` runs `cargo test --no-run --message-format=json-render-diagnostics`;
-//! Cargo's progress and compiler diagnostics stay on stderr as text, and each
-//! `compiler-artifact` message on stdout names the executables it produced
-//! ([`executables`]). Exactly one must match ([`pick`]); otherwise the error lists the
-//! candidates with the flag that selects each. For `ferros run` with no `--bin` or
-//! `--example`, several binaries of one package that sets Cargo's `default-run` launch
-//! that binary, as `cargo run` does ([`default_run`] reads it from `cargo metadata`).
+//! Three steps ([`start`]):
+//!
+//! 1. Build: `cargo build` or `cargo test --no-run` with
+//!    `--message-format=json-render-diagnostics`. Cargo's progress and compiler diagnostics
+//!    stay on stderr as text, and each `compiler-artifact` message on stdout names the
+//!    executables it produced ([`executables`]).
+//! 2. Pick: exactly one must match ([`pick`]); otherwise the error lists the candidates with
+//!    the flag that selects each. For `ferros run` with no `--bin` or `--example`, several
+//!    binaries of one package that sets Cargo's `default-run` launch that binary, as
+//!    `cargo run` does ([`default_run_in`] reads it from `cargo metadata`).
+//! 3. Run: `cargo run` or `cargo test` for that one target, with Ferros as Cargo's `runner`.
+//!    Cargo then calls Ferros with the program, its arguments, its working directory and its
+//!    environment ([`runner`]), and the session launches exactly that.
+//!
+//! So Ferros computes nothing Cargo sets up for a program (`CARGO_MANIFEST_DIR`, the library
+//! path, a test's package directory), and Cargo parses its own flags.
+
+mod runner;
 
 use std::ffi::OsString;
 use std::fmt::{self, Write as _};
@@ -17,48 +28,132 @@ use std::process::{Command, Stdio};
 use clap::Args;
 use serde_json::Value;
 
-/// Which Cargo package and build profile, shared by `ferros run` and `ferros test`.
+pub use self::runner::{Start, report_to_ferros};
+
+/// Which Cargo package to build and how, shared by `ferros run` and `ferros test`. Every
+/// flag is passed to Cargo unchecked: Cargo decides what it means and whether it is valid.
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "the derived `Args` code builds arrays of `&str` (a known false positive)"
+)]
+#[expect(clippy::struct_excessive_bools, reason = "independent command-line flags, one field each")]
 #[derive(Args, Debug, Clone, Default)]
 pub struct CargoPackage
 {
     /// Build the target in this workspace package (Cargo's `--package`)
-    #[arg(long, short = 'p', value_name = "SPEC")]
+    #[arg(long, short = 'p', value_name = "SPEC", help_heading = CARGO_OPTIONS)]
     pub package: Option<String>,
     /// Build with the release profile (Cargo's `--release`)
-    #[arg(long)]
+    #[arg(long, short = 'r', help_heading = CARGO_OPTIONS)]
     pub release: bool,
+    /// Build with the profile NAME (Cargo's `--profile`)
+    #[arg(long, value_name = "NAME", help_heading = CARGO_OPTIONS)]
+    pub profile: Option<String>,
+    /// Activate these features, separated by spaces or commas (Cargo's `--features`, repeatable)
+    #[arg(long, short = 'F', value_name = "FEATURES", help_heading = CARGO_OPTIONS)]
+    pub features: Vec<String>,
+    /// Activate all features (Cargo's `--all-features`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub all_features: bool,
+    /// Do not activate the `default` feature (Cargo's `--no-default-features`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub no_default_features: bool,
+    /// Build for the target TRIPLE (Cargo's `--target`)
+    #[arg(long, value_name = "TRIPLE", help_heading = CARGO_OPTIONS)]
+    pub target: Option<String>,
+    /// Directory for everything Cargo builds (Cargo's `--target-dir`)
+    #[arg(long, value_name = "DIR", help_heading = CARGO_OPTIONS)]
+    pub target_dir: Option<PathBuf>,
     /// Path to the Cargo.toml of the project to build (Cargo's `--manifest-path`)
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", help_heading = CARGO_OPTIONS)]
     pub manifest_path: Option<PathBuf>,
+    /// Override a Cargo configuration value, or read the configuration file at this path
+    /// (Cargo's `--config`, repeatable)
+    #[arg(long, value_name = "KEY=VALUE", help_heading = CARGO_OPTIONS)]
+    pub config: Vec<String>,
+    /// Number of parallel build jobs (Cargo's `--jobs`)
+    #[arg(long, short = 'j', value_name = "N", allow_hyphen_values = true, help_heading = CARGO_OPTIONS)]
+    pub jobs: Option<String>,
+    /// Require `Cargo.lock` to stay unchanged (Cargo's `--locked`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub locked: bool,
+    /// Build without the network (Cargo's `--offline`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub offline: bool,
+    /// `--locked` and `--offline` together (Cargo's `--frozen`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub frozen: bool,
+    /// Use an unstable Cargo feature (Cargo's `-Z`, nightly only, repeatable)
+    #[arg(short = 'Z', value_name = "FLAG", help_heading = CARGO_OPTIONS)]
+    pub unstable: Vec<String>,
+    /// Pass ARG to Cargo as it is, for a Cargo flag Ferros does not list (repeatable; write
+    /// `--cargo-arg=--keep-going`)
+    #[arg(long, value_name = "ARG", allow_hyphen_values = true, help_heading = CARGO_OPTIONS)]
+    pub cargo_arg: Vec<String>,
 }
+
+/// The `--help` section of the flags that go to Cargo.
+const CARGO_OPTIONS: &str = "Cargo options";
 
 /// Which binary `ferros run` builds and launches.
 #[derive(Args, Debug, Clone, Default)]
 pub struct RunTarget
 {
-    /// Build and launch the binary target NAME (Cargo's `--bin`); with `test`, its unit-test binary
-    #[arg(long, value_name = "NAME", conflicts_with = "example")]
+    /// Build and launch the binary target NAME (Cargo's `--bin`)
+    #[arg(long, value_name = "NAME", conflicts_with = "example", help_heading = CARGO_OPTIONS)]
     pub bin: Option<String>,
     /// Build and launch the example NAME (Cargo's `--example`)
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", help_heading = CARGO_OPTIONS)]
     pub example: Option<String>,
     #[command(flatten)]
     pub package: CargoPackage,
 }
 
 /// Which test binary `ferros test` builds and launches.
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "the derived `Args` code builds arrays of `&str` (a known false positive)"
+)]
+#[expect(clippy::struct_excessive_bools, reason = "independent command-line flags, one field each")]
 #[derive(Args, Debug, Clone, Default)]
 pub struct TestTarget
 {
     /// Build and launch the integration test target NAME (Cargo's `--test`)
-    #[arg(long = "test", value_name = "NAME", conflicts_with_all = ["lib", "bin"])]
+    #[arg(long = "test", value_name = "NAME", conflicts_with_all = ["lib", "bin"], help_heading = CARGO_OPTIONS)]
     pub test: Option<String>,
     /// Build and launch the library's unit-test binary (Cargo's `--lib`)
-    #[arg(long, conflicts_with = "bin")]
+    #[arg(long, conflicts_with = "bin", help_heading = CARGO_OPTIONS)]
     pub lib: bool,
-    /// Build and launch the binary target NAME (Cargo's `--bin`); with `test`, its unit-test binary
-    #[arg(long, value_name = "NAME")]
+    /// Build and launch the unit-test binary of the binary target NAME (Cargo's `--bin`)
+    #[arg(long, value_name = "NAME", help_heading = CARGO_OPTIONS)]
     pub bin: Option<String>,
+    /// Build and launch the benchmark target NAME (Cargo's `--bench`)
+    #[arg(long, value_name = "NAME", help_heading = CARGO_OPTIONS)]
+    pub bench: Option<String>,
+    /// Build and launch the tests of the example NAME (Cargo's `--example`)
+    #[arg(long, value_name = "NAME", help_heading = CARGO_OPTIONS)]
+    pub example: Option<String>,
+    /// Look for the test binary among all binaries (Cargo's `--bins`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub bins: bool,
+    /// Look for the test binary among all examples (Cargo's `--examples`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub examples: bool,
+    /// Look for the test binary among all targets with `test = true` (Cargo's `--tests`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub tests: bool,
+    /// Look for the test binary among all targets with `bench = true` (Cargo's `--benches`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub benches: bool,
+    /// Look for the test binary among all targets (Cargo's `--all-targets`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub all_targets: bool,
+    /// Look for the test binary in every workspace package (Cargo's `--workspace`)
+    #[arg(long, help_heading = CARGO_OPTIONS)]
+    pub workspace: bool,
+    /// Leave out this package, with `--workspace` (Cargo's `--exclude`, repeatable)
+    #[arg(long, value_name = "SPEC", help_heading = CARGO_OPTIONS)]
+    pub exclude: Vec<String>,
     #[command(flatten)]
     pub package: CargoPackage,
 }
@@ -69,6 +164,56 @@ pub enum Build
 {
     Run(RunTarget),
     Test(TestTarget),
+}
+
+/// Append `name` when `on`.
+fn flag(args: &mut Vec<OsString>, name: &str, on: bool)
+{
+    if on {
+        args.push(name.into());
+    }
+}
+
+/// Append `name VALUE` for each of `values`.
+fn values<V: Into<OsString>>(args: &mut Vec<OsString>, name: &str, values: impl IntoIterator<Item = V>)
+{
+    for value in values {
+        args.extend([name.into(), value.into()]);
+    }
+}
+
+impl CargoPackage
+{
+    /// The flags every Cargo command here takes: which project and which configuration.
+    fn project_args(&self) -> Vec<OsString>
+    {
+        let mut args = Vec::new();
+        values(&mut args, "--manifest-path", self.manifest_path.as_ref());
+        values(&mut args, "--config", &self.config);
+        flag(&mut args, "--locked", self.locked);
+        flag(&mut args, "--offline", self.offline);
+        flag(&mut args, "--frozen", self.frozen);
+        values(&mut args, "-Z", &self.unstable);
+        args
+    }
+
+    /// The flags of a build: [`project_args`](Self::project_args), the package, profile,
+    /// features and target.
+    fn build_args(&self) -> Vec<OsString>
+    {
+        let mut args = self.project_args();
+        values(&mut args, "--package", self.package.as_ref());
+        flag(&mut args, "--release", self.release);
+        values(&mut args, "--profile", self.profile.as_ref());
+        values(&mut args, "--features", &self.features);
+        flag(&mut args, "--all-features", self.all_features);
+        flag(&mut args, "--no-default-features", self.no_default_features);
+        values(&mut args, "--target", self.target.as_ref());
+        values(&mut args, "--target-dir", self.target_dir.as_ref());
+        values(&mut args, "--jobs", self.jobs.as_ref());
+        args.extend(self.cargo_arg.iter().map(OsString::from));
+        args
+    }
 }
 
 /// A failed build or an executable that could not be picked.
@@ -83,6 +228,8 @@ pub enum CargoError
     NoExecutable(String),
     /// More than one executable fits; each is listed with the flag that picks it.
     Ambiguous(String),
+    /// The project already has its own Cargo runner, which Ferros does not replace.
+    OwnRunner(String),
 }
 
 impl fmt::Display for CargoError
@@ -90,7 +237,11 @@ impl fmt::Display for CargoError
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         match self {
-            Self::Spawn(text) | Self::Failed(text) | Self::NoExecutable(text) | Self::Ambiguous(text) => f.write_str(text),
+            Self::Spawn(text)
+            | Self::Failed(text)
+            | Self::NoExecutable(text)
+            | Self::Ambiguous(text)
+            | Self::OwnRunner(text) => f.write_str(text),
         }
     }
 }
@@ -113,25 +264,27 @@ pub struct Executable
 
 impl Executable
 {
-    /// The Cargo selection flag for this executable under `build`: `--bin NAME`,
-    /// `--example NAME`, `--test NAME` or `--lib`.
-    fn flag(&self, build: &Build) -> String
+    /// The Cargo flag and name that select this executable under `build`: `--bin NAME`,
+    /// `--example NAME`, `--test NAME`, `--bench NAME` or `--lib`.
+    fn selector(&self, build: &Build) -> (&'static str, Option<&str>)
     {
         let has = |kind: &str| self.kind.iter().any(|k| k == kind);
-        match build {
-            Build::Run(_) if has("example") => format!("--example {}", self.name),
-            Build::Run(_) => format!("--bin {}", self.name),
-            Build::Test(_) if has("test") => format!("--test {}", self.name),
-            Build::Test(_) if has("bin") => format!("--bin {}", self.name),
-            Build::Test(_) => "--lib".to_owned(),
-        }
+        let flag = match build {
+            _ if has("example") => "--example",
+            Build::Run(_) => "--bin",
+            Build::Test(_) if has("test") => "--test",
+            Build::Test(_) if has("bench") => "--bench",
+            Build::Test(_) if has("bin") => "--bin",
+            Build::Test(_) => return ("--lib", None),
+        };
+        (flag, Some(&self.name))
     }
 }
 
 impl Build
 {
-    /// The cargo subcommand: `ferros` name and arguments.
-    fn command_name(&self) -> &'static str
+    /// The `ferros` command this build is for.
+    pub const fn command_name(&self) -> &'static str
     {
         match self {
             Self::Run(_) => "ferros run",
@@ -147,70 +300,92 @@ impl Build
         }
     }
 
-    /// The arguments after `cargo`.
-    pub fn cargo_args(&self) -> Vec<OsString>
+    /// The arguments after `cargo` that build without running anything.
+    fn build_args(&self) -> Vec<OsString>
     {
         let mut args: Vec<OsString> = Vec::new();
         match self {
             Self::Run(target) => {
                 args.push("build".into());
-                if let Some(bin) = &target.bin {
-                    args.extend(["--bin".into(), bin.into()]);
-                }
-                if let Some(example) = &target.example {
-                    args.extend(["--example".into(), example.into()]);
-                }
+                values(&mut args, "--bin", target.bin.as_ref());
+                values(&mut args, "--example", target.example.as_ref());
             }
             Self::Test(target) => {
                 args.extend(["test".into(), "--no-run".into()]);
-                if let Some(test) = &target.test {
-                    args.extend(["--test".into(), test.into()]);
-                }
-                if target.lib {
-                    args.push("--lib".into());
-                }
-                if let Some(bin) = &target.bin {
-                    args.extend(["--bin".into(), bin.into()]);
-                }
+                values(&mut args, "--test", target.test.as_ref());
+                flag(&mut args, "--lib", target.lib);
+                values(&mut args, "--bin", target.bin.as_ref());
+                values(&mut args, "--bench", target.bench.as_ref());
+                values(&mut args, "--example", target.example.as_ref());
+                flag(&mut args, "--bins", target.bins);
+                flag(&mut args, "--examples", target.examples);
+                flag(&mut args, "--tests", target.tests);
+                flag(&mut args, "--benches", target.benches);
+                flag(&mut args, "--all-targets", target.all_targets);
             }
         }
-        let package = self.package();
-        if let Some(spec) = &package.package {
-            args.extend(["--package".into(), spec.into()]);
-        }
-        if package.release {
-            args.push("--release".into());
-        }
-        if let Some(path) = &package.manifest_path {
-            args.extend(["--manifest-path".into(), path.into()]);
-        }
+        args.extend(self.workspace_args());
+        args.extend(self.package().build_args());
         args.push("--message-format=json-render-diagnostics".into());
         args
     }
 
-    /// Whether `executable` is one this build launches: a non-test `bin` or `example`
-    /// for `run`, a test-harness `lib`, `bin` or `test` binary for `test`.
+    /// The arguments after `cargo` that run only `chosen`, up to the program's own: the same
+    /// packages, features and profile as the build, so Cargo has nothing left to compile.
+    fn run_args(&self, chosen: &Executable) -> Vec<OsString>
+    {
+        let mut args: Vec<OsString> = vec![self.subcommand().into()];
+        let (selector, name) = chosen.selector(self);
+        args.push(selector.into());
+        args.extend(name.map(OsString::from));
+        args.extend(self.workspace_args());
+        args.extend(self.package().build_args());
+        args
+    }
+
+    /// The Cargo subcommand that runs the target.
+    const fn subcommand(&self) -> &'static str
+    {
+        match self {
+            Self::Run(_) => "run",
+            Self::Test(_) => "test",
+        }
+    }
+
+    /// `--workspace` and `--exclude`, which only `cargo test` has.
+    fn workspace_args(&self) -> Vec<OsString>
+    {
+        let mut args = Vec::new();
+        if let Self::Test(target) = self {
+            flag(&mut args, "--workspace", target.workspace);
+            values(&mut args, "--exclude", &target.exclude);
+        }
+        args
+    }
+
+    /// Whether `executable` is one this build launches: a non-test `bin` or `example` for
+    /// `run`, any test-harness executable for `test` (those are the ones `cargo test` runs).
     fn wants(&self, executable: &Executable) -> bool
     {
         match self {
             Self::Run(_) => !executable.test && executable.kind.iter().any(|k| k == "bin" || k == "example"),
-            // An example or bench built with `test = true` has no flag here to pick it.
-            Self::Test(_) => executable.test && !executable.kind.iter().any(|k| k == "example" || k == "bench"),
+            Self::Test(_) => executable.test,
         }
     }
 }
 
 /// Build `build` with Cargo (`CARGO` when set, as under `cargo`, otherwise `cargo` on
-/// `PATH`) and return the one executable to launch.
-pub fn build(build: &Build) -> Result<PathBuf, CargoError>
+/// `PATH`), pick the one executable to launch, and return what Cargo starts for it:
+/// `cargo run` or `cargo test` with the program arguments `args`.
+pub fn start(build: &Build, args: &[String]) -> Result<Start, CargoError>
 {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(&cargo)
-        .args(build.cargo_args())
+        .args(build.build_args())
         .stdin(Stdio::null())
         .stderr(Stdio::inherit())
         .output()
-        .map_err(|error| CargoError::Spawn(format!("cannot run {}: {error}", PathBuf::from(&cargo).display())))?;
+        .map_err(|error| spawn_error(&cargo, &error))?;
     if !output.status.success() {
         return Err(CargoError::Failed(format!(
             "{}: cargo {} failed ({})",
@@ -222,26 +397,37 @@ pub fn build(build: &Build) -> Result<PathBuf, CargoError>
             output.status
         )));
     }
+    let metadata = metadata(&cargo, build.package());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    pick(build, executables(&stdout), |package| default_run(&cargo, build, package)).map(|executable| executable.path)
+    let chosen = pick(build, executables(&stdout), |package| default_run_in(&metadata, package))?;
+    runner::start(&cargo, build, &chosen, &metadata, args)
 }
 
-/// The `default-run` binary `package` names in its manifest, from
-/// `cargo metadata --no-deps` run with `build`'s `--manifest-path`; `None` when it sets
-/// none or the metadata cannot be read.
-fn default_run(cargo: &OsString, build: &Build, package: &str) -> Option<String>
+/// Cargo itself could not be started.
+fn spawn_error(cargo: &OsString, error: &std::io::Error) -> CargoError
+{
+    CargoError::Spawn(format!("cannot run {}: {error}", cargo.display()))
+}
+
+/// `cargo metadata --no-deps` of the project; [`Value::Null`] when it cannot be read.
+fn metadata(cargo: &OsString, package: &CargoPackage) -> Value
 {
     let mut command = Command::new(cargo);
-    command.arg("metadata").arg("--no-deps").arg("--format-version=1");
-    if let Some(path) = &build.package().manifest_path {
-        command.arg("--manifest-path").arg(path);
+    command
+        .args(["metadata", "--no-deps", "--format-version=1"])
+        .args(package.project_args());
+    // `cargo metadata` has no `--target-dir`; the variable means the same.
+    if let Some(dir) = &package.target_dir {
+        command.env("CARGO_TARGET_DIR", dir);
     }
-    let output = command.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
-    default_run_in(&metadata, package)
+    command
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice(&output.stdout).ok())
+        .unwrap_or_default()
 }
 
 /// The `default_run` of the package named `package` in `cargo metadata` output.
@@ -343,7 +529,11 @@ pub fn pick(
                 } else {
                     String::new()
                 };
-                let _ = write!(text, "\n  {}{package} {}", build.command_name(), candidate.flag(build));
+                let (flag, name) = candidate.selector(build);
+                let _ = write!(text, "\n  {}{package} {flag}", build.command_name());
+                if let Some(name) = name {
+                    let _ = write!(text, " {name}");
+                }
             }
             Err(CargoError::Ambiguous(text))
         }
@@ -508,7 +698,7 @@ mod tests
         let stdout = [
             artifact(ID, "app", "bin", false, Some("/t/app")),
             artifact(ID, "app", "lib", true, Some("/t/deps/app-1234")),
-            artifact(ID, "demo", "example", true, Some("/t/examples/demo-5678")),
+            artifact(ID, "demo", "example", false, Some("/t/examples/demo")),
         ]
         .join("\n");
         let picked = pick(&test(), executables(&stdout), no_default).expect("one test binary");
@@ -542,13 +732,15 @@ mod tests
             artifact(ID, "app", "lib", true, Some("/t/deps/app-1")),
             artifact(ID, "app", "bin", true, Some("/t/deps/app-2")),
             artifact(ID, "it", "test", true, Some("/t/deps/it-3")),
+            artifact(ID, "speed", "bench", true, Some("/t/deps/speed-4")),
+            artifact(ID, "demo", "example", true, Some("/t/deps/demo-5")),
         ]
         .join("\n");
         let error = pick(&test(), executables(&stdout), no_default).unwrap_err().to_string();
         assert_eq!(
             error,
-            "ferros test: the build produced 3 test binaries; pick one:\n  ferros test --lib\n  ferros test --bin app\n  \
-             ferros test --test it"
+            "ferros test: the build produced 5 test binaries; pick one:\n  ferros test --lib\n  ferros test --bin app\n  \
+             ferros test --test it\n  ferros test --bench speed\n  ferros test --example demo"
         );
     }
 
@@ -589,54 +781,64 @@ mod tests
         assert!(pick(&run(), executables(&stdout), no_default).is_ok());
     }
 
-    #[test]
-    fn cargo_args_forward_every_selection_flag()
+    /// `args` joined with spaces.
+    fn line(args: &[OsString]) -> String
     {
-        let package = CargoPackage {
-            package: Some("app".to_owned()),
-            release: true,
-            manifest_path: Some(PathBuf::from("w/Cargo.toml")),
-        };
-        let build = Build::Run(RunTarget {
-            bin: Some("one".to_owned()),
-            example: None,
-            package,
-        });
-        assert_eq!(
-            build.cargo_args(),
-            vec![
-                "build",
-                "--bin",
-                "one",
-                "--package",
-                "app",
-                "--release",
-                "--manifest-path",
-                "w/Cargo.toml",
-                "--message-format=json-render-diagnostics"
-            ]
-            .into_iter()
-            .map(OsString::from)
+        args.iter()
+            .map(|arg| arg.to_str().expect("UTF-8"))
             .collect::<Vec<_>>()
-        );
-        let build = Build::Test(TestTarget {
-            test: Some("it".to_owned()),
-            lib: false,
-            bin: None,
-            package: CargoPackage::default(),
-        });
+            .join(" ")
+    }
+
+    /// Parse `words` as the flags of a `ferros run` or `ferros test` target.
+    fn parse<T: Args>(words: &str) -> T
+    {
+        let command = T::augment_args(clap::Command::new("ferros").no_binary_name(true));
+        T::from_arg_matches(&command.get_matches_from(words.split_whitespace())).expect("parse")
+    }
+
+    #[test]
+    fn every_cargo_flag_reaches_the_build_and_the_run()
+    {
+        let shared = "--manifest-path w/Cargo.toml --config a=1 --config b=2 --locked --offline --frozen -Z x --package \
+                      app --release --profile dist --features f,g --features h --all-features --no-default-features \
+                      --target t --target-dir out --jobs -1 --keep-going";
+        let words = shared.replace("--keep-going", "--cargo-arg=--keep-going");
+        let chosen = |kind: &str| {
+            let line = artifact(ID, "one", kind, false, Some("/t/one"));
+            executables(&line).remove(0)
+        };
+
+        let build = Build::Run(parse(&format!("--bin one {words}")));
         assert_eq!(
-            build.cargo_args(),
-            vec!["test", "--no-run", "--test", "it", "--message-format=json-render-diagnostics"]
-                .into_iter()
-                .map(OsString::from)
-                .collect::<Vec<_>>()
+            line(&build.build_args()),
+            format!("build --bin one {shared} --message-format=json-render-diagnostics")
         );
-        let build = Build::Test(TestTarget {
-            lib: true,
-            ..TestTarget::default()
-        });
-        assert!(build.cargo_args().contains(&OsString::from("--lib")));
+        assert_eq!(line(&build.run_args(&chosen("bin"))), format!("run --bin one {shared}"));
+
+        let select = "--bench b --example e --bins --examples --tests --benches --all-targets";
+        let build = Build::Test(parse(&format!("{select} --workspace --exclude z {words}")));
+        assert_eq!(
+            line(&build.build_args()),
+            format!("test --no-run {select} --workspace --exclude z {shared} --message-format=json-render-diagnostics")
+        );
+        assert_eq!(
+            line(&build.run_args(&chosen("lib"))),
+            format!("test --lib --workspace --exclude z {shared}"),
+            "only the chosen target runs, from the same packages"
+        );
+    }
+
+    #[test]
+    fn a_named_test_target_reaches_the_build()
+    {
+        for select in ["--test it", "--lib", "--bin app"] {
+            let build = Build::Test(parse(select));
+            assert_eq!(
+                line(&build.build_args()),
+                format!("test --no-run {select} --message-format=json-render-diagnostics")
+            );
+        }
     }
 
     #[test]

@@ -85,7 +85,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 
 - [ ] **Expression evaluation:** `print <path>` reads locals and statics and follows fields, `.0`, enum variant fields, indexes, map keys, and `*`. Not done: `expr`, function calls, operators, and MIR evaluation.
 - [ ] **Configuration & scripting:** One [config file](/docs/configuration/) (`ferros config path|init|check`) holds defaults for each feature. Not done: user-defined aliases, macro commands, and scripting hooks.
-- [x] **Cargo integration:** `ferros run` and `ferros test` build with Cargo and launch the binary they built (`tests/native/cargo_targets.rs`).
+- [x] **Cargo integration:** `ferros run` and `ferros test` build with Cargo and launch the program as `cargo run` and `cargo test` do: same directory, environment and library path (`tests/native/cargo_targets.rs`).
 - [ ] **Remote targets:** `ferros connect <uri>` over `ferros-protocol`, similar to `lldb-server`/`gdbserver`.
 - [ ] **Session transcripts:** Interactive history is saved (`~/.ferros_history` or `$FERROS_HISTORY`); a shareable transcript of command outcomes is not implemented.
 

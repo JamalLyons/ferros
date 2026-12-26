@@ -45,10 +45,11 @@
 //! });
 //! ```
 
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -93,6 +94,15 @@ status=$?
 printf '\n%s%s\n' "ferros-tui-exit=" "$status"
 /bin/stty -a
 exit "$status""#;
+
+/// `program` under [`WRAPPER`]; its arguments come next.
+fn wrapped(program: &Path) -> CommandBuilder
+{
+    let mut command = CommandBuilder::new("/bin/sh");
+    command.args(["-c", WRAPPER, "ferros-tui"]);
+    command.arg(program);
+    command
+}
 
 /// Where `ferros`'s stdout goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,6 +341,35 @@ impl TuiScreen
         Self::spawn(tag, &[], Stdout::Terminal, &env)
     }
 
+    /// Start `program <args>` (`ferros run`, or a `cargo` that starts `ferros`) in `dir` on a
+    /// new pty, without the variables `unset` names.
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn program_in(
+        tag: &Tag,
+        dir: &Path,
+        program: &Path,
+        args: &[String],
+        env: &[(&str, &str)],
+        unset: &[OsString],
+    ) -> Self
+    {
+        let env: Vec<(String, String)> = env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        let mut command = wrapped(program);
+        command.args(args);
+        command.cwd(dir);
+        for name in unset {
+            command.env_remove(name);
+        }
+        Self::spawn_command(tag, command, Stdout::Terminal, &env)
+    }
+
     fn start(tag: &Tag, fixture: &Fixture, stdout: Stdout, commands: &[&str], appearance: &Look) -> Self
     {
         let mut args = vec!["launch".to_owned(), "--tui".to_owned()];
@@ -346,6 +385,14 @@ impl TuiScreen
     /// Run `ferros <args>` under the wrapper on a new 120×34 pty.
     fn spawn(tag: &Tag, args: &[String], stdout: Stdout, env: &[(String, String)]) -> Self
     {
+        let mut command = wrapped(transcript::ferros_bin());
+        command.args(args);
+        Self::spawn_command(tag, command, stdout, env)
+    }
+
+    /// Run `command` (made by [`wrapped`]) on a new 120×34 pty.
+    fn spawn_command(tag: &Tag, mut command: CommandBuilder, stdout: Stdout, env: &[(String, String)]) -> Self
+    {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: ROWS,
@@ -357,10 +404,6 @@ impl TuiScreen
         let log_path = scratch::unique_path("ferros-tui-log", ".log");
         tag.remove_on_cleanup(log_path.clone());
 
-        let mut command = CommandBuilder::new("/bin/sh");
-        command.args(["-c", WRAPPER, "ferros-tui"]);
-        command.arg(transcript::ferros_bin());
-        command.args(args);
         command.env("TERM", "xterm-256color");
         // No config file unless `env` names a directory with one.
         for (name, value) in transcript::isolation() {

@@ -37,8 +37,8 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 
 `ferros run` and `ferros test` build your Cargo project and debug what Cargo built, so you never look up a `target/debug/...` path:
 
-- `ferros run` runs `cargo build` and launches the binary it built.
-- `ferros test [<FILTER>]` runs `cargo test --no-run` and launches the test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows.
+- `ferros run` launches the binary that `cargo run` would run.
+- `ferros test [<FILTER>]` launches one test binary with `<FILTER> --nocapture`, so only the matching tests run and their output shows. Doctests are not debugged.
 
 Cargo's progress and errors print on stderr first. Every `launch` flag works with both commands, and program arguments go after `--`. (`ferros launch` needs no `--`: everything after the program is its own.)
 
@@ -52,7 +52,13 @@ error: ferros test: the build produced 3 test binaries; pick one:
   ferros test --test integration
 ```
 
-`--package`, `--release` and `--manifest-path` are passed to Cargo as they are.
+The program starts the way Cargo starts it. Ferros asks Cargo through its [`runner`](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner) setting, so the program gets the same working directory (for a test, its package's directory), the same environment (`CARGO_MANIFEST_DIR`, `CARGO_PKG_NAME` and the rest) and the same library path. `--cwd` and `--env` change them for the program only. `0.1.0-beta.4` does not do this yet: there, a program that needs one of these can fail under `ferros run` and pass under `cargo run`.
+
+Cargo's own flags, such as `--features`, `--profile` and `--target`, are passed to Cargo as they are; the [table below](#subcommand-options) lists them. For any other Cargo flag, use `--cargo-arg`: `--cargo-arg=--keep-going`.
+
+**Piped input goes to the program.** Give the commands with `-c` or `--batch`: `printf 'a b' | ferros run -c 'break main' -c continue`. With no commands, Ferros refuses piped input instead of reading it as commands. With `--json`, stdin carries requests.
+
+**A project with its own runner is refused.** Cargo runs a program through one runner at a time, so Ferros would have to replace the one your project sets. It stops instead, names the setting, and prints the `cargo --config` command that replaces it once. The next section shows that form.
 
 ### As a Cargo runner or nextest debugger
 
@@ -72,7 +78,7 @@ cargo run --config 'target.aarch64-apple-darwin.runner=["ferros","launch"]' -- -
 ```
 
 - Ferros's options go before PROGRAM, so add them to the runner or debugger: `--debugger "ferros launch --no-tui -c 'break my_crate::parse' -c continue"`.
-- `cargo test` calls the runner once for each test binary. Pick one with `--lib`, `--bin` or `--test`.
+- `cargo test` calls the runner once for each test binary, and for doctests. Pick one with `--lib`, `--bin` or `--test`.
 - Cargo and nextest set the working directory and the environment, and the program gets the same ones.
 - A `--` right after PROGRAM is dropped. To pass a first argument that is itself `--`, write it twice.
 
@@ -114,13 +120,34 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--env <KEY=VALUE>` | `launch`, `run`, `test`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |
 | `--resign` | `launch`, `run`, `test`, `rpc launch` | Debug a re-signed copy of the program instead of the program itself, for one macOS will not let a debugger control (Hardened Runtime without get-task-allow, or an Apple platform binary such as /bin/zsh). The copy is ad-hoc signed with only get-task-allow and kept under $TMPDIR/ferros-resign (`FERROS_RESIGN_DIR` overrides); the program itself is not changed. An app bundle is copied whole |
 | `--stop-at-main` | `launch`, `run`, `test`, `rpc launch` | Stop at the first line of `main` instead of the entry point, as the `start` command does: the program runs there once and that breakpoint is deleted at the stop. A program without a `main` stays at its entry point and a warning says so |
-| `--bin <NAME>` | `run`, `test` | Build and launch the binary target NAME (Cargo's `--bin`); with `test`, its unit-test binary |
-| `--example <NAME>` | `run` | Build and launch the example NAME (Cargo's `--example`) |
+| `--bin <NAME>` | `run`, `test` | Build and launch the binary target NAME (Cargo's `--bin`) |
+| `--example <NAME>` | `run`, `test` | Build and launch the example NAME (Cargo's `--example`) |
 | `--package <SPEC>`, `-p <SPEC>` | `run`, `test` | Build the target in this workspace package (Cargo's `--package`) |
-| `--release` | `run`, `test` | Build with the release profile (Cargo's `--release`) |
+| `--release`, `-r` | `run`, `test` | Build with the release profile (Cargo's `--release`) |
+| `--profile <NAME>` | `run`, `test` | Build with the profile NAME (Cargo's `--profile`) |
+| `--features <FEATURES>`, `-F <FEATURES>` | `run`, `test` | Activate these features, separated by spaces or commas (Cargo's `--features`, repeatable) |
+| `--all-features` | `run`, `test` | Activate all features (Cargo's `--all-features`) |
+| `--no-default-features` | `run`, `test` | Do not activate the `default` feature (Cargo's `--no-default-features`) |
+| `--target <TRIPLE>` | `run`, `test` | Build for the target TRIPLE (Cargo's `--target`) |
+| `--target-dir <DIR>` | `run`, `test` | Directory for everything Cargo builds (Cargo's `--target-dir`) |
 | `--manifest-path <PATH>` | `run`, `test` | Path to the Cargo.toml of the project to build (Cargo's `--manifest-path`) |
+| `--config <KEY=VALUE>` | `run`, `test` | Override a Cargo configuration value, or read the configuration file at this path (Cargo's `--config`, repeatable) |
+| `--jobs <N>`, `-j <N>` | `run`, `test` | Number of parallel build jobs (Cargo's `--jobs`) |
+| `--locked` | `run`, `test` | Require `Cargo.lock` to stay unchanged (Cargo's `--locked`) |
+| `--offline` | `run`, `test` | Build without the network (Cargo's `--offline`) |
+| `--frozen` | `run`, `test` | `--locked` and `--offline` together (Cargo's `--frozen`) |
+| `-Z <FLAG>` | `run`, `test` | Use an unstable Cargo feature (Cargo's `-Z`, nightly only, repeatable) |
+| `--cargo-arg <ARG>` | `run`, `test` | Pass ARG to Cargo as it is, for a Cargo flag Ferros does not list (repeatable; write `--cargo-arg=--keep-going`) |
 | `--test <NAME>` | `test` | Build and launch the integration test target NAME (Cargo's `--test`) |
 | `--lib` | `test` | Build and launch the library's unit-test binary (Cargo's `--lib`) |
+| `--bench <NAME>` | `test` | Build and launch the benchmark target NAME (Cargo's `--bench`) |
+| `--bins` | `test` | Look for the test binary among all binaries (Cargo's `--bins`) |
+| `--examples` | `test` | Look for the test binary among all examples (Cargo's `--examples`) |
+| `--tests` | `test` | Look for the test binary among all targets with `test = true` (Cargo's `--tests`) |
+| `--benches` | `test` | Look for the test binary among all targets with `bench = true` (Cargo's `--benches`) |
+| `--all-targets` | `test` | Look for the test binary among all targets (Cargo's `--all-targets`) |
+| `--workspace` | `test` | Look for the test binary in every workspace package (Cargo's `--workspace`) |
+| `--exclude <SPEC>` | `test` | Leave out this package, with `--workspace` (Cargo's `--exclude`, repeatable) |
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
 | `--dry-run`, `-n` | `clean` | Print what would be removed without deleting anything |
 | `--include-config` | `clean` | Also remove `config.toml` (kept by default) |

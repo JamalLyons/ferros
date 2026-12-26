@@ -1982,6 +1982,7 @@ pub fn ferros_core::session::Session::static_node(&mut self, &str, ferros_core::
 pub fn ferros_core::session::Session::variable_node(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::ValueNode>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::file_address(&mut self, ferros_core::Address) -> ferros_core::error::Result<core::option::Option<(std::path::PathBuf, u64)>>
+pub fn ferros_core::session::Session::image_modified(&self, ferros_core::Address) -> core::option::Option<(std::path::PathBuf, std::time::SystemTime)>
 pub fn ferros_core::session::Session::images(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::session::Session::runtime_address(&mut self, &ferros_core::LoadedImage, u64) -> ferros_core::error::Result<core::option::Option<ferros_core::Address>>
 pub fn ferros_core::session::Session::with_object_format(self, alloc::sync::Arc<dyn ferros_core::objfile::ObjectFormat>) -> Self
@@ -3857,6 +3858,7 @@ pub fn ferros_core::session::Session::static_node(&mut self, &str, ferros_core::
 pub fn ferros_core::session::Session::variable_node(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::ValueNode>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::file_address(&mut self, ferros_core::Address) -> ferros_core::error::Result<core::option::Option<(std::path::PathBuf, u64)>>
+pub fn ferros_core::session::Session::image_modified(&self, ferros_core::Address) -> core::option::Option<(std::path::PathBuf, std::time::SystemTime)>
 pub fn ferros_core::session::Session::images(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::session::Session::runtime_address(&mut self, &ferros_core::LoadedImage, u64) -> ferros_core::error::Result<core::option::Option<ferros_core::Address>>
 pub fn ferros_core::session::Session::with_object_format(self, alloc::sync::Arc<dyn ferros_core::objfile::ObjectFormat>) -> Self

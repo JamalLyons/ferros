@@ -3,6 +3,7 @@
 
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::stale_source::{self, StaleSource};
 use ferros_tests::{fixture, golden, transcript};
 use serde_json::{Value, json};
 
@@ -478,6 +479,47 @@ fn a_replaced_program_stops_once_and_a_protected_one_is_explained()
             "{:#?}",
             dap.received()
         );
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}
+
+/// Issue #1397: the debug console says that a stop's source changed after the build, before
+/// the `stopped` event, and says nothing about a source that did not.
+#[test]
+fn an_edited_source_is_noted_on_the_debug_console()
+{
+    run(|t| {
+        let built = StaleSource::build(t);
+        let mut dap = DapClient::start();
+        assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+        let launch = dap.request("launch", json!({"program": built.fixture.path()}));
+        assert_eq!(launch["success"], true, "{launch}");
+        for (file, marker) in stale_source::STOPS {
+            let location = built.location(file, marker);
+            let (path, line) = location.rsplit_once(':').expect("path:line");
+            let line: u32 = line.parse().expect("a line");
+            let set = dap.request(
+                "setBreakpoints",
+                json!({"source": {"path": path}, "breakpoints": [{"line": line}]}),
+            );
+            assert_eq!(set["success"], true, "{set}");
+        }
+        built.edit("main.rs", "app");
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+
+        let notes = |dap: &DapClient| -> Vec<Value> {
+            dap.received()
+                .iter()
+                .filter(|message| message["event"] == "output" && message["body"]["category"] == "console")
+                .map(|message| message["body"]["output"].clone())
+                .collect()
+        };
+        let stopped = dap.wait_event("stopped");
+        assert_eq!(notes(&dap), Vec::<Value>::new(), "plugin.rs did not change");
+        let thread = stopped["body"]["threadId"].clone();
+        assert_eq!(dap.request("continue", json!({"threadId": thread}))["success"], true);
+        dap.wait_event("stopped");
+        assert_eq!(notes(&dap), [json!(format!("note: {}\n", built.notice("main.rs", "app")))]);
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }

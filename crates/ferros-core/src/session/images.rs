@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use super::Session;
 use super::stack::BackendTarget;
@@ -226,6 +227,21 @@ impl Session
                 .file_address(address)
                 .map(|file| (image.descriptor.path.clone(), file))
         }))
+    }
+
+    /// The file of the image whose code holds `address`, and when that file was last
+    /// modified: the time it had when its symbols were read, so a program rebuilt while it
+    /// is debugged keeps the time of the build that runs.
+    ///
+    /// Answers from the images whose symbols are loaded already, as they are for an address
+    /// that [`source_position`](Self::source_position) or a stack trace gave a source line,
+    /// and never asks the backend. `None` for any other address, or when the file system did
+    /// not say.
+    #[must_use]
+    pub fn image_modified(&self, address: Address) -> Option<(PathBuf, SystemTime)>
+    {
+        let image = self.symbols.image_for_address(address)?;
+        Some((image.path().to_owned(), image.modified()?))
     }
 
     /// Map a file virtual address within a particular loaded image to runtime memory.

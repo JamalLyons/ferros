@@ -381,7 +381,9 @@ A warning that goes with a message instead of failing it is an entry of one list
 | `no_variable_info` | `locals`, `stop` | The build has no variable information: an empty list does not mean that the function has no variables. |
 | `unverified_compiler` | `launched`, `attached` | The program comes from a compiler newer than the last one ferros was verified with, so a standard library value may show as raw fields. |
 
-No released ferros sends one of these yet: each code comes with the check that finds it ([#1397](https://github.com/JamalLyons/ferros/issues/1397), [#1398](https://github.com/JamalLyons/ferros/issues/1398), [#1403](https://github.com/JamalLyons/ferros/issues/1403)).
+`source_stale` compares modification times: the file of the stop's position against the image (program or library) that holds its code, as that image was when ferros read its symbols. Its message names both files. A file saved without a change therefore counts as changed, and an edit made before the image file was last written (a program copied or signed again after the edit) is not seen. A stop without a source position, or in a file the build recorded under a relative path, has no `source_line` and no such notice. The terminal UI's Source pane also makes its own check, for the frame selected.
+
+Ferros 0.1.0-beta.4 sends none of these. The checks for `no_variable_info` ([#1398](https://github.com/JamalLyons/ferros/issues/1398)) and `unverified_compiler` ([#1403](https://github.com/JamalLyons/ferros/issues/1403)) are still to come.
 
 Every front end shows the same text. The REPL prints a line `note: <message>` after the message it goes with. The terminal UI logs that line in its Console, and `ferros dap` sends it as an `output` event of the `console` category: before `stopped`, and after the response to `launch`, `attach` or the `variables` of a `Locals` scope. Those two are transcripts that read every stop on their own, so they show each notice once per session. `ferros-mcp` passes the JSON on.
 

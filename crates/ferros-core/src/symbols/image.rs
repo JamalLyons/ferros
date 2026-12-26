@@ -41,6 +41,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use gimli::{AbbreviationsCacheStrategy, Dwarf, EndianArcSlice, RunTimeEndian, SectionId};
 use once_cell::sync::OnceCell;
@@ -250,6 +251,8 @@ struct ExecutableImage
 {
     id: ImageId,
     path: PathBuf,
+    /// When the file was last modified, read just before the file was.
+    modified: Option<SystemTime>,
     architecture: Architecture,
     endian: ByteOrder,
     mapping: ImageMapping,
@@ -262,10 +265,12 @@ struct ExecutableImage
 impl BinaryImage
 {
     /// The image `desc` names, from what its format read of its file. `slice` is the
-    /// mapped slice the contents were read for, part of the image's id.
+    /// mapped slice the contents were read for, part of the image's id. `modified` is when
+    /// the file was last modified, read before its contents.
     pub(crate) fn from_contents(
         desc: ImageDescriptor,
         slice: Option<&ImageSlice>,
+        modified: Option<SystemTime>,
         contents: ImageContents,
         retry_debug: Option<DebugInfoRetry>,
     ) -> Self
@@ -273,6 +278,7 @@ impl BinaryImage
         let executable = Arc::new(ExecutableImage {
             id: ImageId::with_slice(&desc.path, desc.load_address, slice),
             path: desc.path,
+            modified,
             architecture: contents.architecture,
             endian: contents.endian,
             mapping: contents.mapping,
@@ -441,6 +447,13 @@ impl BinaryImage
     pub fn path(&self) -> &Path
     {
         &self.executable.path
+    }
+
+    /// When the image's file was last modified, as it was when this image was read from it.
+    /// `None` when the file system did not say.
+    pub(crate) fn modified(&self) -> Option<SystemTime>
+    {
+        self.executable.modified
     }
 
     /// Get the CPU architecture of this image.

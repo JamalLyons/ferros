@@ -10,6 +10,10 @@
 //! [`StopDetails::notices`]: crate::StopDetails::notices
 
 use std::fmt;
+use std::path::Path;
+
+use ferros_core::session::{Session, SourcePosition};
+use ferros_core::types::Address;
 
 /// A warning about what a message says. [`Display`](fmt::Display) is the line a text front
 /// end prints: `note: <message>`.
@@ -113,8 +117,34 @@ pub enum NoticePlace
     Frame,
 }
 
-/// The notices the worker answers with. Nothing in this build finds any yet: the checks for
-/// the codes above fill these in.
+/// The [`NoticeCode::SourceStale`] notice for a stop at `position`, whose code is at `code`:
+/// its file changed after the image that holds the code was built.
+///
+/// The two modification times are compared, so a file saved without a change counts as
+/// changed, and an edit older than the image file (a program copied or signed after the edit)
+/// is not seen. A relative path is relative to the build, not to ferros: no front end reads
+/// text for one here, and it gets no notice.
+pub(crate) fn source_stale(session: &Session, position: &SourcePosition, code: Address) -> Option<Notice>
+{
+    let file = position.line.and(position.file.as_deref())?;
+    if !Path::new(file).is_absolute() {
+        return None;
+    }
+    let (image, built) = session.image_modified(code)?;
+    let changed = std::fs::metadata(file).and_then(|metadata| metadata.modified()).ok()?;
+    (changed > built).then(|| {
+        Notice::new(
+            NoticeCode::SourceStale,
+            format!(
+                "{file} changed after {} was built: its lines may not be the ones that were compiled",
+                image.display()
+            ),
+        )
+    })
+}
+
+/// The notices kept for the messages the worker answers with. [`source_stale`] is found at
+/// each stop instead; no check in this build fills these in yet.
 #[derive(Debug, Default)]
 pub(crate) struct Notices
 {

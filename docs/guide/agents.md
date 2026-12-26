@@ -94,6 +94,8 @@ Each command answers with one line. The program's own stdout and stderr arrive a
 
 `continue`, `next`, `step` and `finish` resume the program. With `--json`, each one answers with a `stop` that says why and where the program stopped: `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and `data.location` names the function, file and line. A newer Ferros may send a reason you do not know: the program is still alive unless the reason is `exited` or `killed`. `ferros rpc` does not hold the reply until the stop: a resume command answers `"state":"running"` at once, and the stop follows as an `event/stopped` notification.
 
+A stop can carry `notices`, warnings with a `code` and a `message`. `source_stale` means that the source file changed after the program was built, so `source_line` may be the text of another line: rebuild and launch again. Ferros 0.1.0-beta.4 does not send it.
+
 ### The agent view
 
 A resume can also bring what you would read next. `continue --show operands,locals,bt:8 --view agent` (in `ferros rpc`, `{"show": ["operands", "locals", "bt:8"], "view": "agent"}`) answers with one compact record:

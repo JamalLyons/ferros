@@ -32,7 +32,7 @@ use ferros_core::session::{
 use ferros_core::values::FormatOptions;
 
 use super::events::EventSender;
-use super::notices::Notices;
+use super::notices::{self, Notices};
 use super::observe::Observer;
 use super::stdio::{OutputStream, Readers};
 use super::{
@@ -505,7 +505,7 @@ impl Worker
     /// names it, and one that did not end the program carries its notices.
     fn stop_details(&mut self, event: &StopEvent) -> inspect::StopDetails
     {
-        let mut details = inspect::stop_details(&mut self.session, event);
+        let (mut details, code) = inspect::stop_details(&mut self.session, event);
         if details.breakpoint.is_none()
             && let StopEvent::Breakpoint { pc, .. } = event
             && let Some(hit) = self.run_to_hit.as_ref().filter(|hit| hit.site.address == *pc)
@@ -515,6 +515,9 @@ impl Worker
         }
         if !event.is_terminal() {
             details.notices.clone_from(&self.notices.stop);
+            details
+                .notices
+                .extend(code.and_then(|code| notices::source_stale(&self.session, &details.position, code)));
         }
         details
     }

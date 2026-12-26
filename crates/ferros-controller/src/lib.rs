@@ -53,6 +53,9 @@
 //!   step does not interrupt: it is applied when that step's stop arrives, before the
 //!   stop is published. Queued edits are applied only as a contiguous run at the front
 //!   of the queue, so a later edit is not served ahead of an earlier request.
+//! - **Notices**: warnings that go with a message instead of failing it ([`Notice`]): about
+//!   the process ([`Requester::process_notices`]), a stop ([`StopDetails::notices`]) or a
+//!   frame's variables ([`Requester::frame_notices`]).
 //!
 //! ## Events
 //!
@@ -230,8 +233,9 @@
 //!   exchanges with the worker).
 //! - `handle.rs`: [`Controller`], [`Interrupter`] and [`Requester`], which send requests.
 //! - `worker.rs`: the worker thread that owns the session. `breakpoints.rs` applies
-//!   breakpoint edits while running, `inspect.rs` holds inspection payloads, `events.rs`
-//!   is the bounded event channel and `stdio.rs` reads captured output.
+//!   breakpoint edits while running, `inspect.rs` holds inspection payloads, `notices.rs`
+//!   the warnings that go with a message, `events.rs` is the bounded event channel and
+//!   `stdio.rs` reads captured output.
 //!
 //! The capture traits a platform implements ([`StdioCapture`], [`StreamProbe`],
 //! [`OutputHandoff`], [`CapturedStream`], [`CapturedInput`], [`CaptureEndpoints`]) live in `ferros_core::backend`, so a platform
@@ -254,6 +258,7 @@ mod handle;
 mod inspect;
 #[cfg(any(test, feature = "test-util"))]
 pub mod mock;
+mod notices;
 mod observe;
 mod stdio;
 mod types;
@@ -282,6 +287,9 @@ pub use self::events::OUTPUT_EVENT_OVERHEAD;
 use self::handle::Message;
 pub use self::handle::{Controller, Interrupter, Requester};
 pub use self::inspect::{Evaluation, NodeEvaluation, RenderedValue, StopDetails, ValueOrigin};
+#[cfg(any(test, feature = "test-util"))]
+pub use self::notices::NoticePlace;
+pub use self::notices::{Notice, NoticeCode};
 pub use self::observe::{
     DEFAULT_DELTA_CACHE_CAPACITY, DeltaChange, DeltaFallback, DeltaObservation, DeltaOutcome, MAX_DIFF_FIELDS, Pin, PinId,
     PinnedValue, StopDelta,

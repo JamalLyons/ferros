@@ -56,6 +56,9 @@
 //! `:` lines ([`Cmd::RunCommand`]) run through the REPL's command registry here
 //! (`commands.rs`); their text becomes [`Update::Console`].
 //!
+//! Notices (warnings about the process, a stop or a frame's variables) become
+//! [`Update::Console`] too, just before the update they go with (`notices.rs`).
+//!
 //! The controller is built with [`StepEditPolicy::Reject`](ferros_controller::StepEditPolicy::Reject)
 //! ([`Debugger::start_with`]): a breakpoint edit while a step runs fails at once and becomes an
 //! [`Update::Message`] ([`STEP_EDIT_REFUSED`]), so the driver never waits for a step that
@@ -66,6 +69,7 @@ mod disasm;
 mod events;
 mod listing;
 mod memory;
+mod notices;
 mod startup;
 mod tasks;
 mod watchpoints;
@@ -89,6 +93,7 @@ use super::msg::{AwaitFrame, Cmd, Msg, StopSnapshot, ThreadStop, Update};
 use super::panes::{registers, statics};
 use super::watch::WatchValue;
 use super::{gutter, tree};
+use crate::notices::Shown;
 use crate::repl::Debugger;
 
 /// The message for a breakpoint edit refused while a step runs (`docs/design/tui.md`, R5).
@@ -185,6 +190,7 @@ impl Driver
             released: None,
             watches: Vec::new(),
             task: None,
+            shown: Shown::default(),
         };
         let handle = thread::Builder::new()
             .name("ferros-tui-driver".to_owned())
@@ -293,6 +299,8 @@ struct Serve
     watches: Vec<String>,
     /// The async task inspected in place of the selected thread ([`Cmd::SelectTask`]).
     task: Option<tasks::Inspected>,
+    /// The notices the Console already shows.
+    shown: Shown,
 }
 
 impl Serve
@@ -301,6 +309,7 @@ impl Serve
     /// then release the process.
     fn run(mut self, startup: &[String], wakes: &Receiver<Wake>) -> ferros_core::Result<Quit>
     {
+        self.note_process();
         // The exit clears the pid and ownership: read them before the lines run.
         let before = (!startup.is_empty()).then(|| {
             let controller = &self.debugger.controller;
@@ -446,6 +455,7 @@ impl Serve
         let images = controller.images().unwrap_or_default();
         self.thread = thread;
         self.frame = selected_frame;
+        self.note_stop(&details, &status);
         let watches = self.watch_values(stop_generation);
         Ok(StopSnapshot {
             stop_generation,
@@ -668,6 +678,7 @@ impl Serve
         match controller.relaunch() {
             Ok(pid) => {
                 let event = controller.status().ok().and_then(|status| status.last_stop);
+                self.note_process();
                 vec![
                     self.snapshot_update(event),
                     Update::Message(format!("relaunched process {pid} (stopped at entry)")),
@@ -744,6 +755,8 @@ impl Serve
             Ok(read) => {
                 self.frame = index;
                 self.task = None;
+                let notices = controller.frame_notices(thread, index).unwrap_or_default();
+                self.note(&notices);
                 let frame = Update::Frame {
                     stop_generation: read.stop_generation,
                     index,

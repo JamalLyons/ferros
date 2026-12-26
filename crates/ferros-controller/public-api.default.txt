@@ -129,6 +129,18 @@ pub enum ferros_controller::NodeEvaluation
 pub ferros_controller::NodeEvaluation::Invalid(ferros_core::values::path::PathError)
 pub ferros_controller::NodeEvaluation::NotFound
 pub ferros_controller::NodeEvaluation::Value(ferros_core::values::tree::ValueNode)
+#[non_exhaustive] pub enum ferros_controller::NoticeCode
+pub ferros_controller::NoticeCode::NoVariableInfo
+pub ferros_controller::NoticeCode::SourceStale
+pub ferros_controller::NoticeCode::Unrecognized(alloc::string::String)
+pub ferros_controller::NoticeCode::UnverifiedCompiler
+impl ferros_controller::NoticeCode
+pub const ferros_controller::NoticeCode::ALL: [Self; 3]
+pub fn ferros_controller::NoticeCode::as_str(&self) -> &str
+impl core::convert::From<alloc::string::String> for ferros_controller::NoticeCode
+pub fn ferros_controller::NoticeCode::from(alloc::string::String) -> Self
+impl core::fmt::Display for ferros_controller::NoticeCode
+pub fn ferros_controller::NoticeCode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_controller::OutputStream
 pub ferros_controller::OutputStream::Stderr
 pub ferros_controller::OutputStream::Stdout
@@ -149,6 +161,9 @@ pub ferros_controller::ReadRequest::ExpandValue::start: u64
 pub ferros_controller::ReadRequest::FrameNodes
 pub ferros_controller::ReadRequest::FrameNodes::index: usize
 pub ferros_controller::ReadRequest::FrameNodes::thread: ferros_core::types::process::ThreadId
+pub ferros_controller::ReadRequest::FrameNotices
+pub ferros_controller::ReadRequest::FrameNotices::index: usize
+pub ferros_controller::ReadRequest::FrameNotices::thread: ferros_core::types::process::ThreadId
 pub ferros_controller::ReadRequest::FrameRegisters
 pub ferros_controller::ReadRequest::FrameRegisters::index: usize
 pub ferros_controller::ReadRequest::FrameRegisters::thread: ferros_core::types::process::ThreadId
@@ -221,6 +236,7 @@ pub ferros_controller::Request::ObserveDelta::full: bool
 pub ferros_controller::Request::ObserveDelta::source_file: core::option::Option<alloc::string::String>
 pub ferros_controller::Request::PassedSignals
 pub ferros_controller::Request::Pins
+pub ferros_controller::Request::ProcessNotices
 pub ferros_controller::Request::ReadMemory
 pub ferros_controller::Request::ReadMemory::address: ferros_core::types::address::Address
 pub ferros_controller::Request::ReadMemory::len: usize
@@ -326,6 +342,7 @@ pub ferros_controller::Response::Killed(ferros_core::backend::types::StopEvent)
 pub ferros_controller::Response::Memory(alloc::vec::Vec<u8>)
 pub ferros_controller::Response::MemoryRegions(alloc::vec::Vec<ferros_core::types::process::MemoryRegion>)
 pub ferros_controller::Response::NodeEvaluation(ferros_controller::NodeEvaluation)
+pub ferros_controller::Response::Notices(alloc::vec::Vec<ferros_controller::Notice>)
 pub ferros_controller::Response::PassedSignals(alloc::vec::Vec<i32>)
 pub ferros_controller::Response::Pin(ferros_controller::Pin)
 pub ferros_controller::Response::PinnedValues(alloc::vec::Vec<ferros_controller::PinnedValue>)
@@ -461,6 +478,13 @@ impl ferros_controller::Interrupter
 pub fn ferros_controller::Interrupter::interrupt(&self) -> ferros_core::error::Result<()>
 impl core::fmt::Debug for ferros_controller::Interrupter
 pub fn ferros_controller::Interrupter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_controller::Notice
+pub ferros_controller::Notice::code: ferros_controller::NoticeCode
+pub ferros_controller::Notice::message: alloc::string::String
+impl ferros_controller::Notice
+pub fn ferros_controller::Notice::new(ferros_controller::NoticeCode, impl core::convert::Into<alloc::string::String>) -> Self
+impl core::fmt::Display for ferros_controller::Notice
+pub fn ferros_controller::Notice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_controller::Output
 pub ferros_controller::Output::stream: ferros_controller::OutputStream
 pub ferros_controller::Output::text: alloc::string::String
@@ -515,6 +539,8 @@ pub fn ferros_controller::Requester::expand_value(&self, ferros_core::values::tr
 pub fn ferros_controller::Requester::expand_value_stamped(&self, ferros_core::values::tree::ValueHandle, u64, usize) -> ferros_core::error::Result<ferros_controller::Stamped<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>>
 pub fn ferros_controller::Requester::frame_nodes(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>
 pub fn ferros_controller::Requester::frame_nodes_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>>
+pub fn ferros_controller::Requester::frame_notices(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::Notice>>
+pub fn ferros_controller::Requester::frame_notices_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<alloc::vec::Vec<ferros_controller::Notice>>>
 pub fn ferros_controller::Requester::frame_registers(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::types::stack::FrameRegisters>>
 pub fn ferros_controller::Requester::frame_registers_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<core::option::Option<ferros_core::types::stack::FrameRegisters>>>
 pub fn ferros_controller::Requester::functions(&self, core::option::Option<alloc::string::String>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::symbols::listing::FunctionSymbol>)>
@@ -530,6 +556,7 @@ pub fn ferros_controller::Requester::named_threads(&self) -> ferros_core::error:
 pub fn ferros_controller::Requester::observe_delta(&self, core::option::Option<u64>, bool, core::option::Option<alloc::string::String>) -> ferros_core::error::Result<ferros_controller::DeltaObservation>
 pub fn ferros_controller::Requester::passed_signals(&self) -> ferros_core::error::Result<alloc::vec::Vec<i32>>
 pub fn ferros_controller::Requester::pins(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::Pin>>
+pub fn ferros_controller::Requester::process_notices(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::Notice>>
 pub fn ferros_controller::Requester::query(&self, ferros_core::values::query::Query, u64) -> ferros_core::error::Result<ferros_core::values::query::QueryOutput>
 pub fn ferros_controller::Requester::query_stamped(&self, ferros_core::values::query::Query, u64) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::values::query::QueryOutput>>
 pub fn ferros_controller::Requester::read_memory(&self, ferros_core::types::address::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<u8>>
@@ -619,6 +646,7 @@ pub ferros_controller::StopDelta::same: alloc::vec::Vec<alloc::string::String>
 pub ferros_controller::StopDelta::same_file: bool
 pub struct ferros_controller::StopDetails
 pub ferros_controller::StopDetails::breakpoint: core::option::Option<ferros_core::session::breakpoints::BreakpointHit>
+pub ferros_controller::StopDetails::notices: alloc::vec::Vec<ferros_controller::Notice>
 pub ferros_controller::StopDetails::pc: core::option::Option<ferros_core::types::address::Address>
 pub ferros_controller::StopDetails::position: ferros_core::session::location::SourcePosition
 pub ferros_controller::StopDetails::stop_generation: core::option::Option<u64>

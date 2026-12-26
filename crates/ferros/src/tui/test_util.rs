@@ -200,6 +200,7 @@ pub fn breakpoint_stop(stop_generation: u64, thread: ThreadId) -> Update
         },
         watchpoint: None,
         stop_generation: Some(stop_generation),
+        notices: Vec::new(),
     };
     Update::Stopped(Box::new(StopSnapshot {
         stop_generation,
@@ -253,6 +254,7 @@ pub fn panic_stop(stop_generation: u64, thread: ThreadId) -> Update
         },
         watchpoint: None,
         stop_generation: Some(stop_generation),
+        notices: Vec::new(),
     };
     Update::Stopped(Box::new(StopSnapshot {
         stop_generation,

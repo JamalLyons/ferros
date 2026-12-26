@@ -130,6 +130,7 @@ fn events()
         &Event::new(EventData::Launched(Started {
             pid: 10,
             pending_breakpoints: Vec::new(),
+            notices: Vec::new(),
         })),
         r#"{"version":1,"kind":"event","event":"launched","data":{"pid":10,"pending_breakpoints":[]}}"#,
     );
@@ -137,6 +138,7 @@ fn events()
         &Event::new(EventData::Attached(Started {
             pid: 11,
             pending_breakpoints: Vec::new(),
+            notices: Vec::new(),
         })),
         r#"{"version":1,"kind":"event","event":"attached","data":{"pid":11,"pending_breakpoints":[]}}"#,
     );
@@ -223,6 +225,7 @@ fn every_response_type()
             ResponseData::Launched(Started {
                 pid: 7,
                 pending_breakpoints: vec![pending_breakpoint()],
+                notices: Vec::new(),
             }),
             "launched",
             format!(r#"{{"pid":7,"pending_breakpoints":[{PENDING_JSON}]}}"#),
@@ -396,6 +399,7 @@ fn every_response_type()
                 frame_index: 0,
                 variables: vec![variable()],
                 stop: None,
+                notices: Vec::new(),
             }),
             "locals",
             format!(r#"{{"frame_index":0,"variables":[{VARIABLE_JSON}]}}"#),
@@ -492,6 +496,7 @@ fn every_event_type()
     let started = || Started {
         pid: 3,
         pending_breakpoints: Vec::new(),
+        notices: Vec::new(),
     };
     let cases: Vec<(EventData, &str, String)> = vec![
         (

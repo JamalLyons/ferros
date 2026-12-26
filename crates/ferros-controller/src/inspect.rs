@@ -18,6 +18,8 @@ use ferros_core::values::{
     ValueLocation, ValueNode, Variable, VariableKind,
 };
 
+use crate::Notice;
+
 /// Where a [`RenderedValue`] lives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValueOrigin
@@ -185,6 +187,8 @@ pub struct StopDetails
     pub watchpoint: Option<WatchpointHit>,
     /// The session's stop generation when these details were read.
     pub stop_generation: Option<u64>,
+    /// Warnings about this stop; empty when there is nothing to say.
+    pub notices: Vec<Notice>,
 }
 
 /// Add a breakpoint and return its record.
@@ -522,8 +526,7 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                 breakpoint,
                 pc: None,
                 position,
-                watchpoint: None,
-                stop_generation: None,
+                ..StopDetails::default()
             }
         }
         StopEvent::Panic { thread, pc, .. } => {
@@ -533,35 +536,30 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                 .flatten()
                 .map_or_default(|(_, position)| position);
             StopDetails {
-                breakpoint: None,
                 pc: Some(*pc),
                 position,
-                watchpoint: None,
-                stop_generation: None,
+                ..StopDetails::default()
             }
         }
         StopEvent::SingleStep { thread } => match session.read_registers_for(*thread) {
             Ok(registers) => StopDetails {
-                breakpoint: None,
                 pc: Some(registers.pc),
                 // A step into an inlined call names the inlined function (#923).
                 position: match session.inline_step_position(*thread) {
                     Some(position) => position,
                     None => session.source_position(registers.pc).unwrap_or_default(),
                 },
-                watchpoint: None,
-                stop_generation: None,
+                ..StopDetails::default()
             },
             Err(_) => StopDetails::default(),
         },
         StopEvent::Watchpoint { thread, .. } => {
             let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
             StopDetails {
-                breakpoint: None,
                 pc,
                 position: pc.and_then(|pc| session.source_position(pc).ok()).unwrap_or_default(),
                 watchpoint: session.watchpoint_hit(FormatOptions::default()),
-                stop_generation: None,
+                ..StopDetails::default()
             }
         }
         StopEvent::Fault { thread, .. } | StopEvent::Exec { thread, .. } => StopDetails {
@@ -572,11 +570,9 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
             let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
             let (_, position) = interrupt_position(session, *thread, pc);
             StopDetails {
-                breakpoint: None,
                 pc,
                 position,
-                watchpoint: None,
-                stop_generation: None,
+                ..StopDetails::default()
             }
         }
         _ => StopDetails::default(),

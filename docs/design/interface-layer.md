@@ -331,6 +331,7 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `source_line` | `string \| null` | The raw source line text, trailing whitespace trimmed, when `location.file` is absolute and readable; `null` otherwise. Unlike the REPL, JSON does not prefix the line number. |
 | `watchpoint` | `object` | For `"watchpoint"`: `{ "id": u64, "expression": string, "hit_count": u64, "old": string, "new": string }`, the watchpoint and the value before and after the access. Absent otherwise. |
 | `stop` | `u64` | The session's number for this stop. Absent when unknown. |
+| `notices` | `Notice[]` | Warnings about this stop and the variables it brings along ([Notices](#notices-1452)). Absent when there is nothing to say. |
 
 ```json
 {
@@ -359,13 +360,32 @@ A resume (`continue`, `next`, `step`, `finish`) can bring what an agent reads at
 
 In the v1 view the bundle adds `operands` (`Variable[]`, each named by its path), `frames` (`Frame[]`, each at its full-stack index), `bt_hidden` (the `backtrace` `hidden` object) and `locals` (`Variable[]` with `children_handle`) to the `stop` object; each is absent when not asked for.
 
-`view: agent` (`--view agent`) sends a compact record instead of the v1 `stop`. Every field but `reason` is omitted when empty; there is no `terminal` (an `exited` or `killed` reason says it), `pc`, `thread_id` or `location`. `function` drops the program's crate prefix, `at` is `file:line` (relative to ferros's working directory when the file is inside it), and `source_line` is trimmed. `operands` is an object from each path to its value, in source order. `locals` rows are `{"name", "value", "type"?, "h"?}`: `type` in Rust-source style (`Vec<i64>`), `h` the stop-qualified handle (`"7.1"` is handle 1 of stop 7) that `expand_value` and `print` take, and `stale_handle` once the session has left that stop. Locals named on the stopped line come first; locals the compiler made for desugared syntax (names starting with `__`, the `iter` of a `for` loop) are left out and named in `hidden`. `frames` rows are `{"index", "function"?, "at"?}`. With `full` (`--full`) rows keep `address` and `scope`, and the record keeps `pc` and `thread_id`.
+`view: agent` (`--view agent`) sends a compact record instead of the v1 `stop`. Every field but `reason` is omitted when empty; there is no `terminal` (an `exited` or `killed` reason says it), `pc`, `thread_id` or `location`. `function` drops the program's crate prefix, `at` is `file:line` (relative to ferros's working directory when the file is inside it), and `source_line` is trimmed. `operands` is an object from each path to its value, in source order. `locals` rows are `{"name", "value", "type"?, "h"?}`: `type` in Rust-source style (`Vec<i64>`), `h` the stop-qualified handle (`"7.1"` is handle 1 of stop 7) that `expand_value` and `print` take, and `stale_handle` once the session has left that stop. `notices` is the v1 list. Locals named on the stopped line come first; locals the compiler made for desugared syntax (names starting with `__`, the `iter` of a `for` loop) are left out and named in `hidden`. `frames` rows are `{"index", "function"?, "at"?}`. With `full` (`--full`) rows keep `address` and `scope`, and the record keeps `pc` and `thread_id`.
 
 ```json
 {"reason":"breakpoint","breakpoint_id":1,"function":"scenarios::run_vec_invariant","at":"src/main.rs:95","source_line":"black_box((idx, running_sum, window_max, violations));","stop":5,"operands":{"idx":"1","running_sum":"20","window_max":"15","violations":"0"},"locals":[{"name":"running_sum","value":"20","type":"i64"},{"name":"items","value":"[5, 15, 25]","type":"Vec<i64>","h":"5.3"}],"hidden":["iter"]}
 ```
 
 `ferros-mcp`'s resume tools ask for `show: ["operands", "locals"]` unless the call names `show` (`[]` for the stop alone), and pass `view` and `full` through. The golden token benchmark (`crates/ferros-tests/tests/native/token_budget.rs`) keeps the agent-view panic and loop sessions at least five times smaller than their v1 sessions.
+
+#### Notices ([#1452](https://github.com/JamalLyons/ferros/issues/1452))
+
+A warning that goes with a message instead of failing it is an entry of one list, `notices`, whatever it is about: `[{ "code": string, "message": string }]`. The list is on `launched` and `attached` (about the process), on a `stop` in the v1 and the agent view (about the stop, and about its variables when it brings `locals` or a `delta`), and on the `locals` reply. It is absent when there is nothing to say, and was added after v1 shipped. A new warning gets a code here, never a field of its own.
+
+- `code`: one of `"source_stale"`, `"no_variable_info"`, `"unverified_compiler"`. The list is open: a client accepts a code it does not know and shows its `message`.
+- `message`: one line of text for a person, complete without the code. Its wording may change; the code does not.
+
+| `code` | On | Meaning |
+|---|---|---|
+| `source_stale` | `stop` | The source file changed after the program was built, so `source_line` may not be the line that was compiled. |
+| `no_variable_info` | `locals`, `stop` | The build has no variable information: an empty list does not mean that the function has no variables. |
+| `unverified_compiler` | `launched`, `attached` | The program comes from a compiler newer than the last one ferros was verified with, so a standard library value may show as raw fields. |
+
+No released ferros sends one of these yet: each code comes with the check that finds it ([#1397](https://github.com/JamalLyons/ferros/issues/1397), [#1398](https://github.com/JamalLyons/ferros/issues/1398), [#1403](https://github.com/JamalLyons/ferros/issues/1403)).
+
+Every front end shows the same text. The REPL prints a line `note: <message>` after the message it goes with. The terminal UI logs that line in its Console, and `ferros dap` sends it as an `output` event of the `console` category: before `stopped`, and after the response to `launch`, `attach` or the `variables` of a `Locals` scope. Those two are transcripts that read every stop on their own, so they show each notice once per session. `ferros-mcp` passes the JSON on.
+
+The type is `ferros_controller::Notice`, which every front end and `ferros-protocol` share: `Requester::process_notices`, `StopDetails::notices` and `Requester::frame_notices`.
 
 #### Delta stops and pinned expressions ([#1275](https://github.com/JamalLyons/ferros/issues/1275))
 
@@ -578,7 +598,7 @@ Emitted as an `"output"` event (and forwarded to DAP Debug Console) from capture
 
 Every other `type` and `event` listed in the Command Set table uses these fields:
 
-- **`launched` / `attached`:** `{ "pid": u32, "pending_breakpoints": Breakpoint[] }` (event `"launched"` or `"attached"` at session start; `run` after exit returns response `type: "launched"`).
+- **`launched` / `attached`:** `{ "pid": u32, "pending_breakpoints": Breakpoint[], "notices"?: Notice[] }` ([Notices](#notices-1452); event `"launched"` or `"attached"` at session start; `run` after exit returns response `type: "launched"`).
 - **`continued` (event):** `{ "all_threads": bool, "thread_id": u64 | null }`.
 - **`exited` (event):** `{ "reason": "exited" | "killed", "exit_code": i32 | null, "signal": i32 | null, "detail"?: string }`. `detail` is that of the `stop` (added after v1 shipped).
 - **`output_dropped` (event):** `{ "bytes": u64 }` (program output dropped at this point in the stream to keep the controller queue within its memory bound).
@@ -600,7 +620,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`frame_selected`:** `{ "frame": Frame }`.
 - **`images_list`:** `{ "images": [{ "path": string, "load_address": string, "role": "main_executable" | "library", "build_id": { "kind": "known", "value": string } | { "kind": "unknown" | "absent" } }] }`.
 - **`help`:** `{ "commands": [{ "name": string, "aliases": string[], "summary": string, "help": string | null }] }`.
-- **`locals`:** `{ "frame_index": usize, "variables": Variable[] }`.
+- **`locals`:** `{ "frame_index": usize, "variables": Variable[], "stop"?: u64, "notices"?: Notice[] }` ([Notices](#notices-1452)).
 - **`print`:** `{ "path": string, "is_static": bool, "static_name": string | null, "variable": Variable }`.
 - **`globals`:** `{ "filter": string | null, "statics": [{ "file_address": string, "address": string | null, "variable": Variable }] }`.
 - **`value_children` (for `expand_value`):** `{ "handle": u64, "start": usize, "total": usize | null, "children": Variable[] }` (Rust type `ferros_protocol::payloads::ValueChildrenPage`; the wire `type` is `value_children`). Accepts CLI syntax `"<handle> [start [count]]"` or structured `{ "handle": u64, "start"?: usize, "count"?: usize }`; an expired or unknown handle fails with `stale_handle`.

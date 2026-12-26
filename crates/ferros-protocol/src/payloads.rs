@@ -37,6 +37,7 @@ use serde_json::{Map, Value};
 use crate::breakpoint::Breakpoint;
 use crate::frame::{Frame, FrameOrigin};
 use crate::hex::HexAddress;
+use crate::notice::Notice;
 use crate::open;
 use crate::stop::Stop;
 use crate::variable::Variable;
@@ -51,6 +52,10 @@ pub struct Started
     pub pid: u32,
     /// Breakpoints carried over and not yet resolved in the new process.
     pub pending_breakpoints: Vec<Breakpoint>,
+    /// Warnings about the process; empty when there is nothing to say (added after v1
+    /// shipped; readers of v1 ignore it).
+    #[serde(default, with = "crate::notice", skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
 }
 
 impl Started
@@ -62,7 +67,16 @@ impl Started
         Self {
             pid: pid.raw(),
             pending_breakpoints: pending_breakpoints.iter().map(Breakpoint::from).collect(),
+            notices: Vec::new(),
         }
+    }
+
+    /// Set the warnings about the process.
+    #[must_use]
+    pub fn with_notices(mut self, notices: Vec<Notice>) -> Self
+    {
+        self.notices = notices;
+        self
     }
 }
 
@@ -1153,6 +1167,10 @@ pub struct Locals
     /// v1 shipped; readers of v1 ignore it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<u64>,
+    /// Warnings about these variables; empty when there is nothing to say (added after v1
+    /// shipped; readers of v1 ignore it).
+    #[serde(default, with = "crate::notice", skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
 }
 
 impl Locals
@@ -1165,6 +1183,7 @@ impl Locals
             frame_index,
             variables: values.iter().map(Variable::from).collect(),
             stop: None,
+            notices: Vec::new(),
         }
     }
 

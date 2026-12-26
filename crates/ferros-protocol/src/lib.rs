@@ -16,6 +16,7 @@
 //! - [`error`]: the `error` object and its stable [`ErrorCode`]s.
 //! - [`breakpoint`], [`frame`], [`variable`], [`async_task`]: the other core object shapes.
 //! - [`payloads`]: every other response and event payload.
+//! - [`notice`]: the `notices` list, the warnings that go with a message.
 //! - [`params`]: the structured request arguments commands take in place of their CLI
 //!   argument string.
 //! - [`open`]: how the client types read a value or field this build does not know.
@@ -84,6 +85,7 @@ pub mod envelope;
 pub mod error;
 pub mod frame;
 pub mod hex;
+pub mod notice;
 pub mod open;
 pub mod params;
 pub mod payloads;
@@ -107,6 +109,7 @@ pub use envelope::{
 pub use error::{ErrorCode, ErrorDetail, ErrorObject};
 pub use frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
 pub use hex::{HexAddress, HexFrameId};
+pub use notice::{Notice, NoticeCode};
 pub use stop::{FaultKind, SourcePosition, Stop, StopBundle, StopReason};
 pub use variable::{Variable, VariableScope};
 pub use watchpoint::{Watchpoint, WatchpointDeleted, WatchpointHit, WatchpointsList};

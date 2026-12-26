@@ -155,13 +155,14 @@ impl Debugger
     fn read_bundle(&mut self, stop: &mut Stop, options: &ResumeOptions)
     {
         let mut bundle = StopBundle::default();
-        match self.controller.status() {
-            Ok(status) => self.sync_value_handles(status.stop_generation),
+        let status = match self.controller.status() {
+            Ok(status) => status,
             Err(error) => {
                 warn!("cannot read the stop bundle: {error}");
                 return;
             }
-        }
+        };
+        self.sync_value_handles(status.stop_generation);
         if options.show.operands {
             bundle.operands = match stop.source_line.clone() {
                 None => Some(Vec::new()),
@@ -220,6 +221,10 @@ impl Debugger
                     Err(error) => warn!("cannot evaluate pinned expressions: {error}"),
                 }
             }
+        }
+        // The stop stands in for `locals`, so it says what `locals` would.
+        if bundle.locals.is_some() || bundle.delta.is_some() {
+            stop.add_notices(&self.frame_notices(&status));
         }
         if !bundle.is_empty() {
             stop.bundle = Some(Box::new(bundle));

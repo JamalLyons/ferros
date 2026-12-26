@@ -272,15 +272,15 @@ fn child_results_and_events_keep_compact_json_in_child_key_order()
     let unique = format!("ferros-mcp-fake-rpc-{}", std::process::id());
     let script_path = std::env::temp_dir().join(unique);
     let script = r#"#!/bin/sh
-printf '%s\n' '{"jsonrpc":"2.0","method":"event/launched","params":{"version":1,"pid":42,"program":"/bin/true"}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"event/launched","params":{"version":1,"pid":42,"program":"/bin/true","notices":[{"code":"unverified_compiler","message":"p"}]}}'
 while IFS= read -r line; do
   case "$line" in
     *'"method":"locals"'*)
-      printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"version":1,"type":"locals","data":{"frame_index":0,"variables":[{"name":"counter","type_name":"u64","value":"1","available":true,"address":"0x100"}]}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"version":1,"type":"locals","data":{"frame_index":0,"variables":[{"name":"counter","type_name":"u64","value":"1","available":true,"address":"0x100"}],"notices":[{"code":"no_variable_info","message":"v"}]}}}'
       ;;
     *'"method":"continue"'*)
       printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"version":1,"type":"status","data":{"state":"running"}}}'
-      printf '%s\n' '{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint","thread_id":7,"location":{"file":"main.rs","line":10}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint","thread_id":7,"location":{"file":"main.rs","line":10},"notices":[{"code":"source_stale","message":"s"}]}}'
       ;;
     *'"method":"print"'*)
       printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32010,"message":"not found","data":{"version":1,"code":"variable_not_found","detail":{"remedy":"check name","variable":"missing"}}}}'
@@ -305,13 +305,14 @@ done
 
     let mut server = Server::new(Tools::new(script_path));
 
-    // launch: compact, child key order ("pid" before "program", "version" stripped).
+    // launch: compact, child key order ("pid" before "program", "version" stripped), with the
+    // child's notices, as every reply below.
     let launched = call(&mut server, "launch", &json!({"program": "/bin/true"}));
     assert_eq!(launched["isError"], false, "{launched}");
     let text = launched["content"][0]["text"].as_str().expect("text");
     assert!(!text.contains('\n'), "launch text not single-line: {text}");
     assert!(
-        text.starts_with(r#"{"launched":{"pid":42,"program":"/bin/true"},"state":"stopped","next":"#),
+        text.starts_with(r#"{"launched":{"pid":42,"program":"/bin/true","notices":[{"code":"unverified_compiler","message":"p"}]},"state":"stopped","next":"#),
         "launch text order mismatch: {text}"
     );
     assert_eq!(
@@ -326,7 +327,7 @@ done
     assert!(!text.contains('\n'), "locals text not single-line: {text}");
     assert_eq!(
         text,
-        r#"{"type":"locals","data":{"frame_index":0,"variables":[{"name":"counter","type_name":"u64","value":"1","available":true,"address":"0x100"}]}}"#
+        r#"{"type":"locals","data":{"frame_index":0,"variables":[{"name":"counter","type_name":"u64","value":"1","available":true,"address":"0x100"}],"notices":[{"code":"no_variable_info","message":"v"}]}}"#
     );
     assert_eq!(
         serde_json::from_str::<Value>(text).expect("json"),
@@ -340,7 +341,7 @@ done
     assert!(!text.contains('\n'), "stopped text not single-line: {text}");
     assert_eq!(
         text,
-        r#"{"stopped":{"reason":"breakpoint","thread_id":7,"location":{"file":"main.rs","line":10}}}"#
+        r#"{"stopped":{"reason":"breakpoint","thread_id":7,"location":{"file":"main.rs","line":10},"notices":[{"code":"source_stale","message":"s"}]}}"#
     );
     assert_eq!(
         serde_json::from_str::<Value>(text).expect("json"),

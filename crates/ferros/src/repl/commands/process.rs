@@ -59,7 +59,8 @@ impl ReplCommand for Run
                     .into_iter()
                     .filter(|breakpoint| breakpoint.pending.is_some())
                     .collect();
-                Ok(ResponseData::Launched(Started::new(pid, &pending)))
+                let notices = ctx.debugger.process_notices();
+                Ok(ResponseData::Launched(Started::new(pid, &pending).with_notices(notices)))
             }
         }
     }

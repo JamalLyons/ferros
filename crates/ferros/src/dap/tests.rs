@@ -1648,3 +1648,79 @@ fn wait_failed_and_wait_stopped_report_accurate_console_messages()
         console[1]
     );
 }
+
+/// Each notice is one line on the debug console, where the message it goes with is: after the
+/// `launch` response, before `stopped`, and after the `variables` of `Locals`. The next stop
+/// and the next read do not repeat it.
+#[test]
+fn notices_are_console_output_once_per_session()
+{
+    use crate::notices::tests::{FRAME, PROCESS, STOP, attach};
+
+    let (session, mock, _image) = crate::repl::tests::dwarf_session();
+    for _ in 0..2 {
+        mock.script(MockStop::new(StopEvent::Signal {
+            thread: THREAD,
+            signal: 11,
+        }));
+    }
+    let mut session = Some(session);
+    let engine: Engine = Box::new(move || Ok((session.take().expect("one launch"), None)));
+    let output = Shared::default();
+    let mut server = Server::new(Box::new(output.clone()), engine);
+    server.after_start = Some(Box::new(|controller| attach(controller)));
+    let mut request = |command: &str, arguments: Value| {
+        let request = json!({"seq": 1, "type": "request", "command": command, "arguments": arguments});
+        server.handle_frame(&serde_json::to_vec(&request).unwrap()).expect("serve");
+        server.forward_events().expect("forward");
+    };
+    // `threads` only pumps the events until the stop is written.
+    let mut stops = 0;
+    let mut wait_stop = |request: &mut dyn FnMut(&str, Value)| {
+        stops += 1;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while events(&frames(&output), "stopped").len() < stops {
+            assert!(Instant::now() < deadline, "the scripted stop never arrived");
+            std::thread::sleep(Duration::from_millis(2));
+            request("threads", Value::Null);
+        }
+    };
+    request("launch", json!({"program": "/bin/prog"}));
+    request("configurationDone", Value::Null);
+    wait_stop(&mut request);
+    // The last `command` response's field at `pointer`.
+    let last = |command: &str, pointer: &str| {
+        let messages = frames(&output);
+        let response = messages.iter().rfind(|message| message["command"] == command);
+        response
+            .and_then(|response| response.pointer(pointer))
+            .cloned()
+            .expect("an id")
+    };
+    let read_locals = |request: &mut dyn FnMut(&str, Value)| {
+        request("stackTrace", json!({"threadId": 7, "levels": 1}));
+        request("scopes", json!({"frameId": last("stackTrace", "/body/stackFrames/0/id")}));
+        let locals = last("scopes", "/body/scopes/0/variablesReference");
+        request("variables", json!({"variablesReference": locals}));
+    };
+    read_locals(&mut request);
+    request("continue", json!({"threadId": 7}));
+    wait_stop(&mut request);
+    read_locals(&mut request);
+
+    let messages = frames(&output);
+    let read: Vec<&Value> = messages.iter().filter(|message| message["command"] == "variables").collect();
+    assert_eq!(read.len(), 2);
+    assert!(
+        read.iter().all(|read| read["body"]["variables"][0]["name"] == "x"),
+        "{read:#?}"
+    );
+    let console: Vec<&Value> = events(&messages, "output").into_iter().map(|event| &event["body"]).collect();
+    let line = |text: &str| json!({"category": "console", "output": format!("{text}\n")});
+    assert_eq!(console, [&line(PROCESS), &line(STOP), &line(FRAME)], "{messages:#?}");
+    let at = |text: &str| position(&messages, |message| message["body"]["output"] == format!("{text}\n"));
+    let answered = |command: &str| position(&messages, |message| message["command"] == command);
+    assert_eq!(at(PROCESS), answered("launch") + 1);
+    assert_eq!(at(STOP) + 1, position(&messages, |message| message["event"] == "stopped"));
+    assert_eq!(at(FRAME), answered("variables") + 1);
+}

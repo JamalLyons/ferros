@@ -42,6 +42,7 @@ fn started()
         &Started {
             pid: 4242,
             pending_breakpoints: vec![pending_breakpoint()],
+            notices: Vec::new(),
         },
         &format!(r#"{{"pid":4242,"pending_breakpoints":[{PENDING_JSON}]}}"#),
     );
@@ -337,6 +338,7 @@ fn values()
             frame_index: 0,
             variables: vec![variable()],
             stop: None,
+            notices: Vec::new(),
         },
         &format!(r#"{{"frame_index":0,"variables":[{VARIABLE_JSON}]}}"#),
     );
@@ -345,6 +347,7 @@ fn values()
             frame_index: 0,
             variables: vec![variable()],
             stop: Some(2),
+            notices: Vec::new(),
         },
         &format!(r#"{{"frame_index":0,"variables":[{VARIABLE_JSON}],"stop":2}}"#),
     );

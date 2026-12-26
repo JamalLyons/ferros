@@ -22,6 +22,7 @@ mod dap;
 #[cfg(test)]
 mod docs_gen;
 mod launch_options;
+mod notices;
 mod platform;
 mod repl;
 mod report;
@@ -1420,7 +1421,7 @@ fn run_session(
         return tui::run(debugger, &message, startup, *settings, termination);
     }
     let Some(framing) = wire else {
-        let _ = writeln!(out, "{message}");
+        let _ = out.write_all(repl::output::started(&message, &debugger.process_notices()).as_bytes());
         let at_main = start.stop_at_main
             && repl::stop_at_main(&mut debugger, &mut out, &mut err, &interrupt, jobs, OutputFormat::Text);
         if matches!(&input, Input::Editor(..)) {
@@ -1447,7 +1448,7 @@ fn run_session(
             return false;
         }
     };
-    let started = framing.event(repl::json::started_event(launched, pid));
+    let started = framing.event(repl::json::started_event(launched, pid, debugger.process_notices()));
     if let Err(error) = writeln!(out, "{started}").and_then(|()| out.flush()) {
         let _ = writeln!(err, "error: {error}");
         return false;

@@ -5,7 +5,7 @@
 
 use std::io::{self, Write};
 
-use ferros_controller::{Controller, ControllerEvent};
+use ferros_controller::{Controller, ControllerEvent, Notice};
 use ferros_core::{ProcessId, SessionState};
 use ferros_protocol::payloads::Started;
 use ferros_protocol::{
@@ -69,11 +69,11 @@ pub fn write_controller_event(out: &mut dyn Write, event: &ControllerEvent) -> i
     }
 }
 
-/// The initial `launched` or `attached` event payload for `pid`.
+/// The initial `launched` or `attached` event payload for `pid`, with the `notices` about it.
 #[must_use]
-pub fn started_event(launched: bool, pid: ProcessId) -> EventData
+pub fn started_event(launched: bool, pid: ProcessId, notices: Vec<Notice>) -> EventData
 {
-    let started = Started::new(pid, &[]);
+    let started = Started::new(pid, &[]).with_notices(notices);
     if launched {
         EventData::Launched(started)
     } else {

@@ -355,6 +355,11 @@ fn variables(server: &mut Server, request: &Request) -> Reply
         Reference::Locals(FrameRef::Os { thread, index }) => {
             let read = server.controller()?.frame_nodes_stamped(thread, index);
             let nodes = served(server, Some(looked_up), read)?;
+            if let Ok(notices) = server.controller()?.frame_notices_stamped(thread, index)
+                && notices.stop_generation == looked_up
+            {
+                server.queue_notices(&notices.value);
+            }
             page(nodes, start, count)
                 .into_iter()
                 .map(|node| node_variable(server, node))

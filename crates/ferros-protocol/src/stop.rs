@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::agent::AgentStop;
 use crate::frame::Frame;
 use crate::hex::HexAddress;
+use crate::notice::Notice;
 use crate::payloads::{DeltaFallback, HiddenFrames, PinnedValue, StopDelta};
 use crate::variable::Variable;
 use crate::watchpoint::WatchpointHit;
@@ -188,6 +189,9 @@ pub struct Stop
     /// The session's stop generation for this stop; absent when unknown (added after v1
     /// shipped; readers of v1 ignore it).
     pub stop: Option<u64>,
+    /// Warnings about this stop and the variables it brings along; empty when there is
+    /// nothing to say (added after v1 shipped; readers of v1 ignore it).
+    pub notices: Vec<Notice>,
     /// What a resume's `show` added: its fields sit at the top level of the `stop`
     /// object, each absent when not asked for (added after v1 shipped; readers of v1
     /// ignore them).
@@ -265,6 +269,8 @@ struct StopV1
     pub watchpoint: Option<WatchpointHit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<u64>,
+    #[serde(default, with = "crate::notice", skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
     #[serde(flatten, deserialize_with = "read_bundle", skip_serializing_if = "Option::is_none")]
     pub bundle: Option<Box<StopBundle>>,
     #[serde(skip)]
@@ -345,13 +351,15 @@ impl Stop
             source_line: None,
             watchpoint: None,
             stop: None,
+            notices: Vec::new(),
             bundle: None,
             agent: None,
         }
     }
 
     /// Add what the session knows about the stop: the hit breakpoint's id, the thread's
-    /// pc (when the event carried none), and the source position (when anything is known).
+    /// pc (when the event carried none), the source position (when anything is known) and
+    /// its notices.
     #[must_use]
     pub fn with_details(mut self, details: &StopDetails) -> Self
     {
@@ -373,7 +381,18 @@ impl Stop
         if let Some(stop) = details.stop_generation {
             self.stop = Some(stop);
         }
+        self.add_notices(&details.notices);
         self
+    }
+
+    /// Add `notices` after the ones the stop has, skipping any it has already.
+    pub fn add_notices(&mut self, notices: &[Notice])
+    {
+        for notice in notices {
+            if !self.notices.contains(notice) {
+                self.notices.push(notice.clone());
+            }
+        }
     }
 
     /// Record the session's stop generation for this stop.

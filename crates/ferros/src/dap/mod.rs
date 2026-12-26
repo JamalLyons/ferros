@@ -23,6 +23,12 @@
 //! [`inspect::handler`], [`disassemble::handler`]); a module answers `Some(handler)` for the commands it owns. A
 //! command no module owns gets a failed response naming it.
 //!
+//! ## Notices
+//!
+//! A warning about the process, a stop or a frame's variables ([`Notice`]) is an `output`
+//! event of the `console` category: after the `launch` or `attach` response, before
+//! `stopped`, and after the `variables` response for `Locals`. Each is sent once per session.
+//!
 //! ## Handles
 //!
 //! `frameId`s and `variablesReference`s are stop-scoped ([`handles`]): they belong to the
@@ -54,7 +60,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvError, Sender};
 use std::thread;
 
-use ferros_controller::{Controller, ControllerEvent, StdioCapture};
+use ferros_controller::{Controller, ControllerEvent, Notice, StdioCapture};
 use ferros_core::{Session, StopEvent, ThreadId};
 use ferros_protocol::dap::events::thread_id;
 use ferros_protocol::dap::{
@@ -64,6 +70,8 @@ use ferros_protocol::dap::{
 use ferros_utils::{debug, info, warn};
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::notices;
 
 /// Makes the engine for one `launch` or `attach`: a fresh [`Session`] and, where the
 /// platform supports it, the capture of a launched program's stdout and stderr.
@@ -134,7 +142,7 @@ enum Input
     Event,
 }
 
-/// Work a test runs after an inspection request sampled the controller's status.
+/// Work a test runs with the controller at a fixed point of a request.
 #[cfg(test)]
 type StatusHook = Box<dyn FnOnce(&Controller)>;
 
@@ -177,6 +185,8 @@ pub struct Server
     breakpoints: breakpoints::Table,
     /// The frame ids and variable references of the current stop.
     handles: handles::Handles,
+    /// The notices the client's debug console already has.
+    notices: notices::Shown,
     /// Wake callback installed on each spawned [`Controller`] while [`Server::serve`] runs.
     event_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Coalesces multiple controller event wakes into a single [`Input::Event`] in flight.
@@ -185,6 +195,9 @@ pub struct Server
     /// status: lets a test make the program stop between that sample and the read.
     #[cfg(test)]
     after_status: Option<StatusHook>,
+    /// Run once, right after the process started: lets a test attach notices to it.
+    #[cfg(test)]
+    after_start: Option<StatusHook>,
 }
 
 impl Server
@@ -206,10 +219,13 @@ impl Server
             queued: Vec::new(),
             breakpoints: breakpoints::Table::default(),
             handles: handles::Handles::default(),
+            notices: notices::Shown::default(),
             event_wake: None,
             event_pending: Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
             after_status: None,
+            #[cfg(test)]
+            after_start: None,
         }
     }
 
@@ -342,13 +358,17 @@ impl Server
     /// Write `text` to the client's debug console.
     fn console(&mut self, text: &str) -> io::Result<()>
     {
-        self.send_event(
-            "output",
-            Some(OutputEventBody {
-                category: OutputCategory::Console,
-                output: text.to_owned(),
-            }),
-        )
+        self.send_event("output", Some(console_output(text.to_owned())))
+    }
+
+    /// Queue the `notices` the client's debug console does not have yet, written there after
+    /// the current response.
+    fn queue_notices(&mut self, notices: &[Notice])
+    {
+        let text = self.notices.new_lines(notices);
+        if !text.is_empty() {
+            self.queue_event("output", Some(console_output(text)));
+        }
     }
 
     /// Write `message`, numbering it. Taken by value so numbering an event does not copy
@@ -435,7 +455,8 @@ impl Server
     /// (for a breakpoint or a step). A breakpoint stop names the client's id of the
     /// breakpoint hit; a stop that names no
     /// thread (a pause) names the focus thread, so the client has a thread to show.
-    /// Breakpoints whose sites changed are reported first, as `breakpoint` events.
+    /// Breakpoints whose sites changed are reported first, as `breakpoint` events, then the
+    /// stop's new notices, on the debug console.
     fn stopped(&mut self, stop: &StopEvent) -> io::Result<()>
     {
         if let Some(thread) = stop.thread() {
@@ -443,6 +464,7 @@ impl Server
         }
         let mut hit = None;
         let mut description = None;
+        let mut notices = String::new();
         if let Some(debuggee) = &self.debuggee {
             if let Ok((threads, selected)) = debuggee.controller.named_threads() {
                 // A focus thread that has exited gives way to the selected one.
@@ -457,11 +479,15 @@ impl Server
             {
                 hit = details.breakpoint.and_then(|hit| self.breakpoints.dap_id(hit.id));
                 let position = ferros_protocol::stop::SourcePosition::from(&details.position);
+                notices = self.notices.new_lines(&details.notices);
                 description = Some(crate::repl::output::describe_position(&position)).filter(|text| !text.is_empty());
             }
         }
         for changed in breakpoints::refresh(self) {
             self.send_event("breakpoint", Some(changed))?;
+        }
+        if !notices.is_empty() {
+            self.console(&notices)?;
         }
         match StoppedEventBody::from_stop(stop) {
             Some(mut body) => {
@@ -505,6 +531,15 @@ impl Server
         }
         self.terminated = true;
         self.send_event("terminated", None::<Value>)
+    }
+}
+
+/// `text` for the client's debug console.
+fn console_output(text: String) -> OutputEventBody
+{
+    OutputEventBody {
+        category: OutputCategory::Console,
+        output: text,
     }
 }
 

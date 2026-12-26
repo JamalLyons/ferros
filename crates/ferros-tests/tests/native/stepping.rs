@@ -762,7 +762,8 @@ fn finish_command_returns_from_the_frame_up_selected()
         let fixture = fixture!("nested_calls");
         let tag = t.tag();
         let break_at = format!("break nested_calls.rs:{}", fixture.marker_line("in_c"));
-        let run = transcript::launch_batch(&tag, &fixture, &[], &[&break_at, "continue", "up", "finish"]);
+        let commands = vec![break_at.as_str(), "continue", "up", "finish"];
+        let run = transcript::launch_batch(&tag, &fixture, &[], &commands);
         assert!(run.status.success(), "status {}: {run:?}", run.status);
         let (_, finished) = run.stdout.split_once("(ferros) finish\n").expect("a finish reply");
         let place = format!("nested_calls.rs:{}", fixture.marker_line("call_b"));

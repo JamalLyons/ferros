@@ -1,6 +1,7 @@
 //! Render trait objects from a stopped Rust program (issue #390).
 #![cfg(target_os = "macos")]
 
+use ferros_tests::fixture::fixture_rustc_at_least;
 use ferros_tests::{fixture, harness, transcript};
 
 #[test]
@@ -36,5 +37,59 @@ fn print_resolves_concrete_types_through_vtables()
             "ferros_fixture_values_dyn::Rectangle { width: 3, height: 5 }"
         );
         assert_eq!(rendered("square: "), "ferros_fixture_values_dyn::Square { side: 7 }");
+    });
+}
+
+/// Trait objects behind `Rc`, `Arc` and `Weak`, and with several bounds (issue #1399).
+#[test]
+fn shared_trait_objects_print()
+{
+    const SAMPLES: &[(&str, &str)] = &[
+        ("box_multi", "Square { side: 9 }"),
+        ("box_callback", "main::{closure_env#0} { base: 20 }"),
+        ("box_once", "main::{closure_env#1} { base: 20 }"),
+        ("box_plain", "main::{closure_env#2} {}"),
+        ("arc_single", "Arc(strong: 1, weak: 1) Square { side: 10 }"),
+        ("arc_multi", "Arc(strong: 1, weak: 0) Square { side: 11 }"),
+        ("arc_callback", "Arc(strong: 1, weak: 0) main::{closure_env#3} { base: 20 }"),
+        ("arc_aligned", "Arc(strong: 1, weak: 0) Aligned { side: 12 }"),
+        ("rc_single", "Rc(strong: 2, weak: 1) Rectangle { width: 13, height: 14 }"),
+        ("rc_weak", "Weak(strong: 2, weak: 1) Rectangle { width: 13, height: 14 }"),
+        ("arc_weak", "Weak(strong: 1, weak: 1) Square { side: 10 }"),
+        ("dangling", "Weak(dangling)"),
+        ("ref_multi", "Square { side: 15 }"),
+        ("mut_multi", "Square { side: 8 }"),
+    ];
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("values_dyn");
+        let break_at = format!("break values_dyn.rs:{}", fixture.marker_line("inspect"));
+        let prints: Vec<_> = SAMPLES.iter().map(|(name, _)| format!("print {name}")).collect();
+        let mut commands = vec![break_at.as_str(), "continue"];
+        commands.extend(prints.iter().map(String::as_str));
+        commands.push("quit");
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
+        assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
+        for &(name, expected) in SAMPLES {
+            let prefix = format!("{name}: ");
+            let value = run
+                .stdout
+                .lines()
+                .find_map(|line| line.strip_prefix(&prefix)?.split_once(" = ").map(|(_, value)| value))
+                .unwrap_or_else(|| panic!("missing {name} in:\n{}", run.stdout));
+            let value = value.strip_suffix(" (type inferred from vtable methods)").unwrap_or(value);
+            let value = value.replace("ferros_fixture_values_dyn::", "");
+            // Before 1.97 a closure's symbol does not say which closure of its function it is.
+            if expected.contains("closure_env") && !fixture_rustc_at_least(97) {
+                let counts = expected.split_once("main::").map_or("", |(counts, _)| counts);
+                assert!(
+                    value.starts_with(&format!("{counts}dyn {{ data: 0x")),
+                    "{name}:\n{}",
+                    run.stdout
+                );
+                continue;
+            }
+            assert_eq!(value, expected, "{name}:\n{}", run.stdout);
+        }
     });
 }

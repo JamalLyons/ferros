@@ -2,6 +2,8 @@
 
 use std::fmt::Debug;
 use std::hint::black_box;
+use std::rc::{Rc, Weak as RcWeak};
+use std::sync::{Arc, Weak};
 
 #[derive(Debug)]
 struct Reading
@@ -41,12 +43,52 @@ impl Shape for Square
     }
 }
 
+/// Aligned past the two counts of a shared allocation, so the value starts at offset 64.
+#[repr(align(64))]
+struct Aligned
+{
+    side: u32,
+}
+
+impl Shape for Aligned
+{
+    fn area(&self) -> u32
+    {
+        self.side
+    }
+}
+
+type Callback = dyn Fn() -> u32 + Send + Sync;
+
 fn main()
 {
     let reading = Reading { count: 11 };
     let debug: &dyn Debug = &reading;
     let rectangle: Box<dyn Shape> = Box::new(Rectangle { width: 3, height: 5 });
     let square: Box<dyn Shape> = Box::new(Square { side: 7 });
+
+    let mut other = Square { side: 8 };
+    let base = black_box(20_u32);
+    let box_multi: Box<dyn Shape + Send> = Box::new(Square { side: 9 });
+    let box_callback: Box<Callback> = Box::new(move || base);
+    let box_once: Box<dyn FnOnce() -> u32 + Send> = Box::new(move || base + 2);
+    let box_plain: Box<Callback> = Box::new(|| 23);
+    let arc_single: Arc<dyn Shape> = Arc::new(Square { side: 10 });
+    let arc_multi: Arc<dyn Shape + Send + Sync> = Arc::new(Square { side: 11 });
+    let arc_callback: Arc<Callback> = Arc::new(move || base + 1);
+    let arc_aligned: Arc<dyn Shape> = Arc::new(Aligned { side: 12 });
+    let rc_single: Rc<dyn Shape> = Rc::new(Rectangle { width: 13, height: 14 });
+    let rc_clone = Rc::clone(&rc_single);
+    let rc_weak: RcWeak<dyn Shape> = Rc::downgrade(&rc_single);
+    let arc_weak: Weak<dyn Shape> = Arc::downgrade(&arc_single);
+    let dangling: Weak<dyn Shape> = Weak::<Square>::new();
+    let ref_multi: &(dyn Shape + Send) = &Square { side: 15 };
+    let mut_multi: &mut (dyn Shape + Send) = &mut other;
+
     black_box((&debug, &rectangle, &square)); // BREAK: inspect
+    black_box((&rc_clone, &rc_weak, &arc_weak, &dangling));
     black_box((reading.count, rectangle.area(), square.area()));
+    black_box((box_multi.area(), box_callback(), arc_single.area(), arc_multi.area()));
+    black_box((arc_callback(), arc_aligned.area(), rc_single.area(), ref_multi.area()));
+    black_box((mut_multi.area(), box_once(), box_plain()));
 }

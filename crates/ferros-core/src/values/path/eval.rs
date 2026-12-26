@@ -732,6 +732,12 @@ impl Evaluator<'_>
                     .ok_or_else(|| PathError::at(expr, "type u8 unknown"))?,
                 text: true,
             }),
+            SharedPointee::Dyn(..) => {
+                return Err(PathError::at(
+                    expr,
+                    format!("cannot dereference {}, a trait object", self.type_name(place.ty)),
+                ));
+            }
         })
     }
 

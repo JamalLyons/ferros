@@ -149,16 +149,21 @@ fn is_coroutine(layout: &RustEnum, enum_name: &str, types: &TypeTable) -> bool
         })
 }
 
+/// The parent path and index of `function`, the demangled symbol of a closure's body
+/// (`crate::f::{closure#0}`).
+pub(super) fn closure_index(function: &str) -> Option<(&str, &str)>
+{
+    let (parent, closure) = function.rsplit_once("::")?;
+    let index = closure.strip_prefix("{closure#")?.strip_suffix('}')?;
+    (!index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())).then_some((parent, index))
+}
+
 /// The coroutine type whose resume function `function`, a demangled symbol
 /// (`crate::f::{closure#0}`), is: `crate::f::{async_fn_env#0}` or another [`ENV_KINDS`]
 /// spelling that names a coroutine in `types`.
 pub(super) fn coroutine_for_resume(function: &str, types: &TypeTable) -> Option<TypeId>
 {
-    let (parent, closure) = function.rsplit_once("::")?;
-    let index = closure.strip_prefix("{closure#")?.strip_suffix('}')?;
-    if index.is_empty() || !index.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
+    let (parent, index) = closure_index(function)?;
     ENV_KINDS.iter().find_map(|kind| {
         let name = format!("{parent}::{{{kind}#{index}}}");
         let id = types.type_named(&name)?;

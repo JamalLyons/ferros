@@ -40,7 +40,9 @@
 use super::format::{ValueFormatter, ValueView, unsigned};
 use super::location::value_size;
 use super::path::{Place, Storage};
-use super::pretty::{List, MapKind, Ring, fat_pointer, is_text, is_weak_pointer, map_entries, text_data};
+use super::pretty::{
+    List, MapKind, Ring, SharedTarget, fat_pointer, follow_shared, is_text, is_weak_pointer, map_entries, text_data,
+};
 use super::types::{Member, PointerKind, TypeId, TypeKind, TypeTable};
 use crate::types::Address;
 
@@ -500,7 +502,8 @@ pub(crate) fn no_elements(place: &Place, formatter: &mut ValueFormatter<'_>) -> 
         .get(place.ty)
         .and_then(|ty| ty.name.clone())
         .unwrap_or_else(|| "the value".to_owned());
-    if is_weak_pointer(&name) == Some(true) {
+    // A live `Weak` gets here when nothing names its trait object's concrete type.
+    if is_weak_pointer(&name) == Some(true) && !is_live(place, formatter) {
         return format!("{name} points to no live value");
     }
     let pointer = ty.is_some_and(|ty| matches!(ty.kind, TypeKind::Pointer(_)));
@@ -520,6 +523,21 @@ pub(crate) fn no_elements(place: &Place, formatter: &mut ValueFormatter<'_>) -> 
     } else {
         format!("{name} has no elements")
     }
+}
+
+/// Whether `place` is an `Rc`, `Arc` or `Weak` whose payload is alive.
+fn is_live(place: &Place, formatter: &mut ValueFormatter<'_>) -> bool
+{
+    let Some(bytes) = load(place, formatter) else {
+        return false;
+    };
+    let view = ValueView {
+        ty: formatter.types().strip_aliases(place.ty),
+        bytes: &bytes,
+        address: None,
+    };
+    let target = formatter.with_reader(|types, endian, read| follow_shared(view, types, endian, read));
+    matches!(target, Some(Ok(SharedTarget::Live { .. })))
 }
 
 /// What `place` expands to in a tree, or `None` for a leaf.

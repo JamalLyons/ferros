@@ -15,7 +15,7 @@
 
 use gimli::RunTimeEndian;
 
-use super::dyn_trait::DynMetadata;
+use super::dyn_trait::{DynMetadata, is_trait_object};
 use super::shared::unsized_payload_element;
 use super::{
     PrettyPrinter, fat_pointer, field, manually_drop_value, raw_layout, thin_pointer, variant_for_tag, variant_payload, vec,
@@ -639,9 +639,7 @@ fn read_guard_data(guard: ValueView<'_>, types: &TypeTable, endian: RunTimeEndia
     let is_supported = match data.metadata {
         PointerMetadata::Thin => true,
         PointerMetadata::Length(_) => type_named(pointer, types, "*const [") || type_named(pointer, types, "*mut ["),
-        PointerMetadata::Vtable(_) => types
-            .get(types.strip_aliases(data.ty))
-            .is_some_and(|ty| has_prefix(&ty, "dyn ")),
+        PointerMetadata::Vtable(_) => types.get(types.strip_aliases(data.ty)).is_some_and(|ty| is_trait_object(&ty)),
     };
     is_supported.then_some(data)
 }
@@ -681,12 +679,13 @@ fn guarded_lock(guard: ValueView<'_>, is_mutex: bool, formatter: &mut ValueForma
             pointer.ty = unsized_payload_element(pointer.ty, args, types)?;
         }
         PointerMetadata::Vtable(metadata) => {
-            if !has_prefix(&payload, "dyn ") {
+            if !is_trait_object(&payload) {
                 return None;
             }
             // DWARF gives the tail offset at the trait object's minimum alignment.
             // Round it up to the alignment of the concrete type in this allocation.
-            offset = offset.checked_next_multiple_of(metadata.alignment(formatter)?)?;
+            let mut read = |address, len| formatter.read_memory(address, len).map_err(|error| error.to_string());
+            offset = offset.checked_next_multiple_of(metadata.alignment(endian, &mut read)?)?;
         }
     }
     let address = pointer.address;

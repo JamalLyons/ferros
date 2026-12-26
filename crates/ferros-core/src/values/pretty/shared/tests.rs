@@ -12,7 +12,7 @@ use crate::backend::mock::MockBackend;
 use crate::types::{Address, ProcessId};
 use crate::values::format::{FormatOptions, ValueFormatter};
 use crate::values::location::tests::{encoding, synthetic_dwarf};
-use crate::values::path::{Place, Storage};
+use crate::values::path::{Path, Place, Storage, evaluate};
 use crate::values::query::{Output, Query, QueryOptions, run};
 use crate::values::types::TypeTable;
 
@@ -225,4 +225,73 @@ fn an_unknown_shared_layout_says_so_and_has_no_length()
     // A known layout is followed to its payload, a scalar.
     let known = query(&types, "alloc::rcs::rc::Rc<u32, alloc::alloc::Global>", "p | len");
     assert_eq!(known.err().as_deref(), Some("`p`: u32 has no elements"));
+}
+
+#[test]
+fn a_shared_trait_object_is_found_at_its_own_alignment()
+{
+    const VTABLE: u64 = 0x3000;
+    let mut dwarf = Dwarf(DwarfUnit::new(encoding(4)));
+    let usize_ty = dwarf.typedef("usize", "u64", DW_ATE_unsigned);
+    let counter = dwarf.structure("UnsafeCell<usize>", 8, &[("value", usize_ty, 0)]);
+    let atomic = dwarf.structure("Atomic<usize>", 8, &[("v", counter, 0)]);
+    let erased = dwarf.structure("(dyn app::Shape + core::marker::Send)", 0, &[]);
+    let inner = dwarf.structure(
+        "ArcInner<(dyn app::Shape + core::marker::Send)>",
+        16,
+        &[("strong", atomic, 0), ("weak", atomic, 8), ("data", erased, 16)],
+    );
+    let mut pointer = |name: &str, target| {
+        let id = dwarf.add(DW_TAG_pointer_type, name, Some(8));
+        dwarf.0.unit.get_mut(id).set(DW_AT_type, W::UnitRef(target));
+        id
+    };
+    let (data, table) = (pointer("data", inner), pointer("table", usize_ty));
+    let wide = dwarf.structure("*const ArcInner", 16, &[("pointer", data, 0), ("vtable", table, 8)]);
+    let non_null = dwarf.structure("NonNull", 16, &[("pointer", wide, 0)]);
+    let name = |kind: &str| format!("alloc::rcs::arc::{kind}<(dyn app::Shape + core::marker::Send), alloc::alloc::Global>");
+    for kind in ["Arc", "Weak"] {
+        dwarf.structure(&name(kind), 16, &[("ptr", non_null, 0)]);
+    }
+    let types = TypeTable::build(synthetic_dwarf(dwarf.0, RunTimeEndian::Little), RunTimeEndian::Little);
+
+    let words = |words: &[u64]| words.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>();
+    // Drop glue, then the size and alignment of the concrete type: 64 bytes at 64.
+    let mut backend = MockBackend::new()
+        .with_region(Address::new(VALUE), "r--", words(&[ALLOCATION, VTABLE]))
+        .with_region(Address::new(ALLOCATION), "r--", words(&[2, 2]))
+        .with_region(Address::new(VTABLE), "r--", words(&[0, 64, 64]));
+    backend.attach(ProcessId::new(1)).expect("stop mock target");
+    let object = "dyn { data: 0x0000000000002040, vtable: 0x0000000000003000 }";
+    for kind in ["Arc", "Weak"] {
+        let name = name(kind);
+        let ty = types.type_named(&name).expect("shared pointer");
+        let mut read = |address, len| Ok(backend.read_memory(address, len)?);
+        let mut formatter = ValueFormatter::reading(&types, RunTimeEndian::Little, FormatOptions::default(), &mut read);
+        assert_eq!(
+            formatter.format_at(ty, Address::new(VALUE)),
+            format!("{kind}(strong: 2, weak: 1) {object}")
+        );
+        let mut run = |text: &str| {
+            let place = Place {
+                ty,
+                storage: Storage::Memory(Address::new(VALUE)),
+            };
+            let query = Query::parse(text).expect("query");
+            run(&query, place, &types, &QueryOptions::default(), &mut formatter)
+                .err()
+                .expect("no such value")
+                .to_string()
+        };
+        // Alive, but nothing names its type.
+        assert_eq!(run("p | len"), format!("`p`: {name} has no elements"));
+        let root = Place {
+            ty,
+            storage: Storage::Memory(Address::new(VALUE)),
+        };
+        let path = Path::parse("*p").expect("path");
+        let mut read = |address, len| Ok(backend.read_memory(address, len)?);
+        let error = evaluate(&path, root, &types, RunTimeEndian::Little, &mut read).expect_err("no concrete type");
+        assert_eq!(error.to_string(), format!("`*p`: cannot dereference {name}, a trait object"));
+    }
 }

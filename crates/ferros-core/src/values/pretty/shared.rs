@@ -3,6 +3,7 @@
 
 use gimli::RunTimeEndian;
 
+use super::dyn_trait::{DynMetadata, is_trait_object};
 use super::{PrettyPrinter, fat_pointer, field, is_integer_named, raw_layout, strings, thin_pointer, usize_value, word};
 use crate::types::Address;
 use crate::values::format::{ValueFormatter, ValueView};
@@ -118,14 +119,18 @@ impl PrettyPrinter for SharedPrinter
         } else {
             return formatter.unavailable("shared allocation is missing its implicit weak reference");
         };
-        let Some(address) = layout.base.checked_add(layout.data_offset) else {
-            return formatter.unavailable("shared pointee address overflows");
+        let endian = formatter.endian();
+        let mut read = |address, len| formatter.read_memory(address, len).map_err(|error| error.to_string());
+        let address = match layout.payload_address(endian, &mut read) {
+            Ok(address) => address,
+            Err(reason) => return formatter.unavailable(reason),
         };
         let pointee = match layout.pointee {
             Pointee::Sized(ty) => formatter.format_at(ty, address),
             Pointee::Str(len) => strings::format_string(address, len, formatter),
             Pointee::ByteStr(_, len, is_c) => strings::format_byte_string(address, len, is_c, formatter),
             Pointee::Slice(element, len) => formatter.format_sequence(Some(element), &[Some(len)], Some(address), None),
+            Pointee::Dyn(erased, metadata) => metadata.format_at(address, erased, formatter),
         };
         let name = match layout.kind {
             _ if layout.is_weak => "Weak",
@@ -150,6 +155,7 @@ impl PrettyPrinter for SharedPrinter
             Pointee::Slice(element, len) => Children::contiguous(address, len, element, formatter.types()),
             Pointee::Str(len) => Some(Children::text(len)),
             Pointee::ByteStr(_, len, is_c) => strings::byte_string_len(len, is_c).map(Children::text),
+            Pointee::Dyn(erased, metadata) => metadata.children_at(address, erased, formatter),
         }?;
         Some(if is_weak { children.for_query() } else { children })
     }
@@ -167,6 +173,32 @@ struct SharedLayout
     pointee: Pointee,
 }
 
+impl SharedLayout
+{
+    /// Where the payload is in the allocation.
+    fn payload_address(
+        &self,
+        endian: RunTimeEndian,
+        read: &mut dyn FnMut(Address, usize) -> Result<Vec<u8>, String>,
+    ) -> Result<Address, String>
+    {
+        let offset = match &self.pointee {
+            // DWARF gives the offset at the trait object's minimum alignment. The concrete
+            // type in this allocation can need more.
+            Pointee::Dyn(_, metadata) => {
+                let alignment = metadata
+                    .alignment(endian, read)
+                    .ok_or("no alignment in the trait object's vtable")?;
+                self.data_offset.checked_next_multiple_of(alignment)
+            }
+            _ => Some(self.data_offset),
+        };
+        offset
+            .and_then(|offset| self.base.checked_add(offset))
+            .ok_or_else(|| "shared pointee address overflows".to_owned())
+    }
+}
+
 pub(in crate::values) enum Pointee
 {
     Sized(TypeId),
@@ -174,6 +206,8 @@ pub(in crate::values) enum Pointee
     /// An `OsStr`, `Path` or (when `true`) `CStr` of this many bytes.
     ByteStr(TypeId, u64, bool),
     Slice(TypeId, u64),
+    /// A trait object of this erased type.
+    Dyn(TypeId, DynMetadata),
 }
 
 fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<SharedLayout>
@@ -182,13 +216,15 @@ fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian)
     let (is_weak, args) = split_name(ty.name.as_deref()?)?;
     let non_null = field(value, "ptr", types)?;
     let pointer = field(non_null, "pointer", types)?;
-    let (base, inner, len, pointer_size) = match thin_pointer(pointer, types, endian) {
-        Some((base, inner)) => (base, inner, None, pointer.bytes.len()),
-        None => {
-            let (base, len, inner) = fat_pointer(pointer, types, endian)?;
-            let data = field(pointer, "data_ptr", types)?;
-            (base, inner, Some(len), data.bytes.len())
-        }
+    let (base, inner, len, metadata, pointer_size) = if let Some((base, inner)) = thin_pointer(pointer, types, endian) {
+        (base, inner, None, None, pointer.bytes.len())
+    } else if let Some((base, len, inner)) = fat_pointer(pointer, types, endian) {
+        let data = field(pointer, "data_ptr", types)?;
+        (base, inner, Some(len), None, data.bytes.len())
+    } else {
+        let (base, inner, metadata) = DynMetadata::from_pointer(pointer, types, endian)?;
+        let data = field(pointer, "pointer", types)?;
+        (base, inner, None, Some(metadata), data.bytes.len())
     };
     let inner = types.get(types.strip_aliases(inner))?;
     let TypeKind::Struct(fields) = &inner.kind else {
@@ -200,6 +236,14 @@ fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian)
     }
     let ty = payload.ty?;
     let pointee = match len {
+        None if let Some(metadata) = metadata => {
+            // A struct that ends in a trait object, such as `Mutex<dyn Trait>`, has the same
+            // pointer.
+            if !is_trait_object(&*types.get(types.strip_aliases(ty))?) {
+                return None;
+            }
+            Pointee::Dyn(ty, metadata)
+        }
         None if types.get(ty)?.size.is_some() => Pointee::Sized(ty),
         Some(len) => {
             let byte_string = types
@@ -339,10 +383,7 @@ pub(in crate::values) fn follow_shared(
     if strong.raw == 0 {
         return Some(Ok(SharedTarget::Dangling));
     }
-    let Some(address) = layout.base.checked_add(layout.data_offset) else {
-        return Some(Err("shared pointee address overflows".to_owned()));
-    };
-    Some(Ok(SharedTarget::Live {
+    Some(layout.payload_address(endian, read).map(|address| SharedTarget::Live {
         address,
         pointee: layout.pointee,
     }))

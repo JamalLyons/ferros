@@ -72,11 +72,8 @@ impl RelativePaths
         let directory = scratch::create_dir("ferros-relative-paths");
         t.remove_on_cleanup(directory.clone());
         let directory = directory.canonicalize().expect("resolve the scratch directory");
-        for (path, text) in [("src/main.rs", MAIN), ("member/src/main.rs", MEMBER)] {
-            let path = directory.join(path);
-            fs::create_dir_all(path.parent().expect("a parent")).expect("create a source directory");
-            fs::write(&path, text).expect("write a source file");
-        }
+        write(&directory.join("src/main.rs"), MAIN);
+        write(&directory.join("member/src/main.rs"), MEMBER);
         // The flag Cargo passes for `trim-paths`.
         let remap = format!("--remap-path-prefix={}=.", directory.display());
         let library = "member/src/main.rs";
@@ -116,6 +113,12 @@ impl RelativePaths
     }
 }
 
+fn write(path: &Path, text: &str)
+{
+    fs::create_dir_all(path.parent().expect("a parent")).expect("create a source directory");
+    fs::write(path, text).expect("write a source file");
+}
+
 /// Build `source` of the workspace `directory` there, with the `rustc` Cargo would use.
 fn rustc(directory: &Path, name: &str, source: &str, kind: &str, flags: &[&str])
 {
@@ -123,7 +126,9 @@ fn rustc(directory: &Path, name: &str, source: &str, kind: &str, flags: &[&str])
     let output = Command::new(rustc)
         .current_dir(directory)
         .args(["--edition=2021", "-Cdebuginfo=2", "-Csplit-debuginfo=unpacked"])
-        .args(["--crate-name", name, "--crate-type", kind, source])
+        .args(["--crate-name", name])
+        .args(["--crate-type", kind])
+        .arg(source)
         .args(flags)
         .output()
         .expect("run rustc");

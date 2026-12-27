@@ -172,8 +172,10 @@ pub ferros_core::backend::StopEvent::Exec::thread: ferros_core::ThreadId
 pub ferros_core::backend::StopEvent::Exited
 pub ferros_core::backend::StopEvent::Exited::code: i32
 pub ferros_core::backend::StopEvent::Fault
+pub ferros_core::backend::StopEvent::Fault::address: core::option::Option<ferros_core::Address>
 pub ferros_core::backend::StopEvent::Fault::detail: alloc::string::String
 pub ferros_core::backend::StopEvent::Fault::kind: ferros_core::FaultKind
+pub ferros_core::backend::StopEvent::Fault::stack_overflow: bool
 pub ferros_core::backend::StopEvent::Fault::thread: ferros_core::ThreadId
 pub ferros_core::backend::StopEvent::Interrupted
 pub ferros_core::backend::StopEvent::Interrupted::thread: core::option::Option<ferros_core::ThreadId>
@@ -1847,8 +1849,10 @@ pub ferros_core::StopEvent::Exec::thread: ferros_core::ThreadId
 pub ferros_core::StopEvent::Exited
 pub ferros_core::StopEvent::Exited::code: i32
 pub ferros_core::StopEvent::Fault
+pub ferros_core::StopEvent::Fault::address: core::option::Option<ferros_core::Address>
 pub ferros_core::StopEvent::Fault::detail: alloc::string::String
 pub ferros_core::StopEvent::Fault::kind: ferros_core::FaultKind
+pub ferros_core::StopEvent::Fault::stack_overflow: bool
 pub ferros_core::StopEvent::Fault::thread: ferros_core::ThreadId
 pub ferros_core::StopEvent::Interrupted
 pub ferros_core::StopEvent::Interrupted::thread: core::option::Option<ferros_core::ThreadId>

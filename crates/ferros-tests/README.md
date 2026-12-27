@@ -195,6 +195,8 @@ in its own directory, so the table does not list it).
 - `ferros-fixture-child_processes`: Runs three children in turn (the last on marker `spawn_child`,
   followed by plain arithmetic at `after_child` and `arithmetic`), then raises SIGURG and SIGWINCH.
   With `--count`, prints how many of each signal its handlers got (macOS, issue #1391).
+- `ferros-fixture-crashes`: Overflows its stack in `recurse` (marker `recurse`) on the main thread
+  (`--overflow`) or on a thread it starts (`--overflow-thread`), or calls `abort` (`--abort`).
 - `ferros-fixture-signal_handler`: Installs a SIGCONT observer and reports when it runs (macOS).
   With `--step-resume`, raises SIGUSR1 at itself and stops after the handler (marker `after_signal`).
   With `--interrupt`, `main` (marker `call_spin`) calls `spin`, which loops forever on marker
@@ -245,6 +247,8 @@ in its own directory, so the table does not list it).
 - `ferros-fixture-soft_faults`: A C program (`fixtures/c/soft_faults.c`, compiled and linked
   by `build.rs`; `fixtures/soft_faults.rs` is a `#![no_main]` stub) whose markers live in the
   C source. `--null-store` stores through a null pointer (marker `null_store`).
+  The other crash modes, such as `--write-low` (marker `write_low`), `--large-frames` and
+  `--write-guard`, are listed at the top of that file.
   `--handler-once` raises SIGUSR1 once at a counting handler (marker `in_handler`) and
   prints `handler runs: <count>`. `--software-exception` sends its own thread's
   `EXC_SOFTWARE` exception with code `EXC_UNIX_ABORT` (not a Unix signal) to the task's

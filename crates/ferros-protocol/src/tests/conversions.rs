@@ -53,6 +53,35 @@ fn an_exec_and_an_explained_kill_carry_a_detail()
 }
 
 #[test]
+fn stop_from_a_fault()
+{
+    let fault = Stop::from(StopEvent::Fault {
+        thread: THREAD,
+        kind: CoreFaultKind::Arithmetic,
+        detail: "div".into(),
+        address: None,
+        stack_overflow: false,
+    });
+    assert_eq!(
+        (fault.fault_kind, fault.detail.as_deref()),
+        (Some(FaultKind::Arithmetic), Some("div"))
+    );
+
+    // An overflow keeps the kind an older client knows.
+    let overflow = Stop::from(StopEvent::Fault {
+        thread: THREAD,
+        kind: CoreFaultKind::MemoryAccess,
+        detail: "guard".into(),
+        address: Some(Address::new(0x4000)),
+        stack_overflow: true,
+    });
+    assert_eq!(
+        (overflow.fault_kind, overflow.fault_address, overflow.stack_overflow),
+        (Some(FaultKind::MemoryAccess), Some(HexAddress(0x4000)), true)
+    );
+}
+
+#[test]
 fn stop_from_every_stop_event()
 {
     let cases = [
@@ -84,6 +113,8 @@ fn stop_from_every_stop_event()
                 thread: THREAD,
                 kind: CoreFaultKind::IllegalInstruction,
                 detail: "udf".into(),
+                address: None,
+                stack_overflow: false,
             },
             StopReason::Fault,
         ),
@@ -137,15 +168,6 @@ fn stop_from_every_stop_event()
         signal: 2,
     });
     assert_eq!(signal.signal, Some(2));
-    let fault = Stop::from(StopEvent::Fault {
-        thread: THREAD,
-        kind: CoreFaultKind::Arithmetic,
-        detail: "div".into(),
-    });
-    assert_eq!(
-        (fault.fault_kind, fault.detail.as_deref()),
-        (Some(FaultKind::Arithmetic), Some("div"))
-    );
     assert_eq!(Stop::from(StopEvent::Exited { code: 3 }).exit_code, Some(3));
     assert_eq!(Stop::from(StopEvent::killed(9)).signal, Some(9));
     let other = Stop::from(StopEvent::Other {
@@ -804,6 +826,7 @@ fn events_from_controller_events()
     assert_eq!(
         EventData::from_controller(&ControllerEvent::Exited(StopEvent::Exited { code: 0 })),
         Some(EventData::Exited(Exited {
+            signal_name: None,
             reason: ExitReason::Exited,
             exit_code: Some(0),
             signal: None,

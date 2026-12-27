@@ -102,6 +102,12 @@ pub enum TraceStopEvent
         kind: TraceFaultKind,
         /// Raw diagnostic detail.
         detail: String,
+        /// Address the program tried to use, if the hardware reported one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<u64>,
+        /// The thread ran out of stack.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stack_overflow: bool,
     },
     /// Stop caused by `interrupt`.
     Interrupted
@@ -165,10 +171,18 @@ impl From<&StopEvent> for TraceStopEvent
                 thread: thread.raw(),
                 signal: *signal,
             },
-            StopEvent::Fault { thread, kind, detail } => Self::Fault {
+            StopEvent::Fault {
+                thread,
+                kind,
+                detail,
+                address,
+                stack_overflow,
+            } => Self::Fault {
                 thread: thread.raw(),
                 kind: (*kind).into(),
                 detail: detail.clone(),
+                address: address.map(|address| address.value()),
+                stack_overflow: *stack_overflow,
             },
             StopEvent::Interrupted { thread } => Self::Interrupted {
                 thread: thread.map(|id| id.raw()),
@@ -215,10 +229,18 @@ impl From<TraceStopEvent> for StopEvent
                 thread: ThreadId::new(thread),
                 signal,
             },
-            TraceStopEvent::Fault { thread, kind, detail } => Self::Fault {
+            TraceStopEvent::Fault {
+                thread,
+                kind,
+                detail,
+                address,
+                stack_overflow,
+            } => Self::Fault {
                 thread: ThreadId::new(thread),
                 kind: kind.into(),
                 detail,
+                address: address.map(Address::new),
+                stack_overflow,
             },
             TraceStopEvent::Interrupted { thread } => Self::Interrupted {
                 thread: thread.map(ThreadId::new),

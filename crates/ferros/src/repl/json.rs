@@ -12,6 +12,8 @@ use ferros_protocol::{
     ErrorCode, ErrorDetail, ErrorEnvelope, ErrorObject, Event, EventData, Message, Response, ResponseData, Stop, StopReason,
 };
 
+use crate::platform;
+
 /// Write one protocol [`Message`] as a single compact JSON line and flush.
 ///
 /// # Errors
@@ -40,7 +42,7 @@ pub fn write_response(out: &mut dyn Write, command: &str, data: ResponseData) ->
 /// Any I/O error from `out`.
 pub fn write_event(out: &mut dyn Write, data: EventData) -> io::Result<()>
 {
-    write_message(out, &Message::from(Event::new(data)))
+    write_message(out, &Message::from(Event::new(data.with_signal_name(platform::signal_name))))
 }
 
 /// Write an `error` envelope for `error`, naming `command` when known.

@@ -393,7 +393,7 @@ fn child_exits_stop_only_when_the_launch_asks()
             assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
             if stops {
                 let stopped = dap.wait_event("stopped");
-                assert_eq!(stopped["body"]["text"], "signal 20", "{stopped}");
+                assert_eq!(stopped["body"]["text"], "signal 20 (SIGCHLD)", "{stopped}");
                 let reply = dap.request("evaluate", json!({"expression": "handle SIGCHLD pass", "context": "repl"}));
                 assert_eq!(reply["body"]["result"], "SIGCHLD (20): pass", "{reply}");
                 dap.request("continue", json!({"threadId": stopped["body"]["threadId"]}));
@@ -584,6 +584,43 @@ fn missing_variable_information_is_noted_on_the_debug_console()
                 Vec::new()
             };
             assert_eq!(notes, expected, "debug = {level}");
+            assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+        }
+    });
+}
+
+/// Issue #1401: an editor shows what a crash could not access, or that the stack is used up,
+/// in the `stopped` event and in `exceptionInfo`.
+#[test]
+fn a_crash_says_what_went_wrong()
+{
+    run(|t| {
+        let cases = vec![
+            (
+                fixture!("soft_faults"),
+                "--write-low",
+                "memory access fault: cannot access address 0x8",
+            ),
+            (
+                fixture!("crashes"),
+                "--overflow-thread",
+                "stack overflow: the thread used all of its stack and cannot access address 0x",
+            ),
+            (fixture!("crashes"), "--abort", "signal 6 (SIGABRT)"),
+        ];
+        for (fixture, mode, expected) in cases {
+            let _ = t.tag();
+            let mut dap = DapClient::start();
+            assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+            let launch = dap.request("launch", json!({"program": fixture.path(), "args": [mode]}));
+            assert_eq!(launch["success"], true, "{launch}");
+            assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+            let stopped = dap.wait_event("stopped");
+            assert_eq!(stopped["body"]["reason"], "exception", "{stopped}");
+            let text = stopped["body"]["text"].as_str().expect("a text");
+            assert!(text.starts_with(expected), "{stopped}");
+            let info = dap.request("exceptionInfo", json!({"threadId": stopped["body"]["threadId"]}));
+            assert_eq!(info["body"]["description"], text, "{info}");
             assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
         }
     });

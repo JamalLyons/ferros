@@ -5,6 +5,7 @@ use ferros_protocol::ResponseData;
 use ferros_protocol::payloads::{ThreadSelected, ThreadsList};
 
 use super::{CommandError, CommandResult, ReplCommand, no_args, parse_number};
+use crate::platform;
 use crate::repl::Ctx;
 
 /// `threads`: list the threads.
@@ -32,7 +33,8 @@ impl ReplCommand for Threads
     {
         no_args("threads", args)?;
         let (threads, selected) = ctx.controller().thread_infos()?;
-        Ok(ResponseData::ThreadsList(ThreadsList::with_infos(&threads, selected)))
+        let threads = ThreadsList::with_infos(&threads, selected).with_signal_names(platform::signal_name);
+        Ok(ResponseData::ThreadsList(threads))
     }
 }
 

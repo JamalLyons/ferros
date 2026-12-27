@@ -5,11 +5,13 @@ use std::io::Write as _;
 use std::process::Stdio;
 
 use ferros_protocol::payloads::OutputStream;
-use ferros_protocol::{ErrorCode, EventData, Message, Notice, NoticeCode, ResponseData, Stop, StopReason};
+use ferros_protocol::{
+    ErrorCode, EventData, FaultKind, HexAddress, Message, Notice, NoticeCode, ResponseData, Stop, StopReason,
+};
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stale_source::StaleSource;
 use ferros_tests::variable_info::VariableInfo;
-use ferros_tests::{fixture, golden, transcript};
+use ferros_tests::{Fixture, fixture, golden, transcript};
 
 /// Runs `body` under [`harness::run`] after `ferros` is built and signed.
 fn run<F>(body: F)
@@ -613,7 +615,13 @@ fn batch_relaunches_after_exit_and_runs_later_commands()
 /// The stops of a `--json` batch that ran `commands` on `built`.
 fn stops(t: &TestContext, built: &StaleSource, commands: &[&str]) -> Vec<Stop>
 {
-    let out = transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], commands, None);
+    fixture_stops(t, &built.fixture, &[], commands)
+}
+
+/// The stops of a `--json` batch that ran `commands` on `fixture` with `args`.
+fn fixture_stops(t: &TestContext, fixture: &Fixture, args: &[&str], commands: &[&str]) -> Vec<Stop>
+{
+    let out = transcript::launch_batch_with(&t.tag(), fixture, &["--json"], args, commands, None);
     assert!(out.status.success(), "status {}: {out:?}", out.status);
     parse_messages(&out.stdout)
         .into_iter()
@@ -656,6 +664,81 @@ fn edited_source_is_marked_stale()
         );
         let agent = stops(t, &built, &[breakpoint.as_str(), "continue --view agent"]);
         assert_eq!(agent[0].notices, [stale]);
+    });
+}
+
+/// Issue #1401: a crash stop has the source line of the program's own code, so it carries the
+/// `source_stale` notice too when that source changed after the build.
+#[test]
+fn a_crash_in_an_edited_source_is_marked_stale()
+{
+    run(|t| {
+        let built = StaleSource::build(t);
+        let place = built.location("main.rs", "crash");
+        let crash = |commands| fixture_stops(t, &built.fixture, &["crash"], commands).remove(0);
+        let fresh = crash(&["continue"]);
+        assert_eq!(
+            (&fresh.reason, fresh.fault_address),
+            (&StopReason::Fault, Some(HexAddress(8)))
+        );
+        assert_eq!(fresh.notices, [], "an unchanged source");
+        // The store is in `write_volatile`; the line is the caller's.
+        let location = fresh.location.as_ref().expect("a source position");
+        let at = format!("{}:{}", location.file.as_deref().unwrap_or("?"), location.line.unwrap_or(0));
+        assert_eq!(at, place, "{fresh:#?}");
+        assert!(
+            fresh
+                .source_line
+                .as_deref()
+                .is_some_and(|text| text.contains("write_volatile")),
+            "{fresh:#?}"
+        );
+
+        built.edit("main.rs", "app");
+        let stale = Notice::new(NoticeCode::SourceStale, built.notice("main.rs", "app"));
+        assert_eq!(crash(&["continue"]).notices, std::slice::from_ref(&stale));
+        assert_eq!(crash(&["continue --view agent"]).notices, [stale]);
+    });
+}
+
+/// Issue #1401: JSON names signals and says which address a crash could not access, in new
+/// fields; the fields a client of the first release reads are as they were.
+#[test]
+fn a_crash_names_its_signal_address_and_stack_overflow()
+{
+    run(|t| {
+        let abort = fixture_stops(t, &fixture!("crashes"), &["--abort"], &["continue", "status", "continue"]);
+        assert_eq!(
+            (&abort[0].reason, abort[0].signal),
+            (&StopReason::Signal, Some(6)),
+            "{abort:#?}"
+        );
+        assert_eq!(abort[0].signal_name.as_deref(), Some("SIGABRT"), "{abort:#?}");
+        assert_eq!(
+            (&abort[1].reason, abort[1].signal),
+            (&StopReason::Killed, Some(6)),
+            "{abort:#?}"
+        );
+        assert_eq!(abort[1].signal_name.as_deref(), Some("SIGABRT"), "{abort:#?}");
+
+        for view in ["continue", "continue --view agent"] {
+            let stops = fixture_stops(t, &fixture!("soft_faults"), &["--write-low"], &[view]);
+            let low = &stops[0];
+            assert_eq!(low.fault_kind, Some(FaultKind::MemoryAccess), "{low:#?}");
+            assert_eq!(
+                (low.fault_address, low.stack_overflow),
+                (Some(HexAddress(8)), false),
+                "{low:#?}"
+            );
+            assert_eq!((low.signal, &low.signal_name), (None, &None), "{low:#?}");
+
+            let stops = fixture_stops(t, &fixture!("crashes"), &["--overflow"], &[view]);
+            let overflow = &stops[0];
+            assert_eq!(overflow.reason, StopReason::Fault, "{overflow:#?}");
+            assert_eq!(overflow.fault_kind, Some(FaultKind::MemoryAccess), "{overflow:#?}");
+            assert!(overflow.stack_overflow && overflow.fault_address.is_some(), "{overflow:#?}");
+            assert_ne!(overflow.fault_address, overflow.pc, "{overflow:#?}");
+        }
     });
 }
 

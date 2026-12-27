@@ -290,6 +290,15 @@ pub struct AgentStop
     /// For `fault`: its kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fault_kind: Option<FaultKind>,
+    /// The signal's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal_name: Option<String>,
+    /// For `fault`: the address the program tried to use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_address: Option<HexAddress>,
+    /// For `fault`: the thread ran out of stack.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stack_overflow: bool,
     /// For `exited`: the exit status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
@@ -367,6 +376,9 @@ impl From<&AgentStop> for Stop
         stop.signal = agent.signal;
         stop.suppressed = agent.suppressed;
         stop.fault_kind.clone_from(&agent.fault_kind);
+        stop.signal_name.clone_from(&agent.signal_name);
+        stop.fault_address = agent.fault_address;
+        stop.stack_overflow = agent.stack_overflow;
         stop.exit_code = agent.exit_code;
         stop.detail.clone_from(&agent.detail);
         stop.source_line.clone_from(&agent.source_line);
@@ -463,6 +475,9 @@ impl Stop
             signal: self.signal,
             suppressed: self.suppressed,
             fault_kind: self.fault_kind.clone(),
+            signal_name: self.signal_name.clone(),
+            fault_address: self.fault_address,
+            stack_overflow: self.stack_overflow,
             exit_code: self.exit_code,
             detail: self.detail.clone(),
             function,

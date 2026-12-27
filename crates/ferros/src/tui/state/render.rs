@@ -86,6 +86,7 @@ impl AppState
                 theme: self.theme,
                 glyphs: self.glyphs,
                 focused: slot.shown == self.focus,
+                signals: self.signals,
             };
             let detail = self.panes.get(slot.shown).detail(&view);
             let block = slot.frame(self.focus, &self.layout, self.theme, self.glyphs, detail.as_deref());

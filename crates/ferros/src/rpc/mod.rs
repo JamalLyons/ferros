@@ -64,7 +64,7 @@ use crate::repl::bundle::{self, ResumeOptions};
 use crate::repl::commands::{self, CommandError};
 use crate::repl::jobs::NoJobControl;
 use crate::repl::{Ctx, Debugger, OutputFormat};
-use crate::termination;
+use crate::{platform, termination};
 
 /// What wakes the request loop.
 enum Signal
@@ -159,7 +159,7 @@ impl<'a> Loop<'a>
 
     fn write_event(&mut self, event: EventData)
     {
-        let line = self.framing.event(event);
+        let line = self.framing.event(event.with_signal_name(platform::signal_name));
         self.write(Some(line));
     }
 
@@ -176,7 +176,10 @@ impl<'a> Loop<'a>
     /// bundle, delta and pins the resume that led to it asked for.
     fn stop(&mut self, event: &StopEvent) -> Stop
     {
-        let stop = self.debugger.stop(event).unwrap_or_else(|_| Stop::from(event));
+        let stop = self
+            .debugger
+            .stop(event)
+            .unwrap_or_else(|_| Stop::from(event).with_signal_name(platform::signal_name));
         let options = self.pending.take().unwrap_or_default();
         self.debugger.with_bundle(stop, &options)
     }

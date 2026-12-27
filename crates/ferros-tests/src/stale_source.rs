@@ -8,7 +8,7 @@ use crate::harness::TestContext;
 use crate::relative_paths::{rustc, write};
 use crate::{Fixture, find_marker, scratch};
 
-/// The program's `main.rs`.
+/// The program's `main.rs`. With the argument `crash` it writes to address 8.
 const MAIN: &str = r#"#[link(name = "plugin")]
 unsafe extern "C" {
     safe fn plugin_add(value: u32) -> u32;
@@ -16,6 +16,9 @@ unsafe extern "C" {
 
 fn main()
 {
+    if std::env::args().nth(1).as_deref() == Some("crash") {
+        unsafe { (8 as *mut u32).write_volatile(1) }; // BREAK: crash
+    }
     let sum = plugin_add(2);
     println!("sum {sum}"); // BREAK: in_main
 }

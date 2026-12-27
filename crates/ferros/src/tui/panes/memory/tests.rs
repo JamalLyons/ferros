@@ -63,6 +63,7 @@ fn draw(memory: &MemoryPane, model: &Model, width: u16, height: u16) -> Buffer
         theme: Theme::color(),
         glyphs: &UNICODE,
         focused: true,
+        signals: crate::tui::statusbar::no_signal_names,
     };
     let block = pane::frame(PaneId::Memory, None, true, Theme::color(), &UNICODE);
     pane::draw(memory, &view, block, area, &mut buf);

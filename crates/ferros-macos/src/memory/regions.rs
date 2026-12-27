@@ -113,6 +113,9 @@ pub(super) struct RegionInfo
     pub(super) size: mach_vm_size_t,
     pub(super) protection: u32,
     pub(super) max_protection: u32,
+    /// Tagged as part of a thread's stack by whoever mapped it: the kernel for the main
+    /// thread, libpthread for the others. The guard area below a stack has the tag too.
+    pub(super) stack: bool,
 }
 
 /// The end of `[addr, addr + len)`, or `NotFound` when it runs past the end of the
@@ -241,6 +244,7 @@ pub(super) fn region_for_address(task: mach_port_t, addr: Address) -> Result<Opt
                 size,
                 protection: info.protection as u32,
                 max_protection: info.max_protection as u32,
+                stack: info.user_tag == VM_MEMORY_STACK,
             }));
         }
     }

@@ -823,6 +823,8 @@ mod tests
                     thread: t,
                     kind: FaultKind::MemoryAccess,
                     detail: "x".into(),
+                    address: None,
+                    stack_overflow: false,
                 },
                 Some(t),
                 false,

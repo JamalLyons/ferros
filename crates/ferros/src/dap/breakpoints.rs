@@ -57,6 +57,7 @@ use ferros_protocol::dap::{
 
 use super::lifecycle::arguments;
 use super::{Handler, Reply, Server, to_value};
+use crate::platform;
 
 /// Why an entry has no logical breakpoint before the program starts.
 const NOT_STARTED: &str = "the program has not started";
@@ -718,7 +719,10 @@ fn exception_info(server: &mut Server, request: &Request) -> Reply
         Some(StopEvent::Fault { .. }) => ("fault", ExceptionBreakMode::Unhandled),
         _ => return Err(format!("thread {} is not stopped at an exception", arguments.thread_id)),
     };
-    let description = stop.as_ref().and_then(StoppedEventBody::from_stop).and_then(|body| body.text);
+    let description = stop
+        .as_ref()
+        .and_then(|stop| StoppedEventBody::from_stop(stop, platform::signal_name))
+        .and_then(|body| body.text);
     Ok(Some(to_value(ExceptionInfoResponseBody {
         exception_id: exception_id.to_owned(),
         description,

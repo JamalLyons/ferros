@@ -525,7 +525,7 @@ fn every_event_type()
             r#"{"all_threads":false,"thread_id":5}"#.into(),
         ),
         (
-            EventData::Exited(Exited {
+            EventData::Exited(Exited { signal_name: None,
                 reason: ExitReason::Exited,
                 exit_code: Some(0),
                 signal: None,

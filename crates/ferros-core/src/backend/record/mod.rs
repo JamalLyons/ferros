@@ -729,6 +729,15 @@ mod tests
                 thread: ThreadId::new(5),
                 kind: FaultKind::MemoryAccess,
                 detail: "bad access".into(),
+                address: None,
+                stack_overflow: false,
+            },
+            StopEvent::Fault {
+                thread: ThreadId::new(5),
+                kind: FaultKind::MemoryAccess,
+                detail: "bad access".into(),
+                address: Some(Address::new(0x4000)),
+                stack_overflow: true,
             },
             StopEvent::Interrupted {
                 thread: Some(ThreadId::new(6)),

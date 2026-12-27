@@ -37,7 +37,9 @@ pub(crate) fn thread_state_flavor_for_arch(architecture: Architecture) -> c_int
 /// - any other `EXC_BREAKPOINT` -> `StopEvent::Breakpoint` with the raw `pc` (not rewound;
 ///   on arm64 it already points at the `brk`, whose codes are `[EXC_ARM_BREAKPOINT, pc]`,
 ///   and the engine maps it with `Arch::pc_after_trap`)
-/// - `EXC_BAD_ACCESS` -> `StopEvent::Fault(MemoryAccess)`
+/// - `EXC_BAD_ACCESS` -> `StopEvent::Fault(MemoryAccess)`, with the address the hardware
+///   reported ([`accessed_address`]); [`fault_is_stack_overflow`] says whether it is a
+///   stack overflow, and is asked only about a fault with an address
 /// - `EXC_BAD_INSTRUCTION` -> `StopEvent::Fault(IllegalInstruction)`
 /// - `EXC_ARITHMETIC` -> `StopEvent::Fault(Arithmetic)`
 ///
@@ -58,6 +60,7 @@ pub(crate) fn stop_event_from_exception(
     thread: ThreadId,
     pc: Option<u64>,
     codes: [i64; 2],
+    fault_is_stack_overflow: impl FnOnce(u64) -> bool,
 ) -> StopEvent
 {
     let signal = |signal| StopEvent::Signal { thread, signal };
@@ -65,6 +68,8 @@ pub(crate) fn stop_event_from_exception(
         thread,
         kind,
         detail: format!("{name}, codes {codes:?}"),
+        address: None,
+        stack_overflow: false,
     };
     match exception as u32 {
         EXC_BREAKPOINT if codes == [EXC_ARM_BREAKPOINT, 0] => StopEvent::SingleStep { thread },
@@ -82,7 +87,16 @@ pub(crate) fn stop_event_from_exception(
                 reason: format!("EXC_BREAKPOINT (pc unreadable), codes {codes:?}"),
             },
         },
-        EXC_BAD_ACCESS => fault(FaultKind::MemoryAccess, "EXC_BAD_ACCESS"),
+        EXC_BAD_ACCESS => {
+            let address = accessed_address(codes);
+            StopEvent::Fault {
+                thread,
+                kind: FaultKind::MemoryAccess,
+                detail: format!("EXC_BAD_ACCESS, codes {codes:?}"),
+                address: address.map(Address::from),
+                stack_overflow: address.is_some_and(fault_is_stack_overflow),
+            }
+        }
         EXC_BAD_INSTRUCTION => fault(FaultKind::IllegalInstruction, "EXC_BAD_INSTRUCTION"),
         EXC_ARITHMETIC => fault(FaultKind::Arithmetic, "EXC_ARITHMETIC"),
         // XNU stores the signal number, a C `int`, in the 64-bit code; narrowing reads it back.
@@ -100,6 +114,23 @@ pub(crate) fn stop_event_from_exception(
             reason: format!("Mach exception {other}, codes {codes:?}"),
         },
     }
+}
+
+/// The address an `EXC_BAD_ACCESS` with `codes` could not access.
+///
+/// XNU's `handle_user_abort` (`osfmk/arm64/sleh.c`) raises `[kern_return_t, address]` for
+/// memory that is unmapped (`KERN_INVALID_ADDRESS`) or protected
+/// (`KERN_PROTECTION_FAILURE`), and `[EXC_ARM_DA_ALIGN, address]` for an unaligned access.
+/// The second code of the other arm64 kinds, all above `EXC_ARM_DA_ALIGN` (a misaligned `sp`,
+/// a failed pointer authentication), is not an address the program asked for.
+fn accessed_address(codes: [i64; 2]) -> Option<u64>
+{
+    /// Below every `EXC_ARM_*` code: a `kern_return_t`.
+    const FIRST_ARM_CODE: i64 = 0x100;
+    /// `EXC_ARM_DA_ALIGN` from `<mach/arm/exception.h>`.
+    const EXC_ARM_DA_ALIGN: i64 = 0x101;
+    let [code, address] = codes;
+    ((1..FIRST_ARM_CODE).contains(&code) || code == EXC_ARM_DA_ALIGN).then(|| address.cast_unsigned())
 }
 
 /// Unix signal exception code from `<mach/exception_types.h>`.
@@ -122,7 +153,42 @@ mod tests
 
     fn event(exception: u32, pc: Option<u64>, codes: [i64; 2]) -> StopEvent
     {
-        stop_event_from_exception(exception as exception_type_t, ThreadId::from(THREAD), pc, codes)
+        stop_event_from_exception(exception as exception_type_t, ThreadId::from(THREAD), pc, codes, |_| false)
+    }
+
+    /// The fault of an `EXC_BAD_ACCESS`: its address and whether it is a stack overflow,
+    /// when `overflow` says so of every address.
+    fn bad_access(codes: [i64; 2], overflow: bool) -> (Option<u64>, bool)
+    {
+        let thread = ThreadId::from(THREAD);
+        match stop_event_from_exception(EXC_BAD_ACCESS as exception_type_t, thread, None, codes, |_| overflow) {
+            StopEvent::Fault {
+                address, stack_overflow, ..
+            } => (address.map(|address| address.value()), stack_overflow),
+            other => panic!("not a fault: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_bad_access_carries_the_address_the_hardware_reported()
+    {
+        const REPORTED: &[([i64; 2], Option<u64>)] = &[
+            // KERN_INVALID_ADDRESS and KERN_PROTECTION_FAILURE; address 0 is an address.
+            ([1, 8], Some(8)),
+            ([1, 0], Some(0)),
+            ([2, 0x1_0000_4000], Some(0x1_0000_4000)),
+            // The code is signed, the address is not.
+            ([1, i64::MIN + 0x1234], Some(0x8000_0000_0000_1234)),
+            // EXC_ARM_DA_ALIGN, then EXC_ARM_SP_ALIGN and EXC_ARM_PAC_FAIL.
+            ([0x101, 0x1001], Some(0x1001)),
+            ([0x103, 0x1001], None),
+            ([0x105, 0x1001], None),
+        ];
+        for (codes, address) in REPORTED {
+            assert_eq!(bad_access(*codes, false), (*address, false), "{codes:x?}");
+            // Without an address there is nothing to compare with the stack.
+            assert_eq!(bad_access(*codes, true), (*address, address.is_some()), "{codes:x?}");
+        }
     }
 
     #[test]

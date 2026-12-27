@@ -4,6 +4,22 @@
 // With `--null-store`, `main` stores through a null pointer (marker `null_store`): a real
 // `EXC_BAD_ACCESS` that faults again at the same pc each time it is retried.
 //
+// The other crashes, one mode each (issue #1401):
+//
+// - `--write-low`: a store to address 8 (marker `write_low`).
+// - `--null-read`: a load from address 0.
+// - `--write-read-only`: a store to a string literal, which is mapped read-only.
+// - `--jump-null`: a call through a null function pointer.
+// - `--undefined-instruction`: an instruction the processor cannot run.
+// - `--large-frames`: `large_frames` calls itself until its stack is used up. Its frame is
+//   larger than a page, so the compiler's stack check finds the end of the stack.
+// - `--push-overflow`: `push_forever` pushes two registers and calls itself until its stack
+//   is used up, so the store that faults has not moved the stack pointer yet.
+// - `--write-guard`: a store to the guard area below the stack by a thread that has nearly
+//   all of its stack left.
+// - `--write-guard-deep`: the same by a thread with less than a page of stack left.
+// - `--protected-local`: a store to a page of a local array that the program protected.
+//
 // With `--handler-once`, `main` installs a counting SIGUSR1 handler (marker `in_handler`),
 // raises SIGUSR1 once, and prints `handler runs: <count>`.
 //
@@ -27,6 +43,8 @@
 
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -170,8 +188,99 @@ static int hold_read_only_page(void)
     }
 }
 
+__attribute__((noinline)) static int large_frames(int depth)
+{
+    volatile char frame[100000];
+    frame[depth % sizeof frame] = 1;
+    return depth < 0 ? 0 : large_frames(depth + 1) + frame[0];
+}
+
+__attribute__((naked, noinline)) static void push_forever(void)
+{
+    __asm__("stp x29, x30, [sp, #-16]!\n"
+            "mov x29, sp\n"
+            "bl _push_forever\n");
+}
+
+// The lowest address of this thread's stack; the guard area is directly below it.
+static volatile char *stack_end(void)
+{
+    pthread_t self = pthread_self();
+    return (volatile char *)pthread_get_stackaddr_np(self) - pthread_get_stacksize_np(self);
+}
+
+__attribute__((noinline)) static int write_guard_deep(volatile char *end)
+{
+    volatile char frame[64];
+    frame[0] = 1;
+    if ((uintptr_t)__builtin_frame_address(0) - (uintptr_t)end < 1024) {
+        end[-16] = 1;
+    }
+    return write_guard_deep(end) + frame[0];
+}
+
+static int write_protected_local(void)
+{
+    uintptr_t page = (uintptr_t)vm_page_size;
+    volatile char pages[4 * 16384];
+    volatile char *middle = (volatile char *)(((uintptr_t)pages + 2 * page) & ~(page - 1));
+    if (mprotect((void *)middle, page, PROT_NONE) != 0) {
+        perror("mprotect");
+        return 1;
+    }
+    middle[8] = 1;
+    return 0;
+}
+
+// Runs the crash `mode` names; returns -1 when it names none.
+static int crash(const char *mode)
+{
+    if (strcmp(mode, "--write-low") == 0) {
+        *(volatile int *)8 = 1; // BREAK: write_low
+        return 0;
+    }
+    if (strcmp(mode, "--null-read") == 0) {
+        return *(volatile int *)0;
+    }
+    if (strcmp(mode, "--write-read-only") == 0) {
+        *(volatile char *)"read-only" = 1;
+        return 0;
+    }
+    if (strcmp(mode, "--jump-null") == 0) {
+        void (*volatile function)(void) = 0;
+        function();
+        return 0;
+    }
+    if (strcmp(mode, "--undefined-instruction") == 0) {
+        __asm__ volatile("udf #0");
+        return 0;
+    }
+    if (strcmp(mode, "--large-frames") == 0) {
+        return large_frames(0);
+    }
+    if (strcmp(mode, "--push-overflow") == 0) {
+        push_forever();
+        return 0;
+    }
+    if (strcmp(mode, "--write-guard") == 0) {
+        stack_end()[-16] = 1;
+        return 0;
+    }
+    if (strcmp(mode, "--write-guard-deep") == 0) {
+        return write_guard_deep(stack_end());
+    }
+    if (strcmp(mode, "--protected-local") == 0) {
+        return write_protected_local();
+    }
+    return -1;
+}
+
 int main(int argc, char **argv)
 {
+    int crashed = argc > 1 ? crash(argv[1]) : -1;
+    if (crashed >= 0) {
+        return crashed;
+    }
     if (argc > 1 && strcmp(argv[1], "--null-store") == 0) {
         volatile int *null = 0;
         *null = 1; // BREAK: null_store
@@ -211,6 +320,7 @@ int main(int argc, char **argv)
             sleep(1);
         }
     }
+    // The crash modes are listed at the top of this file.
     printf("usage: --null-store | --handler-once | --software-exception | --guard-page | --guard-page-with-tail | --read-only-page | --unmap-code\n");
     return 2;
 }

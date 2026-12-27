@@ -502,12 +502,12 @@ pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
         }
         return;
     }
-    if let StopEvent::Interrupted { thread: Some(thread) } = event {
+    if let StopEvent::Interrupted { thread: Some(thread) } | StopEvent::Fault { thread, .. } = event {
         let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
-        let (frame_index, position) = interrupt_position(session, *thread, pc);
+        let (frame_index, position) = user_position(session, *thread, pc);
         if let Some(index) = frame_index {
             if let Err(error) = session.select_frame(index) {
-                tracing::debug!("no frame selected for the interrupt's position: {error}");
+                tracing::debug!("no frame selected for the stop's user frame: {error}");
             }
         } else if position.function.is_some()
             && let Err(error) = session.select_frame_at(&position)
@@ -579,13 +579,13 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> (StopDet
                 ..StopDetails::default()
             }
         }
-        StopEvent::Fault { thread, .. } | StopEvent::Exec { thread, .. } => StopDetails {
+        StopEvent::Exec { thread, .. } => StopDetails {
             pc: session.read_registers_for(*thread).ok().map(|registers| registers.pc),
             ..StopDetails::default()
         },
-        StopEvent::Interrupted { thread: Some(thread) } => {
+        StopEvent::Interrupted { thread: Some(thread) } | StopEvent::Fault { thread, .. } => {
             let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
-            let (frame_index, position) = interrupt_position(session, *thread, pc);
+            let (frame_index, position) = user_position(session, *thread, pc);
             frame_pc = frame_index.and_then(|index| pc_of_frame(session, *thread, index));
             StopDetails {
                 pc,
@@ -610,10 +610,10 @@ fn pc_of_frame(session: &mut Session, thread: ThreadId, index: usize) -> Option<
     frames.get(index).map(|frame| frame.pc)
 }
 
-/// Best-effort source position for an interrupted thread: its own pc when that is user
+/// Best-effort source position for a thread that was interrupted or faulted: its own pc when that is user
 /// code, else the innermost user frame in its stack, else its pc's position (if any),
 /// else the innermost frame with a source location or symbol name.
-fn interrupt_position(session: &mut Session, thread: ThreadId, pc: Option<Address>) -> (Option<usize>, SourcePosition)
+fn user_position(session: &mut Session, thread: ThreadId, pc: Option<Address>) -> (Option<usize>, SourcePosition)
 {
     const MAX_INTERRUPT_FRAMES: usize = 64;
     let pc_position = pc

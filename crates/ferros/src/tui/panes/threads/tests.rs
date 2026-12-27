@@ -327,6 +327,38 @@ fn with_500_threads_the_driver_reads_only_the_visible_rows()
     drop(driver);
 }
 
+/// A thread's mark names its signal, as the status bar does, and a stack overflow (issue #1401).
+#[test]
+fn a_crashed_thread_is_marked_with_what_happened()
+{
+    use ferros_controller::{Address, FaultKind, StopEvent};
+
+    let thread = WORKER_THREAD;
+    let fault = |stack_overflow| StopEvent::Fault {
+        thread,
+        kind: FaultKind::MemoryAccess,
+        detail: String::new(),
+        address: Some(Address::from(0x4000)),
+        stack_overflow,
+    };
+    for (event, mark) in [
+        (StopEvent::Signal { thread, signal: 6 }, "signal SIGABRT"),
+        (StopEvent::Signal { thread, signal: 40 }, "signal 40"),
+        (fault(false), "fault"),
+        (fault(true), "stack overflow"),
+    ] {
+        let mut state =
+            AppState::new("launched process 4242").with_signal_names(|signal| (signal == 6).then_some("SIGABRT"));
+        state.update(Msg::Engine(breakpoint_stop(1, WORKER_THREAD)));
+        state.model.event = Some(event);
+        state.focus = PaneId::Threads;
+        state.take_flow();
+        let shown = screen(&state);
+        let worker = row(&shown, &format!("tid {WORKER_THREAD}"));
+        assert!(worker.contains(mark), "{mark}: {worker:?}");
+    }
+}
+
 /// Names have a column, cut to `NAME_WIDTH`; an unnamed thread leaves it blank. Every
 /// thread with its own stop carries its mark (two workers at one breakpoint both do); a
 /// thread that is only suspended carries none, and after the exit no thread is marked.

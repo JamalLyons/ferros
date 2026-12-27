@@ -7,6 +7,9 @@ use ferros_controller::{Output, OutputStream};
 use ferros_core::{StopEvent, ThreadId};
 use serde::{Deserialize, Serialize};
 
+use crate::hex::HexAddress;
+use crate::stop::{FaultKind, SignalNames, describe_fault, describe_signal};
+
 /// The DAP id of `thread`: its raw value reinterpreted as `i64`.
 #[must_use]
 pub const fn thread_id(thread: ThreadId) -> i64
@@ -89,9 +92,9 @@ impl StoppedEventBody
     /// (those end the session: `exited` and `terminated`). The mapping is the one in
     /// `docs/design/interface-layer.md`: a signal or fault is an `exception` whose `text`
     /// names it, an interrupt is a `pause`, a replaced program is `exec`, and any other stop is a `pause` carrying the
-    /// raw reason.
+    /// raw reason. `signals` names the signal.
     #[must_use]
-    pub fn from_stop(event: &StopEvent) -> Option<Self>
+    pub fn from_stop(event: &StopEvent, signals: SignalNames) -> Option<Self>
     {
         let (reason, text) = match event {
             StopEvent::Breakpoint { .. } => (StoppedReason::Breakpoint, None),
@@ -104,9 +107,25 @@ impl StoppedEventBody
             ),
             StopEvent::SingleStep { .. } => (StoppedReason::Step, None),
             StopEvent::Watchpoint { .. } => (StoppedReason::DataBreakpoint, None),
-            StopEvent::Signal { signal, .. } => (StoppedReason::Exception, Some(format!("signal {signal}"))),
-            StopEvent::Fault { kind, detail, .. } if detail.is_empty() => (StoppedReason::Exception, Some(kind.to_string())),
-            StopEvent::Fault { kind, detail, .. } => (StoppedReason::Exception, Some(format!("{kind}: {detail}"))),
+            StopEvent::Signal { signal, .. } => (StoppedReason::Exception, Some(describe_signal(*signal, signals(*signal)))),
+            StopEvent::Fault {
+                kind,
+                detail,
+                address,
+                stack_overflow,
+                ..
+            } => {
+                let mut text = describe_fault(Some(&FaultKind::from(*kind)), address.map(HexAddress::from), *stack_overflow);
+                // The operating system's own words, for a fault the text says nothing more about.
+                let plain = matches!(
+                    kind,
+                    ferros_core::FaultKind::IllegalInstruction | ferros_core::FaultKind::Arithmetic
+                );
+                if address.is_none() && !plain && !detail.is_empty() {
+                    text = format!("{text}: {detail}");
+                }
+                (StoppedReason::Exception, Some(text))
+            }
             StopEvent::Exec { program, .. } => (
                 StoppedReason::Exec,
                 program.as_ref().map(|program| format!("new program {}", program.display())),

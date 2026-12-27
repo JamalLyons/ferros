@@ -189,7 +189,10 @@ impl Serve
         if !std::mem::take(&mut self.console_stop) {
             return None;
         }
-        let stop = self.debugger.stop(event).unwrap_or_else(|_| Stop::from(event));
+        let stop = self
+            .debugger
+            .stop(event)
+            .unwrap_or_else(|_| Stop::from(event).with_signal_name(crate::platform::signal_name));
         // These lines have the stop's notices: the snapshot must not log them again.
         let _ = self.shown.new_lines(&stop.notices);
         let output = self.debugger.text().render("continue", "", &ResponseData::Stop(stop));

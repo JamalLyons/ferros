@@ -58,12 +58,13 @@ On relaunch, after an exit or a `kill`, `file:line` and function breakpoints are
 ```ferros
 stopped: breakpoint 1 at 0x100000f2c (thread 8963)
 stopped: step at 0x100000f30 (thread 8963)
-stopped: signal 11 (thread 8963)
+stopped: signal 11 (SIGSEGV) (thread 8963)
+stopped: memory access fault: cannot access address 0x8, from the code at 0x100000f40 (thread 8963)
 stopped: panic: index out of bounds at src/main.rs:14 (thread 8963)
 stopped: watchpoint 1: counter (thread 8963)
 stopped: interrupted
 process exited with status 0
-process killed by signal 9
+process killed by signal 9 (SIGKILL)
 ```
 
 A breakpoint or step stop with source information adds the function, the `file:line`, and the source line after it. A panic stop (with `catch panic`) carries the panic message and the first frame in your code, then that source line. A watchpoint stop adds the value before and after the access:
@@ -73,6 +74,33 @@ stopped: watchpoint 1: counter (thread 8963)
   old = 1
   new = 2
 ```
+
+### Crashes
+
+When the program uses memory it may not use, it stops where that happened, before the crash ends it:
+
+```ferros
+stopped: memory access fault: cannot access address 0x8, from the code at 0x100000f40 (thread 8963)
+  my_app::main at /Users/dev/my_app/src/main.rs:8
+  8          unsafe { *(8 as *mut u32) = 1 }
+  the program cannot get past this: 'continue' stops here again
+```
+
+The two addresses are different things. The first is the memory the program tried to read or write: an address near `0x0`, as here, usually means a null pointer. The second is where the code that did it is. The function and line below are the innermost ones in your own code, so a crash inside a library call shows the line that made the call.
+
+A thread that runs out of stack gets a message of its own:
+
+```ferros
+stopped: stack overflow: the thread used all of its stack and cannot access address 0x16d37bff8 past its end, from the code at 0x100000e34 (thread 8963)
+  my_app::recurse at /Users/dev/my_app/src/main.rs:3
+  3      if n == u64::MAX { 0 } else { recurse(n + 1) + a[3] }
+  the usual cause is a function that keeps calling itself; 'bt 20' shows the latest calls
+  the program cannot get past this: 'continue' stops here again
+```
+
+Ferros says so only when it is sure: the address must be in the protected area at the end of that thread's own stack, and the thread must have been adding to the stack. A program that manages stacks of its own, as some coroutine libraries do, gets `memory access fault` instead.
+
+`continue` runs the same instruction again, so the program stops at the same place. A handler the program has for `SIGSEGV` or `SIGBUS` does not run for a crash that Ferros stops at.
 
 ### Signals
 
@@ -130,7 +158,7 @@ stopped: breakpoint 1 at 0x1028bae40 (thread 3019)
 macOS protects its own programs, such as `/bin/sh` and `/usr/bin/env`, from debuggers. It ends a debugged process that replaces itself with one, and Ferros says so ([#1477](https://github.com/JamalLyons/ferros/issues/1477)). Only a program that blocked `SIGTRAP` first lives on, without the debugger, and ends with its own status. The message is:
 
 ```text
-process killed by signal 5: it replaced itself with /bin/sh (exec), which macOS protects from debuggers, so the new program could not start under ferros
+process killed by signal 5 (SIGTRAP): it replaced itself with /bin/sh (exec), which macOS protects from debuggers, so the new program could not start under ferros
 ```
 
 A child process is not affected: it can `exec` anything.
@@ -139,7 +167,7 @@ A child process is not affected: it can `exec` anything.
 
 **Ctrl-C** never ends `ferros`. While the program runs (`continue`, `run`, `stepi`), it interrupts the program and returns to the prompt with `stopped: interrupted`. At an interactive prompt it discards the line.
 
-A launched program runs in its own background process group, so terminal Ctrl-C reaches only Ferros. A real `SIGINT` sent straight to the program, such as `kill -INT <pid>`, is still reported as `stopped: signal 2`.
+A launched program runs in its own background process group, so terminal Ctrl-C reaches only Ferros. A real `SIGINT` sent straight to the program, such as `kill -INT <pid>`, is still reported as `stopped: signal 2 (SIGINT)`.
 
 **Ctrl-Z** while the program runs interrupts it, prints the stop, and then suspends Ferros as a shell job. The program stays stopped. After `fg`, nothing resumes until you continue.
 
@@ -214,12 +242,12 @@ Three `launch` flags change this:
 - **`--capture-output`** captures the program's stdout and stderr and prints them on Ferros's stderr, in order with its own output, so Ferros's stdout carries only Ferros's lines. It cannot be combined with `--terminal`.
 
 <Aside type="caution" title="Terminal reads in the default mode">
-A background program that reads the terminal stops with `SIGTTIN` (`stopped: signal 21`). One that changes terminal settings, as password prompts do, stops with `SIGTTOU` (`stopped: signal 22`). `continue` passes the signal back, so it stops again at the same point. Use `--stdin` to supply input, or `--terminal` to type it.
+A background program that reads the terminal stops with `SIGTTIN` (`stopped: signal 21 (SIGTTIN)`). One that changes terminal settings, as password prompts do, stops with `SIGTTOU` (`stopped: signal 22 (SIGTTOU)`). `continue` passes the signal back, so it stops again at the same point. Use `--stdin` to supply input, or `--terminal` to type it.
 </Aside>
 
 ### Keys in terminal mode
 
-With `--terminal`, the keys follow the terminal foreground. While the program runs, Ctrl-C reaches it as `SIGINT` (`stopped: signal 2`) and Ctrl-Z as `SIGTSTP` (`stopped: signal 18`); Ferros itself is not suspended. `continue` suppresses both held signals. Use the default mode when Ctrl-C should be reported as `stopped: interrupted`.
+With `--terminal`, the keys follow the terminal foreground. While the program runs, Ctrl-C reaches it as `SIGINT` (`stopped: signal 2 (SIGINT)`) and Ctrl-Z as `SIGTSTP` (`stopped: signal 18 (SIGTSTP)`); Ferros itself is not suspended. `continue` suppresses both held signals. Use the default mode when Ctrl-C should be reported as `stopped: interrupted`.
 
 ## Debugging `cargo test`
 

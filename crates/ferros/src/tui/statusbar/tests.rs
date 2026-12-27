@@ -210,8 +210,40 @@ fn each_stop_reason_is_in_words()
                 thread,
                 kind: FaultKind::MemoryAccess,
                 detail: "EXC_BAD_ACCESS".to_owned(),
+                address: None,
+                stack_overflow: false,
             },
             "STOPPED  fault: EXC_BAD_ACCESS",
+        ),
+        (
+            StopEvent::Fault {
+                thread,
+                kind: FaultKind::MemoryAccess,
+                detail: "EXC_BAD_ACCESS".into(),
+                address: Some(Address::new(8)),
+                stack_overflow: false,
+            },
+            "STOPPED  fault: cannot access 0x8",
+        ),
+        (
+            StopEvent::Fault {
+                thread,
+                kind: FaultKind::MemoryAccess,
+                detail: "EXC_BAD_ACCESS".into(),
+                address: Some(Address::new(0x4000)),
+                stack_overflow: true,
+            },
+            "STOPPED  stack overflow",
+        ),
+        (
+            StopEvent::Fault {
+                thread,
+                kind: FaultKind::IllegalInstruction,
+                detail: "EXC_BAD_INSTRUCTION".into(),
+                address: None,
+                stack_overflow: false,
+            },
+            "STOPPED  illegal instruction",
         ),
     ];
     for (event, want) in cases {

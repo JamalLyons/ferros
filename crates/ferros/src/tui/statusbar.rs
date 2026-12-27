@@ -20,7 +20,9 @@
 
 use std::time::{Duration, Instant};
 
-use ferros_controller::{ImageRole, ProcessOwnership, StopEvent, Target};
+use ferros_controller::{FaultKind, ImageRole, ProcessOwnership, StopEvent, Target};
+use ferros_protocol::HexAddress;
+pub use ferros_protocol::stop::SignalNames;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr as _;
@@ -42,10 +44,6 @@ const SPINNER_CELLS: usize = 2;
 /// The fewest cells of a cut part worth showing after its leading spaces, its `…` included;
 /// a part with less room is dropped whole.
 const MIN_CUT: usize = 6;
-
-/// A signal number's name (`SIGSEGV`), from the host's table; `None` for one it does not
-/// know.
-pub type SignalNames = fn(i32) -> Option<&'static str>;
 
 /// No names: every signal shows as its number.
 #[must_use]
@@ -335,6 +333,16 @@ fn event_reason(model: &Model, signals: SignalNames, event: &StopEvent) -> Strin
             Some(name) => format!("signal {name}"),
             None => format!("signal {signal}"),
         },
+        StopEvent::Fault {
+            stack_overflow: true, ..
+        } => "stack overflow".to_owned(),
+        StopEvent::Fault {
+            address: Some(address), ..
+        } => format!("fault: cannot access {}", HexAddress::from(*address)),
+        StopEvent::Fault {
+            kind: kind @ (FaultKind::IllegalInstruction | FaultKind::Arithmetic),
+            ..
+        } => kind.to_string(),
         StopEvent::Fault { detail, .. } => format!("fault: {detail}"),
         StopEvent::Interrupted { .. } => "interrupted".to_owned(),
         StopEvent::Exec { program, .. } => match program.as_deref().and_then(std::path::Path::file_name) {

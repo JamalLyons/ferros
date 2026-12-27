@@ -1,4 +1,4 @@
-//! A null store, one counted soft signal, and an `EXC_SOFTWARE` exception that is not a
+//! A null store and other crashes, one counted soft signal, and an `EXC_SOFTWARE` exception that is not a
 //! Unix signal (issue #244).
 //!
 //! The program is C, in `fixtures/c/soft_faults.c`, compiled and linked into this fixture

@@ -327,10 +327,13 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `fault_kind` | `string \| null` | For `"fault"`: `"memory_access"`, `"illegal_instruction"`, `"arithmetic"`, or `"other"` (`FaultKind`). |
 | `exit_code` | `i32 \| null` | Process exit status for `"exited"`. |
 | `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`), or the decoded panic message for `"panic"`. The new program's path for `"exec"`. For `"killed"`, why, when ferros knows more than the signal. |
-| `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. |
+| `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. For `"panic"`, `"interrupted"` and `"fault"`, the innermost frame in the program's own code when `pc` is not in it. |
 | `source_line` | `string \| null` | The raw source line text, trailing whitespace trimmed, when `location.file` is absolute and readable; `null` otherwise. Unlike the REPL, JSON does not prefix the line number. |
 | `watchpoint` | `object` | For `"watchpoint"`: `{ "id": u64, "expression": string, "hit_count": u64, "old": string, "new": string }`, the watchpoint and the value before and after the access. Absent otherwise. |
 | `stop` | `u64` | The session's number for this stop. Absent when unknown. |
+| `signal_name` | `string` | The name of `signal` on the debugged machine (`"SIGSEGV"`). Absent when there is no signal or no name for it. Added after v1 shipped. |
+| `fault_address` | `string` | For `"fault"`: hex address the program tried to use, when the hardware reported one. `pc` is the address of the code that did it. Absent otherwise. Added after v1 shipped. |
+| `stack_overflow` | `bool` | For `"fault"`: `true` when the thread ran out of stack; `fault_kind` stays `"memory_access"`. Absent otherwise, which also covers "ferros cannot tell". Added after v1 shipped. |
 | `notices` | `Notice[]` | Warnings about this stop and the variables it brings along ([Notices](#notices-1452)). Absent when there is nothing to say. |
 
 ```json
@@ -604,7 +607,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 
 - **`launched` / `attached`:** `{ "pid": u32, "pending_breakpoints": Breakpoint[], "notices"?: Notice[] }` ([Notices](#notices-1452); event `"launched"` or `"attached"` at session start; `run` after exit returns response `type: "launched"`).
 - **`continued` (event):** `{ "all_threads": bool, "thread_id": u64 | null }`.
-- **`exited` (event):** `{ "reason": "exited" | "killed", "exit_code": i32 | null, "signal": i32 | null, "detail"?: string }`. `detail` is that of the `stop` (added after v1 shipped).
+- **`exited` (event):** `{ "reason": "exited" | "killed", "exit_code": i32 | null, "signal": i32 | null, "detail"?: string, "signal_name"?: string }`. `detail` and `signal_name` are those of the `stop` (added after v1 shipped).
 - **`output_dropped` (event):** `{ "bytes": u64 }` (program output dropped at this point in the stream to keep the controller queue within its memory bound).
 - **`log` (event):** `{ "breakpoint_id": u64, "thread_id": u64, "text": string, "dropped_before": u64 }` (a logpoint hit; the program did not stop; [#594](https://github.com/JamalLyons/ferros/issues/594)). A `breakpoint` object adds `"condition"` and `"log_message"` strings when set, and a breakpoint stop whose condition could not be evaluated says why in `detail`.
 - **`log_report` (event):** `{ "breakpoint_id": u64, "hits": u64, "series"?: [{ "path", "first", "last": string, "distinct": usize, "distinct_capped"?: bool, "runs"?: [{ "value": string, "count": u64 }] }], "samples"?: [{ "hit": u64, "thread_id": u64, "text": string }], "samples_dropped"?: u64 }` (the hits of a `collect` logpoint since its last report). It is sent at the next stop or exit, and also when a breakpoint is edited while the program runs, so one run can send several: add them up.
@@ -618,7 +621,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`registers`:** `{ "thread_id": u64, "architecture": "arm64" | "x86_64" | string, "pc": string, "sp": string, "fp": string, "lr": string | null, "status_name": "cpsr" | "flags", "status": string, "general": [{ "name": string, "value": string }] }`.
 - **`memory`:** `{ "address": string, "length": usize, "hex": string }` (lowercase hex byte string, trap bytes hidden).
 - **`disassembly`** (command `disassemble`): `{ "pc": string | null, "instructions": [{ "address": string, "bytes": string, "mnemonic": string, "operands": string, "branch_target"?: string, "symbol"?: string, "symbol_offset"?: u64, "location"?: { "file": string, "line": u32 | null, "column": u32 | null } }] }`. `pc` is the selected frame's; `bytes` is lowercase hex in memory order with trap bytes hidden; `symbol_offset` is absent when the name came from debug information rather than the symbol table.
-- **`threads_list`:** `{ "selected_thread": u64 | null, "threads": [{ "index": usize, "thread_id": u64, "selected": bool, "name"?: string, "stop_reason"?: { "reason": StopReason, "pc"?: string, "breakpoint_id"?: u64, "signal"?: i32, "queued": bool } }] }`. `name` is absent for an unnamed thread. `stop_reason` is present for each thread that stopped on its own in the current stop: with several threads stopped together (two workers at one breakpoint), each has its own, and `queued` marks a stop a later `continue` reports without the program running (its breakpoint conditions not judged yet). A thread that is only suspended has none.
+- **`threads_list`:** `{ "selected_thread": u64 | null, "threads": [{ "index": usize, "thread_id": u64, "selected": bool, "name"?: string, "stop_reason"?: { "reason": StopReason, "pc"?: string, "breakpoint_id"?: u64, "signal"?: i32, "signal_name"?: string, "queued": bool } }] }`. `name` is absent for an unnamed thread. `stop_reason` is present for each thread that stopped on its own in the current stop: with several threads stopped together (two workers at one breakpoint), each has its own, and `queued` marks a stop a later `continue` reports without the program running (its breakpoint conditions not judged yet). A thread that is only suspended has none.
 - **`thread_selected`:** `{ "index": usize | null, "thread_id": u64 | null }`.
 - **`backtrace`:** `{ "thread_id": u64, "frames": Frame[], "stop"?: u64, "hidden"?: { "user"?: u64, "std"?: u64, "dependency"?: u64, "unknown"?: u64 } }`. `hidden` is present only when an `origin` filter was given and counts the frames it left out (zero counts omitted); every returned frame keeps its full-stack `index`.
 - **`frame_selected`:** `{ "frame": Frame }`.
@@ -760,7 +763,7 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#452](https:/
   - `StopEvent::Breakpoint` → `"breakpoint"` (`hitBreakpointIds` holds the single id `breakpoint_hit()` returns: the lowest enabled id at that pc)
   - `StopEvent::SingleStep` → `"step"`
   - `StopEvent::Interrupted` → `"pause"`
-  - `StopEvent::Signal` / `StopEvent::Fault` → `"exception"` (with `text` describing the signal or `FaultKind`)
+  - `StopEvent::Signal` / `StopEvent::Fault` → `"exception"` (with `text` naming the signal, `"signal 11 (SIGSEGV)"`, or saying what the fault could not access or that the stack is used up)
   - `StopEvent::Panic` → `"exception"` (with `text` `"panic: <message>"`, or `"panic"` without a decoded message)
   - Initial `stopOnEntry` stop → `"entry"`
   - `StopEvent::Other` → `"pause"`, with the raw reason string in `text`

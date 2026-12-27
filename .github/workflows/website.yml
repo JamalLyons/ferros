@@ -20,6 +20,8 @@ on:
       - 'docs/guide/**'
       - 'Cargo.toml'
       - 'scripts/gen-llms.mjs'
+      # src/data/tests.ts fails the build for a test file without an area.
+      - 'crates/ferros-tests/tests/**'
       - '.github/workflows/website.yml'
   workflow_dispatch:
 

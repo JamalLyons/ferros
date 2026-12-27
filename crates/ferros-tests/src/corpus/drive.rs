@@ -5,8 +5,8 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::Duration;
-use std::{fs, thread};
 
 use serde_json::Value;
 
@@ -26,7 +26,7 @@ pub struct Target
     pub environment: Vec<(OsString, OsString)>,
     pub stdin: Option<PathBuf>,
     pub request: Option<(u16, &'static str)>,
-    /// Where ferros keeps its cache of debug info for this program.
+    /// Where ferros keeps its cache of debug info for this program. Not there yet.
     pub cache: PathBuf,
 }
 
@@ -47,7 +47,6 @@ pub struct FirstStop
 /// Says what did not work, with every difference found in the checklist.
 pub fn drive(ferros: &Path, target: &Target, expect: &Expect) -> Result<FirstStop, String>
 {
-    let _ = fs::remove_dir_all(&target.cache);
     let timing = FirstStop {
         cold: first_stop(ferros, target, expect).map_err(|err| format!("first run: {err}"))?,
         warm: first_stop(ferros, target, expect).map_err(|err| format!("second run: {err}"))?,

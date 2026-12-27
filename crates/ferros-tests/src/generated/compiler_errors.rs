@@ -141,6 +141,14 @@ impl Known
             && self.shown.as_ref().is_none_or(|shown| *shown == wrong.shown)
     }
 
+    /// Whether the value differs between runs. It can then also be the true one by chance, so
+    /// the error may not show in a run.
+    #[must_use]
+    pub fn is_unstable(&self) -> bool
+    {
+        self.shown.is_none()
+    }
+
     #[must_use]
     pub fn reason(&self) -> &'static str
     {

@@ -143,8 +143,8 @@ pub struct Verdict
 {
     /// The wrong values that are not known compiler errors.
     pub wrong: Vec<Wrong>,
-    /// Known compiler errors that did not occur. Left in the file, they would excuse a later
-    /// bug that shows the same value.
+    /// Known compiler errors with a stable value that did not occur. Left in the file, they
+    /// would excuse a later bug that shows the same value.
     pub unused: Vec<String>,
     /// Differences from the recorded counts. Only these can be recorded with `--bless`.
     pub counts: Vec<String>,
@@ -155,7 +155,7 @@ pub struct Verdict
 /// measured, and `release` is the compiler that built the program (`1.100.1`).
 ///
 /// A wrong value fails unless it is a known error of this compiler, and so does a known error
-/// that does not occur. When the baseline is for this compiler, so do fewer readings than
+/// that does not occur, unless its value is a random one. When the baseline is for this compiler, so do fewer readings than
 /// recorded, fewer values, and more variables missing, unavailable or moved. Another compiler
 /// moves other variables: its counts say nothing about ferros, and its errors are its own.
 #[must_use]
@@ -207,7 +207,17 @@ fn judge_values(verdict: &mut Verdict, comparison: &Comparison, current: &Row, r
         .iter()
         .filter(|known| !comparison.wrong.iter().any(|wrong| known.explains(wrong)));
     if applies {
-        verdict.unused = unused.map(|known| known.place()).collect();
+        for known in unused {
+            if known.is_unstable() {
+                verdict.notes.push(format!(
+                    "a known compiler error did not show in this run: {}; its value differs between runs and can be right \
+                     by chance",
+                    known.place()
+                ));
+            } else {
+                verdict.unused.push(known.place());
+            }
+        }
     } else if !known.is_empty() {
         verdict.notes.push(format!(
             "{} of the {} known compiler errors of rustc {} do not occur with {release}; the others count as wrong here",

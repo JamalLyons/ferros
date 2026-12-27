@@ -446,7 +446,8 @@ It fails on:
   level, which is what a stop that does not come looks like, or more variables unavailable or
   missing from the list. The counts belong to the pinned compiler's release, so another one's are
   not compared;
-- a known compiler error that no longer occurs;
+- a known compiler error that no longer occurs (a note for one whose value differs between runs, since
+  it can be right by chance);
 - a timeout, a command that fails, or a program that does not reach its end.
 
 After a deliberate change to the generator, the pinned compiler, or what ferros can read, record

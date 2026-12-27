@@ -358,6 +358,10 @@ fn a_known_error_that_no_longer_occurs_fails()
     let verdict = judge_wrong(Vec::new(), "3", "1.100.1");
     assert_eq!(verdict.unused, ["v11 at line9#2, tag 81"]);
     assert!(verdict.failure().unwrap().contains("remove it from compiler_errors.txt"));
+    // A random value can be the right one: a note.
+    let unstable = judge_wrong(Vec::new(), "1", "1.100.1");
+    assert_eq!(unstable.failure(), None);
+    assert!(unstable.notes[0].contains("v11 at line9#2, tag 81"), "{:?}", unstable.notes);
     // Not at a level the line does not name, and only a note for another compiler.
     assert_eq!(judge_wrong(Vec::new(), "s", "1.100.1").failure(), None);
     let other = judge_wrong(Vec::new(), "3", "1.101.0");

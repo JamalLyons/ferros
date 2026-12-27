@@ -16,8 +16,9 @@ mod projects;
 mod tests;
 
 use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, fs};
@@ -269,7 +270,12 @@ impl Folders
     {
         let marker = root.join(MARKER);
         if !marker.is_file() {
-            if fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
+            let empty = match fs::read_dir(&root) {
+                Ok(mut entries) => entries.next().is_none(),
+                Err(err) if err.kind() == ErrorKind::NotFound => true,
+                Err(err) => return Err(format!("cannot tell whether {} is empty: {err}", root.display())),
+            };
+            if !empty {
                 return Err(format!(
                     "{} has files in it and was not made by this command (no {MARKER}); set FERROS_CORPUS_DIR to an empty \
                      directory",
@@ -284,11 +290,64 @@ impl Folders
             let directory = root.join(name);
             fs::create_dir_all(&directory).map_err(|err| format!("create {}: {err}", directory.display()))?;
         }
-        let make = root.join("bin/make");
+        let folders = Self { root };
+        let make = folders.root.join("bin/make");
+        folders.check_not_linked(&make)?;
         fs::write(&make, MAKE)
             .and_then(|()| fs::set_permissions(&make, fs::Permissions::from_mode(0o755)))
             .map_err(|err| format!("write {}: {err}", make.display()))?;
-        Ok(Self { root })
+        Ok(folders)
+    }
+
+    /// Fails unless `path` is below the corpus directory and neither it nor a folder between
+    /// the two is a symbolic link, through which this command would write or delete elsewhere.
+    fn check_not_linked(&self, path: &Path) -> Result<(), String>
+    {
+        let below = path
+            .strip_prefix(&self.root)
+            .ok()
+            .filter(|below| below.components().next().is_some())
+            .filter(|below| below.components().all(|part| matches!(part, Component::Normal(_))))
+            .ok_or_else(|| format!("{} is not in {}", path.display(), self.root.display()))?;
+        let mut current = self.root.clone();
+        for part in below.components() {
+            current.push(part);
+            match fs::symlink_metadata(&current) {
+                Ok(file) if file.is_symlink() => {
+                    return Err(format!(
+                        "{} is a symbolic link; just corpus deletes and replaces what is there, so remove the link",
+                        current.display()
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == ErrorKind::NotFound => break,
+                Err(err) => return Err(format!("look at {}: {err}", current.display())),
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete `folder` and everything in it, when it is there. The one place that deletes.
+    fn delete(&self, folder: &Path) -> Result<(), String>
+    {
+        self.check_not_linked(folder)?;
+        match fs::remove_dir_all(folder) {
+            Err(err) if err.kind() != ErrorKind::NotFound => Err(format!("delete {}: {err}", folder.display())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Replace `source` with a checkout of `commit`. What is there goes first: a run killed in
+    /// the middle leaves half a checkout, or an `index.lock` that makes every later
+    /// `git checkout` fail.
+    fn fresh_checkout(&self, source: &Path, url: &str, commit: &str) -> Result<(), String>
+    {
+        self.delete(source)?;
+        fs::create_dir_all(source).map_err(|err| format!("create {}: {err}", source.display()))?;
+        git(source, &["init", "--quiet"])?;
+        git(source, &["fetch", "--quiet", "--depth=1", url, commit])?;
+        git(source, &["checkout", "--quiet", "--force", "FETCH_HEAD"])?;
+        Ok(())
     }
 
     /// Get the source of `project`, build it, and prepare its program to run.
@@ -343,7 +402,10 @@ impl Folders
         let artifacts = Artifacts::parse(&messages);
 
         let work = self.root.join("work").join(project.name);
-        let _ = fs::remove_dir_all(&work);
+        self.delete(&work).map_err(Obstacle::Broken)?;
+        // The first run measures the first stop without it.
+        let cache = self.root.join("cache").join(project.name);
+        self.delete(&cache).map_err(Obstacle::Broken)?;
         fs::create_dir_all(&work).map_err(|err| Obstacle::Broken(format!("create {}: {err}", work.display())))?;
         let built =
             |found: Option<PathBuf>, what: &str| found.ok_or_else(|| Obstacle::Broken(format!("Cargo reported no {what}")));
@@ -379,7 +441,7 @@ impl Folders
             environment: self.environment(&toolchain),
             stdin: has_stdin.then(|| work.join("stdin")),
             request,
-            cache: self.root.join("cache").join(project.name),
+            cache,
         })
     }
 
@@ -395,13 +457,14 @@ impl Folders
         else {
             // Copied, so that Cargo writes nothing into this repository.
             let copy = self.root.join("src/proc_macro_demo");
-            let _ = fs::remove_dir_all(&copy);
+            self.delete(&copy).map_err(Obstacle::Broken)?;
             output(Command::new("/bin/cp").arg("-R").arg(data.join("proc_macro_demo")).arg(&copy))
                 .map_err(Obstacle::Broken)?;
             return Ok(copy);
         };
         let name = repository.rsplit('/').next().unwrap_or(repository);
         let source = self.root.join("src").join(name);
+        self.check_not_linked(&source).map_err(Obstacle::Broken)?;
         if !is_checkout_of(&source, commit, locked) {
             if offline {
                 return Err(Obstacle::Missing(format!(
@@ -410,7 +473,8 @@ impl Folders
                 )));
             }
             check_free_space(&self.root, project.disk_gb)?;
-            fresh_checkout(&source, &format!("https://github.com/{repository}.git"), commit).map_err(Obstacle::Broken)?;
+            self.fresh_checkout(&source, &format!("https://github.com/{repository}.git"), commit)
+                .map_err(Obstacle::Broken)?;
         }
         if !locked {
             let manifest = source.join(project.manifest);
@@ -422,7 +486,8 @@ impl Folders
     }
 
     /// The environment of every build and program: the corpus's own homes, and none of this
-    /// process's other variables.
+    /// process's other variables. That includes `GIT_DIR` and the like ([`git`]): build scripts
+    /// run `git` too.
     fn environment(&self, toolchain: &Toolchain) -> Vec<(OsString, OsString)>
     {
         let mut path = OsString::from(&toolchain.bin);
@@ -440,10 +505,24 @@ impl Folders
 }
 
 /// Run `git` in `source` without the user's configuration or any hook.
+///
+/// No `GIT_*` variable of this process reaches it. Git sets `GIT_DIR` for what it starts from a
+/// linked worktree (hooks, aliases, `rebase --exec`), and `GIT_DIR` wins over `-C`: these
+/// commands would then change that repository.
 fn git(source: &Path, arguments: &[&str]) -> Result<String, String>
 {
+    let mut command = Command::new("/usr/bin/git");
+    for (name, _) in env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(name);
+        }
+    }
+    if let Some(parent) = source.parent() {
+        // Nor does a repository around the corpus directory, when `source` has no `.git`.
+        command.env("GIT_CEILING_DIRECTORIES", parent);
+    }
     output(
-        Command::new("/usr/bin/git")
+        command
             .arg("-C")
             .arg(source)
             .args(["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false"])
@@ -461,21 +540,6 @@ fn is_checkout_of(source: &Path, commit: &str, locked: bool) -> bool
         && git(source, &["rev-parse", "HEAD"]).is_ok_and(|head| head.trim() == commit)
         && git(source, &["status", "--porcelain", "--untracked-files=no"])
             .is_ok_and(|changes| changes.lines().all(|line| !locked && line.ends_with("Cargo.lock")))
-}
-
-/// Replace `source`, a folder of the corpus directory, with a checkout of `commit`. What is there
-/// goes first: a run killed in the middle leaves half a checkout, or an `index.lock` that makes
-/// every later `git checkout` fail.
-fn fresh_checkout(source: &Path, url: &str, commit: &str) -> Result<(), String>
-{
-    if source.exists() {
-        fs::remove_dir_all(source).map_err(|err| format!("delete {}: {err}", source.display()))?;
-    }
-    fs::create_dir_all(source).map_err(|err| format!("create {}: {err}", source.display()))?;
-    git(source, &["init", "--quiet"])?;
-    git(source, &["fetch", "--quiet", "--depth=1", url, commit])?;
-    git(source, &["checkout", "--quiet", "--force", "FETCH_HEAD"])?;
-    Ok(())
 }
 
 /// An installed Rust toolchain. Its own `cargo` and `rustc` run, whatever is first on `PATH`.

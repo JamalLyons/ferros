@@ -1,13 +1,15 @@
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
+use std::{env, fs};
 
 use serde_json::{Value, json};
 
 use super::drive::{FirstStop, checklist, judge};
 use super::projects::{Expect, PROJECTS, Program, Source};
-use super::{Artifacts, Folders, MARKER, Options, Outcome, fresh_checkout, git, is_checkout_of, row};
+use super::{Artifacts, Folders, MARKER, Options, Outcome, git, is_checkout_of, row};
 use crate::scratch;
 use crate::script::Line;
 
@@ -204,23 +206,67 @@ fn a_row_shows_times_only_when_it_passed()
     );
 }
 
+/// A folder of its own for one test, deleted when the test ends, also by a panic.
+struct Scratch(PathBuf);
+
+impl Scratch
+{
+    fn new() -> Self
+    {
+        Self(scratch::create_dir("ferros-corpus-test"))
+    }
+}
+
+impl Drop for Scratch
+{
+    fn drop(&mut self)
+    {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Run git in `folder` with an empty environment. Not `super::git`: what keeps that one in its
+/// folder is what these tests check.
+fn git_alone(folder: &Path, arguments: &[&str]) -> String
+{
+    let output = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("HOME", folder)
+        .arg("-C")
+        .arg(folder)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{arguments:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// A new repository in `folder` with one commit of these files, and that commit.
+fn repository(folder: &Path, files: &[&str]) -> String
+{
+    fs::create_dir(folder).unwrap();
+    for name in files {
+        fs::write(folder.join(name), "committed\n").unwrap();
+    }
+    git_alone(folder, &["init", "--quiet"]);
+    git_alone(folder, &["add", "."]);
+    git_alone(folder, &["commit", "--quiet", "-m", "one"]);
+    git_alone(folder, &["rev-parse", "HEAD"])
+}
+
 /// A run killed during a checkout leaves `index.lock`, which stops every later one.
 #[test]
 fn a_checkout_recovers_from_a_killed_run()
 {
-    let folder = scratch::create_dir("ferros-corpus-test");
-    let (origin, source) = (folder.join("origin"), folder.join("src"));
-    fs::create_dir(&origin).unwrap();
-    fs::write(origin.join("main.rs"), "fn main() {}\n").unwrap();
-    git(&origin, &["init", "--quiet"]).unwrap();
-    git(&origin, &["add", "main.rs"]).unwrap();
-    let author = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-    git(&origin, &[&author[..], &["commit", "--quiet", "-m", "one"]].concat()).unwrap();
-    let commit = git(&origin, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+    let scratch = Scratch::new();
+    let folders = Folders::at(scratch.0.join("corpus")).unwrap();
+    let (origin, source) = (scratch.0.join("origin"), folders.root.join("src/project"));
+    let commit = repository(&origin, &["main.rs"]);
     let url = origin.to_str().unwrap();
 
     assert!(!is_checkout_of(&source, &commit, true));
-    fresh_checkout(&source, url, &commit).unwrap();
+    folders.fresh_checkout(&source, url, &commit).unwrap();
     assert!(is_checkout_of(&source, &commit, true));
 
     fs::remove_file(source.join("main.rs")).unwrap();
@@ -230,25 +276,152 @@ fn a_checkout_recovers_from_a_killed_run()
         git(&source, &["checkout", "--force", "HEAD"]).is_err(),
         "the lock has no effect"
     );
-    fresh_checkout(&source, url, &commit).unwrap();
+    folders.fresh_checkout(&source, url, &commit).unwrap();
     assert!(is_checkout_of(&source, &commit, true));
-    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Every file below `folder` and what is in it.
+fn contents(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>>
+{
+    let mut found = BTreeMap::new();
+    let mut waiting = vec![folder.to_owned()];
+    while let Some(next) = waiting.pop() {
+        for entry in fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                waiting.push(path);
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                found.insert(path, bytes);
+            }
+        }
+    }
+    found
+}
+
+/// Git sets `GIT_DIR` for what it starts from a linked worktree, such as these tests from a
+/// hook. The test above, run that way, must leave that repository alone. A throwaway one stands
+/// in for it, and only the child process gets the variables.
+#[test]
+fn an_inherited_git_dir_is_not_touched()
+{
+    let scratch = Scratch::new();
+    let mut problems = Vec::new();
+    // Each variable changes how far git gets before it fails, so one set could hide another.
+    for (index, names) in [
+        &["GIT_DIR"][..],
+        &["GIT_DIR", "GIT_WORK_TREE"],
+        &["GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"],
+        &["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"],
+        &[
+            "GIT_DIR",
+            "GIT_COMMON_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+        ],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let other = scratch.0.join(format!("other-{index}"));
+        repository(&other, &["edited.rs", "staged.rs"]);
+        fs::write(other.join("staged.rs"), "staged\n").unwrap();
+        git_alone(&other, &["add", "."]);
+        fs::write(other.join("edited.rs"), "not committed\n").unwrap();
+        let before = contents(&other);
+
+        let git_dir = other.join(".git");
+        let value = |name: &str| match name {
+            "GIT_DIR" | "GIT_COMMON_DIR" => git_dir.clone(),
+            "GIT_INDEX_FILE" => git_dir.join("index"),
+            "GIT_OBJECT_DIRECTORY" => git_dir.join("objects"),
+            "GIT_CONFIG_COUNT" => "1".into(),
+            "GIT_CONFIG_KEY_0" => "core.worktree".into(),
+            _ => other.clone(),
+        };
+        let child = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "corpus::tests::a_checkout_recovers_from_a_killed_run"])
+            .env("TMPDIR", &scratch.0)
+            .envs(names.iter().map(|name| (name, value(name))))
+            .output()
+            .unwrap();
+        let after = contents(&other);
+        let changed: BTreeSet<&Path> = before
+            .keys()
+            .chain(after.keys())
+            .filter(|path| before.get(*path) != after.get(*path))
+            .filter_map(|path| path.strip_prefix(&other).ok())
+            .collect();
+        if !changed.is_empty() {
+            problems.push(format!("{names:?} changed {changed:?}"));
+        }
+        let output = String::from_utf8_lossy(&child.stdout);
+        if !child.status.success() || !output.contains("1 passed") {
+            problems.push(format!("{names:?} made the test fail"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// It deletes folders by name below its directory, so that must be its own.
 #[test]
 fn a_directory_with_other_files_is_refused()
 {
-    let folder = scratch::create_dir("ferros-corpus-test");
-    let own = folder.join("new");
+    let scratch = Scratch::new();
+    let own = scratch.0.join("new");
     assert!(Folders::at(own.clone()).is_ok());
     assert!(own.join(MARKER).is_file());
     assert!(Folders::at(own).is_ok(), "its own directory, again");
 
-    let other = folder.join("other");
+    let other = scratch.0.join("other");
     fs::create_dir_all(other.join("src/just")).unwrap();
     let message = Folders::at(other.clone()).err().unwrap();
     assert!(message.contains("was not made by this command"), "{message}");
     assert_eq!(fs::read_dir(&other).unwrap().count(), 1, "nothing was added");
-    fs::remove_dir_all(&folder).unwrap();
+
+    // One that cannot be listed may have files in it.
+    let mode = |mode| fs::set_permissions(&other, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o300);
+    let unreadable = Folders::at(other.clone());
+    mode(0o700);
+    let message = unreadable.err().unwrap();
+    assert!(message.contains("cannot tell whether"), "{message}");
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 1, "nothing was added");
+}
+
+#[test]
+fn nothing_is_deleted_through_a_symbolic_link()
+{
+    let scratch = Scratch::new();
+    let folders = Folders::at(scratch.0.join("corpus")).unwrap();
+    let theirs = scratch.0.join("theirs");
+    let file = theirs.join("just/main.rs");
+    fs::create_dir_all(theirs.join("just")).unwrap();
+    fs::write(&file, "theirs").unwrap();
+
+    for name in ["src", "work", "cache"] {
+        // The folder itself, then the one it is in.
+        let parent = folders.root.join(name);
+        let folder = parent.join("just");
+        symlink(theirs.join("just"), &folder).unwrap();
+        assert!(folders.delete(&folder).unwrap_err().contains("is a symbolic link"));
+        fs::remove_file(&folder).unwrap();
+        fs::remove_dir(&parent).unwrap();
+        symlink(&theirs, &parent).unwrap();
+        assert!(folders.delete(&folder).unwrap_err().contains("is a symbolic link"));
+        assert!(folders.fresh_checkout(&folder, "nowhere", "HEAD").is_err());
+        // Nothing to delete, but the checkout would go over there.
+        assert!(folders.fresh_checkout(&parent.join("new"), "nowhere", "HEAD").is_err());
+    }
+    assert_eq!(contents(&theirs), BTreeMap::from([(file, b"theirs".to_vec())]));
+
+    for outside in [theirs, folders.root.clone(), folders.root.join("src/../../theirs")] {
+        assert!(folders.delete(&outside).unwrap_err().contains("is not in"), "{outside:?}");
+    }
+    let own = folders.root.join("target/just/debug");
+    fs::create_dir_all(&own).unwrap();
+    folders.delete(&folders.root.join("target/just")).unwrap();
+    folders.delete(&folders.root.join("target/just")).unwrap();
+    assert!(!own.exists());
 }

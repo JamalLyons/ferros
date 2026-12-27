@@ -1613,16 +1613,25 @@ fn a_crash_is_described_in_words()
         let text = crash(&soft_faults, "--write-low");
         let line = soft_faults.marker_line("write_low");
         assert!(
-            text.contains("stopped: memory access fault: cannot access address 0x8, from the code at 0x"),
+            text.contains(
+                "stopped: memory access fault: cannot access address 0x8, where there is no memory, from the code at 0x"
+            ),
             "{text}"
         );
         assert!(text.contains(&format!("soft_faults.c:{line}\n")), "{text}");
-        assert!(text.contains("'continue' stops here again\n"), "{text}");
+        assert!(text.contains("usually stops here again\n"), "{text}");
         assert!(text.contains("process killed by signal 9 (SIGKILL)\n"), "{text}");
 
         let text = crash(&soft_faults, "--jump-null");
-        let jump = "cannot access address 0x0, where the program tried to run code (thread ";
+        let jump = "the program tried to run code at address 0x0, where there is no memory (thread ";
         assert!(text.contains(jump), "{text}");
+        let text = crash(&soft_faults, "--write-read-only");
+        assert!(text.contains(" does not allow this access, from the code at 0x"), "{text}");
+        let text = crash(&soft_faults, "--misaligned");
+        assert!(
+            text.contains(" is not aligned as this instruction needs, from the code at 0x"),
+            "{text}"
+        );
         let text = crash(&soft_faults, "--undefined-instruction");
         assert!(text.contains("stopped: illegal instruction in the code at 0x"), "{text}");
 

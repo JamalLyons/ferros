@@ -21,7 +21,7 @@ use crate::frame::Frame;
 use crate::hex::HexAddress;
 use crate::notice::Notice;
 use crate::payloads::{DeltaFallback, HiddenFrames, PinnedValue};
-use crate::stop::{FaultKind, Stop, StopReason};
+use crate::stop::{FaultCause, FaultKind, Stop, StopReason};
 use crate::variable::{Variable, VariableScope};
 use crate::watchpoint::WatchpointHit;
 
@@ -296,6 +296,9 @@ pub struct AgentStop
     /// For `fault`: the address the program tried to use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fault_address: Option<HexAddress>,
+    /// For `fault`: what was wrong with that access.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_cause: Option<FaultCause>,
     /// For `fault`: the thread ran out of stack.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stack_overflow: bool,
@@ -378,6 +381,7 @@ impl From<&AgentStop> for Stop
         stop.fault_kind.clone_from(&agent.fault_kind);
         stop.signal_name.clone_from(&agent.signal_name);
         stop.fault_address = agent.fault_address;
+        stop.fault_cause.clone_from(&agent.fault_cause);
         stop.stack_overflow = agent.stack_overflow;
         stop.exit_code = agent.exit_code;
         stop.detail.clone_from(&agent.detail);
@@ -477,6 +481,7 @@ impl Stop
             fault_kind: self.fault_kind.clone(),
             signal_name: self.signal_name.clone(),
             fault_address: self.fault_address,
+            fault_cause: self.fault_cause.clone(),
             stack_overflow: self.stack_overflow,
             exit_code: self.exit_code,
             detail: self.detail.clone(),

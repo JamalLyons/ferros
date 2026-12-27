@@ -179,6 +179,7 @@ fn stopped_bodies_follow_the_design_mapping()
             kind,
             detail: "native reason".into(),
             address,
+            cause: None,
             stack_overflow,
         });
         assert_eq!(fault.reason, StoppedReason::Exception);
@@ -187,7 +188,7 @@ fn stopped_bodies_follow_the_design_mapping()
     let address = Some(Address::new(0x8));
     assert_eq!(
         fault(FaultKind::MemoryAccess, address, false),
-        "memory access fault: cannot access address 0x8"
+        "memory access fault: the access to address 0x8 failed"
     );
     assert_eq!(
         fault(FaultKind::MemoryAccess, address, true),

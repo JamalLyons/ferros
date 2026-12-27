@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use ferros_controller::{
-    Address, BuildIdentity, CoroutineState, FaultKind, FrameKind, ImageRole, LoadedImage, ProcessOwnership, StopEvent,
-    Target,
+    Address, BuildIdentity, CoroutineState, FaultCause, FaultKind, FrameKind, ImageRole, LoadedImage, ProcessOwnership,
+    StopEvent, Target,
 };
 
 use super::*;
@@ -211,6 +211,7 @@ fn each_stop_reason_is_in_words()
                 kind: FaultKind::MemoryAccess,
                 detail: "EXC_BAD_ACCESS".to_owned(),
                 address: None,
+                cause: None,
                 stack_overflow: false,
             },
             "STOPPED  fault: EXC_BAD_ACCESS",
@@ -221,9 +222,10 @@ fn each_stop_reason_is_in_words()
                 kind: FaultKind::MemoryAccess,
                 detail: "EXC_BAD_ACCESS".into(),
                 address: Some(Address::new(8)),
+                cause: Some(FaultCause::Unmapped),
                 stack_overflow: false,
             },
-            "STOPPED  fault: cannot access 0x8",
+            "STOPPED  fault: no memory at 0x8",
         ),
         (
             StopEvent::Fault {
@@ -231,6 +233,7 @@ fn each_stop_reason_is_in_words()
                 kind: FaultKind::MemoryAccess,
                 detail: "EXC_BAD_ACCESS".into(),
                 address: Some(Address::new(0x4000)),
+                cause: None,
                 stack_overflow: true,
             },
             "STOPPED  stack overflow",
@@ -241,6 +244,7 @@ fn each_stop_reason_is_in_words()
                 kind: FaultKind::IllegalInstruction,
                 detail: "EXC_BAD_INSTRUCTION".into(),
                 address: None,
+                cause: None,
                 stack_overflow: false,
             },
             "STOPPED  illegal instruction",

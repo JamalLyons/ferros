@@ -339,6 +339,7 @@ fn a_crashed_thread_is_marked_with_what_happened()
         kind: FaultKind::MemoryAccess,
         detail: String::new(),
         address: Some(Address::from(0x4000)),
+        cause: None,
         stack_overflow,
     };
     for (event, mark) in [

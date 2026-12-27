@@ -110,7 +110,7 @@ pub use error::{ErrorCode, ErrorDetail, ErrorObject};
 pub use frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
 pub use hex::{HexAddress, HexFrameId};
 pub use notice::{Notice, NoticeCode};
-pub use stop::{FaultKind, SourcePosition, Stop, StopBundle, StopReason};
+pub use stop::{FaultCause, FaultKind, SourcePosition, Stop, StopBundle, StopReason};
 pub use variable::{Variable, VariableScope};
 pub use watchpoint::{Watchpoint, WatchpointDeleted, WatchpointHit, WatchpointsList};
 

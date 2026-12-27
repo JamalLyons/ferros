@@ -20,7 +20,7 @@
 
 use std::time::{Duration, Instant};
 
-use ferros_controller::{FaultKind, ImageRole, ProcessOwnership, StopEvent, Target};
+use ferros_controller::{FaultCause, FaultKind, ImageRole, ProcessOwnership, StopEvent, Target};
 use ferros_protocol::HexAddress;
 pub use ferros_protocol::stop::SignalNames;
 use ratatui::style::Style;
@@ -337,8 +337,18 @@ fn event_reason(model: &Model, signals: SignalNames, event: &StopEvent) -> Strin
             stack_overflow: true, ..
         } => "stack overflow".to_owned(),
         StopEvent::Fault {
-            address: Some(address), ..
-        } => format!("fault: cannot access {}", HexAddress::from(*address)),
+            address: Some(address),
+            cause,
+            ..
+        } => {
+            let address = HexAddress::from(*address);
+            match cause {
+                Some(FaultCause::Unmapped) => format!("fault: no memory at {address}"),
+                Some(FaultCause::NotPermitted) => format!("fault: access to {address} not allowed"),
+                Some(FaultCause::Misaligned) => format!("fault: misaligned access to {address}"),
+                _ => format!("fault: access to {address} failed"),
+            }
+        }
         StopEvent::Fault {
             kind: kind @ (FaultKind::IllegalInstruction | FaultKind::Arithmetic),
             ..

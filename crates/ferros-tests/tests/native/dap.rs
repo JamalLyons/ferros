@@ -599,7 +599,7 @@ fn a_crash_says_what_went_wrong()
             (
                 fixture!("soft_faults"),
                 "--write-low",
-                "memory access fault: cannot access address 0x8",
+                "memory access fault: cannot access address 0x8, where there is no memory",
             ),
             (
                 fixture!("crashes"),

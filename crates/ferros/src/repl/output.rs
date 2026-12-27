@@ -36,8 +36,8 @@ use ferros_protocol::payloads::{
 use ferros_protocol::stop::{describe_fault, describe_signal};
 use ferros_protocol::{
     AsyncBacktrace, AsyncFrame, AsyncTaskChains, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation,
-    BreakpointSite, CoroutineState, Disassembly, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
-    StopReason, Variable, Watchpoint,
+    BreakpointSite, CoroutineState, Disassembly, FaultCause, Frame, FrameKind, HexAddress, ResponseData, SourcePosition,
+    Stop, StopReason, Variable, Watchpoint,
 };
 
 use crate::notices;
@@ -633,10 +633,20 @@ fn signal_text(stop: &Stop) -> String
 /// known, told apart from the address of the code that used it.
 fn fault_head(stop: &Stop) -> String
 {
-    let fault = describe_fault(stop.fault_kind.as_ref(), stop.fault_address, stop.stack_overflow);
+    let fault = describe_fault(
+        stop.fault_kind.as_ref(),
+        stop.fault_address,
+        stop.fault_cause.as_ref(),
+        stop.stack_overflow,
+    );
     match (stop.pc, stop.fault_address) {
         (Some(pc), Some(address)) if pc == address && !stop.stack_overflow => {
-            format!("stopped: {fault}, where the program tried to run code")
+            let why = match &stop.fault_cause {
+                Some(FaultCause::Unmapped) => ", where there is no memory",
+                Some(FaultCause::NotPermitted) => ", in memory that does not allow it",
+                _ => "",
+            };
+            format!("stopped: memory access fault: the program tried to run code at address {address}{why}")
         }
         (Some(pc), None) => format!("stopped: {fault} in the code at {pc}"),
         (Some(pc), Some(_)) => format!("stopped: {fault}, from the code at {pc}"),
@@ -644,13 +654,14 @@ fn fault_head(stop: &Stop) -> String
     }
 }
 
-/// `text`, then what to do about the fault of `stop`: resuming only repeats it.
+/// `text`, then what to do about the fault of `stop`: resuming repeats it, which fails
+/// again unless another thread changed the memory.
 fn with_retry_hint(mut text: String, stop: &Stop) -> String
 {
     if stop.stack_overflow {
         text.push_str("\n  the usual cause is a function that keeps calling itself; 'bt 20' shows the latest calls");
     }
-    text.push_str("\n  the program cannot get past this: 'continue' stops here again");
+    text.push_str("\n  'continue' tries the same instruction again and usually stops here again");
     text
 }
 
@@ -1412,47 +1423,86 @@ mod tests
         );
     }
 
-    /// A crash says which address it could not access apart from where the code is, and what
-    /// resuming does.
+    /// A crash says which address it could not access and why, apart from where the code is,
+    /// and what resuming does.
     #[test]
     fn faults_tell_the_bad_address_from_the_code_address()
     {
         use ferros_protocol::FaultKind;
-        const HINT: &str = "\n  the program cannot get past this: 'continue' stops here again";
-        let fault = |kind, pc: Option<u64>, address: Option<u64>, stack_overflow| {
+        const HINT: &str = "'continue' tries the same instruction again and usually stops here again";
+        type Case = (Option<u64>, Option<u64>, Option<FaultCause>, &'static str);
+        const CASES: &[Case] = &[
+            (
+                Some(0x10),
+                Some(0x8),
+                Some(FaultCause::Unmapped),
+                "cannot access address 0x8, where there is no memory, from the code at 0x10",
+            ),
+            (
+                Some(0x10),
+                Some(0x8),
+                Some(FaultCause::NotPermitted),
+                "the memory at address 0x8 does not allow this access, from the code at 0x10",
+            ),
+            (
+                Some(0x10),
+                Some(0x9),
+                Some(FaultCause::Misaligned),
+                "address 0x9 is not aligned as this instruction needs, from the code at 0x10",
+            ),
+            (
+                Some(0x10),
+                Some(0x8),
+                None,
+                "the access to address 0x8 failed, from the code at 0x10",
+            ),
+            (None, Some(0x8), None, "the access to address 0x8 failed"),
+            (
+                Some(0),
+                Some(0),
+                Some(FaultCause::Unmapped),
+                "the program tried to run code at address 0x0, where there is no memory",
+            ),
+            (
+                Some(0x8),
+                Some(0x8),
+                Some(FaultCause::NotPermitted),
+                "the program tried to run code at address 0x8, in memory that does not allow it",
+            ),
+            (Some(0x8), Some(0x8), None, "the program tried to run code at address 0x8"),
+        ];
+        let stop = |kind, pc: Option<u64>, address: Option<u64>, cause: Option<&FaultCause>| {
             let mut stop = Stop::new(StopReason::Fault);
             stop.thread_id = Some(7);
             stop.fault_kind = Some(kind);
             stop.pc = pc.map(HexAddress);
             stop.fault_address = address.map(HexAddress);
-            stop.stack_overflow = stack_overflow;
-            describe_stop(&stop)
+            stop.fault_cause = cause.cloned();
+            stop
         };
+        for (pc, address, cause, expected) in CASES {
+            assert_eq!(
+                describe_stop(&stop(FaultKind::MemoryAccess, *pc, *address, cause.as_ref())),
+                format!("stopped: memory access fault: {expected} (thread 7)\n  {HINT}")
+            );
+        }
         assert_eq!(
-            fault(FaultKind::MemoryAccess, Some(0x10), Some(0x8), false),
-            format!("stopped: memory access fault: cannot access address 0x8, from the code at 0x10 (thread 7){HINT}")
+            describe_stop(&stop(FaultKind::IllegalInstruction, Some(0x10), None, None)),
+            format!("stopped: illegal instruction in the code at 0x10 (thread 7)\n  {HINT}")
         );
-        assert_eq!(
-            fault(FaultKind::MemoryAccess, Some(0x0), Some(0x0), false),
-            format!(
-                "stopped: memory access fault: cannot access address 0x0, where the program tried to run code (thread \
-                 7){HINT}"
-            )
+        let mut overflow = stop(
+            FaultKind::MemoryAccess,
+            Some(0x10),
+            Some(0x4000),
+            Some(&FaultCause::NotPermitted),
         );
+        overflow.stack_overflow = true;
         assert_eq!(
-            fault(FaultKind::MemoryAccess, None, Some(0x8), false),
-            format!("stopped: memory access fault: cannot access address 0x8 (thread 7){HINT}")
-        );
-        assert_eq!(
-            fault(FaultKind::IllegalInstruction, Some(0x10), None, false),
-            format!("stopped: illegal instruction in the code at 0x10 (thread 7){HINT}")
-        );
-        assert_eq!(
-            fault(FaultKind::MemoryAccess, Some(0x10), Some(0x4000), true),
+            describe_stop(&overflow),
             format!(
                 "stopped: stack overflow: the thread used all of its stack and cannot access address 0x4000 past its end, \
                  from the code at 0x10 (thread 7)\n  the usual cause is a function that keeps calling itself; 'bt 20' \
-                 shows the latest calls{HINT}"
+                 shows the latest calls\n  {HINT}"
             )
         );
     }

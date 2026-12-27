@@ -4,6 +4,8 @@
 
 pub mod arm64;
 #[cfg(target_os = "macos")]
+pub mod bad_call;
+#[cfg(target_os = "macos")]
 pub mod cargo_program;
 pub mod control;
 #[cfg(target_os = "macos")]

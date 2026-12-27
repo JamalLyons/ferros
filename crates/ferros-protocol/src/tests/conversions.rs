@@ -60,6 +60,7 @@ fn stop_from_a_fault()
         kind: CoreFaultKind::Arithmetic,
         detail: "div".into(),
         address: None,
+        cause: None,
         stack_overflow: false,
     });
     assert_eq!(
@@ -73,6 +74,7 @@ fn stop_from_a_fault()
         kind: CoreFaultKind::MemoryAccess,
         detail: "guard".into(),
         address: Some(Address::new(0x4000)),
+        cause: None,
         stack_overflow: true,
     });
     assert_eq!(
@@ -114,6 +116,7 @@ fn stop_from_every_stop_event()
                 kind: CoreFaultKind::IllegalInstruction,
                 detail: "udf".into(),
                 address: None,
+                cause: None,
                 stack_overflow: false,
             },
             StopReason::Fault,

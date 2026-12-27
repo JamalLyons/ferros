@@ -96,6 +96,14 @@
 //! known only there); a caller frame never uses it. There is no stack-scan heuristic: a
 //! frame is either derived from unwind information or not produced.
 //!
+//! ## A pc outside code
+//!
+//! An innermost frame at an address that is not executable, or that is in an image but in no
+//! function known there (constants can share the executable part of an image with its code),
+//! may have got there by a call to a bad address, with nothing run since. When the
+//! instructions prove it (`bad_call`), the caller is the link register, with `sp` and `fp`
+//! unchanged; the frame-pointer chain would skip it. Without the proof, the other rules.
+//!
 //! ## Registers in caller frames
 //!
 //! A caller frame keeps the known callee-saved registers selected by its
@@ -162,6 +170,7 @@
 //! - [DWARF 5, section 6.4 Call Frame Information](https://dwarfstd.org/doc/DWARF5.pdf)
 //! - [gimli crate documentation](https://docs.rs/gimli/latest/gimli/)
 
+mod bad_call;
 mod cfi;
 mod walk;
 
@@ -322,7 +331,9 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         // into frames already walked, so it is not taken.
         let mut moved_down = false;
 
-        while trace.frames.len() < max_frames && cursor.regs.pc != Address::ZERO {
+        // A thread can be stopped at address 0 (a call through a null pointer); as a return
+        // address it ends the walk, in `accept`.
+        while trace.frames.len() < max_frames {
             let lookup = self.lookup_address(&cursor);
             let symbolication = self.symbols.symbolicate(lookup);
             let signal = self
@@ -394,7 +405,13 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     fn step(&self, cursor: &Cursor, lookup: Address, cfa: &mut Option<Address>) -> Option<UnwindStep>
     {
         let step = match self.symbols.image_for_address(lookup) {
-            Some(image) => self.image_step(&image, cursor, lookup, cfa),
+            // Constants can share the executable part of an image with its code.
+            Some(image) => match self.symbols.symbolicate(lookup) {
+                None if !cursor.is_caller => self.bad_call_step(cursor),
+                _ => None,
+            }
+            .or_else(|| self.image_step(&image, cursor, lookup, cfa)),
+            None if self.is_outside_code(cursor) => self.bad_call_step(cursor).or_else(|| self.frame_pointer_step(cursor)),
             None => self.symbol_table_step(cursor).or_else(|| self.frame_pointer_step(cursor)),
         }?;
         self.accept(cursor, step)

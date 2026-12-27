@@ -8,7 +8,7 @@ use ferros_core::{StopEvent, ThreadId};
 use serde::{Deserialize, Serialize};
 
 use crate::hex::HexAddress;
-use crate::stop::{FaultKind, SignalNames, describe_fault, describe_signal};
+use crate::stop::{FaultCause, FaultKind, SignalNames, describe_fault, describe_signal};
 
 /// The DAP id of `thread`: its raw value reinterpreted as `i64`.
 #[must_use]
@@ -112,10 +112,16 @@ impl StoppedEventBody
                 kind,
                 detail,
                 address,
+                cause,
                 stack_overflow,
                 ..
             } => {
-                let mut text = describe_fault(Some(&FaultKind::from(*kind)), address.map(HexAddress::from), *stack_overflow);
+                let mut text = describe_fault(
+                    Some(&FaultKind::from(*kind)),
+                    address.map(HexAddress::from),
+                    cause.and_then(FaultCause::from_core).as_ref(),
+                    *stack_overflow,
+                );
                 // The operating system's own words, for a fault the text says nothing more about.
                 let plain = matches!(
                     kind,

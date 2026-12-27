@@ -610,6 +610,7 @@ fn continue_after_a_fault_prints_its_kind_and_passes_no_signal()
         kind: FaultKind::MemoryAccess,
         detail: "native reason".into(),
         address: None,
+        cause: None,
         stack_overflow: false,
     }));
     mock.script(MockStop::new(StopEvent::Exited { code: 0 }));

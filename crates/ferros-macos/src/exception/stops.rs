@@ -513,6 +513,7 @@ mod tests
                 kind: FaultKind::MemoryAccess,
                 detail: "EXC_BAD_ACCESS".into(),
                 address: None,
+                cause: None,
                 stack_overflow: false,
             },
             &mut state,

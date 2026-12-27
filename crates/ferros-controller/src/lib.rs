@@ -194,7 +194,7 @@
 //! - Spawning and errors: `Session`, `RecordingBackend`, `DebuggerError`, `Result`, `BackendError`.
 //! - Targets ([`Target::Launch`]): `LaunchSpec`, `StdioSpec`, `Environment`,
 //!   `ProcessGroup`, `ProcessId`, `DetachMode`.
-//! - Status and stops: `SessionState`, `ProcessOwnership`, `StopEvent`, `FaultKind`,
+//! - Status and stops: `SessionState`, `ProcessOwnership`, `StopEvent`, `FaultKind`, `FaultCause`,
 //!   `ThreadId`, `SourcePosition`.
 //! - Breakpoints: `BreakpointLocation`, `BreakpointSite`, `BreakpointHit`, `HitCondition`,
 //!   `LogicalBreakpoint`, `LogicalBreakpointId`, `LogpointMessage`, `LogCollect`,
@@ -272,9 +272,9 @@ pub use ferros_core::values::{Query, QueryValue};
 pub use ferros_core::{
     Address, Architecture, AsyncFrame, AsyncFrameVariables, AsyncTask, AsyncTaskState, AsyncTasks, BackendError,
     BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, CheckStatus, ChildKind, CompareOp, CoroutineState,
-    DebuggerError, DetachMode, DiagnosticReport, DisassembledInstruction, Environment, FaultKind, FerrosInfo, FormatOptions,
-    FormattedValue, FrameId, FrameKind, FrameOrigin, FrameRegisters, FunctionSymbol, HitCondition, ImageRole, LaunchSpec,
-    LoadedImage, LogCollect, LogMessage, LogRun, LogSample, LogSeries, LogicalBreakpoint, LogicalBreakpointId,
+    DebuggerError, DetachMode, DiagnosticReport, DisassembledInstruction, Environment, FaultCause, FaultKind, FerrosInfo,
+    FormatOptions, FormattedValue, FrameId, FrameKind, FrameOrigin, FrameRegisters, FunctionSymbol, HitCondition, ImageRole,
+    LaunchSpec, LoadedImage, LogCollect, LogMessage, LogRun, LogSample, LogSeries, LogicalBreakpoint, LogicalBreakpointId,
     LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS, MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY, MAX_PAGE,
     MemoryPermissions, MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, Path, PathError, ProcessGroup, ProcessId,
     ProcessOwnership, REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation, Result, Session,

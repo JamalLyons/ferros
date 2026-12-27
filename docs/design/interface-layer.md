@@ -327,12 +327,13 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `fault_kind` | `string \| null` | For `"fault"`: `"memory_access"`, `"illegal_instruction"`, `"arithmetic"`, or `"other"` (`FaultKind`). |
 | `exit_code` | `i32 \| null` | Process exit status for `"exited"`. |
 | `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`), or the decoded panic message for `"panic"`. The new program's path for `"exec"`. For `"killed"`, why, when ferros knows more than the signal. |
-| `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. For `"panic"`, `"interrupted"` and `"fault"`, the innermost frame in the program's own code when `pc` is not in it. |
+| `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. For `"panic"`, `"interrupted"` and `"fault"`, the innermost frame in the program's own code when `pc` is not in it. `null` for a `"fault"` at an address that is not code, unless a call provably went there: then it is the call. |
 | `source_line` | `string \| null` | The raw source line text, trailing whitespace trimmed, when `location.file` is absolute and readable; `null` otherwise. Unlike the REPL, JSON does not prefix the line number. |
 | `watchpoint` | `object` | For `"watchpoint"`: `{ "id": u64, "expression": string, "hit_count": u64, "old": string, "new": string }`, the watchpoint and the value before and after the access. Absent otherwise. |
 | `stop` | `u64` | The session's number for this stop. Absent when unknown. |
 | `signal_name` | `string` | The name of `signal` on the debugged machine (`"SIGSEGV"`). Absent when there is no signal or no name for it. Added after v1 shipped. |
 | `fault_address` | `string` | For `"fault"`: hex address the program tried to use, when the hardware reported one. `pc` is the address of the code that did it. Absent otherwise. Added after v1 shipped. |
+| `fault_cause` | `string` | For `"fault"` with a `fault_address`: `"unmapped"` (no memory there), `"not_permitted"` (the memory does not allow this access) or `"misaligned"` (`FaultCause`). Absent when the operating system did not say. Added after v1 shipped. |
 | `stack_overflow` | `bool` | For `"fault"`: `true` when the thread ran out of stack; `fault_kind` stays `"memory_access"`. Absent otherwise, which also covers "ferros cannot tell". Added after v1 shipped. |
 | `notices` | `Notice[]` | Warnings about this stop and the variables it brings along ([Notices](#notices-1452)). Absent when there is nothing to say. |
 

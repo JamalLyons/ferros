@@ -94,9 +94,15 @@ pub fn describe_signal(signal: i32, name: Option<&str>) -> String
 }
 
 /// A fault in words, without the address of the code: `stack overflow: ...`, `memory access
-/// fault: cannot access address 0x8`, or the name of `kind` when no address is known.
+/// fault: cannot access address 0x8, where there is no memory`, or the name of `kind` when no
+/// address is known.
 #[must_use]
-pub fn describe_fault(kind: Option<&FaultKind>, address: Option<HexAddress>, stack_overflow: bool) -> String
+pub fn describe_fault(
+    kind: Option<&FaultKind>,
+    address: Option<HexAddress>,
+    cause: Option<&FaultCause>,
+    stack_overflow: bool,
+) -> String
 {
     if stack_overflow {
         return match address {
@@ -112,9 +118,18 @@ pub fn describe_fault(kind: Option<&FaultKind>, address: Option<HexAddress>, sta
         Some(FaultKind::Arithmetic) => "arithmetic fault",
         Some(FaultKind::Other | FaultKind::Unrecognized(_)) | None => "fault",
     };
-    match address {
-        Some(address) => format!("{name}: cannot access address {address}"),
-        None => name.to_owned(),
+    let Some(address) = address else {
+        return name.to_owned();
+    };
+    match cause {
+        Some(FaultCause::Unmapped) => format!("{name}: cannot access address {address}, where there is no memory"),
+        Some(FaultCause::NotPermitted) => {
+            format!("{name}: the memory at address {address} does not allow this access")
+        }
+        Some(FaultCause::Misaligned) => {
+            format!("{name}: address {address} is not aligned as this instruction needs")
+        }
+        Some(FaultCause::Unrecognized(_)) | None => format!("{name}: the access to address {address} failed"),
     }
 }
 
@@ -145,6 +160,37 @@ impl From<ferros_core::FaultKind> for FaultKind
             ferros_core::FaultKind::IllegalInstruction => Self::IllegalInstruction,
             ferros_core::FaultKind::Arithmetic => Self::Arithmetic,
             _ => Self::Other,
+        }
+    }
+}
+
+/// Why a bad memory access failed (`fault_cause`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaultCause
+{
+    /// There is no memory at the address.
+    Unmapped,
+    /// The memory does not allow this kind of access.
+    NotPermitted,
+    /// The address is not aligned as the instruction needs.
+    Misaligned,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
+}
+
+impl FaultCause
+{
+    /// The contract's name for `cause`; `None` for one the contract does not name yet.
+    #[must_use]
+    pub fn from_core(cause: ferros_core::FaultCause) -> Option<Self>
+    {
+        match cause {
+            ferros_core::FaultCause::Unmapped => Some(Self::Unmapped),
+            ferros_core::FaultCause::NotPermitted => Some(Self::NotPermitted),
+            ferros_core::FaultCause::Misaligned => Some(Self::Misaligned),
+            _ => None,
         }
     }
 }
@@ -240,6 +286,9 @@ pub struct Stop
     /// `pc` is the address of the code that did it (added after v1 shipped; readers of v1
     /// ignore it).
     pub fault_address: Option<HexAddress>,
+    /// For `fault`: what was wrong with the access to `fault_address`, when the operating
+    /// system said (added after v1 shipped; readers of v1 ignore it).
+    pub fault_cause: Option<FaultCause>,
     /// For `fault`: the thread ran out of stack. Absent, meaning no or not known, unless
     /// `true` (added after v1 shipped; readers of v1 ignore it).
     pub stack_overflow: bool,
@@ -326,6 +375,8 @@ struct StopV1
     pub signal_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fault_address: Option<HexAddress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_cause: Option<FaultCause>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stack_overflow: bool,
     #[serde(flatten, deserialize_with = "read_bundle", skip_serializing_if = "Option::is_none")]
@@ -411,6 +462,7 @@ impl Stop
             notices: Vec::new(),
             signal_name: None,
             fault_address: None,
+            fault_cause: None,
             stack_overflow: false,
             bundle: None,
             agent: None,
@@ -515,12 +567,14 @@ impl From<&StopEvent> for Stop
                 kind,
                 detail,
                 address,
+                cause,
                 stack_overflow,
                 ..
             } => Self {
                 fault_kind: Some(FaultKind::from(*kind)),
                 detail: Some(detail.clone()),
                 fault_address: address.map(HexAddress::from),
+                fault_cause: cause.and_then(FaultCause::from_core),
                 stack_overflow: *stack_overflow,
                 ..Self::new(StopReason::Fault)
             },

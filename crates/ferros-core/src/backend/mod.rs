@@ -129,8 +129,8 @@ use std::time::Duration;
 
 pub use capture::{CaptureEndpoints, CapturedInput, CapturedStream, OutputHandoff, StdioCapture, StreamProbe};
 pub use types::{
-    DetachMode, Environment, FaultKind, HardwareWatchpoint, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage,
-    ProcessGroup, ResumeRequest, StdioSpec, StopEvent, ThreadAction, WatchAccess,
+    DetachMode, Environment, FaultCause, FaultKind, HardwareWatchpoint, ImageLoadNotifier, ImageRole, LaunchSpec,
+    LoadedImage, ProcessGroup, ResumeRequest, StdioSpec, StopEvent, ThreadAction, WatchAccess,
 };
 
 use crate::arch::Arch;
@@ -824,6 +824,7 @@ mod tests
                     kind: FaultKind::MemoryAccess,
                     detail: "x".into(),
                     address: None,
+                    cause: None,
                     stack_overflow: false,
                 },
                 Some(t),

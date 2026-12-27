@@ -18,6 +18,8 @@
 // - `--write-guard`: a store to the guard area below the stack by a thread that has nearly
 //   all of its stack left.
 // - `--write-guard-deep`: the same by a thread with less than a page of stack left.
+// - `--wild-index`: the same through a computed offset from the stack pointer.
+// - `--misaligned`: an atomic load that needs an aligned address, from readable memory.
 // - `--protected-local`: a store to a page of a local array that the program protected.
 //
 // With `--handler-once`, `main` installs a counting SIGUSR1 handler (marker `in_handler`),
@@ -268,6 +270,18 @@ static int crash(const char *mode)
     }
     if (strcmp(mode, "--write-guard-deep") == 0) {
         return write_guard_deep(stack_end());
+    }
+    if (strcmp(mode, "--wild-index") == 0) {
+        __asm__ volatile("mov x8, sp\n"
+                         "sub x9, %0, x8\n"
+                         "str wzr, [sp, x9]\n" ::"r"(stack_end() - 16) : "x8", "x9", "memory");
+        return 0;
+    }
+    if (strcmp(mode, "--misaligned") == 0) {
+        static _Alignas(16) char bytes[32];
+        unsigned long value;
+        __asm__ volatile("ldaxr %0, [%1]" : "=r"(value) : "r"(bytes + 13));
+        return value != 0;
     }
     if (strcmp(mode, "--protected-local") == 0) {
         return write_protected_local();

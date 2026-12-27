@@ -94,6 +94,8 @@ pub enum StopEvent
         /// [`MemoryAccess`](FaultKind::MemoryAccess) fault when the hardware reported one.
         /// This is not the address of the code that did it, which is the thread's pc.
         address: Option<Address>,
+        /// What was wrong with the access to `address`, when the operating system said.
+        cause: Option<FaultCause>,
         /// The thread ran out of stack: `address` is in the guard area of this thread's own
         /// stack and the thread was extending the stack there. `false` when the platform
         /// cannot tell.
@@ -211,6 +213,21 @@ pub enum FaultKind
     Arithmetic,
     /// A synchronous fault the adapter does not classify further.
     Other,
+}
+
+/// Why the access of a [`MemoryAccess`](FaultKind::MemoryAccess) fault failed.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FaultCause
+{
+    /// There is no memory at the address.
+    Unmapped,
+    /// There is memory, but not for this kind of access: a write to read-only memory, code
+    /// run from data, or any access to a protected page.
+    NotPermitted,
+    /// The instruction needs an aligned address and this one is not. The memory itself may be
+    /// fine.
+    Misaligned,
 }
 
 impl std::fmt::Display for FaultKind

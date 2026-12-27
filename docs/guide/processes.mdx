@@ -59,7 +59,7 @@ On relaunch, after an exit or a `kill`, `file:line` and function breakpoints are
 stopped: breakpoint 1 at 0x100000f2c (thread 8963)
 stopped: step at 0x100000f30 (thread 8963)
 stopped: signal 11 (SIGSEGV) (thread 8963)
-stopped: memory access fault: cannot access address 0x8, from the code at 0x100000f40 (thread 8963)
+stopped: memory access fault: cannot access address 0x8, where there is no memory, from the code at 0x100000f40 (thread 8963)
 stopped: panic: index out of bounds at src/main.rs:14 (thread 8963)
 stopped: watchpoint 1: counter (thread 8963)
 stopped: interrupted
@@ -80,13 +80,24 @@ stopped: watchpoint 1: counter (thread 8963)
 When the program uses memory it may not use, it stops where that happened, before the crash ends it:
 
 ```ferros
-stopped: memory access fault: cannot access address 0x8, from the code at 0x100000f40 (thread 8963)
+stopped: memory access fault: cannot access address 0x8, where there is no memory, from the code at 0x100000f40 (thread 8963)
   my_app::main at /Users/dev/my_app/src/main.rs:8
   8          unsafe { *(8 as *mut u32) = 1 }
-  the program cannot get past this: 'continue' stops here again
+  'continue' tries the same instruction again and usually stops here again
 ```
 
 The two addresses are different things. The first is the memory the program tried to read or write: an address near `0x0`, as here, usually means a null pointer. The second is where the code that did it is. The function and line below are the innermost ones in your own code, so a crash inside a library call shows the line that made the call.
+
+What Ferros says about the address depends on what was wrong:
+
+| Message | Meaning |
+| --- | --- |
+| `cannot access address 0x8, where there is no memory` | Nothing is there. |
+| `the memory at address 0x… does not allow this access` | Something is there, but it cannot be used this way, such as writing to a string literal. |
+| `address 0x… is not aligned as this instruction needs` | The memory may be fine, but an atomic or similar instruction needs an address that is a multiple of its size. |
+| `the program tried to run code at address 0x…` | A bad function pointer was called. The line below is the call. |
+
+If the program jumped to a bad address without a call that Ferros can recognize, as after its stack was overwritten, no function or line is shown.
 
 A thread that runs out of stack gets a message of its own:
 
@@ -95,12 +106,12 @@ stopped: stack overflow: the thread used all of its stack and cannot access addr
   my_app::recurse at /Users/dev/my_app/src/main.rs:3
   3      if n == u64::MAX { 0 } else { recurse(n + 1) + a[3] }
   the usual cause is a function that keeps calling itself; 'bt 20' shows the latest calls
-  the program cannot get past this: 'continue' stops here again
+  'continue' tries the same instruction again and usually stops here again
 ```
 
 Ferros says so only when it is sure: the address must be in the protected area at the end of that thread's own stack, and the thread must have been adding to the stack. A program that manages stacks of its own, as some coroutine libraries do, gets `memory access fault` instead.
 
-`continue` runs the same instruction again, so the program stops at the same place. A handler the program has for `SIGSEGV` or `SIGBUS` does not run for a crash that Ferros stops at.
+`continue` tries the same instruction again. It usually fails again, so the program stops at the same place, unless another thread has made the memory usable in the meantime. A handler the program has for `SIGSEGV` or `SIGBUS` does not run for a crash that Ferros stops at.
 
 ### Signals
 

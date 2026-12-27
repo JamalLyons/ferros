@@ -7,7 +7,7 @@ use crate::error::{ErrorCode, ErrorDetail, ErrorObject};
 use crate::frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
 use crate::hex::{HexAddress, HexFrameId};
 use crate::payloads::{Output, OutputStream};
-use crate::stop::{FaultKind, SourcePosition, Stop, StopReason};
+use crate::stop::{FaultCause, FaultKind, SourcePosition, Stop, StopReason};
 use crate::variable::{Variable, VariableScope};
 
 #[test]
@@ -67,12 +67,13 @@ fn stop_signal_fault_exit()
     );
     let overflow = Stop {
         fault_address: Some(HexAddress(0x4000)),
+        fault_cause: Some(FaultCause::NotPermitted),
         stack_overflow: true,
         ..fault
     };
     golden(
         &overflow,
-        r#"{"reason":"fault","terminal":false,"thread_id":7,"pc":"0x10","breakpoint_id":null,"signal":null,"suppressed":null,"fault_kind":"memory_access","exit_code":null,"detail":"bad access","location":null,"source_line":null,"fault_address":"0x4000","stack_overflow":true}"#,
+        r#"{"reason":"fault","terminal":false,"thread_id":7,"pc":"0x10","breakpoint_id":null,"signal":null,"suppressed":null,"fault_kind":"memory_access","exit_code":null,"detail":"bad access","location":null,"source_line":null,"fault_address":"0x4000","fault_cause":"not_permitted","stack_overflow":true}"#,
     );
     let exited = Stop {
         exit_code: Some(3),

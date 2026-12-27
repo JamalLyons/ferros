@@ -69,6 +69,7 @@ pub(crate) fn stop_event_from_exception(
         kind,
         detail: format!("{name}, codes {codes:?}"),
         address: None,
+        cause: None,
         stack_overflow: false,
     };
     match exception as u32 {
@@ -94,6 +95,7 @@ pub(crate) fn stop_event_from_exception(
                 kind: FaultKind::MemoryAccess,
                 detail: format!("EXC_BAD_ACCESS, codes {codes:?}"),
                 address: address.map(Address::from),
+                cause: access_cause(codes[0]),
                 stack_overflow: address.is_some_and(fault_is_stack_overflow),
             }
         }
@@ -127,10 +129,25 @@ fn accessed_address(codes: [i64; 2]) -> Option<u64>
 {
     /// Below every `EXC_ARM_*` code: a `kern_return_t`.
     const FIRST_ARM_CODE: i64 = 0x100;
-    /// `EXC_ARM_DA_ALIGN` from `<mach/arm/exception.h>`.
-    const EXC_ARM_DA_ALIGN: i64 = 0x101;
     let [code, address] = codes;
     ((1..FIRST_ARM_CODE).contains(&code) || code == EXC_ARM_DA_ALIGN).then(|| address.cast_unsigned())
+}
+
+/// `EXC_ARM_DA_ALIGN` from `<mach/arm/exception.h>`.
+const EXC_ARM_DA_ALIGN: i64 = 0x101;
+
+/// What the first code of an `EXC_BAD_ACCESS` says about the access. `None` for a code that
+/// says something else, such as `KERN_MEMORY_ERROR` for a file that got shorter.
+fn access_cause(code: i64) -> Option<FaultCause>
+{
+    const INVALID_ADDRESS: i64 = libc::KERN_INVALID_ADDRESS as i64;
+    const PROTECTION_FAILURE: i64 = libc::KERN_PROTECTION_FAILURE as i64;
+    match code {
+        INVALID_ADDRESS => Some(FaultCause::Unmapped),
+        PROTECTION_FAILURE => Some(FaultCause::NotPermitted),
+        EXC_ARM_DA_ALIGN => Some(FaultCause::Misaligned),
+        _ => None,
+    }
 }
 
 /// Unix signal exception code from `<mach/exception_types.h>`.
@@ -166,6 +183,25 @@ mod tests
                 address, stack_overflow, ..
             } => (address.map(|address| address.value()), stack_overflow),
             other => panic!("not a fault: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_first_code_says_what_was_wrong_with_the_access()
+    {
+        const CAUSES: &[(i64, Option<FaultCause>)] = &[
+            (1, Some(FaultCause::Unmapped)),
+            (2, Some(FaultCause::NotPermitted)),
+            (0x101, Some(FaultCause::Misaligned)),
+            // KERN_MEMORY_ERROR and EXC_ARM_PAC_FAIL.
+            (10, None),
+            (0x105, None),
+        ];
+        for (code, expected) in CAUSES {
+            let StopEvent::Fault { cause, .. } = event(EXC_BAD_ACCESS, None, [*code, 0x1001]) else {
+                panic!("not a fault");
+            };
+            assert_eq!(cause, *expected, "{code:#x}");
         }
     }
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::backend::{BackendError, FaultKind, StopEvent};
+use crate::backend::{BackendError, FaultCause, FaultKind, StopEvent};
 use crate::types::{Address, ThreadId};
 
 /// Serializable representation of [`FaultKind`].
@@ -31,6 +31,43 @@ impl From<FaultKind> for TraceFaultKind
             FaultKind::IllegalInstruction => Self::IllegalInstruction,
             FaultKind::Arithmetic => Self::Arithmetic,
             FaultKind::Other => Self::Other,
+        }
+    }
+}
+
+/// Serializable representation of [`FaultCause`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceFaultCause
+{
+    /// No memory at the address.
+    Unmapped,
+    /// Memory that does not allow the access.
+    NotPermitted,
+    /// An address that is not aligned as the instruction needs.
+    Misaligned,
+}
+
+impl From<FaultCause> for TraceFaultCause
+{
+    fn from(cause: FaultCause) -> Self
+    {
+        match cause {
+            FaultCause::Unmapped => Self::Unmapped,
+            FaultCause::NotPermitted => Self::NotPermitted,
+            FaultCause::Misaligned => Self::Misaligned,
+        }
+    }
+}
+
+impl From<TraceFaultCause> for FaultCause
+{
+    fn from(cause: TraceFaultCause) -> Self
+    {
+        match cause {
+            TraceFaultCause::Unmapped => Self::Unmapped,
+            TraceFaultCause::NotPermitted => Self::NotPermitted,
+            TraceFaultCause::Misaligned => Self::Misaligned,
         }
     }
 }
@@ -105,6 +142,9 @@ pub enum TraceStopEvent
         /// Address the program tried to use, if the hardware reported one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         address: Option<u64>,
+        /// Why the access failed, if known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<TraceFaultCause>,
         /// The thread ran out of stack.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stack_overflow: bool,
@@ -176,12 +216,14 @@ impl From<&StopEvent> for TraceStopEvent
                 kind,
                 detail,
                 address,
+                cause,
                 stack_overflow,
             } => Self::Fault {
                 thread: thread.raw(),
                 kind: (*kind).into(),
                 detail: detail.clone(),
                 address: address.map(|address| address.value()),
+                cause: cause.map(Into::into),
                 stack_overflow: *stack_overflow,
             },
             StopEvent::Interrupted { thread } => Self::Interrupted {
@@ -234,12 +276,14 @@ impl From<TraceStopEvent> for StopEvent
                 kind,
                 detail,
                 address,
+                cause,
                 stack_overflow,
             } => Self::Fault {
                 thread: ThreadId::new(thread),
                 kind: kind.into(),
                 detail,
                 address: address.map(Address::new),
+                cause: cause.map(Into::into),
                 stack_overflow,
             },
             TraceStopEvent::Interrupted { thread } => Self::Interrupted {

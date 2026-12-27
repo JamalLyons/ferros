@@ -6,8 +6,9 @@ use std::process::Stdio;
 
 use ferros_protocol::payloads::OutputStream;
 use ferros_protocol::{
-    ErrorCode, EventData, FaultKind, HexAddress, Message, Notice, NoticeCode, ResponseData, Stop, StopReason,
+    ErrorCode, EventData, FaultKind, Frame, HexAddress, Message, Notice, NoticeCode, ResponseData, Stop, StopReason,
 };
+use ferros_tests::bad_call::BadCall;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stale_source::StaleSource;
 use ferros_tests::variable_info::VariableInfo;
@@ -801,6 +802,118 @@ fn missing_variable_information_is_a_notice()
             };
             assert_eq!(locals.variables, [], "debug = {level}");
             assert_eq!(locals.notices, notices, "debug = {level}");
+        }
+    });
+}
+
+/// The stop of `built` run with `args`, and its backtrace.
+fn stop_and_backtrace(t: &TestContext, built: &BadCall, args: &[&str]) -> (Stop, Vec<Frame>)
+{
+    let commands = ["continue", "backtrace"];
+    let out = transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], args, &commands, None);
+    let (mut stop, mut frames) = (None, None);
+    for message in parse_messages(&out.stdout) {
+        if let Message::Response(response) = message {
+            match response.data {
+                ResponseData::Stop(data) => stop = Some(data),
+                ResponseData::Backtrace(data) => frames = Some(data.frames),
+                _ => {}
+            }
+        }
+    }
+    (stop.expect("a stop"), frames.expect("a backtrace"))
+}
+
+/// `stop` and `frames`, one line each, for a failed assertion.
+fn describe(stop: &Stop, frames: &[Frame]) -> String
+{
+    let mut text = format!("{stop:?}\n");
+    for frame in frames {
+        let place = place(
+            frame.function.as_deref(),
+            frame.location.as_ref().and_then(|location| location.line),
+        );
+        std::fmt::Write::write_fmt(&mut text, format_args!("{} {place:?}\n", frame.pc)).expect("write to a string");
+    }
+    text
+}
+
+/// Addresses that hold no code: unmapped, null, and three kinds of data. A constant (`data`) is
+/// next to the code, in memory that may be run; its bytes are no instruction.
+const NOT_CODE: &[&str] = &["21474836480", "0", "heap", "data", "writable"];
+
+/// Where a tail call of a bad pointer is reported, by optimization level: function and marker.
+const TAIL_CALLS: &[(&str, &str, &str)] = &[("0", "app::tail_start", "tail"), ("3", "app::load", "load_tail")];
+
+/// `app::call_start` and its line, from a stop's or a frame's names.
+fn place(function: Option<&str>, line: Option<u32>) -> (String, u32)
+{
+    (function.unwrap_or("?").to_owned(), line.unwrap_or(0))
+}
+
+/// Issue #1401: a call through a bad function pointer is reported at the function that made
+/// it, in the stop, the backtrace and the selected frame. Its frame is not on the frame-pointer
+/// chain, which names its caller instead.
+#[test]
+fn a_call_through_a_bad_pointer_is_reported_where_it_was_made()
+{
+    run(|t| {
+        for opt_level in ["0", "3"] {
+            let built = BadCall::build(t, opt_level);
+            for &address in NOT_CODE {
+                let args = ["call", address];
+                let (stop, frames) = stop_and_backtrace(t, &built, &args);
+                let context = describe(&stop, &frames);
+                assert_eq!(stop.reason, StopReason::Fault, "{context}");
+                let expected = if address == "data" { None } else { stop.pc };
+                assert_eq!(stop.fault_address, expected, "{context}");
+                let location = stop.location.as_ref().expect(&context);
+                let made = ("app::call_start".to_owned(), built.line("call"));
+                assert_eq!(place(location.function.as_deref(), location.line), made, "{context}");
+
+                assert_eq!((Some(frames[0].pc), &frames[0].function), (stop.pc, &None), "{context}");
+                let shown: Vec<_> = frames[1..]
+                    .iter()
+                    .map(|frame| {
+                        let line = frame.location.as_ref().and_then(|location| location.line);
+                        place(frame.function.as_deref(), line)
+                    })
+                    .collect();
+                assert_eq!(shown[0], made, "{context}");
+                assert_eq!(shown[1], ("app::load".to_owned(), built.line("load_call")), "{context}");
+                assert_eq!(shown[2].0, "app::main", "{context}");
+                assert!(frames[1].selected, "{context}");
+            }
+        }
+    });
+}
+
+/// Issue #1401: a tail call leaves no frame, so the stop is where the function that made it
+/// was called; a jump that is no call has no known origin, and the stop names no place rather
+/// than a wrong one.
+#[test]
+fn a_jump_to_a_bad_address_names_no_wrong_place()
+{
+    run(|t| {
+        for (opt_level, function, marker) in TAIL_CALLS {
+            let built = BadCall::build(t, opt_level);
+            for address in ["21474836480", "0"] {
+                let (stop, frames) = stop_and_backtrace(t, &built, &["tail", address]);
+                let context = describe(&stop, &frames);
+                let location = stop.location.as_ref().expect(&context);
+                assert_eq!(
+                    place(location.function.as_deref(), location.line),
+                    ((*function).to_owned(), built.line(marker)),
+                    "{context}"
+                );
+                assert_eq!(frames[1].function.as_deref(), Some(*function), "{context}");
+            }
+            for address in ["21474836480", "0", "data"] {
+                let (stop, frames) = stop_and_backtrace(t, &built, &["jump", address]);
+                let context = describe(&stop, &frames);
+                assert_eq!(stop.location, None, "{context}");
+                assert!(frames[0].selected, "{context}");
+            }
         }
     });
 }

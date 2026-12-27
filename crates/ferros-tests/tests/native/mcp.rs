@@ -647,6 +647,7 @@ fn an_mcp_client_sees_why_the_program_crashed()
             );
             let stop = client.call_ok("continue", &json!({"view": view}));
             assert_eq!(stop["stopped"]["fault_address"], "0x8", "{stop}");
+            assert_eq!(stop["stopped"]["fault_cause"], "unmapped", "{stop}");
             assert!(stop["stopped"].get("stack_overflow").is_none(), "{stop}");
             client.call_ok("quit", &json!({}));
 

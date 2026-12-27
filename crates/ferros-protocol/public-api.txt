@@ -41,6 +41,7 @@ pub ferros_protocol::agent::AgentStop::delta_fallback: core::option::Option<ferr
 pub ferros_protocol::agent::AgentStop::detail: core::option::Option<alloc::string::String>
 pub ferros_protocol::agent::AgentStop::exit_code: core::option::Option<i32>
 pub ferros_protocol::agent::AgentStop::fault_address: core::option::Option<ferros_protocol::hex::HexAddress>
+pub ferros_protocol::agent::AgentStop::fault_cause: core::option::Option<ferros_protocol::stop::FaultCause>
 pub ferros_protocol::agent::AgentStop::fault_kind: core::option::Option<ferros_protocol::stop::FaultKind>
 pub ferros_protocol::agent::AgentStop::frames: core::option::Option<alloc::vec::Vec<ferros_protocol::agent::AgentFrame>>
 pub ferros_protocol::agent::AgentStop::function: core::option::Option<alloc::string::String>
@@ -1471,6 +1472,13 @@ pub ferros_protocol::payloads::ValueChildrenPage::total: core::option::Option<us
 impl ferros_protocol::payloads::ValueChildrenPage
 pub fn ferros_protocol::payloads::ValueChildrenPage::with_stop(self, u64) -> Self
 pub mod ferros_protocol::stop
+pub enum ferros_protocol::stop::FaultCause
+pub ferros_protocol::stop::FaultCause::Misaligned
+pub ferros_protocol::stop::FaultCause::NotPermitted
+pub ferros_protocol::stop::FaultCause::Unmapped
+pub ferros_protocol::stop::FaultCause::Unrecognized(alloc::string::String)
+impl ferros_protocol::stop::FaultCause
+pub fn ferros_protocol::stop::FaultCause::from_core(ferros_core::backend::types::FaultCause) -> core::option::Option<Self>
 pub enum ferros_protocol::stop::FaultKind
 pub ferros_protocol::stop::FaultKind::Arithmetic
 pub ferros_protocol::stop::FaultKind::IllegalInstruction
@@ -1512,6 +1520,7 @@ pub ferros_protocol::stop::Stop::bundle: core::option::Option<alloc::boxed::Box<
 pub ferros_protocol::stop::Stop::detail: core::option::Option<alloc::string::String>
 pub ferros_protocol::stop::Stop::exit_code: core::option::Option<i32>
 pub ferros_protocol::stop::Stop::fault_address: core::option::Option<ferros_protocol::hex::HexAddress>
+pub ferros_protocol::stop::Stop::fault_cause: core::option::Option<ferros_protocol::stop::FaultCause>
 pub ferros_protocol::stop::Stop::fault_kind: core::option::Option<ferros_protocol::stop::FaultKind>
 pub ferros_protocol::stop::Stop::location: core::option::Option<ferros_protocol::stop::SourcePosition>
 pub ferros_protocol::stop::Stop::notices: alloc::vec::Vec<ferros_controller::notices::Notice>
@@ -1557,7 +1566,7 @@ pub ferros_protocol::stop::StopBundle::operands: core::option::Option<alloc::vec
 pub ferros_protocol::stop::StopBundle::pins: core::option::Option<alloc::vec::Vec<ferros_protocol::payloads::PinnedValue>>
 impl ferros_protocol::stop::StopBundle
 pub fn ferros_protocol::stop::StopBundle::is_empty(&self) -> bool
-pub fn ferros_protocol::stop::describe_fault(core::option::Option<&ferros_protocol::stop::FaultKind>, core::option::Option<ferros_protocol::hex::HexAddress>, bool) -> alloc::string::String
+pub fn ferros_protocol::stop::describe_fault(core::option::Option<&ferros_protocol::stop::FaultKind>, core::option::Option<ferros_protocol::hex::HexAddress>, core::option::Option<&ferros_protocol::stop::FaultCause>, bool) -> alloc::string::String
 pub fn ferros_protocol::stop::describe_signal(i32, core::option::Option<&str>) -> alloc::string::String
 pub type ferros_protocol::stop::SignalNames = fn(i32) -> core::option::Option<&'static str>
 pub mod ferros_protocol::variable
@@ -1705,6 +1714,13 @@ pub fn ferros_protocol::envelope::EventData::from_controller(&ferros_controller:
 pub fn ferros_protocol::envelope::EventData::with_signal_name(self, ferros_protocol::stop::SignalNames) -> Self
 pub enum ferros_protocol::EventKind
 pub ferros_protocol::EventKind::Event
+pub enum ferros_protocol::FaultCause
+pub ferros_protocol::FaultCause::Misaligned
+pub ferros_protocol::FaultCause::NotPermitted
+pub ferros_protocol::FaultCause::Unmapped
+pub ferros_protocol::FaultCause::Unrecognized(alloc::string::String)
+impl ferros_protocol::stop::FaultCause
+pub fn ferros_protocol::stop::FaultCause::from_core(ferros_core::backend::types::FaultCause) -> core::option::Option<Self>
 pub enum ferros_protocol::FaultKind
 pub ferros_protocol::FaultKind::Arithmetic
 pub ferros_protocol::FaultKind::IllegalInstruction
@@ -2068,6 +2084,7 @@ pub ferros_protocol::Stop::bundle: core::option::Option<alloc::boxed::Box<ferros
 pub ferros_protocol::Stop::detail: core::option::Option<alloc::string::String>
 pub ferros_protocol::Stop::exit_code: core::option::Option<i32>
 pub ferros_protocol::Stop::fault_address: core::option::Option<ferros_protocol::hex::HexAddress>
+pub ferros_protocol::Stop::fault_cause: core::option::Option<ferros_protocol::stop::FaultCause>
 pub ferros_protocol::Stop::fault_kind: core::option::Option<ferros_protocol::stop::FaultKind>
 pub ferros_protocol::Stop::location: core::option::Option<ferros_protocol::stop::SourcePosition>
 pub ferros_protocol::Stop::notices: alloc::vec::Vec<ferros_controller::notices::Notice>

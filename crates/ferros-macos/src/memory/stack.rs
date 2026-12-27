@@ -11,8 +11,8 @@
 //!
 //! An address in the guard is not enough: a program can compute one by mistake with plenty
 //! of stack left. [`is_stack_overflow`] also asks that the thread was extending its stack,
-//! and says no when it is not sure (a stack the program mapped itself, for example, has no
-//! tag).
+//! and says no when it is not sure: a stack the program mapped itself has no tag, and an
+//! address computed by adding a register to `sp` can be a wild index.
 
 use std::ffi::CStr;
 use std::ops::Range;
@@ -100,7 +100,8 @@ fn is_guard(region: &RegionInfo) -> bool
 /// has the value from before the push.
 ///
 /// Loads and stores have bit 27 set and bit 25 clear, and their base register in bits 5 to 9,
-/// where 31 is `sp` (Arm Architecture Reference Manual, C4.1 "A64 instruction set encoding").
+/// where 31 is `sp`. A register is added to the base when bits 27 to 29 and 21 are set and bit
+/// 24 is clear (Arm Architecture Reference Manual, C4.1 "A64 instruction set encoding").
 fn accesses_through_sp(task: mach_port_t, pc: Address) -> bool
 {
     let Ok(bytes) = read_memory(task, pc, 4) else {
@@ -110,7 +111,11 @@ fn accesses_through_sp(task: mach_port_t, pc: Address) -> bool
         return false;
     };
     let instruction = u32::from_le_bytes(bytes);
-    instruction & (1 << 27 | 1 << 25) == 1 << 27 && instruction >> 5 & 0x1f == 31
+    let load_or_store = instruction & (1 << 27 | 1 << 25) == 1 << 27;
+    let through_sp = instruction >> 5 & 0x1f == 31;
+    // `[sp, x9]`: a program computed the offset, so the address says nothing about the stack.
+    let register_offset = instruction & (0b111 << 27 | 1 << 24 | 1 << 21) == 0b111 << 27 | 1 << 21;
+    load_or_store && through_sp && !register_offset
 }
 
 /// Whether `pc` is in `___chkstk_darwin`, the libpthread function that C and C++ code calls

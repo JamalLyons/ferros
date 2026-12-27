@@ -5,9 +5,12 @@
 pub mod arm64;
 pub mod control;
 #[cfg(target_os = "macos")]
+pub mod corpus;
+#[cfg(target_os = "macos")]
 pub mod dap_client;
 
 pub mod fixture;
+pub mod generated;
 pub mod golden;
 #[cfg(target_os = "macos")]
 pub mod harness;
@@ -17,6 +20,8 @@ mod isolation;
 #[cfg(target_os = "macos")]
 pub mod relative_paths;
 pub mod scratch;
+#[cfg(target_os = "macos")]
+pub mod script;
 #[cfg(target_os = "macos")]
 mod staging;
 #[cfg(target_os = "macos")]

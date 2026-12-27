@@ -682,6 +682,42 @@ doctor *ARGS:
 oracle *ARGS:
     @sh tools/ferros-dev/run.sh oracle "$@"
 
+# Generated programs whose every variable ferros must read correctly at opt-level 0, 1, 2, 3
+# and s: `ferros-check generated` (crates/ferros-tests/src/generated/). `just test-integration`
+# checks the first program; this checks eight, about 46,000 values, in under a minute with
+# the programs built. Fails on a wrong value, a timeout, and more missing or unavailable
+# variables than crates/ferros-tests/golden/generated/baseline.txt records. Options:
+# `just generated-check --help` (`--seeds 1-50`, `--toolchain beta`, `--bless`).
+# See "Generated programs" in crates/ferros-tests/README.md.
+# Check what ferros reads in generated programs at five optimization levels
+[positional-arguments]
+generated-check *ARGS:
+    #!/usr/bin/env sh
+    set -eu
+    FERROS_BIN=$(sh scripts/permits.sh sh tools/ferros-dev/run.sh signed-ferros)
+    export FERROS_BIN
+    target_dir="${CARGO_TARGET_DIR:-target}"
+    sh scripts/permits.sh cargo build --quiet -p ferros-tests --features check-commands --bin ferros-check
+    exec sh tools/ferros-dev/run.sh reap --watch --prefix "$target_dir" -- \
+        sh scripts/permits.sh "$target_dir/debug/ferros-check" generated "$@"
+
+# Clones 13 open-source projects at pinned commits, builds them one at a time, debugs each with
+# a release build of ferros, and prints one row per project with the time to its first stop:
+# `ferros-check corpus` (crates/ferros-tests/src/corpus/). Runs other people's code and needs the
+# network, about 16 GB and ten minutes the first time; never part of `just check` or CI.
+# Everything stays in ~/Library/Caches/ferros-corpus. Options: `just corpus --help`
+# (`--only ripgrep,bat`, `--offline`, `--list`). See "Project corpus" in CONTRIBUTING.md.
+# Build pinned open-source projects and debug each one (slow; needs the network)
+[positional-arguments]
+corpus *ARGS:
+    #!/usr/bin/env sh
+    set -eu
+    FERROS_BIN=$(sh scripts/permits.sh sh tools/ferros-dev/run.sh signed-ferros --release)
+    export FERROS_BIN
+    target_dir="${CARGO_TARGET_DIR:-target}"
+    sh scripts/permits.sh cargo build --quiet -p ferros-tests --features check-commands --bin ferros-check
+    exec sh scripts/permits.sh "$target_dir/debug/ferros-check" corpus "$@"
+
 # Measure ferros's peak RSS and footprint, CPU and wall time on fixed fixture scenarios
 # (launch to a breakpoint, backtrace, steps), median and [min-max] over --runs (default 5);
 # writes target/bench/bench.json and compares with tools/ferros-dev/baselines/bench.json.

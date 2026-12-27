@@ -109,6 +109,8 @@ Tests run under [cargo-nextest](https://nexte.st), configured in `.config/nextes
 | `just test-integration` | The integration tests, which launch real fixture programs and debug them. |
 | `just test-affected` | Only the unit and integration tests that your changes since `trunk` can affect. |
 | `just test-crate ferros-core` | One crate's tests. |
+| `just generated-check` | What Ferros reads in generated programs at five optimization levels; the integration tests cover the first of them ([details](crates/ferros-tests/README.md#generated-programs)). |
+| `just corpus` | Real open-source projects, slow and not part of `just check` ([Project corpus](#project-corpus)). |
 
 Both `just test` and `just test-integration` print nothing for passing tests. Set `VERBOSE=1` to see every test.
 
@@ -347,6 +349,48 @@ Each run starts from the seeds in `fuzz/corpus/<target>` and writes new inputs t
 They read a checked-in sample image, `crates/ferros-core/benches/data/sample.mock` (64 compilation units and 2,048 functions in the neutral mock object format), and launch nothing, so they run on any OS without the debugger entitlement. `benches/micro/sample.rs` generates the sample. A run fails if the checked-in bytes no longer match, and `FERROS_BENCH_REGENERATE=1 just bench-micro` rewrites them.
 
 Extra arguments go to divan, either a name filter (`just bench-micro line_lookup`) or options (`--sample-count 500`). There is no baseline and it is not a CI gate: compare two commits on the same quiet machine. To measure whole debugger sessions instead, use [`just bench`](#bench).
+
+<a id="project-corpus"></a>
+## Project corpus
+
+`just corpus` answers "does Ferros still work on real programs?". It clones 13 open-source projects at pinned commits (ripgrep, bat, mini-redis, axum, rust-analyzer, ruff, rayon, rusqlite, pyo3, egui, heapless, just, and a small procedural-macro workspace), builds them one at a time, and debugs each with a release build of Ferros. Run it before a release and after a large engine change. It is not part of `just check` or CI.
+
+```bash
+just corpus                       # every row
+just corpus --only ripgrep,bat    # some rows
+just corpus --offline             # download nothing
+just corpus --list                # the rows and their commits
+```
+
+Each row stops at a breakpoint, checks the function, the backtrace and some variables (their values too, where the row's input or the project's source says what they are), steps, runs to further breakpoints, and lets the program end. The table shows `ok`, `FAILED` with the reasons, or `not run` when the project needs something this Mac does not have, such as a Rust toolchain. It exits 1 unless every row is `ok`. Egui's row opens a window for a moment.
+
+**It runs other people's code.** Building a project runs its build scripts. They get their own Cargo home and home directory and none of your environment variables, but that is no sandbox.
+
+**Disk and time.** Sources, crates, builds and Ferros's cache for them are in `~/Library/Caches/ferros-corpus` (`FERROS_CORPUS_DIR` overrides it): about 16 GB. Nothing else is there, so delete the directory to get the space back. The command deletes and replaces folders in it, so it refuses a directory with files in it that it did not make. A row whose disk space would leave less than 10 GB free is not run. The first run takes about ten minutes; later ones, with everything built, about one and a half.
+
+**First-stop times.** `cold` is from starting Ferros to the first stop with its debug-info cache empty, as after a build; `warm` is the same again. The command applies no limit, because the times depend on the machine. The v0.1 goal (C8 in [#1388](https://github.com/JamalLyons/ferros/issues/1388)) is 15 s cold and 5 s warm for a dev build of about 200 MB on an M4 Mac, which is rust-analyzer's row.
+
+Recorded on 2026-12-27 on an M4 Mac (10 cores, 16 GB, macOS 27.2.1), with little else running:
+
+| Project | Program | Cold | Warm |
+|---|---|---|---|
+| ripgrep | 17 MB | 1.76 s | 0.45 s |
+| ripgrep-release | 7 MB | 2.04 s | 0.59 s |
+| bat | 38 MB | 3.86 s | 0.91 s |
+| mini-redis | 16 MB | 1.80 s | 0.47 s |
+| axum | 18 MB | 1.94 s | 0.47 s |
+| rust-analyzer | 222 MB | 10.66 s | 3.50 s |
+| ruff | 60 MB | 5.00 s | 2.04 s |
+| rayon | 19 MB | 2.05 s | 0.47 s |
+| rusqlite | 12 MB | 1.04 s | 0.33 s |
+| pyo3 | 1 MB | 0.39 s | 0.13 s |
+| egui | 27 MB | 9.33 s | 1.95 s |
+| heapless | 4 MB | 0.41 s | 0.16 s |
+| just | 30 MB | 3.12 s | 0.81 s |
+| proc-macro | 1 MB | 0.34 s | 0.19 s |
+| build-script | 1 MB | 0.15 s | 0.08 s |
+
+The rows are in `crates/ferros-tests/src/corpus/projects.rs`. Projects without a `Cargo.lock` of their own use one from `crates/ferros-tests/corpus/locks/`.
 
 <a id="parallel-worktrees"></a>
 ## Parallel worktrees

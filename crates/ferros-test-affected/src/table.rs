@@ -63,6 +63,7 @@ const RPC_AREAS: &[&str] = &[
     "cli_json",
     "cli_rpc",
     "error_remedies",
+    "generated_programs",
     "harness",
     "launch_errors",
     "lifecycle",
@@ -259,6 +260,12 @@ fn code(path: &str) -> Row
     integration(path)
 }
 
+/// The unit tests of `ferros-tests`: the binary id is the package's name.
+fn binary_of_the_library() -> Filter
+{
+    Filter::Binary("ferros-tests".to_owned())
+}
+
 /// Integration tests: the edited area. A helper shared between areas runs its users.
 fn integration(path: &str) -> Row
 {
@@ -287,6 +294,13 @@ fn integration(path: &str) -> Row
         ["tests", "exceptions.rs"] => Row::Tests(vec![binary("exceptions")]),
         ["tests", "images.rs"] => Row::Tests(vec![binary("images")]),
         ["tests", "replay_common", ..] | ["traces", ..] => Row::Tests(vec![binary("portable"), areas(&["replay"])]),
+        ["golden", "generated", ..] => Row::Tests(vec![
+            // The library's own tests read these files too.
+            binary_of_the_library(),
+            areas(&["generated_programs"]),
+        ]),
+        // What `just corpus` builds. The library's tests check that every lock file is there.
+        ["corpus", ..] => Row::Tests(vec![binary_of_the_library()]),
         ["golden", "values", ..] => Row::Tests(vec![areas(&["values", "values_*"])]),
         // The harness and fixtures, and any path nobody has mapped.
         _ => Row::Everything,
@@ -406,6 +420,15 @@ mod tests
         assert_eq!(
             names(&row("crates/ferros-tests/golden/values/x.txt")),
             native("values|values_.*")
+        );
+        let baseline = names(&row("crates/ferros-tests/golden/generated/baseline.txt"));
+        assert!(
+            baseline.contains("binary_id(=ferros-tests)") && baseline.contains(&native("generated_programs")),
+            "{baseline}"
+        );
+        assert_eq!(
+            names(&row("crates/ferros-tests/corpus/locks/rayon.lock")),
+            "binary_id(=ferros-tests)"
         );
         assert_eq!(row("scripts/tests/new.sh"), Row::Scripts);
         for path in ["src/choose.rs", "tests/cli.rs", "sample/kinds.jsonl"] {

@@ -100,6 +100,7 @@ just kill-fixtures
 Contents of the reference sections: [Fixtures](#fixtures) · [Marker Convention](#marker-convention) ·
 [Running the integration tests](#running-the-integration-tests) (signing, environment switches) ·
 [Golden files](#golden-files) (`FERROS_BLESS=1`) ·
+[Generated programs](#generated-programs) (optimized code) ·
 [Writing an integration test](#writing-an-integration-test) (launch variants, per-area test notes) ·
 [Tests without a real process](#tests-without-a-real-process) ·
 [Debug-info regressions](#debug-info-regressions)
@@ -419,6 +420,57 @@ Normalize volatile values before calling `assert_golden`:
   `normalize_transcript`.
 - Fixture line numbers that could shift when a fixture is edited should be replaced with marker
   placeholders (for example `<line:callee_locals>`) rather than committed as raw numbers.
+
+## Generated programs
+
+`src/generated/program.rs` writes a Rust program from a seed: functions that compute locals of
+several types in three stages and print them. Ferros stops at every stage and at every call of
+`emit`, reads every variable, and each value is compared with what the variable really holds.
+Tests written by hand do not cover this: optimized code moves variables between registers,
+expressions and stack slots. About a third of the locals are computed and never printed, so the
+optimizer may drop them. What they hold comes from a second, unoptimized build of the same source
+(`--cfg truth`) that prints them too.
+
+| Command | What it checks |
+|---|---|
+| `just test-integration` | Seed 1 at `opt-level` 0, 1, 2, 3 and `s` (`tests/native/generated_programs.rs`; `build.rs` compiles it) |
+| `just generated-check` | Seeds 1 to 8, the same way. For a change to how values are found or read |
+| `just generated-check --seeds 1-50` | More programs. Seeds above 8 have no recorded counts, and their compiler errors are not listed, so read the output |
+| `just generated-check --toolchain beta` | The same programs built by another installed toolchain. No recorded counts and no excused values, so expect some failures and read the output |
+
+It fails on:
+
+- a wrong value that is not a known compiler error (below). For the first few, `just
+  generated-check` prints what LLDB shows there;
+- fewer readings or fewer values than `golden/generated/baseline.txt` records for that program and
+  level, which is what a stop that does not come looks like, or more variables unavailable or
+  missing from the list. The counts belong to the pinned compiler's release, so another one's are
+  not compared;
+- a known compiler error that no longer occurs (a note for one whose value differs between runs, since
+  it can be right by chance);
+- a timeout, a command that fails, or a program that does not reach its end.
+
+After a deliberate change to the generator, the pinned compiler, or what ferros can read, record
+the counts again with `just generated-check --bless` and review the diff. It never records a wrong
+value.
+
+**Wrong debug info.** The compiler's debug info is itself wrong now and then, and then every
+debugger shows a wrong value. `golden/generated/compiler_errors.txt` lists those readings, one a
+line: program, level, stage, stop and hit, variable, and the value shown. Any other wrong value
+fails. Where the value is whatever the stack held before, it differs between runs and the line has
+`*` instead: there, every value is accepted at that one stop.
+
+A wrong value is a ferros bug until shown otherwise. To add a line, show from `dwarfdump` and the
+disassembly that the location list is wrong at that address, and that LLDB reads the same value.
+`just generated-check` prints the line to add, with a `?` where the kind of error goes
+(`src/generated/compiler_errors.rs` explains them).
+
+The file is for one compiler release, named on its `rustc` line. With a new pinned compiler every
+wrong value fails: set that line to the new release, run `just generated-check`, remove the lines it
+reports as gone, check the values it reports as new, then `--bless`.
+
+The other command, `just corpus`, debugs real projects:
+[Project corpus](../../CONTRIBUTING.md#project-corpus).
 
 ## Debuggee toolchains
 

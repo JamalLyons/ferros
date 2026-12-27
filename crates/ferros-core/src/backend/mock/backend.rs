@@ -6,7 +6,8 @@ use super::script::Race;
 use super::{MockBackend, MockCall, MockState, invalid_state, unknown_thread};
 use crate::arch::{Arch, Arm64};
 use crate::backend::{
-    Backend, BackendError, BackendResult, DetachMode, LaunchSpec, LoadedImage, ResumeRequest, StopEvent, ThreadAction,
+    Backend, BackendError, BackendResult, DetachMode, HardwareWatchpoint, LaunchSpec, LoadedImage, ResumeRequest, StopEvent,
+    ThreadAction,
 };
 use crate::types::{Address, Architecture, MemoryRegion, MemoryRegionId, ProcessId, Registers, ThreadId};
 
@@ -346,6 +347,28 @@ impl Backend for MockBackend
         let inner = self.lock();
         inner.require_stopped("image_load_notifier")?;
         Ok(inner.image_load_notifier)
+    }
+
+    fn watchpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        self.lock().debug_slots("watchpoint_slots", 0)
+    }
+
+    fn set_watchpoints(&mut self, watchpoints: &[HardwareWatchpoint]) -> BackendResult<()>
+    {
+        self.lock().debug_slots("set_watchpoints", watchpoints.len()).map(|_| ())
+    }
+
+    fn hardware_breakpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        self.lock().debug_slots("hardware_breakpoint_slots", 0)
+    }
+
+    fn set_hardware_breakpoints(&mut self, addresses: &[Address]) -> BackendResult<()>
+    {
+        self.lock()
+            .debug_slots("set_hardware_breakpoints", addresses.len())
+            .map(|_| ())
     }
 
     fn architecture(&self) -> Architecture

@@ -101,6 +101,7 @@ mod panics;
 mod passed_signals;
 mod replaced_program;
 mod stack;
+mod stale_traps;
 mod statics;
 mod step_closures;
 mod stepping;
@@ -221,6 +222,8 @@ pub struct Session
     /// Signals passed on without a stop, those waiting for delivery and the run they cut
     /// short (see `passed_signals`).
     passing: passed_signals::Passing,
+    /// Traps removed from the program whose stops may still come (see `stale_traps`).
+    removed_traps: stale_traps::RemovedTraps,
     /// A failure to put back what a resume the backend refused had changed, kept until the
     /// refused stop is taken (see `Session::refusal`).
     refusal_cleanup: Option<DebuggerError>,
@@ -467,6 +470,7 @@ impl Session
             step_filter: StepFilter::Std,
             deferred_error: None,
             stale_step: None,
+            removed_traps: stale_traps::RemovedTraps::default(),
             carried_signals: Vec::new(),
             passing: passed_signals::Passing::default(),
             refusal_cleanup: None,
@@ -750,6 +754,7 @@ impl Session
         self.stale_step = None;
         self.carried_signals.clear();
         self.passing.clear_process();
+        self.removed_traps.clear();
         self.last_signal_taken = false;
         self.refusal_cleanup = None;
         self.detach_intent = None;

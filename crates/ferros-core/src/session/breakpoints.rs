@@ -482,6 +482,8 @@ impl Session
     {
         let BreakpointPayload::Software { original_bytes } = &entry.payload;
         self.write_backend_memory(entry.info.address, original_bytes)?;
+        // Every way a trap leaves memory comes here, so its late stop is known for what it is.
+        self.removed_traps.note(entry.info.address);
         // With its trap gone, a stopped handler cannot return to it as a rendezvous; a
         // trap enabled there later counts its hits.
         if self

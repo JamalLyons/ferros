@@ -51,15 +51,40 @@ fn resume_to_breakpoint_stop_follows_thread_and_counts_hit()
 fn disabled_breakpoint_hit_is_not_counted()
 {
     let mock = process();
+    // The late stop of a trap that is gone (see `stale_traps`): the program runs on.
     mock.script(MockStop::new(StopEvent::Breakpoint {
         thread: T1,
         pc: Address::new(BP),
     }));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: Some(T1) }).expect_resume(ResumeRequest::continue_all()));
     let mut session = launched(&mock);
     let id = session.add_address_breakpoint(software(BP)).expect("add");
     session.disable_address_breakpoint(id).expect("disable");
     session.resume().expect("resume");
-    session.wait(None).expect("wait");
+    assert_eq!(
+        session.wait(None).expect("wait"),
+        Some(StopEvent::Interrupted { thread: Some(T1) })
+    );
+    assert_eq!(session.address_breakpoint_info(id).expect("info").hit_count, 0);
+}
+
+/// The program's own trap instruction under a disabled breakpoint stops the program, and is no
+/// hit of that breakpoint.
+#[test]
+fn a_programs_own_trap_is_no_hit_of_the_disabled_breakpoint_there()
+{
+    let mock = process();
+    mock.overwrite_memory(Address::new(BP), &0xD420_0020_u32.to_le_bytes());
+    let own = StopEvent::Breakpoint {
+        thread: T1,
+        pc: Address::new(BP),
+    };
+    mock.script(MockStop::new(own.clone()).set_pc(T1, Address::new(BP)));
+    let mut session = launched(&mock);
+    let id = session.add_address_breakpoint(software(BP)).expect("add");
+    session.disable_address_breakpoint(id).expect("disable");
+    session.resume().expect("resume");
+    assert_eq!(session.wait(None).expect("wait"), Some(own));
     assert_eq!(session.address_breakpoint_info(id).expect("info").hit_count, 0);
 }
 

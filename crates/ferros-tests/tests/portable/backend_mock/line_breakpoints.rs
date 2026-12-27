@@ -14,7 +14,12 @@ use crate::backend_mock::helpers::*;
 /// DWARF has one compile unit for `file` with a line table: each `(line, addresses)` is a
 /// row per address, in one sequence per address so a line can have several disjoint
 /// sites. Returns the file to remove and the mapped bytes.
-fn line_table_image(prefix: &str, base: Address, file: &str, lines: &[(u64, &[Address])]) -> (std::path::PathBuf, Vec<u8>)
+pub(crate) fn line_table_image(
+    prefix: &str,
+    base: Address,
+    file: &str,
+    lines: &[(u64, &[Address])],
+) -> (std::path::PathBuf, Vec<u8>)
 {
     use ferros_core::objfile::DwarfSection;
     use ferros_core::objfile::mock::MockObjectFile;
@@ -91,7 +96,7 @@ fn line_table_image(prefix: &str, base: Address, file: &str, lines: &[(u64, &[Ad
     (path, bytes)
 }
 
-fn listed_image(
+pub(crate) fn listed_image(
     path: &std::path::Path,
     load_address: Address,
     role: ferros_core::backend::ImageRole,

@@ -10,6 +10,9 @@
 //! The signal is sent afresh ([`ResumeRequest::raised`]) by the first resume that
 //! continues its thread. A resume that only steps the thread leaves it waiting: delivered
 //! there, the step would land in the signal's handler instead of after the instruction.
+//!
+//! The late stop of a trap the session removed (`stale_traps`) cuts a run short the same way,
+//! and the run starts again the same way.
 
 use std::time::{Duration, Instant};
 
@@ -27,7 +30,8 @@ pub(super) struct Passing
     /// Signals taken and not delivered yet. The same signal waits once per thread, as a
     /// pending signal does.
     pub(super) waiting: Vec<(ThreadId, i32)>,
-    /// How many signals were taken, so a caller can tell that a wait took one.
+    /// How many stops were taken without returning them, those of removed traps included, so
+    /// a caller can tell that a wait took one.
     pub(super) taken: u64,
     /// The last resume the backend started, without its signals, until a stop ends it.
     run: Option<ResumeRequest>,
@@ -36,7 +40,8 @@ pub(super) struct Passing
     pub(super) known_pc: Option<(ThreadId, Address)>,
     /// The thread `run` steps and its pc before the step, when it was known.
     stepping: Option<(ThreadId, Address)>,
-    /// A passed signal stopped `run`, which must be started again.
+    /// A stop that was taken (a passed signal, a removed trap) cut `run` short, which must be
+    /// started again.
     pub(super) rerun: bool,
 }
 
@@ -56,6 +61,14 @@ impl Passing
     pub(super) fn passes(&self, event: &StopEvent) -> bool
     {
         matches!(event, StopEvent::Signal { signal, .. } if self.passes_signal(*signal))
+    }
+
+    /// `backend_wait` took a stop itself: the run it cut short, if one was going, must start
+    /// again.
+    fn note_taken(&mut self)
+    {
+        self.taken = self.taken.wrapping_add(1);
+        self.rerun = self.run.is_some();
     }
 
     /// A stop ended the run.
@@ -105,9 +118,10 @@ impl Session
     }
 
     /// `Backend::wait`, minus the `SingleStep` of an abandoned internal step (see
-    /// `stale_step`), which belongs to no request of the caller, and minus the signals
-    /// passed on without a stop: the run such a signal cut short goes on (see
-    /// `passed_signals`). A finite timeout covers the discarded stops and the next wait.
+    /// `stale_step`), which belongs to no request of the caller, minus the signals passed on
+    /// without a stop, and minus the late stops of removed traps (see `stale_traps`): the run
+    /// such a stop cut short goes on (see `passed_signals`). A finite timeout covers the
+    /// discarded stops and the next wait.
     pub(super) fn backend_wait(&mut self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
     {
         let started = Instant::now();
@@ -138,15 +152,19 @@ impl Session
                     // Other threads' stops come first; `rerun` once none is queued.
                     remaining = if self.passing.rerun { Some(Duration::ZERO) } else { left() };
                 }
+                Some(event) if self.take_removed_trap_stop(&event) => {
+                    self.passing.note_taken();
+                    remaining = if self.passing.rerun { Some(Duration::ZERO) } else { left() };
+                }
                 None if self.passing.rerun => {
                     if let Some(thread) = self.finished_step()? {
-                        self.passing.clear_run();
+                        self.end_run();
                         // Its own completion, should it still come, is this one.
                         self.stale_step = Some(thread);
                         return Ok(Some(StopEvent::SingleStep { thread }));
                     }
                     if self.interrupt_requested {
-                        self.passing.clear_run();
+                        self.end_run();
                         return Ok(Some(StopEvent::Interrupted { thread: None }));
                     }
                     let restarted = self.rerun_after_passed()?;
@@ -157,7 +175,7 @@ impl Session
                 }
                 event => {
                     if event.is_some() {
-                        self.passing.clear_run();
+                        self.end_run();
                     }
                     return Ok(event);
                 }
@@ -165,16 +183,22 @@ impl Session
         }
     }
 
+    /// `backend_wait` returns a stop, the backend's or one it makes up: the run is over.
+    fn end_run(&mut self)
+    {
+        self.passing.clear_run();
+        self.removed_traps.stop_returned();
+    }
+
     /// Take a passed signal's stop: keep the signal for delivery, and note that the run it
     /// cut short, if one was going, must start again.
     fn take_passed_signal(&mut self, thread: ThreadId, signal: i32)
     {
         tracing::debug!(thread = thread.raw(), signal, "passing a signal on without a stop");
-        self.passing.taken = self.passing.taken.wrapping_add(1);
         if !self.passing.waiting.contains(&(thread, signal)) {
             self.passing.waiting.push((thread, signal));
         }
-        self.passing.rerun = self.passing.run.is_some();
+        self.passing.note_taken();
     }
 
     /// Start `request` with the waiting signals of every thread it continues.

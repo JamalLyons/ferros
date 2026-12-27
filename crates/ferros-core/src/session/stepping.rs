@@ -398,7 +398,7 @@ impl Session
     {
         let cleanup = self.refusal_cleanup.take();
         let refusal = self.refused_wait(self.refusal_limit()).and_then(|refusal| match refusal {
-            Refusal::Stop(event) if self.stale_trap(None, &event)? => Ok(Refusal::Retry),
+            Refusal::Stop(event) if self.stale_trap(&event)? => Ok(Refusal::Retry),
             refusal => Ok(refusal),
         });
         match &refusal {
@@ -577,7 +577,7 @@ impl Session
     pub(super) fn pending_event(&mut self) -> Result<Option<StopEvent>>
     {
         while let Some(event) = self.backend_wait(Some(std::time::Duration::ZERO))? {
-            if !self.stale_trap(None, &event)? {
+            if !self.stale_trap(&event)? {
                 return Ok(Some(event));
             }
             tracing::debug!(?event, "dropping a stop of a private trap that is gone");

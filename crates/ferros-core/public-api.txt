@@ -207,6 +207,7 @@ pub fn ferros_core::backend::mock::MockBackend::take_calls(&self) -> alloc::vec:
 pub fn ferros_core::backend::mock::MockBackend::unmap_region(&self, ferros_core::Address)
 pub fn ferros_core::backend::mock::MockBackend::with_arch(self, impl ferros_core::arch::Arch + 'static) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_architecture(self, ferros_core::Architecture) -> Self
+pub fn ferros_core::backend::mock::MockBackend::with_debug_slots(self, usize) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_image(self, ferros_core::LoadedImage) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_image_load_notifier(self, ferros_core::ImageLoadNotifier) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_pid(self, ferros_core::ProcessId) -> Self

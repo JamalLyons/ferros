@@ -834,6 +834,12 @@ control and real kernel exception messages:
   of the internal step-over's real completion until the one-second Session drive times
   out. An interrupt abandons the plan; after release, publication is acknowledged and
   Session must silently consume the late `SingleStep`, without any intervening resume.
+- `single_step::late_trap::` (#1498) pauses publication of the real exception of a `next`'s
+  return trap, interrupts that `next`, and releases the pause once another `next` is
+  running over the following call. That `next` must run on, never report its own return
+  trap and leave no trap behind; a user breakpoint at the same address is still reported.
+  The same order for a software or hardware breakpoint of the user's, deleted or disabled
+  before its stop is published, must end neither `continue` nor `next`.
 - `single_step::event_batched_with_real_internal_step_is_reported_before_resume` uses a
   narrowly armed hook: once a real step exception arrives, it queues SIGUSR1 to a peer,
   temporarily balances that peer's one thread suspension, receives its real signal

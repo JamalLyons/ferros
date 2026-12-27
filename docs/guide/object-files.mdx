@@ -45,6 +45,8 @@ See [Error codes](/docs/error-codes/) for how each front end reports the error.
 
 `debug = "line-tables-only"` records a function as `work`, not `my_app::inner::work`. The linker's symbol table has the whole path, and `dsymutil` copies it into the dSYM. Ferros reads it from there, so `break my_app::inner::work` and `break work` both resolve, and backtraces, stops and disassembly show the full name. A dSYM made before the program was stripped still has the symbols.
 
+A short name that several functions share is refused, as with full debug information, and the error lists their full names: give one of them, or enough of its path (`break inner::work`). `start` and `ferros launch --stop-at-main` need a single `main`, too.
+
 A name stays short when no symbol settles it:
 
 - The compiler inlined every copy of the function, so it has no symbol. `break work` finds the inlined copies, and `break my_app::inner::work` stays pending. An inlined frame can be short for the same reason.

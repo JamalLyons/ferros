@@ -490,7 +490,7 @@ pub ferros_core::objfile::SectionData::data: alloc::sync::Arc<[u8]>
 pub struct ferros_core::objfile::SymbolKey(pub u64)
 pub const ferros_core::objfile::DWARF_SECTIONS: &[ferros_core::objfile::DwarfSection]
 pub trait ferros_core::objfile::LinkerNames: core::marker::Send + core::marker::Sync
-pub fn ferros_core::objfile::LinkerNames::names_at(&self, &std::collections::hash::set::HashSet<u64>) -> std::collections::hash::map::HashMap<u64, alloc::vec::Vec<alloc::string::String>>
+pub fn ferros_core::objfile::LinkerNames::names_at(&self, u64) -> alloc::vec::Vec<alloc::string::String>
 pub trait ferros_core::objfile::MappedSymbols: core::marker::Send + core::marker::Sync
 pub fn ferros_core::objfile::MappedSymbols::contains(&self, ferros_core::Address) -> bool
 pub fn ferros_core::objfile::MappedSymbols::function_name<'a>(&self, &'a str) -> &'a str
@@ -1015,7 +1015,7 @@ pub fn ferros_core::spi::Backend::watchpoint_slots(&mut self) -> ferros_core::Ba
 pub fn ferros_core::spi::Backend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::spi::Backend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
 pub trait ferros_core::spi::LinkerNames: core::marker::Send + core::marker::Sync
-pub fn ferros_core::spi::LinkerNames::names_at(&self, &std::collections::hash::set::HashSet<u64>) -> std::collections::hash::map::HashMap<u64, alloc::vec::Vec<alloc::string::String>>
+pub fn ferros_core::spi::LinkerNames::names_at(&self, u64) -> alloc::vec::Vec<alloc::string::String>
 pub trait ferros_core::spi::MappedSymbols: core::marker::Send + core::marker::Sync
 pub fn ferros_core::spi::MappedSymbols::contains(&self, ferros_core::Address) -> bool
 pub fn ferros_core::spi::MappedSymbols::function_name<'a>(&self, &'a str) -> &'a str

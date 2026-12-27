@@ -46,6 +46,18 @@ const MAIN: &str = r#"mod inner
         black_box(x)
     }
 
+    #[inline(never)]
+    pub fn shared(x: i32) -> i32
+    {
+        black_box(x) + 6
+    }
+
+    #[inline(always)]
+    pub fn also_inlined(x: i32) -> i32
+    {
+        black_box(x) - 4
+    }
+
     #[inline(always)]
     pub fn only_inlined(x: i32) -> i32
     {
@@ -67,12 +79,21 @@ fn main()
     let x = inner::work(counter.bump());
     println!("{counter} {x} {}", double(x) + plain_c(x) + inner::only_inlined(x));
     println!("{} {}", inner::generic(1_u8), inner::generic(2_u64));
+    let pointer: fn(i32) -> i32 = std::hint::black_box(inner::also_inlined);
+    println!("{} {}", pointer(x), inner::also_inlined(x));
+    println!("{} {}", inner::shared(x), dep::shared(x));
     println!("{} {}", dep::a::twin(x), dep::b::twin(x));
 }
 "#;
 
 /// The library's `dep.rs`. An optimized build merges the two `twin` functions.
-const DEP: &str = r"pub mod a
+const DEP: &str = r"#[inline(never)]
+pub fn shared(x: i32) -> i32
+{
+    std::hint::black_box(x) - 9
+}
+
+pub mod a
 {
     #[inline(never)]
     pub fn twin(x: i32) -> i32

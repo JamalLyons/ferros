@@ -1,7 +1,7 @@
 //! What an [`ObjectFormat`](super::ObjectFormat) reads from a mapped header and from an
 //! image's file, in terms the engine understands without knowing the format.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gimli::{RunTimeEndian, SectionId};
@@ -389,16 +389,17 @@ impl std::fmt::Debug for DebugSections
 ///
 /// Debug information with line tables only names a function without its module and type
 /// (`work` for `my_crate::inner::work`); the linker's symbol for it has the whole path. The
-/// engine asks at most once per image, and only when it met such a function, so an
-/// implementor reads the table when asked, not when it opens the image.
+/// engine asks only about such functions, so an implementor reads the table when first
+/// asked, not when it opens the image. It is then asked often and keeps what it read: the
+/// answers for one image must not change.
 pub trait LinkerNames: Send + Sync
 {
-    /// Every name of each function that starts exactly at one of `addresses` (link-time
-    /// addresses, as in the debug information), still mangled but without the decoration the
-    /// format adds. Functions with the same code can share an address and then all of them
-    /// are named. An address without a symbol is left out, and all are when the table can no
-    /// longer be read or is another build's.
-    fn names_at(&self, addresses: &HashSet<u64>) -> HashMap<u64, Vec<String>>;
+    /// Every name of the function that starts exactly at `address` (a link-time address, as in
+    /// the debug information), still mangled but without the decoration the format adds.
+    /// Functions with the same code can share an address and then all of them are named.
+    /// Empty without a symbol there, and always when the table can no longer be read or is
+    /// another build's.
+    fn names_at(&self, address: u64) -> Vec<String>;
 }
 
 /// A format's own per-function unwind table, as hints the unwinder applies before the

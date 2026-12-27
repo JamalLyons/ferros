@@ -21,11 +21,10 @@
 //! Without a linkage name, it is the enclosing namespace and type names joined with `::`,
 //! followed by `DW_AT_name`.
 //!
-//! A Rust function with neither a linkage name nor an enclosing scope (a build with line
-//! tables only) gets its path from the linker's symbols at its entry, when they are certain
-//! (see `full_names`). Debug info entries it refers to get the same name, so its inlined
-//! copies have it too; a function that was only ever inlined has no symbol and keeps its
-//! `DW_AT_name`. When it is one of several functions that were merged, it is shown by its
+//! A build with line tables only has neither for its Rust functions. Each then gets its path
+//! from the linker's symbols at its entry, when they are certain (see `full_names`), and so do
+//! its inlined copies; a function that was only ever inlined has no symbol and keeps its
+//! `DW_AT_name`. When a function is one of several functions that were merged, it is shown by its
 //! `DW_AT_name` and matches a query for any of their paths.
 //!
 //! The display name is normalized to a path of `::` segments for matching:
@@ -78,7 +77,7 @@
 //! - `---- impl BinaryImage ----`: `function_name_at`, `closure_shims_at`, `function_index`, `function_addresses`, `function_containing`.
 //! - `---- Tests ----`: tests in `mod tests`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 use gimli::{
@@ -87,12 +86,12 @@ use gimli::{
 };
 
 use super::frames::{checked_die_ranges, safe_attr_address};
-use super::full_names::{FullName, complete};
+use super::full_names::{FullName, complete, lacks_paths};
 use super::image::BinaryImage;
 use super::lines::{LineIndex, SkippedDebugInfo, warn_skipped};
 use super::{OwnedDwarf, OwnedReader, SourceLookupError};
 use crate::objfile::LinkerNames;
-use crate::types::{Address, SymbolName};
+use crate::types::Address;
 
 // ---- FunctionAddress ----
 /// One function matched by [`BinaryImage::function_addresses`].
@@ -157,9 +156,9 @@ impl FunctionEntry
 
 /// The code of one concrete subprogram (file virtual addresses).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FunctionCode
+pub(super) struct FunctionCode
 {
-    entry: u64,
+    pub(super) entry: u64,
     /// End of the range that holds `entry`.
     end: u64,
     /// Every non-empty range, in listed order.
@@ -188,9 +187,6 @@ pub(crate) struct FunctionIndex
     starts: Vec<u64>,
     /// Every non-empty range of every concrete function, sorted and distinct.
     fragments: Vec<Range<u64>>,
-    /// Names completed from the linker's symbols, by the `.debug_info` offset of the
-    /// function's entry and of every entry it refers to.
-    full_names: HashMap<usize, SymbolName>,
     /// Units (or entries of them) that could not be parsed and were left out.
     skipped: Vec<SkippedDebugInfo>,
 }
@@ -202,8 +198,6 @@ struct DieName
     linkage: Option<String>,
     /// Enclosing namespace and type names plus `DW_AT_name`, joined with `::`.
     scoped: Option<String>,
-    /// Whether `scoped` has an enclosing name.
-    enclosed: bool,
     /// Global `.debug_info` offset of the `DW_AT_specification` / `DW_AT_abstract_origin`.
     reference: Option<usize>,
 }
@@ -221,8 +215,8 @@ impl FunctionIndex
         // (abstract origin offset, code) of every inlined copy with code.
         let mut inlined_copies = Vec::<(usize, FunctionCode)>::new();
         let mut skipped = Vec::new();
-        // `.debug_info` ranges of the units compiled from Rust.
-        let mut rust_units = Vec::<Range<usize>>::new();
+        // `.debug_info` ranges of the units that name functions without their paths.
+        let mut pathless = Vec::<Range<usize>>::new();
         let mut units = dwarf.units();
         loop {
             let header = match units.next() {
@@ -250,8 +244,8 @@ impl FunctionIndex
                     continue;
                 }
             };
-            if is_rust_unit(&unit) {
-                rust_units.push(base..base + unit.header.length_including_self());
+            if symbols.is_some() && lacks_paths(&unit) {
+                pathless.push(base..base + unit.header.length_including_self());
             }
             let mut scopes = Vec::<Option<String>>::new();
             let mut depth = 0_isize;
@@ -308,10 +302,10 @@ impl FunctionIndex
         // (position in `by_address`, DIE offset) of the functions named without a path.
         let mut short = Vec::<(usize, usize)>::new();
         for (offset, code) in concrete {
-            let Some((name, has_path)) = resolve_name(&names, offset) else {
+            let Some((name, linkage)) = resolve_name(&names, offset) else {
                 continue;
             };
-            if !has_path && in_ranges(&rust_units, offset) {
+            if !linkage && unit_with(&pathless, offset).is_some() {
                 short.push((by_address.len(), offset));
             }
             by_address.push(FunctionEntry {
@@ -323,7 +317,7 @@ impl FunctionIndex
             });
         }
         let full_names = symbols.map_or_else(HashMap::new, |symbols| {
-            complete_names(&mut by_address, &short, &names, symbols)
+            complete_names(&mut by_address, &short, &names, &pathless, symbols)
         });
         by_address.sort_by(|a, b| (a.entry, &a.path, &a.name).cmp(&(b.entry, &b.path, &b.name)));
         let ambiguous_entries = by_address
@@ -350,7 +344,7 @@ impl FunctionIndex
                     .entry(origin)
                     .or_insert_with(|| {
                         let name = match full_names.get(&origin) {
-                            Some(name) => name.display_name().to_owned(),
+                            Some(name) => name.clone(),
                             None => resolve_name(&names, origin)?.0,
                         };
                         let path = normalize(&name)?;
@@ -379,16 +373,8 @@ impl FunctionIndex
             inlined_by_last,
             starts,
             fragments,
-            full_names,
             skipped,
         }
-    }
-
-    /// The name with its path of the function whose entry is at `offset` in `.debug_info`,
-    /// or of the one an entry there is the origin of, when the debug info has it without.
-    pub(crate) fn full_name(&self, offset: usize) -> Option<&SymbolName>
-    {
-        self.full_names.get(&offset)
     }
 
     /// Debug info left out of this index because it could not be parsed.
@@ -625,11 +611,7 @@ fn index_die(
             Some(value) => Some(attr_string(dwarf, unit, value)?),
             None => None,
         };
-        let reference = reference(entry, constants::DW_AT_specification, base)?.or(reference(
-            entry,
-            constants::DW_AT_abstract_origin,
-            base,
-        )?);
+        let reference = referred(entry, base)?;
         let declaration = matches!(
             entry.attr_value(constants::DW_AT_declaration)?,
             Some(AttributeValue::Flag(true))
@@ -644,7 +626,6 @@ fn index_die(
             DieName {
                 linkage,
                 scoped,
-                enclosed: !scope.is_empty(),
                 reference,
             },
         );
@@ -656,8 +637,8 @@ fn index_die(
 }
 
 /// The name of subprogram `offset`: its own linkage name, demangled, or that of the DIE
-/// it refers to; otherwise the first scoped `DW_AT_name` along the same chain. The flag is
-/// `false` when that one is not enclosed by anything, so that its path is not known.
+/// it refers to; otherwise the first scoped `DW_AT_name` along the same chain. The flag says
+/// whether it is the linkage name.
 fn resolve_name(names: &HashMap<usize, DieName>, offset: usize) -> Option<(String, bool)>
 {
     let mut scoped = None;
@@ -674,84 +655,58 @@ fn resolve_name(names: &HashMap<usize, DieName>, offset: usize) -> Option<(Strin
             return Some((name, true));
         }
         if scoped.is_none() {
-            scoped = die.scoped.clone().map(|name| (name, die.enclosed));
+            scoped.clone_from(&die.scoped);
         }
         next = die.reference;
     }
-    scoped
+    scoped.map(|name| (name, false))
 }
 
 /// Give the functions at the positions of `short` in `functions` their path, from the
-/// linker's `symbols`. Returns the names found, by the DIE offset paired with each position
-/// and by those it refers to: what an inlined copy of the same function is named through.
+/// linker's `symbols`. Returns the names for inlined copies, by the entry that says which
+/// function a copy is of: the one a function here refers to, when that is in its own unit
+/// (one of `units`).
 fn complete_names(
     functions: &mut [FunctionEntry],
     short: &[(usize, usize)],
     names: &HashMap<usize, DieName>,
+    units: &[Range<usize>],
     symbols: &dyn LinkerNames,
-) -> HashMap<usize, SymbolName>
+) -> HashMap<usize, String>
 {
-    if short.is_empty() {
-        return HashMap::new();
-    }
-    let entries: HashSet<u64> = short.iter().map(|&(at, _)| functions[at].entry).collect();
-    let symbols = symbols.names_at(&entries);
-    let mut full_names = HashMap::<usize, Option<SymbolName>>::new();
+    let mut origins = HashMap::<usize, Option<String>>::new();
     for &(at, offset) in short {
         let function = &mut functions[at];
-        let found = symbols
-            .get(&function.entry)
-            .and_then(|symbols| complete(&function.name, symbols));
-        let name = match found {
-            Some(FullName::Known(name)) => name,
+        match complete(&function.name, &symbols.names_at(function.entry)) {
+            Some(FullName::Known(name)) => name.display_name().clone_into(&mut function.name),
             Some(FullName::OneOf(paths)) => {
                 function.merged = paths;
                 continue;
             }
             None => continue,
-        };
-        name.display_name().clone_into(&mut function.name);
+        }
         function.path = normalize(&function.name).unwrap_or_default();
-        let mut next = Some(offset);
-        // Bounded as `resolve_name` is.
-        for _ in 0..8 {
-            let Some(offset) = next else {
-                break;
-            };
-            full_names
-                .entry(offset)
-                // One origin of two functions is not evidence for either.
+        let origin = names.get(&offset).and_then(|die| die.reference);
+        if let Some(origin) = origin.filter(|origin| unit_with(units, offset).is_some_and(|unit| unit.contains(origin))) {
+            origins
+                .entry(origin)
                 .and_modify(|known| {
-                    known.take_if(|known| known.display_name() != name.display_name());
+                    known.take_if(|known| *known != function.name);
                 })
-                .or_insert_with(|| Some(name.clone()));
-            next = names.get(&offset).and_then(|die| die.reference);
+                .or_insert_with(|| Some(function.name.clone()));
         }
     }
-    full_names
+    origins
         .into_iter()
-        .filter_map(|(offset, name)| Some((offset, name?)))
+        .filter_map(|(origin, name)| Some((origin, name?)))
         .collect()
 }
 
-/// Whether `unit` was compiled from Rust.
-pub(super) fn is_rust_unit(unit: &Unit<OwnedReader>) -> bool
+/// The one of `units`, sorted and disjoint, that contains `offset`.
+fn unit_with(units: &[Range<usize>], offset: usize) -> Option<&Range<usize>>
 {
-    let mut entries = unit.entries();
-    let Ok(Some((_, root))) = entries.next_dfs() else {
-        return false;
-    };
-    matches!(
-        root.attr_value(constants::DW_AT_language),
-        Ok(Some(AttributeValue::Language(constants::DW_LANG_Rust)))
-    )
-}
-
-/// Whether one of `ranges`, sorted and disjoint, contains `offset`.
-fn in_ranges(ranges: &[Range<usize>], offset: usize) -> bool
-{
-    let below = ranges.partition_point(|range| range.start <= offset);
-    below.checked_sub(1).is_some_and(|at| ranges[at].contains(&offset))
+    let below = units.partition_point(|unit| unit.start <= offset);
+    units[..below].last().filter(|unit| unit.contains(&offset))
 }
 
 /// The scoped `DW_AT_name` of subprogram `offset`, its own or that of a DIE it refers to.
@@ -769,8 +724,23 @@ fn scoped_name(names: &HashMap<usize, DieName>, offset: usize) -> Option<&str>
     None
 }
 
+/// The entry that says more of the subprogram `entry`, by global `.debug_info` offset.
+pub(super) fn referred(
+    entry: &gimli::DebuggingInformationEntry<'_, '_, OwnedReader>,
+    base: usize,
+) -> gimli::Result<Option<usize>>
+{
+    Ok(
+        reference(entry, constants::DW_AT_specification, base)?.or(reference(
+            entry,
+            constants::DW_AT_abstract_origin,
+            base,
+        )?),
+    )
+}
+
 /// The global `.debug_info` offset an attribute refers to.
-fn reference(
+pub(super) fn reference(
     entry: &gimli::DebuggingInformationEntry<'_, '_, OwnedReader>,
     name: DwAt,
     base: usize,
@@ -789,7 +759,7 @@ fn reference(
 /// range that contains the entry; an attribute entry outside every such range is ignored.
 /// `None` when the DIE has no non-empty range (or only ranges at address 0, left behind by
 /// dead-stripped code).
-fn function_code(
+pub(super) fn function_code(
     dwarf: &OwnedDwarf,
     unit: &Unit<OwnedReader>,
     entry: &gimli::DebuggingInformationEntry<'_, '_, OwnedReader>,
@@ -1443,7 +1413,6 @@ mod tests
     fn a_name_without_linkage_survives_a_missing_reference()
     {
         let die = |scoped: Option<&str>, reference| DieName {
-            enclosed: true,
             linkage: None,
             scoped: scoped.map(str::to_owned),
             reference,
@@ -1454,9 +1423,9 @@ mod tests
             (0x30, die(None, Some(0x10))),
             (0x40, die(None, None)),
         ]);
-        assert_eq!(resolve_name(&names, 0x10), Some(("ns::plain".to_owned(), true)));
-        assert_eq!(resolve_name(&names, 0x20), Some(("ns::dangling".to_owned(), true)));
-        assert_eq!(resolve_name(&names, 0x30), Some(("ns::plain".to_owned(), true)));
+        assert_eq!(resolve_name(&names, 0x10), Some(("ns::plain".to_owned(), false)));
+        assert_eq!(resolve_name(&names, 0x20), Some(("ns::dangling".to_owned(), false)));
+        assert_eq!(resolve_name(&names, 0x30), Some(("ns::plain".to_owned(), false)));
         assert_eq!(resolve_name(&names, 0x40), None);
         assert_eq!(resolve_name(&names, 0x50), None);
     }
@@ -1568,7 +1537,6 @@ mod tests
                 .push(at);
         }
         let index = FunctionIndex {
-            full_names: HashMap::new(),
             functions,
             by_address: Vec::new(),
             ambiguous_entries: BTreeSet::new(),

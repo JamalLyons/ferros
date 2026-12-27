@@ -14,12 +14,21 @@
 //!   the linker), and then every one of them has a symbol there. When several fit, only what
 //!   they agree on is used: the path without the generic arguments, or nothing.
 //!
-//! The function index asks once per image, for all of its short names together, and frames
-//! take their names from that index, so every place that shows or matches a function's name
-//! has the same one. Functions named with a path by the debug info are never looked up.
+//! The function index names every function this way, and a frame only the ones on its stack,
+//! without the index. Both follow the same rules, so every place that shows or matches a
+//! function's name has the same one:
+//!
+//! - Only a function without a linkage name, in a unit that [`lacks_paths`], is looked up. A
+//!   build with full debug info has none, not even the `#[no_mangle]` functions that have no
+//!   linkage name there either, and never reads the symbols.
+//! - The symbols at the entry of a function's own code name it.
+//! - An inlined call has the name of the functions with code that refer to the same entry of
+//!   the debug info as it does, in the unit of that entry, when they agree on one.
 
+use gimli::{AttributeValue, Unit, constants};
 use rustc_demangle::try_demangle;
 
+use super::OwnedReader;
 use super::demangle::make_symbol_name;
 use super::functions::{normalize, split_top, strip_generics};
 use crate::types::{SymbolName, SymbolSource};
@@ -33,6 +42,32 @@ pub(super) enum FullName
     /// The function is one of these normalized paths, sorted: functions of the same name
     /// that were merged into one, which no longer says whose code it was.
     OneOf(Vec<Vec<String>>),
+}
+
+/// Whether `unit` was compiled from Rust and says of no function what encloses it, as with line
+/// tables only. rustc puts every function of a unit with more in the namespace of its module,
+/// so such a unit has a namespace. `false` for a unit that cannot be read.
+pub(super) fn lacks_paths(unit: &Unit<OwnedReader>) -> bool
+{
+    let has_namespace = || {
+        let mut entries = unit.entries_raw(None)?;
+        while !entries.is_empty() {
+            if let Some(abbreviation) = entries.read_abbreviation()? {
+                if abbreviation.tag() == constants::DW_TAG_namespace {
+                    return Ok(true);
+                }
+                entries.skip_attributes(abbreviation.attributes())?;
+            }
+        }
+        Ok::<_, gimli::Error>(false)
+    };
+    let is_rust = || {
+        let mut entries = unit.entries();
+        let (_, root) = entries.next_dfs().ok()??;
+        let language = root.attr_value(constants::DW_AT_language).ok()??;
+        Some(language == AttributeValue::Language(constants::DW_LANG_Rust))
+    };
+    is_rust() == Some(true) && has_namespace() == Ok(false)
 }
 
 /// The full name of the function that debug info calls `short`, from the `symbols` at its

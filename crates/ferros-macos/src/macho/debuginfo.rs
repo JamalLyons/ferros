@@ -1,15 +1,16 @@
 //! Discovery of a Mach-O image's DWARF: embedded in the image, in an adjacent `.dSYM`
 //! bundle, in a cache keyed by UUID and debug map, or linked from the image's debug map by `dsymutil`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
+use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -332,7 +333,7 @@ impl CompanionSearch
 }
 
 /// The symbol table of the file at `path` that an image's DWARF was read from, read again
-/// when asked. Most programs never need it, and it can take tens of megabytes.
+/// when first asked. Most programs never need it, and it can take tens of megabytes.
 ///
 /// `dsymutil` copies the executable's table into the file it writes, so a companion made
 /// before the executable was stripped still names its functions.
@@ -342,31 +343,53 @@ struct FileLinkerNames
     /// Identify the slice, and that the file is still the same build.
     uuid: [u8; 16],
     architecture: object::Architecture,
+    names: OnceLock<NameTable>,
+}
+
+/// The names of a symbol table by address.
+#[derive(Default)]
+struct NameTable
+{
+    /// `(address, range of the name in text)`, sorted.
+    symbols: Vec<(u64, Range<usize>)>,
+    text: String,
+}
+
+impl NameTable
+{
+    fn read(file: &object::File<'_>) -> Self
+    {
+        let mut table = Self::default();
+        for symbol in file.symbols().filter(ObjectSymbol::is_definition) {
+            if let Ok(name) = symbol.name() {
+                let start = table.text.len();
+                table.text.push_str(strip_symbol_prefix(name));
+                table.symbols.push((symbol.address(), start..table.text.len()));
+            }
+        }
+        table.symbols.sort_unstable_by_key(|(address, name)| (*address, name.start));
+        table
+    }
 }
 
 impl LinkerNames for FileLinkerNames
 {
-    fn names_at(&self, addresses: &HashSet<u64>) -> HashMap<u64, Vec<String>>
+    fn names_at(&self, address: u64) -> Vec<String>
     {
-        let mut names = HashMap::<u64, Vec<String>>::new();
-        let Some(bytes) = companion(&self.path, self.uuid, self.architecture) else {
-            tracing::debug!(path = %self.path.display(), "no linker names: the file is gone or another build's");
-            return names;
-        };
-        let Ok(file) = object::File::parse(&*bytes) else {
-            return names;
-        };
-        for symbol in file.symbols().filter(ObjectSymbol::is_definition) {
-            if addresses.contains(&symbol.address())
-                && let Ok(name) = symbol.name()
-            {
-                names
-                    .entry(symbol.address())
-                    .or_default()
-                    .push(strip_symbol_prefix(name).to_owned());
-            }
-        }
-        names
+        let table = self.names.get_or_init(|| {
+            let bytes = companion(&self.path, self.uuid, self.architecture);
+            let Some(file) = bytes.as_deref().and_then(|bytes| object::File::parse(bytes).ok()) else {
+                tracing::debug!(path = %self.path.display(), "no linker names: the file is gone or another build's");
+                return NameTable::default();
+            };
+            NameTable::read(&file)
+        });
+        let first = table.symbols.partition_point(|&(at, _)| at < address);
+        table.symbols[first..]
+            .iter()
+            .take_while(|&&(at, _)| at == address)
+            .filter_map(|(_, name)| table.text.get(name.clone()).map(str::to_owned))
+            .collect()
     }
 }
 
@@ -379,6 +402,7 @@ impl CompanionSearch
             path,
             uuid: self.uuid,
             architecture: self.architecture,
+            names: OnceLock::new(),
         }))
     }
 }
@@ -391,6 +415,7 @@ pub(crate) fn embedded_linker_names(path: &Path, file: &object::File<'_>) -> Opt
         path: path.to_path_buf(),
         uuid: file.mach_uuid().ok()??,
         architecture: file.architecture(),
+        names: OnceLock::new(),
     }))
 }
 

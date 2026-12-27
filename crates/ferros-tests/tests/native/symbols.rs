@@ -10,10 +10,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat};
-use ferros_core::objfile::{DWARF_SECTIONS, DwarfSection};
+use ferros_core::objfile::{
+    DWARF_SECTIONS, DwarfSection, ImageContents, ImageSlice, LinkerNames, MappedImage, MappedSymbols, ObjectFormat,
+    TargetMemory,
+};
 use ferros_core::symbols::{BinaryImage, FunctionAddress, ImageDescriptor, SourceLookupError};
 use ferros_core::types::SymbolSource;
 use ferros_core::{Address, BreakpointLocation, Session, StopEvent, SymbolCache};
@@ -1176,6 +1180,14 @@ fn line_tables_only_names_without_a_symbol_stay_short()
             BTreeSet::from(["app::inner::generic::<u64>", "app::inner::generic::<u8>"])
         );
 
+        // Two functions share it: refused, as with full debug info, with the names to choose from.
+        let error = image.function_addresses("shared").expect_err("two functions");
+        assert_eq!(
+            error.to_string(),
+            "`shared` matches more than one function: app::inner::shared, dep::shared"
+        );
+        assert_eq!(one_function(&image, "dep::shared").name, "dep::shared");
+
         assert_eq!(one_function(&image, "plain_c").name, "plain_c");
         let inlined = one_function(&image, "only_inlined");
         assert!(inlined.inlined && inlined.name == "only_inlined", "{inlined:?}");
@@ -1247,5 +1259,101 @@ fn line_tables_only_names_come_with_the_debug_info()
         fs::remove_dir_all(built.directory.join("app.dSYM")).expect("remove the dSYM");
         assert_eq!(one_function(&image, "work").name, "work");
         assert!(image.function_addresses("app::inner::work").is_err());
+    });
+}
+
+/// Functions of [`LineTables`] with code of their own.
+const OWN_FUNCTIONS: &[&str] = &["work", "app::main", "generic", "bump", "plain_c", "twin", "also_inlined"];
+
+/// Issue #1400: a frame is named without the function index, and has the name the index has. An
+/// inlined call has the name of the function's own code.
+#[test]
+fn line_tables_only_frames_agree_with_the_function_index()
+{
+    harness::run(|t| {
+        let built = LineTables::build(t, "line-tables-only", &["-Csplit-debuginfo=packed"]);
+        let image = load(&built.fixture);
+        let mut inlined_names = BTreeSet::new();
+        for query in OWN_FUNCTIONS {
+            for function in image.function_addresses(query).expect("a function") {
+                for pc in (function.entry.value()..function.end.value()).step_by(4) {
+                    let frames = image.symbolicate(Address::new(pc)).expect("symbolicated").frames;
+                    let mut names: Vec<_> = frames.iter().map(|frame| frame.symbol.display_name()).collect();
+                    assert_eq!(names.pop(), Some(function.name.as_str()), "{pc:#x}");
+                    inlined_names.extend(names.into_iter().map(str::to_owned));
+                }
+            }
+        }
+        assert!(inlined_names.contains("app::inner::also_inlined"), "{inlined_names:#?}");
+        assert!(inlined_names.contains("only_inlined"), "{inlined_names:#?}");
+    });
+}
+
+/// Counts how often the linker's names are asked for.
+struct CountedNames(Arc<dyn LinkerNames>, Arc<AtomicUsize>);
+
+impl LinkerNames for CountedNames
+{
+    fn names_at(&self, address: u64) -> Vec<String>
+    {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.0.names_at(address)
+    }
+}
+
+/// [`MachOFormat`] with [`CountedNames`].
+struct CountingFormat(MachOFormat, Arc<AtomicUsize>);
+
+impl ObjectFormat for CountingFormat
+{
+    fn mapped_symbols(&self, memory: &mut dyn TargetMemory, load_address: Address)
+    -> Result<Arc<dyn MappedSymbols>, String>
+    {
+        self.0.mapped_symbols(memory, load_address)
+    }
+
+    fn map_image(&self, memory: &mut dyn TargetMemory, load_address: Address) -> MappedImage
+    {
+        self.0.map_image(memory, load_address)
+    }
+
+    fn open_image(&self, path: &Path, load_address: u64, slice: Option<&ImageSlice>) -> ferros_core::Result<ImageContents>
+    {
+        let mut contents = self.0.open_image(path, load_address, slice)?;
+        if let Ok(debug) = &mut contents.debug {
+            let names = debug.linker_names.take().expect("a dSYM has linker names");
+            debug.linker_names = Some(Arc::new(CountedNames(names, self.1.clone())));
+        }
+        Ok(contents)
+    }
+}
+
+/// Issue #1400: the symbol table is read for a build with line tables only. With full debug info
+/// it never is, not even for a `#[no_mangle]` function, which has no linkage name there either.
+#[test]
+fn full_debug_info_never_reads_the_linker_names()
+{
+    harness::run(|t| {
+        let asked = |debuginfo: &str| {
+            let built = LineTables::build(t, debuginfo, &["-Csplit-debuginfo=packed"]);
+            let count = Arc::new(AtomicUsize::new(0));
+            let format = CountingFormat(MachOFormat::new(), count.clone());
+            let image = SymbolCache::new(Arc::new(format))
+                .load_image(ImageDescriptor {
+                    path: built.fixture.path().to_path_buf(),
+                    load_address: 0x1_0000_0000,
+                })
+                .expect("load the program");
+            let bytes = fs::read(built.fixture.path()).expect("read executable");
+            let file = object::File::parse(&*bytes).expect("parse executable");
+            let plain_c = file.symbols().find(|symbol| symbol.name() == Ok("_plain_c"));
+            let plain_c = Address::new(plain_c.expect("the symbol").address());
+            let frames = image.symbolicate(plain_c).expect("symbolicated").frames;
+            assert_eq!(frames.last().expect("a frame").symbol.display_name(), "plain_c");
+            assert_eq!(one_function(&image, "app::inner::work").name, "app::inner::work");
+            count.load(Ordering::Relaxed)
+        };
+        assert_eq!(asked("2"), 0);
+        assert!(asked("line-tables-only") > 0);
     });
 }

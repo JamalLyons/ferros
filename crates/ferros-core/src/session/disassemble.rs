@@ -33,7 +33,7 @@ pub struct DisassembledInstruction
     /// Where a direct branch or call goes, when the instruction names it.
     pub branch_target: Option<Address>,
     /// The function containing the instruction: its symbol-table name, or the DWARF
-    /// name when the table has none.
+    /// name when the table has none or only that of a function merged with it.
     pub symbol: Option<SymbolName>,
     /// Bytes from the start of [`symbol`](Self::symbol) to the instruction. `None` when
     /// the symbol came from DWARF or there is none.
@@ -108,9 +108,17 @@ impl Session
         }
         let frames = self.symbols.symbolicate(at).map(|found| found.frames).unwrap_or_default();
         let location = frames.first().and_then(|frame| frame.location.clone());
+        let function = frames.last().map(|frame| &frame.symbol);
         let (symbol, symbol_offset) = match self.symbol_table_function(at) {
-            Some((name, start)) => (Some(name), at.value().checked_sub(start.value())),
-            None => (frames.last().map(|frame| frame.symbol.clone()), None),
+            Some((name, start)) => {
+                // Without a linkage name in debug info, the name it gives is as long as the
+                // symbols can prove (see `symbols::full_names`), and backtraces show it. The
+                // table may have one of several merged functions instead.
+                let proven = function.filter(|function| function.demangled().is_none() && name.demangled().is_some());
+                let name = proven.cloned().unwrap_or(name);
+                (Some(name), at.value().checked_sub(start.value()))
+            }
+            None => (function.cloned(), None),
         };
         (symbol, symbol_offset, location)
     }

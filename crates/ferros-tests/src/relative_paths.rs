@@ -119,14 +119,17 @@ pub(crate) fn write(path: &Path, text: &str)
     fs::write(path, text).expect("write a source file");
 }
 
-/// Build `source` of the workspace `directory` there, with the `rustc` Cargo would use.
+/// Build `source` of the workspace `directory` there, with the `rustc` Cargo would use. A
+/// stable compiler takes `-Zunstable-options` among `flags` too.
 ///
 /// # Panics
 /// Panics if `rustc` fails.
 pub fn rustc(directory: &Path, name: &str, source: &str, kind: &str, flags: &[&str])
 {
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
+    let unstable = flags.contains(&"-Zunstable-options");
     let output = Command::new(rustc)
+        .envs(unstable.then_some(("RUSTC_BOOTSTRAP", "1")))
         .current_dir(directory)
         .args(["--edition=2021", "-Cdebuginfo=2", "-Csplit-debuginfo=unpacked"])
         .args(["--crate-name", name])

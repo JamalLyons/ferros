@@ -725,7 +725,7 @@ mod tests
     fn test_frame(dwarf: &OwnedDwarf, index: &FrameIndex, pc: u64) -> std::result::Result<Vec<Variable>, String>
     {
         frame_variables(
-            index.lookup(dwarf, pc)?.expect("function at PC"),
+            index.lookup(dwarf, None, pc)?.expect("function at PC"),
             pc,
             FrameKind::Physical,
             ImageId::from_parts(Path::new("test"), 0),
@@ -887,7 +887,7 @@ mod tests
             let read_frame = |pc, known_reg| {
                 let registers = FrameRegisters::new(Some(Address::new(0x8010)), |n| (n == 0 && known_reg).then_some(0x1234));
                 frame_variables(
-                    index.lookup(&dwarf, pc).unwrap().expect("function at PC"),
+                    index.lookup(&dwarf, None, pc).unwrap().expect("function at PC"),
                     pc,
                     FrameKind::Physical,
                     image,

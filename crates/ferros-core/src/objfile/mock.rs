@@ -571,6 +571,7 @@ impl MockObjectFile
                 debug_frame,
                 incomplete: None,
                 own_code: false,
+                linker_names: None,
             })
         } else {
             Err(DebuggerError::NoDebugInfo {

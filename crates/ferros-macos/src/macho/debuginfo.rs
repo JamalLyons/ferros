@@ -132,10 +132,11 @@ fn debug_map_hash(file: &object::File<'_>) -> Option<u64>
 }
 
 /// The files the debug map says hold the image's DWARF, each once, in map order: object
-/// files, and for an `archive(member)` entry the archive.
-fn debug_map_objects(file: &object::File<'_>) -> Vec<PathBuf>
+/// files, and for an `archive(member)` entry the archive. The flag is whether it is an
+/// object file of its own.
+fn debug_map_objects(file: &object::File<'_>) -> Vec<(PathBuf, bool)>
 {
-    fn collect<'data, Mach: MachHeader>(file: &MachOFile<'data, Mach>) -> Vec<PathBuf>
+    fn collect<'data, Mach: MachHeader>(file: &MachOFile<'data, Mach>) -> Vec<(PathBuf, bool)>
     {
         let symbols = file.macho_symbol_table();
         let mut seen = HashSet::new();
@@ -145,11 +146,11 @@ fn debug_map_objects(file: &object::File<'_>) -> Vec<PathBuf>
             .filter_map(|entry| entry.name(file.endian(), symbols.strings()).ok())
             .map(|name| {
                 name.strip_suffix(b")")
-                    .and_then(|name| Some(&name[..name.iter().rposition(|&byte| byte == b'(')?]))
-                    .unwrap_or(name)
+                    .and_then(|name| Some((&name[..name.iter().rposition(|&byte| byte == b'(')?], false)))
+                    .unwrap_or((name, true))
             })
-            .filter(|name| seen.insert(*name))
-            .map(|name| PathBuf::from(OsStr::from_bytes(name)))
+            .filter(|(name, _)| seen.insert(*name))
+            .map(|(name, loose)| (PathBuf::from(OsStr::from_bytes(name)), loose))
             .collect()
     }
 
@@ -252,7 +253,19 @@ pub(crate) struct CompanionSearch
     architecture: object::Architecture,
     /// The debug map's object files, whose state decides whether a cache entry is current.
     objects: Vec<PathBuf>,
+    /// Those of `objects` that are object files of their own, not archives.
+    loose_objects: Vec<PathBuf>,
     pub(crate) cache_path: PathBuf,
+}
+
+/// DWARF found for a [`CompanionSearch`].
+#[derive(Debug)]
+pub(crate) struct Companion
+{
+    pub(crate) bytes: Vec<u8>,
+    /// Why it leaves out some of the image's code, for
+    /// [`DebugSections::incomplete`](ferros_core::objfile::DebugSections::incomplete).
+    pub(crate) incomplete: Option<String>,
 }
 
 impl CompanionSearch
@@ -273,19 +286,50 @@ impl CompanionSearch
         let cache_path = options
             .cache_directory
             .join(format!("{uuid_key}-{architecture:?}{map_key}.dwarf"));
+        let objects = debug_map_objects(file);
         Ok(Some(Self {
             uuid,
             architecture,
-            objects: debug_map_objects(file),
+            loose_objects: objects
+                .iter()
+                .filter(|(_, loose)| *loose)
+                .map(|(path, _)| path.clone())
+                .collect(),
+            objects: objects.into_iter().map(|(path, _)| path).collect(),
             cache_path,
         }))
+    }
+
+    /// What is wrong when `present`, the object files that DWARF was linked from, has none of
+    /// the image's own: rustc deleted them, as it does with split-debuginfo "off", or a
+    /// clean did (issue #1402). `None` when one was there or there never were any. A crate in
+    /// an archive (a dependency) can have DWARF all the same.
+    ///
+    /// All, not some: a build can delete an object file without debug information that it
+    /// links.
+    fn objects_gone(&self, present: &ObjectRecord) -> Option<String>
+    {
+        let gone = self.has_own_objects() && self.loose_objects.iter().all(|path| !present.has(path));
+        gone.then(|| {
+            "the object files that hold it are gone, as after a build with split-debuginfo = \"off\" or `cargo clean`, and \
+             there is no matching dSYM. Rebuild with split-debuginfo = \"packed\" or \"unpacked\""
+                .to_owned()
+        })
+    }
+
+    /// Whether the debug map names object files outside archives. The linker lists only those
+    /// with debug information, so the image's own code was compiled with it.
+    pub(crate) const fn has_own_objects(&self) -> bool
+    {
+        !self.loose_objects.is_empty()
     }
 }
 
 /// What the cache holds for a [`CompanionSearch`].
 enum CacheEntry
 {
-    Current(Vec<u8>),
+    /// The DWARF, and the object files it was generated from.
+    Current(Vec<u8>, ObjectRecord),
     /// Generated from object files that have since been rebuilt, or by a ferros that did
     /// not record them.
     Outdated,
@@ -301,7 +345,7 @@ fn cache_entry(path: &Path, search: &CompanionSearch, objects: &ObjectRecord) ->
     match companion_from_bytes(bytes, search.uuid, search.architecture) {
         None => CacheEntry::Missing,
         Some(_) if !recorded.allows(objects, path) => CacheEntry::Outdated,
-        Some(bytes) => CacheEntry::Current(bytes),
+        Some(bytes) => CacheEntry::Current(bytes, recorded),
     }
 }
 
@@ -312,20 +356,21 @@ pub(crate) fn discover_companion(
     search: &CompanionSearch,
     options: &DebugInfoOptions,
     has_map: impl FnOnce() -> bool,
-) -> Result<Vec<u8>>
+) -> Result<Companion>
 {
     let CompanionSearch {
         uuid,
         architecture,
         ref objects,
         ref cache_path,
+        ..
     } = *search;
 
     if let Ok(entries) = fs::read_dir(dwarf_directory(path)) {
         // UUID and architecture, not the DWARF member's name, establish identity.
         for entry in entries.flatten() {
             if let Some(bytes) = companion(&entry.path(), uuid, architecture) {
-                return Ok(bytes);
+                return Ok(Companion { bytes, incomplete: None });
             }
         }
     }
@@ -334,16 +379,24 @@ pub(crate) fn discover_companion(
     // record, and the next lookup generates the entry again.
     let objects = ObjectRecord::read(objects);
     let missing = match cache_entry(path, search, &objects) {
-        CacheEntry::Current(bytes) => {
+        CacheEntry::Current(bytes, recorded) => {
             touch_modified(cache_path);
             sweep_stale_workspaces(&options.cache_directory);
-            return Ok(bytes);
+            return Ok(Companion {
+                bytes,
+                incomplete: search.objects_gone(&recorded),
+            });
         }
         CacheEntry::Outdated => "the cached DWARF does not match the current object files",
         CacheEntry::Missing => "no matching dSYM or cached DWARF",
     };
     if !has_map() {
-        return Err(no_debug_info(path, "executable slice has no debug map for dsymutil"));
+        return Err(DebuggerError::NoDebugInfo {
+            path: path.to_path_buf(),
+            detail: "it was built without debug information, or stripped (it has no debug map either). If Cargo built it, \
+                     set `debug = 2` and no `strip` in its profile (such as [profile.release]) and rebuild"
+                .into(),
+        });
     }
     let tool = options
         .dsymutil
@@ -394,12 +447,19 @@ pub(crate) fn discover_companion(
             }
         }
     }
-    let bytes = companion(&output, uuid, architecture).ok_or_else(|| {
-        no_debug_info(
-            path,
-            "dsymutil produced no usable DWARF with the executable's UUID and architecture",
-        )
-    })?;
+    let incomplete = search.objects_gone(&objects);
+    let Some(bytes) = companion(&output, uuid, architecture) else {
+        return Err(match incomplete {
+            Some(detail) => DebuggerError::NoDebugInfo {
+                path: path.to_path_buf(),
+                detail,
+            },
+            None => no_debug_info(
+                path,
+                "dsymutil produced no usable DWARF with the executable's UUID and architecture",
+            ),
+        });
+    };
     // The temporary file is on the same filesystem. Readers see either the previous
     // entry or a fully generated and validated file, including concurrent generation.
     let published = File::options()
@@ -408,12 +468,12 @@ pub(crate) fn discover_companion(
         .and_then(|mut file| file.write_all(&objects.to_bytes()))
         .and_then(|()| fs::rename(&output, cache_path));
     if let Err(error) = published
-        && !matches!(cache_entry(path, search, &objects), CacheEntry::Current(_))
+        && !matches!(cache_entry(path, search, &objects), CacheEntry::Current(..))
     {
         return Err(no_debug_info(path, format!("cannot publish debug cache: {error}")));
     }
     prune_cache(&options.cache_directory, options.max_cache_bytes, Some(cache_path));
-    Ok(bytes)
+    Ok(Companion { bytes, incomplete })
 }
 
 /// Update `path`'s modification time so LRU eviction treats a cache hit as recently used.
@@ -657,7 +717,7 @@ mod tests
         let file = object::File::parse(executable).unwrap();
         match CompanionSearch::for_executable(path, &file, options)? {
             None => Ok(executable.to_vec()),
-            Some(search) => discover_companion(path, &search, options, || has_debug_map(&file)),
+            Some(search) => discover_companion(path, &search, options, || has_debug_map(&file)).map(|found| found.bytes),
         }
     }
 
@@ -854,15 +914,15 @@ mod tests
     #[test]
     fn debug_map_objects_are_files_on_disk()
     {
-        for (name, expected) in [
-            ("/out/main.o", "/out/main.o"),
-            ("/out/lib(1).rlib(core.o)", "/out/lib(1).rlib"),
-            ("/out(1)/main.o", "/out(1)/main.o"),
-            ("/out/odd)", "/out/odd)"),
+        for (name, expected, loose) in [
+            ("/out/main.o", "/out/main.o", true),
+            ("/out/lib(1).rlib(core.o)", "/out/lib(1).rlib", false),
+            ("/out(1)/main.o", "/out(1)/main.o", true),
+            ("/out/odd)", "/out/odd)", true),
         ] {
             let bytes = image_with_named_symbol(macho::N_OSO.0, name, 0);
             let file = object::File::parse(bytes.as_slice()).unwrap();
-            assert_eq!(debug_map_objects(&file), [PathBuf::from(expected)]);
+            assert_eq!(debug_map_objects(&file), [(PathBuf::from(expected), loose)]);
         }
         let bytes = image_with_named_symbol(macho::N_SO.0, "/src/main.rs", 0);
         assert!(debug_map_objects(&object::File::parse(bytes.as_slice()).unwrap()).is_empty());

@@ -219,6 +219,16 @@ You can set a breakpoint in a library before it loads. While the program is stop
 
 It resolves when a library that has it loads, whether a linked library dyld has not mapped yet at the entry stop or one the program `dlopen`s later. Resolving does not stop the program; it stops when a thread reaches the breakpoint. `breakpoints` then names the library after the location (`... in libferros_plugin.dylib`). The [walkthrough](/docs/walkthrough/#break-in-a-library-that-loads-later) has an example.
 
+When some of the program's own code is known to have no debug information, no library may ever bring the location, so the reason also says why and which setting to change:
+
+| The reason says | Build | Change |
+| --- | --- | --- |
+| `the object files that hold it are gone` | `split-debuginfo = "off"`, or after `cargo clean` without a dSYM | `split-debuginfo = "packed"` or `"unpacked"` |
+| `built without debug information, or stripped`, or `debug information for the Rust toolchain's own crates only` | A default `cargo build --release`, `debug = 0` or `strip` | `debug = 2`, and no `strip` |
+| `compiled by Cranelift`, or `any left after linking` | rustc's Cranelift backend, whose debug information is lost on macOS | The default backend |
+
+Ferros cannot tell a misspelled name from code in one crate built without debug information when the rest of the program has it. The message is then the plain one above, so check that crate's `debug` setting too.
+
 The program itself does not need debug information. You can break in a Rust library that has it under a host that does not, such as a Python extension module or a procedural macro under `rustc`. Until such a library loads, the pending reason names the host and says how to rebuild it (`No debug information for <program>: ...; it may resolve when a library loads`). If the breakpoint is in the host's own code, rebuild the host: see [Fixing `no_debug_info`](/docs/object-files/#fixing-no_debug_info).
 
 ## Memory reads hide traps

@@ -520,10 +520,14 @@ fn companion_sections(
     has_map: impl FnOnce() -> bool,
 ) -> Result<DebugSections>
 {
-    let bytes = debuginfo::discover_companion(path, search, options, has_map)?;
-    let file = object::File::parse(&*bytes)
+    let companion = debuginfo::discover_companion(path, search, options, has_map)?;
+    let file = object::File::parse(&*companion.bytes)
         .map_err(|error| DebuggerError::InvalidArgument(format!("failed to parse DWARF: {error}")))?;
-    debug_sections(&file)
+    Ok(DebugSections {
+        incomplete: companion.incomplete,
+        own_code: search.has_own_objects(),
+        ..debug_sections(&file)?
+    })
 }
 
 /// The source DWARF and `__debug_frame` of a file containing debug information.
@@ -539,6 +543,8 @@ pub(crate) fn debug_sections(debug_file: &object::File<'_>) -> Result<DebugSecti
     Ok(DebugSections {
         dwarf,
         debug_frame: section_data(debug_file, &[".debug_frame", "__debug_frame"])?,
+        incomplete: None,
+        own_code: false,
     })
 }
 

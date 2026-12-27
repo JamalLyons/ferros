@@ -44,6 +44,12 @@
 //! the main executable's [`DebuggerError::NoDebugInfo`], which names it and how to rebuild
 //! it, not an unknown file or function. Any other error loading its symbols ends the search.
 //!
+//! A main executable with some debug information can still have none for the program's own
+//! code (issue #1402): with some toolchains `std` has line tables of its own. When its units
+//! or its object format show that, the pending reason of an unknown file or function says so
+//! and how to build it ([`BinaryImage::missing_debug_info`]). One crate built without debug
+//! information among others leaves no trace, so the reason is then the plain one.
+//!
 //! A list that marks no image as the main executable resolves no file or function
 //! location: a library is never searched in its place.
 //!
@@ -197,9 +203,7 @@ impl Session
             super::SessionState::Running => Err(DebuggerError::NotStopped),
             super::SessionState::Stopped => match self.resolve_location(location) {
                 Ok(sites) => Ok(ResolvedLocation::Sites(sites)),
-                Err(error) => super::breakpoints::pending_until_load(&error)
-                    .map(ResolvedLocation::Pending)
-                    .ok_or(error),
+                Err(error) => self.pending_until_load(&error).map(ResolvedLocation::Pending).ok_or(error),
             },
             super::SessionState::NotStarted | super::SessionState::Exited => {
                 if matches!(location, BreakpointLocation::Address(_)) {
@@ -280,6 +284,34 @@ impl Session
         sites.sort_by_key(|site| site.address);
         sites.dedup_by_key(|site| site.address);
         Ok(sites)
+    }
+
+    /// The pending reason for `error` when it means only that no loaded image has the
+    /// location yet: a `file:line` naming an unknown file or a function name matching
+    /// nothing, or either one when the main executable has no debug information (the reason
+    /// then says so, not that the name is unknown). A library loaded later may have it, so
+    /// the breakpoint is kept pending and resolved on load. `None` for any other error.
+    ///
+    /// When some code of the main executable is known to lack its debug information, the
+    /// reason adds that and how to build with it (issue #1402): the location may be there.
+    pub(super) fn pending_until_load(&self, error: &DebuggerError) -> Option<String>
+    {
+        const HINT: &str = "it may resolve when a library loads";
+        match error {
+            DebuggerError::SourceLookup(
+                SourceLookupError::UnknownFile { .. } | SourceLookupError::UnknownFunction { .. },
+            ) => {
+                let missing = self
+                    .main_image_path()
+                    .and_then(|(load_address, _)| self.symbols.image_for_address(load_address))
+                    .and_then(|image| image.missing_debug_info())
+                    .map_or_else(String::new, |missing| format!(": {missing}"));
+                Some(format!("{error} in the loaded images{missing}; {HINT}"))
+            }
+            // From a location's search, only ever the main executable's (`Self::resolve_location`).
+            DebuggerError::NoDebugInfo { .. } => Some(format!("{error}; {HINT}")),
+            _ => None,
+        }
     }
 
     /// The images a file or function location is searched in: the main executable

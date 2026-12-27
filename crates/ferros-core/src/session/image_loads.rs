@@ -11,7 +11,6 @@
 //! When there are no pending logical breakpoints, no trap is armed and programs pay no
 //! extra stops.
 
-use super::breakpoints::pending_until_load;
 use super::exits::SiteOwner;
 use super::{LogicalBreakpoint, Session, SessionState};
 use crate::backend::ImageLoadNotifier;
@@ -196,7 +195,8 @@ impl Session
                 // The reason follows the images: a library that has the file but not the line,
                 // or a hardware breakpoint that does not fit the slots, says so.
                 Err(error) => {
-                    self.logical[index].pending = Some(pending_until_load(&error).unwrap_or_else(|| error.to_string()));
+                    let reason = self.pending_until_load(&error).unwrap_or_else(|| error.to_string());
+                    self.logical[index].pending = Some(reason);
                 }
             }
         }

@@ -566,7 +566,12 @@ impl MockObjectFile
             }
         }
         let debug = if dwarf.contains_key(&DwarfSection::DebugInfo) {
-            Ok(DebugSections { dwarf, debug_frame })
+            Ok(DebugSections {
+                dwarf,
+                debug_frame,
+                incomplete: None,
+                own_code: false,
+            })
         } else {
             Err(DebuggerError::NoDebugInfo {
                 path: path.to_path_buf(),

@@ -29,6 +29,13 @@ struct ObjectState
     size: u64,
 }
 
+fn path_hash(path: &Path) -> u64
+{
+    let mut hash = Fnv1a::default();
+    hash.write(path.as_os_str().as_encoded_bytes());
+    hash.finish()
+}
+
 /// The object files of one debug map that exist on disk, in debug-map order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ObjectRecord(Vec<ObjectState>);
@@ -43,16 +50,21 @@ impl ObjectRecord
                 .iter()
                 .filter_map(|path| {
                     let metadata = fs::metadata(path).ok()?;
-                    let mut hash = Fnv1a::default();
-                    hash.write(path.as_os_str().as_encoded_bytes());
                     Some(ObjectState {
-                        path: hash.finish(),
+                        path: path_hash(path),
                         modified: (metadata.mtime(), metadata.mtime_nsec()),
                         size: metadata.size(),
                     })
                 })
                 .collect(),
         )
+    }
+
+    /// Whether the object file at `path` was there.
+    pub(super) fn has(&self, path: &Path) -> bool
+    {
+        let hash = path_hash(path);
+        self.0.iter().any(|object| object.path == hash)
     }
 
     /// Whether an entry with the record `self` may be used for `executable`, whose object

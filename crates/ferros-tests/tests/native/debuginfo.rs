@@ -142,8 +142,11 @@ fn expect_no_debug_info(result: ferros_core::Result<std::sync::Arc<BinaryImage>>
     };
     assert!(matches!(error, DebuggerError::NoDebugInfo { .. }), "{error}");
     let message = error.to_string();
-    assert!(message.contains("split-debuginfo"), "{message}");
-    assert!(message.contains("dsymutil"), "{message}");
+    // Which setting helps depends on what is missing (issue #1402).
+    assert!(
+        message.contains("split-debuginfo") || message.contains("`debug = 2`"),
+        "{message}"
+    );
 }
 
 fn dwarf_member(fixture: &Fixture) -> PathBuf

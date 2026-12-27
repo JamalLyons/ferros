@@ -209,7 +209,16 @@ pub(crate) fn load_dwarf_image(data: &[u8]) -> Option<(SymbolCache, Arc<BinaryIm
         dwarf.insert(id, bytes);
     }
 
-    let (cache, image) = load_sections(endian, load_address, DebugSections { dwarf, debug_frame })?;
+    let (cache, image) = load_sections(
+        endian,
+        load_address,
+        DebugSections {
+            dwarf,
+            debug_frame,
+            incomplete: None,
+            own_code: false,
+        },
+    )?;
     Some((cache, image, load_address, cursor))
 }
 
@@ -451,6 +460,8 @@ pub fn check_unwind_eh_frame(data: &[u8])
     let debug = Ok(DebugSections {
         dwarf: HashMap::new(),
         debug_frame,
+        incomplete: None,
+        own_code: false,
     });
 
     let contents = ImageContents {

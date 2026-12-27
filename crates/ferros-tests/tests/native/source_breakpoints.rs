@@ -18,6 +18,7 @@ use ferros_core::{
     SessionState, StopEvent,
 };
 use ferros_tests::arm64::TRAP;
+use ferros_tests::cargo_program::CargoProgram;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::relative_paths::{Member, RelativePaths};
 use ferros_tests::stripped::StrippedFixture;
@@ -1059,7 +1060,7 @@ fn stripped_host_stops_in_loaded_library()
             host.fixture.path().display()
         );
         assert!(run.stdout.contains(&pending), "{run:?}");
-        assert!(run.stdout.contains("Build with debug symbols"), "{run:?}");
+        assert!(run.stdout.contains("set `debug = 2`"), "{run:?}");
         assert!(run.stdout.contains("stopped: breakpoint 1 at "), "{run:?}");
         assert!(run.stdout.contains("dlopen_lib::loaded_fn at "), "{run:?}");
         assert!(
@@ -1154,5 +1155,97 @@ fn absolute_path_picks_the_longest_relative_path_across_images()
         assert_eq!(site.position.line, Some(line));
         assert_eq!(site.image, Some(built.directory.join("libmember.dylib")));
         assert_eq!(continue_to_hit(&mut d).id, id);
+    });
+}
+
+/// Set breakpoints in the program's own code by line and by name, and one at a misspelled
+/// name, and return the pending reason of each: `None` for one that resolved.
+fn pending_reasons(t: &TestContext, built: &CargoProgram, names: [&str; 3]) -> [Option<String>; 3]
+{
+    let breaks = names.map(|name| format!("break {name}"));
+    let commands: Vec<&str> = breaks.iter().map(String::as_str).collect();
+    let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &commands);
+    assert!(run.status.success(), "{run:?}");
+    [1, 2, 3].map(|id| {
+        let line = run
+            .stdout
+            .lines()
+            .find(|line| line.starts_with(&format!("breakpoint {id} at ")))
+            .unwrap_or_else(|| panic!("breakpoint {id} was not set: {run:?}"));
+        let (_, reason) = line.split_once("(pending: ")?;
+        Some(reason.strip_suffix(')').expect("a closed parenthesis").to_owned())
+    })
+}
+
+/// Issue #1402: rustc deletes the object files that hold the debug information with
+/// `split-debuginfo = "off"`. The pending reason says that they are gone and names the
+/// setting, on the first launch and when the debug-info cache answers. It is the same
+/// whether or not the toolchain's own crates have line tables.
+#[test]
+fn pending_reason_names_split_debuginfo_off()
+{
+    run_cli(|t| {
+        let built = CargoProgram::build(t, &[], &["profile.dev.split-debuginfo=\"off\""]);
+        let line = format!("main.rs:{}", CargoProgram::line_in_work());
+        for _ in 0..2 {
+            for reason in pending_reasons(t, &built, [&line, "app::inner::work", "wrok"]) {
+                let reason = reason.expect("the program's own code has no line information");
+                assert!(reason.contains(&built.fixture.path().display().to_string()), "{reason}");
+                assert!(reason.contains("object files that hold it are gone"), "{reason}");
+                assert!(reason.contains("split-debuginfo = \"off\""), "{reason}");
+                assert!(reason.contains("Rebuild with split-debuginfo = \"packed\""), "{reason}");
+                assert!(!reason.contains("debug = 2"), "that setting would not help: {reason}");
+            }
+        }
+    });
+}
+
+/// Issue #1402: a default `cargo build --release` has no debug information of its own. The
+/// pending reason names the setting that adds it, also when the toolchain's crates have
+/// line tables, as rustup's do and Homebrew's do not.
+#[test]
+fn pending_reason_names_the_debug_setting_of_a_release_build()
+{
+    run_cli(|t| {
+        let built = CargoProgram::build(t, &["--release"], &[]);
+        let line = format!("main.rs:{}", CargoProgram::line_in_work());
+        for reason in pending_reasons(t, &built, [&line, "app::inner::work", "main"]) {
+            let reason = reason.expect("the program's own code has no line information");
+            assert!(reason.contains(&built.fixture.path().display().to_string()), "{reason}");
+            assert!(reason.contains("`debug = 2`"), "{reason}");
+            assert!(reason.contains("[profile.release]"), "{reason}");
+            assert!(!reason.contains("split-debuginfo"), "that setting would not help: {reason}");
+        }
+    });
+}
+
+/// Issue #1402: a program with debug information keeps the plain pending reason for a
+/// misspelled name, and for a dependency built without debug information, which nothing in
+/// the program records. The object files of a `packed` build are gone too, but it has a dSYM.
+#[test]
+fn a_build_with_debug_info_keeps_the_plain_pending_reason()
+{
+    run_cli(|t| {
+        for config in [
+            &["profile.dev.package.dep.debug=0"][..],
+            &["profile.dev.split-debuginfo=\"packed\""],
+        ] {
+            let built = CargoProgram::build(t, &[], config);
+            let line = format!("main.rs:{}", CargoProgram::line_in_work());
+            let without_info = if config[0].contains("dep") { "dep::double" } else { "wrok" };
+            let [own, file, function] = pending_reasons(t, &built, [&line, "mian.rs:1", without_info]);
+            assert_eq!(own, None, "{config:?}");
+            let hint = "in the loaded images; it may resolve when a library loads";
+            assert_eq!(
+                file,
+                Some(format!("no source file matching `mian.rs` has line information {hint}")),
+                "{config:?}"
+            );
+            assert_eq!(
+                function,
+                Some(format!("no function matching `{without_info}` {hint}")),
+                "{config:?}"
+            );
+        }
     });
 }

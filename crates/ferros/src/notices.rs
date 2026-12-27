@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use ferros_controller::{Notice, Status};
+use ferros_controller::{Notice, NoticeCode, Status};
 use ferros_utils::warn;
 
 use crate::repl::Debugger;
@@ -41,6 +41,17 @@ impl Debugger
                 Vec::new()
             })
     }
+}
+
+/// What to add to the error for a name that is no variable of the frame `notices` are about:
+/// that its build has no variable information, so the name may well be a variable. Empty when
+/// it has.
+pub fn why_not_found(notices: &[Notice]) -> String
+{
+    notices
+        .iter()
+        .find(|notice| notice.code == NoticeCode::NoVariableInfo)
+        .map_or_else(String::new, |notice| format!(": {}", notice.message))
 }
 
 /// The notices a transcript already shows. The terminal UI's Console and a DAP client's debug

@@ -93,7 +93,7 @@ use super::msg::{AwaitFrame, Cmd, Msg, StopSnapshot, ThreadStop, Update};
 use super::panes::{registers, statics};
 use super::watch::WatchValue;
 use super::{gutter, tree};
-use crate::notices::Shown;
+use crate::notices::{Shown, why_not_found};
 use crate::repl::Debugger;
 
 /// The message for a breakpoint edit refused while a step runs (`docs/design/tui.md`, R5).
@@ -495,7 +495,10 @@ impl Serve
                         }
                         Ok(read) => match read.value {
                             NodeEvaluation::Value(node) => Ok(node),
-                            NodeEvaluation::NotFound => Err(format!("no variable '{expr}' in this frame")),
+                            NodeEvaluation::NotFound => {
+                                let notices = controller.frame_notices(thread, self.frame).unwrap_or_default();
+                                Err(format!("no variable '{expr}' in this frame{}", why_not_found(&notices)))
+                            }
                             NodeEvaluation::Invalid(error) => Err(error.to_string()),
                         },
                         Err(error) => Err(error.to_string()),

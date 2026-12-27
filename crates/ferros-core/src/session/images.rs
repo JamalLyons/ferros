@@ -639,6 +639,13 @@ impl Session
         }
     }
 
+    /// The file of the listed image whose code holds `address`, whether or not its symbols
+    /// could be loaded.
+    pub(super) fn listed_image_path(&mut self, address: Address) -> Option<PathBuf>
+    {
+        self.image_containing(address).map(|image| image.descriptor.path.clone())
+    }
+
     fn image_containing(&mut self, address: Address) -> Option<&mut SessionImage>
     {
         self.loaded_images

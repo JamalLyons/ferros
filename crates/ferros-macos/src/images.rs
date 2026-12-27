@@ -293,7 +293,7 @@ const UUID_ARRAY_VERSION: u32 = 8;
 const ALL_IMAGE_INFOS_PREFIX: usize = DYLD_PATH_OFFSET + 8;
 
 /// Where dyld lives when the structure does not record its path.
-const DEFAULT_DYLD_PATH: &str = "/usr/lib/dyld";
+pub(crate) const DEFAULT_DYLD_PATH: &str = "/usr/lib/dyld";
 
 /// dyld's own entry in the prefix `bytes` of `dyld_all_image_infos`: its load address
 /// and the remote address of its path (`0` when the structure has none). `None` when the

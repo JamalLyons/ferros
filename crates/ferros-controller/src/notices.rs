@@ -13,7 +13,7 @@ use std::fmt;
 use std::path::Path;
 
 use ferros_core::session::{Session, SourcePosition};
-use ferros_core::types::Address;
+use ferros_core::types::{Address, ThreadId};
 
 /// A warning about what a message says. [`Display`](fmt::Display) is the line a text front
 /// end prints: `note: <message>`.
@@ -143,8 +143,22 @@ pub(crate) fn source_stale(session: &Session, position: &SourcePosition, code: A
     })
 }
 
+/// The [`NoticeCode::NoVariableInfo`] notice for frame `index` of `thread`: its function
+/// comes from a build without variable information, so it has none to list.
+pub(crate) fn no_variable_info(session: &mut Session, thread: ThreadId, index: usize) -> Option<Notice>
+{
+    match session.no_variable_info(thread, index) {
+        Ok(missing) => missing.map(|missing| Notice::new(NoticeCode::NoVariableInfo, missing.to_string())),
+        Err(error) => {
+            tracing::debug!("cannot tell whether frame {index} has variable information: {error}");
+            None
+        }
+    }
+}
+
 /// The notices kept for the messages the worker answers with. [`source_stale`] is found at
-/// each stop instead; no check in this build fills these in yet.
+/// each stop and [`no_variable_info`] for each frame instead; no check in this build fills
+/// these in yet.
 #[derive(Debug, Default)]
 pub(crate) struct Notices
 {

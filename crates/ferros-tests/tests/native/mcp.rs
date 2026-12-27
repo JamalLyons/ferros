@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use ferros_tests::stale_source::StaleSource;
 use ferros_tests::transcript::{self, COMMAND_TIMEOUT};
+use ferros_tests::variable_info::VariableInfo;
 use ferros_tests::{fixture, harness};
 use serde_json::{Value, json};
 
@@ -594,6 +595,33 @@ fn an_mcp_client_sees_that_the_source_changed()
         client.call_ok("break", &breakpoint);
         let stop = client.call_ok("continue", &json!({"view": "agent"}));
         assert_eq!(stop["stopped"]["notices"], notice, "{stop}");
+        client.call_ok("quit", &json!({}));
+    });
+}
+
+/// Issue #1398: the `no_variable_info` notice reaches an MCP client with `locals`.
+#[test]
+fn an_mcp_client_sees_that_the_build_has_no_variable_information()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|t| {
+        let built = VariableInfo::build(t, "line-tables-only", "2", &[]);
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        client.call_ok("launch", &json!({"program": built.fixture.path()}));
+        client.call_ok("break", &json!({"location": built.location("main.rs", "in_work")}));
+        client.call_ok("continue", &json!({}));
+        let locals = client.call_ok("locals", &json!({}));
+        assert_eq!(
+            locals["data"]["notices"],
+            json!([{"code": "no_variable_info", "message": built.notice()}]),
+            "{locals}"
+        );
         client.call_ok("quit", &json!({}));
     });
 }

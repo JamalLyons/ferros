@@ -746,7 +746,11 @@ impl Worker
             ReadRequest::FrameNodes { thread, index } => {
                 inspect::frame_nodes(&mut self.session, thread, index, format).map(Response::ValueNodes)
             }
-            ReadRequest::FrameNotices { .. } => Ok(Response::Notices(self.notices.frame.clone())),
+            ReadRequest::FrameNotices { thread, index } => {
+                let mut notices = self.notices.frame.clone();
+                notices.extend(notices::no_variable_info(&mut self.session, thread, index));
+                Ok(Response::Notices(notices))
+            }
             ReadRequest::StaticNodes { start, count } => inspect::static_nodes(&mut self.session, start, count, format)
                 .map(|(total, nodes)| Response::StaticNodes { total, nodes }),
             ReadRequest::ExpandValue { handle, start, count } => {

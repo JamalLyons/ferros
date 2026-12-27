@@ -50,6 +50,19 @@ boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1 #5
 
 A value with fields, elements, or a pointee ends in `#<handle>`; see [expand_value](#expand_value). An inlined frame sees only its inlined function's variables. A variable in a nested block appears only while the pc is inside that block.
 
+`No variables in scope.` alone means that the function has none there. When the function's crate has no variable information, a note says so:
+
+```text
+No variables in scope.
+note: the crate at /Users/me/my_app/src/main.rs has no variable information: if its Cargo profile (such as [profile.dev]) sets less than `debug = 2`, set that and rebuild to see its variables
+```
+
+The note names the crate by its root file. When the build was not incremental, as for a dependency from crates.io, it has the crate's name too: `crate serde (<root file>)`.
+
+Cargo's `debug = "line-tables-only"`, `"limited"` and `1` record lines but no variables, so `file:line` breakpoints and stepping work and `locals` is empty. The answer is about the selected frame's crate: a dependency can be built with less than your own crate, for example through `[profile.dev.package."*"]`. The standard library that comes with the toolchain has no variable information either, whatever your profile says, and the note there names no setting. Code without any debug information, such as a crate built with Cargo's default release profile, gets a note that names the program or library instead of the crate. The entry stop of a launched program is in the dynamic loader and gets no note. `print`, `query`, `watch` and breakpoint conditions add the same explanation when they find no variable of that name. A variable that the compiler optimized out is still listed, as `<unavailable: optimized out>`.
+
+Ferros reads this from the crate as a whole. A library crate with full debug information in which no function has an argument, a variable or a result looks the same, and gets the note too; in an optimized build that includes one whose only arguments were in code the compiler inlined, such as `println!`.
+
 ## print
 
 `print <path>` shows the type and value of one variable, or of a value reached from it.

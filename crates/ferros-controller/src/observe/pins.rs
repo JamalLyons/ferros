@@ -135,7 +135,11 @@ impl PinTable
                     unavailable: rendered.unavailable,
                     children: rendered.children,
                 },
-                Ok(Evaluation::NotFound) => unavailable_pin(pin.id, path, "not in scope".to_owned()),
+                Ok(Evaluation::NotFound) => {
+                    let reason = inspect::selected_no_variable_info(session)
+                        .map_or_else(|| "not in scope".to_owned(), |missing| missing.to_string());
+                    unavailable_pin(pin.id, path, reason)
+                }
                 Ok(Evaluation::Invalid(error)) => unavailable_pin(pin.id, path, error.to_string()),
                 Err(error) => unavailable_pin(pin.id, path, error.to_string()),
             };

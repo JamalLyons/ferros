@@ -2,6 +2,7 @@
 //! indexes are built only for units and subprograms reached by a lookup.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use gimli::{AttributeValue, DebugInfoOffset, DwTag, Range, Reader as _, UnitOffset, UnitType};
 use once_cell::sync::OnceCell;
@@ -61,6 +62,8 @@ struct FrameUnit
     unit: gimli::Unit<OwnedReader>,
     functions: OnceCell<Result<Functions, String>>,
     lines: OnceCell<FrameLines>,
+    /// Whether an entry shows that the unit was built with variable information.
+    variables: OnceCell<bool>,
 }
 
 impl FrameIndex
@@ -94,6 +97,7 @@ impl FrameIndex
                 unit,
                 functions: OnceCell::new(),
                 lines: OnceCell::new(),
+                variables: OnceCell::new(),
             };
             if has_code {
                 let (ranges, bounds) = unit_ranges(Unit::new(dwarf, &record.unit)).unwrap_or_else(|error| {
@@ -145,6 +149,7 @@ impl FrameIndex
                         owner: *owner,
                         frames: frames.covering(pc),
                         record,
+                        index: self,
                     }));
                 }
                 Err(error) => {
@@ -266,6 +271,29 @@ impl FrameIndex
         first_error.map_or(Ok(None), Err)
     }
 
+    /// The unit that holds the entry at `offset`.
+    fn unit_at(&self, offset: DebugInfoOffset<usize>) -> Option<&FrameUnit>
+    {
+        let end = self.units.partition_point(|record| record.offset <= offset);
+        self.units.get(end.checked_sub(1)?)
+    }
+
+    /// Whether the build that made `record` recorded variables. rustc splits a crate into
+    /// several units, and one whose functions have no variables looks the same with and
+    /// without variable information, so any unit of the crate can show it. Only a crate in
+    /// which no function has a parameter, a local or a result is taken for one built without.
+    fn records_variables(&self, dwarf: &OwnedDwarf, record: &FrameUnit) -> bool
+    {
+        record.shows_variables(dwarf)
+            || record.rust_crate().is_some_and(|(root, _)| {
+                self.units.iter().any(|other| {
+                    other.rust_crate().is_some_and(|(other_root, _)| other_root == root)
+                        && other.unit.comp_dir == record.unit.comp_dir
+                        && other.shows_variables(dwarf)
+                })
+            })
+    }
+
     fn referenced_die<'a>(
         &'a self,
         unit: Unit<'a>,
@@ -275,8 +303,7 @@ impl FrameIndex
         match reference {
             AttributeValue::UnitRef(offset) => Some((unit, offset)),
             AttributeValue::DebugInfoRef(offset) => {
-                let end = self.units.partition_point(|record| record.offset <= offset);
-                let record = &self.units[end.checked_sub(1)?];
+                let record = self.unit_at(offset)?;
                 let offset = offset.to_unit_offset(&record.unit.header)?;
                 Some((Unit::new(unit.dwarf, &record.unit), offset))
             }
@@ -506,6 +533,46 @@ fn walk_dies(
     Ok(())
 }
 
+/// Whether a function of `unit` has a variable, a parameter or one of `attributes`
+/// ([`FrameUnit::shows_variables`]).
+fn find_variables(unit: Unit<'_>, attributes: &[gimli::DwAt]) -> gimli::Result<bool>
+{
+    let mut entries = unit.entries_raw(None)?;
+    // The depth of the function, and of the subtree in it that is not evidence.
+    let mut function = None;
+    let mut skipped = None;
+    while !entries.is_empty() {
+        let depth = entries.next_depth();
+        let Some(abbrev) = entries.read_abbreviation()? else {
+            continue;
+        };
+        function = function.filter(|&outer| depth > outer);
+        skipped = skipped.filter(|&outer| depth > outer);
+        match abbrev.tag() {
+            _ if skipped.is_some() => {}
+            gimli::DW_TAG_subprogram => {
+                if abbrev
+                    .attributes()
+                    .iter()
+                    .any(|attribute| attributes.contains(&attribute.name()))
+                {
+                    return Ok(true);
+                }
+                function = function.or(Some(depth));
+            }
+            gimli::DW_TAG_inlined_subroutine | gimli::DW_TAG_subroutine_type => skipped = Some(depth),
+            gimli::DW_TAG_variable | gimli::DW_TAG_formal_parameter | gimli::DW_TAG_template_type_parameter
+                if function.is_some() =>
+            {
+                return Ok(true);
+            }
+            _ => {}
+        }
+        entries.skip_attributes(abbrev.attributes())?;
+    }
+    Ok(false)
+}
+
 pub(crate) fn die_error(unit: Unit<'_>, offset: UnitOffset<usize>, error: impl std::fmt::Display) -> String
 {
     let base = unit.header.offset().as_debug_info_offset().map_or(0, |offset| offset.0);
@@ -581,6 +648,7 @@ pub(crate) struct DwarfFrames<'a>
     pub(crate) owner: UnitOffset<usize>,
     frames: Vec<&'a FunctionFrame>,
     record: &'a FrameUnit,
+    index: &'a FrameIndex,
 }
 
 impl DwarfFrames<'_>
@@ -600,6 +668,24 @@ impl DwarfFrames<'_>
     {
         let offset = self.scope(kind)?;
         offset.to_debug_info_offset(&self.unit.header).map(|offset| offset.0 as u64)
+    }
+
+    /// The unit that declares the function of `kind`, when it was built without variable
+    /// information. An inlined function is declared by its own unit, which after link-time
+    /// optimization need not be the one of the code it is inlined into.
+    pub(crate) fn without_variables(&self, kind: FrameKind) -> Option<UnitLabel>
+    {
+        let scope = self.scope(kind)?;
+        let origin = self
+            .unit
+            .entry(scope)
+            .and_then(|entry| entry.attr_value(gimli::DW_AT_abstract_origin));
+        let record = match origin {
+            Ok(Some(AttributeValue::DebugInfoRef(offset))) => self.index.unit_at(offset)?,
+            Ok(_) => self.record,
+            Err(_) => return None,
+        };
+        (!self.index.records_variables(self.unit.dwarf, record)).then(|| record.label())
     }
 
     pub(super) fn symbols(&self, pc: u64) -> Vec<SymbolFrame>
@@ -660,8 +746,78 @@ struct FrameLines
     sequences: AddressIndex<LineSequence>,
 }
 
+/// What to call a unit built without variable information.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UnitLabel
+{
+    /// A crate built with the program.
+    Crate
+    {
+        /// Its name, when the unit's name has it.
+        name: Option<String>,
+        /// Its root source file, with the directory it was compiled in when relative.
+        root: PathBuf,
+    },
+    /// A crate that came compiled with the Rust toolchain, by name (else its root file).
+    ToolchainCrate(String),
+    /// A source file of another language.
+    File(String),
+}
+
 impl FrameUnit
 {
+    /// The root source file of the crate a rustc unit is part of, and the crate's name when
+    /// the unit's name has it. rustc names a unit `<root file>/@/<crate>.<hash>-cgu.<n>`, and
+    /// `<root file>/@/<hash>` in an incremental build, Cargo's default for the crates of a
+    /// workspace. That hash differs between the units of one crate, so it names nothing.
+    fn rust_crate(&self) -> Option<(String, Option<String>)>
+    {
+        let name = self.unit.name.as_ref()?.to_string_lossy().ok()?;
+        let (root, unit) = name.split_once("/@/")?;
+        let crate_name = unit
+            .split_once('.')
+            .filter(|(_, rest)| rest.contains("-cgu."))
+            .map(|(name, _)| name.to_owned());
+        Some((root.to_owned(), crate_name))
+    }
+
+    fn label(&self) -> UnitLabel
+    {
+        let text = |reader: &Option<OwnedReader>| {
+            let text = reader.as_ref().and_then(|reader| reader.to_string_lossy().ok());
+            text.map_or_else(String::new, |text| text.into_owned())
+        };
+        let directory = text(&self.unit.comp_dir);
+        match self.rust_crate() {
+            // The directory the toolchain's own build is remapped to.
+            Some((root, name)) if directory.starts_with("/rustc/") => UnitLabel::ToolchainCrate(name.unwrap_or(root)),
+            Some((root, name)) => UnitLabel::Crate {
+                name,
+                root: Path::new(&directory).join(root),
+            },
+            None => UnitLabel::File(text(&self.unit.name)),
+        }
+    }
+
+    /// Whether some function of the unit shows that variables were recorded: it has a
+    /// variable, a parameter, or a type, which such a build leaves out too. A compiler
+    /// other than rustc also leaves out where a function is declared.
+    ///
+    /// Not evidence: what an inlined call holds (it is from the inlined function's unit),
+    /// and statics and types outside functions, which a build may record without locals. A
+    /// unit that cannot be read counts as one with variables.
+    fn shows_variables(&self, dwarf: &OwnedDwarf) -> bool
+    {
+        *self.variables.get_or_init(|| {
+            let evidence: &[_] = if self.rust_crate().is_some() {
+                &[gimli::DW_AT_type]
+            } else {
+                &[gimli::DW_AT_type, gimli::DW_AT_decl_line]
+            };
+            find_variables(Unit::new(dwarf, &self.unit), evidence).unwrap_or(true)
+        })
+    }
+
     fn lines(&self, dwarf: &OwnedDwarf) -> &FrameLines
     {
         self.lines.get_or_init(|| {

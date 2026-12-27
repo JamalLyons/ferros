@@ -120,7 +120,10 @@ pub(crate) fn write(path: &Path, text: &str)
 }
 
 /// Build `source` of the workspace `directory` there, with the `rustc` Cargo would use.
-pub(crate) fn rustc(directory: &Path, name: &str, source: &str, kind: &str, flags: &[&str])
+///
+/// # Panics
+/// Panics if `rustc` fails.
+pub fn rustc(directory: &Path, name: &str, source: &str, kind: &str, flags: &[&str])
 {
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
     let output = Command::new(rustc)

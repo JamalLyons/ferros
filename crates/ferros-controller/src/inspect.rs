@@ -9,8 +9,8 @@
 use ferros_core::backend::{StopEvent, WatchAccess};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{
-    BreakpointHit, BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session, SourcePosition,
-    Watchpoint, WatchpointHit,
+    BreakpointHit, BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, NoVariableInfo, Session,
+    SourcePosition, Watchpoint, WatchpointHit,
 };
 use ferros_core::types::{Address, FrameOrigin, StackFrame, ThreadId};
 use ferros_core::values::{
@@ -151,6 +151,8 @@ pub enum Evaluation
     /// [`NodeEvaluation::Value`].
     Value(RenderedValue),
     /// No local of the selected frame and no static is named by the path's root.
+    /// [`Requester::frame_notices`](super::Requester::frame_notices) says when that is
+    /// because the frame's build has no variable information.
     NotFound,
     /// The root was found but the path cannot be evaluated from it.
     Invalid(PathError),
@@ -164,7 +166,8 @@ pub enum NodeEvaluation
     /// has projections, or the resolved variable's name (for a static, its qualified
     /// name) when the path is a bare variable name — matching [`Evaluation::Value`].
     Value(ValueNode),
-    /// No local of the frame and no static is named by the path's root.
+    /// No local of the frame and no static is named by the path's root, as
+    /// [`Evaluation::NotFound`].
     NotFound,
     /// The root was found but the path cannot be evaluated from it.
     Invalid(PathError),
@@ -332,15 +335,27 @@ fn root_variable(session: &mut Session, root: &str) -> Result<Option<Variable>>
     Ok(session.static_variable(root)?.map(|found| found.variable))
 }
 
+/// Why the selected frame has no variables when its build has no information about them.
+pub(super) fn selected_no_variable_info(session: &mut Session) -> Option<NoVariableInfo>
+{
+    let thread = session.selected_thread()?;
+    session.no_variable_info(thread, session.selected_frame()).ok().flatten()
+}
+
+/// The error for a `root` that names nothing in the selected frame. When the frame's build
+/// has no variable information it says so: the name may well be a variable.
+fn no_root(session: &mut Session, root: &str) -> DebuggerError
+{
+    let why = selected_no_variable_info(session).map_or_else(String::new, |missing| format!(": {missing}"));
+    DebuggerError::InvalidArgument(format!("no variable or static named '{root}' in the selected frame{why}"))
+}
+
 /// Watch the value `path` selects from a local of the selected frame or a static, and
 /// return the new watchpoint.
 pub(super) fn set_watchpoint(session: &mut Session, path: &Path, access: WatchAccess) -> Result<Watchpoint>
 {
     let Some(root) = root_variable(session, path.root())? else {
-        return Err(DebuggerError::InvalidArgument(format!(
-            "no variable or static named '{}' in the selected frame",
-            path.root()
-        )));
+        return Err(no_root(session, path.root()));
     };
     let id = session.set_watchpoint(&root, path, access)?;
     session
@@ -400,9 +415,7 @@ pub(super) fn query(session: &mut Session, query: &Query, start: u64, format: Fo
 {
     let root = query.path().root();
     let Some(variable) = root_variable(session, root)? else {
-        return Err(DebuggerError::InvalidArgument(format!(
-            "no variable or static named '{root}' in the selected frame"
-        )));
+        return Err(no_root(session, root));
     };
     let options = QueryOptions {
         format,

@@ -1718,6 +1718,7 @@ pub fn ferros_core::runtime::mock::MockRuntime::with_signal_trampoline(self, cor
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::mock::MockRuntime
 pub fn ferros_core::runtime::mock::MockRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::mock::MockRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::mock::MockRuntime::is_dynamic_loader(&self, &std::path::Path) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::passed_signals(&self) -> &[i32]
@@ -1740,6 +1741,7 @@ pub fn ferros_core::runtime::NoRuntime::shared() -> alloc::sync::Arc<dyn ferros_
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::NoRuntime::is_dynamic_loader(&self, &std::path::Path) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::NoRuntime::passed_signals(&self) -> &[i32]
@@ -1764,6 +1766,7 @@ pub fn ferros_core::runtime::MemoryAccess::read_u64(&self, ferros_core::Address)
 pub trait ferros_core::runtime::TargetRuntime: core::marker::Send + core::marker::Sync
 pub fn ferros_core::runtime::TargetRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::TargetRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::TargetRuntime::is_dynamic_loader(&self, &std::path::Path) -> bool
 pub fn ferros_core::runtime::TargetRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::TargetRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::TargetRuntime::passed_signals(&self) -> &[i32]
@@ -1772,6 +1775,7 @@ pub fn ferros_core::runtime::TargetRuntime::system_mutex_state(&self, ferros_cor
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::NoRuntime::is_dynamic_loader(&self, &std::path::Path) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::NoRuntime::passed_signals(&self) -> &[i32]
@@ -1780,6 +1784,7 @@ pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::A
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::mock::MockRuntime
 pub fn ferros_core::runtime::mock::MockRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::mock::MockRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::mock::MockRuntime::is_dynamic_loader(&self, &std::path::Path) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::passed_signals(&self) -> &[i32]
@@ -1810,6 +1815,18 @@ impl ferros_core::HitCondition
 pub const fn ferros_core::HitCondition::matches(self, u64) -> bool
 impl core::fmt::Display for ferros_core::HitCondition
 pub fn ferros_core::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ferros_core::session::NoVariableInfo
+pub ferros_core::session::NoVariableInfo::Crate
+pub ferros_core::session::NoVariableInfo::Crate::name: core::option::Option<alloc::string::String>
+pub ferros_core::session::NoVariableInfo::Crate::root: std::path::PathBuf
+pub ferros_core::session::NoVariableInfo::File
+pub ferros_core::session::NoVariableInfo::File::path: alloc::string::String
+pub ferros_core::session::NoVariableInfo::Image
+pub ferros_core::session::NoVariableInfo::Image::path: std::path::PathBuf
+pub ferros_core::session::NoVariableInfo::ToolchainCrate
+pub ferros_core::session::NoVariableInfo::ToolchainCrate::name: alloc::string::String
+impl core::fmt::Display for ferros_core::NoVariableInfo
+pub fn ferros_core::NoVariableInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::session::ProcessOwnership
 pub ferros_core::session::ProcessOwnership::Attached
 pub ferros_core::session::ProcessOwnership::Launched
@@ -1993,6 +2010,7 @@ pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core:
 pub fn ferros_core::session::Session::frame_key_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
+pub fn ferros_core::session::Session::no_variable_info(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::NoVariableInfo>>
 pub fn ferros_core::session::Session::selected_frame_key(&mut self) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::source_line_operands(&mut self, ferros_core::ThreadId, usize, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::SourceOperand>>
@@ -2265,6 +2283,7 @@ pub fn ferros_core::spi::TargetMemory::read(&mut self, ferros_core::Address, usi
 pub trait ferros_core::spi::TargetRuntime: core::marker::Send + core::marker::Sync
 pub fn ferros_core::spi::TargetRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::spi::TargetRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::spi::TargetRuntime::is_dynamic_loader(&self, &std::path::Path) -> bool
 pub fn ferros_core::spi::TargetRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::spi::TargetRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::spi::TargetRuntime::passed_signals(&self) -> &[i32]
@@ -2273,6 +2292,7 @@ pub fn ferros_core::spi::TargetRuntime::system_mutex_state(&self, ferros_core::A
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::NoRuntime::is_dynamic_loader(&self, &std::path::Path) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::NoRuntime::passed_signals(&self) -> &[i32]
@@ -2281,6 +2301,7 @@ pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::A
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::mock::MockRuntime
 pub fn ferros_core::runtime::mock::MockRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::mock::MockRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::mock::MockRuntime::is_dynamic_loader(&self, &std::path::Path) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::passed_signals(&self) -> &[i32]
@@ -3235,6 +3256,18 @@ impl core::convert::From<ferros_core::ImageRole> for ferros_core::backend::recor
 pub fn ferros_core::backend::record::TraceImageRole::from(ferros_core::ImageRole) -> Self
 impl core::convert::From<ferros_core::backend::record::TraceImageRole> for ferros_core::ImageRole
 pub fn ferros_core::ImageRole::from(ferros_core::backend::record::TraceImageRole) -> Self
+#[non_exhaustive] pub enum ferros_core::NoVariableInfo
+pub ferros_core::NoVariableInfo::Crate
+pub ferros_core::NoVariableInfo::Crate::name: core::option::Option<alloc::string::String>
+pub ferros_core::NoVariableInfo::Crate::root: std::path::PathBuf
+pub ferros_core::NoVariableInfo::File
+pub ferros_core::NoVariableInfo::File::path: alloc::string::String
+pub ferros_core::NoVariableInfo::Image
+pub ferros_core::NoVariableInfo::Image::path: std::path::PathBuf
+pub ferros_core::NoVariableInfo::ToolchainCrate
+pub ferros_core::NoVariableInfo::ToolchainCrate::name: alloc::string::String
+impl core::fmt::Display for ferros_core::NoVariableInfo
+pub fn ferros_core::NoVariableInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::ProcessGroup
 pub ferros_core::ProcessGroup::New
 pub ferros_core::ProcessGroup::NewSession
@@ -3869,6 +3902,7 @@ pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core:
 pub fn ferros_core::session::Session::frame_key_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
+pub fn ferros_core::session::Session::no_variable_info(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::NoVariableInfo>>
 pub fn ferros_core::session::Session::selected_frame_key(&mut self) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::source_line_operands(&mut self, ferros_core::ThreadId, usize, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::SourceOperand>>

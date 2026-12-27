@@ -13,6 +13,7 @@ use ferros_protocol::{ResponseData, Variable};
 use serde_json::{Map, Value};
 
 use super::{CommandError, CommandResult, ReplCommand, decode, no_args, parse_number};
+use crate::notices;
 use crate::repl::Ctx;
 
 /// `locals`: show the selected frame's variables.
@@ -173,8 +174,9 @@ fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
         Evaluation::Value(value) => value,
         Evaluation::NotFound => {
             return Err(CommandError::invalid(format!(
-                "no variable or static named '{}' in the selected frame",
-                path.root()
+                "no variable or static named '{}' in the selected frame{}",
+                path.root(),
+                notices::why_not_found(&ctx.debugger.frame_notices(&status))
             )));
         }
         Evaluation::Invalid(error) => return Err(CommandError::invalid(format!("cannot evaluate '{path}': {error}"))),

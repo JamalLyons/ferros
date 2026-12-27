@@ -43,6 +43,7 @@ const ENGINE_ONLY_AREAS: &[&str] = &[
 
 /// Areas that speak DAP to `ferros dap`.
 const DAP_AREAS: &[&str] = &[
+    "cargo_targets",
     "dap",
     "dap_async",
     "dap_breakpoints",

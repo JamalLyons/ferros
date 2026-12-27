@@ -34,6 +34,7 @@
 pub mod mock;
 
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::error::Result;
@@ -146,6 +147,14 @@ pub trait TargetRuntime: Send + Sync
     {
         let _ = registers;
         true
+    }
+
+    /// Whether the image file `path` is the dynamic loader, whose code runs before any of the
+    /// program's: a launched program is first stopped in it. The default is `false`.
+    fn is_dynamic_loader(&self, path: &Path) -> bool
+    {
+        let _ = path;
+        false
     }
 }
 

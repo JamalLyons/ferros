@@ -202,7 +202,7 @@ An optimized build can merge functions that compile to the same code. A value ma
 
 Ferros prints `dyn { data, vtable }` with the two addresses when it cannot tell the type:
 
-- several different types with the same name fit, such as structs declared in separate blocks of one function,
+- several different types with the same name fit, such as structs declared in separate blocks of one function or in two versions of a crate,
 - the type is so large that comparing its copies in the debug info would take too long,
 - the value is a function itself, such as `Box::new(my_fn)` behind `dyn Fn` (a function pointer prints),
 - the type has a type parameter with a default, such as a `Vec<i32>` behind `dyn Debug`,

@@ -66,7 +66,7 @@ const areas: { label: string; match: RegExp }[] = [
       'portable/unwind_eh_frame',
     ),
   },
-  { label: 'Values and types', match: files('native/values(?:_[a-z_]+)?', 'native/(?:types|frames)') },
+  { label: 'Values and types', match: files('native/values(?:_[a-z_]+)?', 'native/(?:types|frames|generated_programs)') },
   {
     label: 'Harness, SDK, recording',
     match: files('native/(?:harness|fixtures|fixture_staging|sdk|recording|replay)'),

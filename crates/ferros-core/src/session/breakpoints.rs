@@ -370,6 +370,7 @@ impl Session
         let entry = self.entry(id)?.clone();
         if entry.info.enabled {
             self.restore_original(&entry)?;
+            self.removed_traps.note(entry.info.address);
         }
         self.breakpoints.remove(id);
         Ok(())
@@ -422,6 +423,7 @@ impl Session
             return Ok(());
         }
         self.restore_original(&entry)?;
+        self.removed_traps.note(entry.info.address);
         self.mark_disabled(id);
         Ok(())
     }

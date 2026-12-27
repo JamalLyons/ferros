@@ -1,4 +1,4 @@
-//! Stale return-trap stops and stops that arrive after a drain.
+//! Stale return-trap stops and stops that arrive after a drain, or after the resume it led to.
 
 use ferros_core::backend::mock::{MockBackend, MockState, MockStop, arm64_registers};
 use ferros_core::backend::{LaunchSpec, ResumeRequest, StopEvent};
@@ -7,6 +7,7 @@ use ferros_core::types::{Address, ThreadId};
 use ferros_core::{BreakpointLocation, Session, SessionState, arch};
 
 use crate::backend_mock::helpers::*;
+use crate::backend_mock::line_breakpoints::{line_table_image, listed_image};
 
 #[test]
 fn enabling_a_breakpoint_at_a_line_step_site_keeps_it_enabled_and_armed()
@@ -408,4 +409,331 @@ fn step_over_reports_a_stop_that_arrives_before_its_final_continue()
     assert_eq!(session.wait(None).expect("wait"), Some(late));
     assert_eq!(session.address_traps()[0].hit_count, 1);
     assert_eq!(mock.script_len(), 1, "only the exit is left");
+}
+
+// Issue #1498: an interrupt can stop a thread as it reaches a private trap, before the trap's
+// exception is raised. The step ends and removes the trap; the exception comes only once the
+// thread runs again, under the next command. No drain sees it.
+
+const LATE_BASE: Address = Address::new(0x5_0000_0000);
+
+/// Line 7 of `late.rs`: a call.
+const CALL: Address = Address::new(0x5_0000_1000);
+
+/// Line 8: where the call returns to.
+const AFTER_CALL: Address = Address::new(0x5_0000_1004);
+
+/// Code without line information, called from `CALL`'s caller.
+const LATE_CALLEE: Address = Address::new(0x5_0000_1100);
+
+const PEER: ThreadId = ThreadId::new(2);
+
+/// A thread at `CALL` after an interrupted `finish` to it: the private trap that was there is
+/// gone, and its exception (`late_trap`) is still to come. `PEER` is suspended elsewhere.
+fn interrupted_at_a_private_trap() -> (MockBackend, Session, RemoveOnDrop)
+{
+    use ferros_core::backend::ImageRole;
+
+    let (path, mut code) = line_table_image("ferros-mock-late", LATE_BASE, "late.rs", &[(7, &[CALL]), (8, &[AFTER_CALL])]);
+    let files = RemoveOnDrop(vec![path.clone()]);
+    // `bl #0x100`
+    code[0x1000..0x1004].copy_from_slice(&0x9400_0040_u32.to_le_bytes());
+    let mut stack = vec![0u8; 32];
+    stack[8..16].copy_from_slice(&CALL.value().to_le_bytes());
+    let mut registers = arm64_registers();
+    registers.pc = LATE_CALLEE;
+    registers.fp = STACK;
+    registers.sp = STACK;
+    let mut peer = arm64_registers();
+    peer.pc = LATE_CALLEE + 0x40;
+    let mock = MockBackend::new()
+        .with_thread(THREAD, registers)
+        .with_thread(PEER, peer)
+        .with_region(LATE_BASE, "r-x", code)
+        .with_region(STACK, "rw-", stack)
+        .with_image(listed_image(&path, LATE_BASE, ImageRole::MainExecutable));
+    let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+    session.select_thread(THREAD).expect("select the stepping thread");
+
+    let caller = session.stack_trace(8).expect("stack")[1].clone();
+    assert_eq!(caller.pc, CALL);
+    let mut at_call = session.read_registers_for(THREAD).expect("registers");
+    at_call.pc = CALL;
+    at_call.sp = caller.sp;
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: Some(THREAD) }).set_registers(THREAD, at_call));
+    session.step_out().expect("finish");
+    assert_eq!(mock.peek_memory(CALL, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
+    assert_eq!(
+        session.wait(None).expect("interrupt"),
+        Some(StopEvent::Interrupted { thread: Some(THREAD) })
+    );
+    assert_ne!(mock.peek_memory(CALL, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
+    assert!(session.address_traps().is_empty());
+    let _ = mock.take_calls();
+    (mock, session, files)
+}
+
+/// The exception of the trap that was at `CALL`, raised once `request` runs the thread.
+fn late_trap(request: ResumeRequest) -> MockStop
+{
+    stale_trap_stop(THREAD, CALL).expect_resume(request)
+}
+
+fn assert_no_private_traps(mock: &MockBackend, session: &Session)
+{
+    assert!(session.address_traps().is_empty(), "{:?}", session.address_traps());
+    for address in [CALL, AFTER_CALL] {
+        assert_ne!(
+            mock.peek_memory(address, 4),
+            Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()),
+            "a private trap is still at {address}"
+        );
+    }
+}
+
+/// The failure of #1498: a late stop during `next`'s run over a call made the step take its own
+/// return trap for a user's. An interrupt then left that trap behind, and the following `next`
+/// reported it.
+#[test]
+fn next_never_reports_its_return_trap_after_a_late_stop_and_an_interrupt()
+{
+    let (mock, mut session, _files) = interrupted_at_a_private_trap();
+    mock.script(late_trap(ResumeRequest::continue_all()));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: Some(THREAD) }).expect_resume(ResumeRequest::continue_all()));
+    session.step_over().expect("next");
+    assert_eq!(
+        session.wait(None).expect("interrupt"),
+        Some(StopEvent::Interrupted { thread: Some(THREAD) })
+    );
+
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: AFTER_CALL,
+        })
+        .set_pc(THREAD, AFTER_CALL)
+        .expect_resume(ResumeRequest::continue_all()),
+    );
+    session.step_over().expect("next again");
+    assert_eq!(
+        session.wait(None).expect("the next line"),
+        Some(StopEvent::SingleStep { thread: THREAD })
+    );
+    assert_no_private_traps(&mock, &session);
+    assert_eq!(mock.script_len(), 0);
+}
+
+/// A user breakpoint at the return address is still that breakpoint's stop, once.
+#[test]
+fn next_still_reports_a_user_breakpoint_at_its_return_address_after_a_late_stop()
+{
+    let (mock, mut session, _files) = interrupted_at_a_private_trap();
+    let id = session
+        .set_breakpoint(BreakpointLocation::Address(AFTER_CALL))
+        .expect("user breakpoint");
+    let hit = StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: AFTER_CALL,
+    };
+    mock.script(late_trap(ResumeRequest::continue_all()));
+    mock.script(
+        MockStop::new(hit.clone())
+            .set_pc(THREAD, AFTER_CALL)
+            .expect_resume(ResumeRequest::continue_all()),
+    );
+    session.step_over().expect("next");
+    assert_eq!(session.wait(None).expect("user breakpoint"), Some(hit));
+    assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 1);
+    assert_eq!(session.breakpoint_hit().expect("hit").id, id);
+    assert_eq!(mock.peek_memory(AFTER_CALL, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
+}
+
+/// A breakpoint the user disabled at the return address stays disabled.
+#[test]
+fn next_leaves_a_disabled_breakpoint_at_its_return_address_disabled_after_a_late_stop()
+{
+    let (mock, mut session, _files) = interrupted_at_a_private_trap();
+    let id = session
+        .set_breakpoint(BreakpointLocation::Address(AFTER_CALL))
+        .expect("user breakpoint");
+    session.disable_breakpoint(id).expect("disable");
+    mock.script(late_trap(ResumeRequest::continue_all()));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: Some(THREAD) }));
+    session.step_over().expect("next");
+    assert!(matches!(
+        session.wait(None).expect("interrupt"),
+        Some(StopEvent::Interrupted { .. })
+    ));
+    assert!(session.address_traps().iter().all(|trap| !trap.enabled));
+    assert_ne!(mock.peek_memory(AFTER_CALL, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
+}
+
+/// `finish` runs on to the caller; the late stop does not end it one instruction in.
+#[test]
+fn finish_runs_on_to_the_caller_past_a_late_stop()
+{
+    let (mock, mut session, _files) = interrupted_at_a_private_trap();
+    // `CALL` is its function's first instruction: the return address is still in `lr`.
+    let mut frame = session.read_registers_for(THREAD).expect("registers");
+    frame.general[30] = AFTER_CALL.value();
+    session.write_registers_for(THREAD, &frame).expect("place the frame");
+    let caller = session.stack_trace(8).expect("stack")[1].clone();
+    assert_eq!(caller.pc, AFTER_CALL);
+    let mut returned = frame.clone();
+    returned.pc = AFTER_CALL;
+    returned.sp = caller.sp;
+
+    mock.script(late_trap(ResumeRequest::continue_all()));
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: AFTER_CALL,
+        })
+        .set_registers(THREAD, returned)
+        .expect_resume(ResumeRequest::continue_all()),
+    );
+    session.step_out().expect("finish");
+    assert_eq!(
+        session.wait(None).expect("returned"),
+        Some(StopEvent::SingleStep { thread: THREAD })
+    );
+    assert_eq!(session.read_registers_for(THREAD).expect("registers").pc, AFTER_CALL);
+    assert_no_private_traps(&mock, &session);
+}
+
+/// `step` and an instruction step run their instruction, not end on the late stop.
+#[test]
+fn an_instruction_runs_after_a_late_stop()
+{
+    for source_step in [false, true] {
+        let (mock, mut session, _files) = interrupted_at_a_private_trap();
+        mock.script(late_trap(ResumeRequest::step(THREAD)));
+        mock.script(
+            MockStop::new(StopEvent::SingleStep { thread: THREAD })
+                .set_pc(THREAD, AFTER_CALL)
+                .expect_resume(ResumeRequest::step(THREAD)),
+        );
+        if source_step {
+            // Stand in for the callee: stepping lands on line 8 at once.
+            session
+                .write_memory(CALL, &0xD503_201F_u32.to_le_bytes())
+                .expect("a `nop` for the call");
+            session.step_into().expect("step");
+        } else {
+            session.step_instruction(THREAD).expect("step instruction");
+        }
+        assert_eq!(
+            session.wait(None).expect("stepped"),
+            Some(StopEvent::SingleStep { thread: THREAD }),
+            "source step: {source_step}"
+        );
+        assert_eq!(session.read_registers_for(THREAD).expect("registers").pc, AFTER_CALL);
+        assert_eq!(mock.script_len(), 0);
+    }
+}
+
+/// `continue` (and a run to a location, which continues to a breakpoint) runs on.
+#[test]
+fn continue_runs_on_past_a_late_stop_to_the_user_breakpoint()
+{
+    let (mock, mut session, _files) = interrupted_at_a_private_trap();
+    let id = session
+        .set_breakpoint(BreakpointLocation::Address(AFTER_CALL))
+        .expect("where to run to");
+    let hit = StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: AFTER_CALL,
+    };
+    mock.script(late_trap(ResumeRequest::continue_all()));
+    mock.script(MockStop::new(hit.clone()).set_pc(THREAD, AFTER_CALL));
+    session.resume().expect("continue");
+    assert_eq!(session.wait(None).expect("user breakpoint"), Some(hit));
+    assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 1);
+}
+
+/// The late stop can be another thread's: it ran into the trap while the step was interrupted.
+#[test]
+fn next_runs_on_past_another_threads_late_stop()
+{
+    let (mock, mut session, _files) = interrupted_at_a_private_trap();
+    mock.script(
+        stale_trap_stop(PEER, CALL)
+            .set_pc(PEER, CALL)
+            .expect_resume(ResumeRequest::continue_all()),
+    );
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: AFTER_CALL,
+        })
+        .set_pc(THREAD, AFTER_CALL)
+        .expect_resume(ResumeRequest::continue_all()),
+    );
+    session.step_over().expect("next");
+    assert_eq!(
+        session.wait(None).expect("the next line"),
+        Some(StopEvent::SingleStep { thread: THREAD })
+    );
+    assert_no_private_traps(&mock, &session);
+}
+
+/// An interrupt the backend dropped because the late stop was already queued still ends the
+/// command.
+#[test]
+fn an_interrupt_that_races_a_late_stop_is_not_lost()
+{
+    for next in [false, true] {
+        let (mock, mut session, _files) = interrupted_at_a_private_trap();
+        mock.script(late_trap(ResumeRequest::continue_all()));
+        mock.drop_interrupts();
+        if next {
+            session.step_over().expect("next");
+        } else {
+            session.resume().expect("continue");
+        }
+        session.interrupt().expect("interrupt");
+        assert!(
+            matches!(
+                session.wait(Some(std::time::Duration::ZERO)).expect("wait"),
+                Some(StopEvent::Interrupted { .. })
+            ),
+            "next: {next}"
+        );
+        assert_eq!(session.state(), SessionState::Stopped);
+        assert_no_private_traps(&mock, &session);
+    }
+}
+
+/// A late stop still queued at a stop is neither listed nor returned by `wait`.
+#[test]
+fn a_queued_stale_stop_is_not_listed_or_returned()
+{
+    let mock = returning_to_breakpoint();
+    let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+    step_out_interrupted_at_return_trap(&mock, &mut session, Vec::new());
+    let reasons = session.thread_stop_reasons().expect("reasons");
+    assert!(reasons.iter().all(|reason| !reason.queued), "{reasons:?}");
+    assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("drain"), None);
+    assert_eq!(mock.pending_len(), 0);
+    assert_eq!(session.state(), SessionState::Stopped);
+}
+
+/// An instruction that raises a breakpoint exception itself, where a private trap once was, is
+/// stopped at again as soon as it runs: that second stop is the program's own.
+#[test]
+fn an_instruction_that_raises_the_stop_again_is_reported()
+{
+    let (mock, mut session, _files) = interrupted_at_a_private_trap();
+    mock.script(late_trap(ResumeRequest::continue_all()));
+    mock.script(late_trap(ResumeRequest::continue_all()));
+    session.resume().expect("continue");
+    assert_eq!(
+        session.wait(None).expect("the program's own stop"),
+        Some(StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: CALL
+        })
+    );
 }

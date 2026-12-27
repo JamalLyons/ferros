@@ -303,7 +303,8 @@ impl Session
                     || self.handler_return.is_some()
                     || self.has_conditional_breakpoints()
                     || self.image_load_hook.is_some()
-                    || self.passing.any();
+                    || self.passing.any()
+                    || self.removed_traps.any();
                 Ok(())
             }
             SessionState::NotStarted | SessionState::Exited => Err(DebuggerError::NotAttached),
@@ -378,6 +379,10 @@ impl Session
     /// logpoint) is consumed within this call too; with a timeout, a logpoint message
     /// ends the call early with `Ok(None)` so the caller can take it
     /// ([`take_logpoint_messages`](Self::take_logpoint_messages)).
+    ///
+    /// A breakpoint stop that arrives late, at an address whose trap the session has removed
+    /// since (an interrupt can end a step just as a thread reaches its trap), is consumed
+    /// within this call, and the run it cut short goes on.
     ///
     /// Internal breakpoint step completions are consumed within this call. The timeout
     /// covers the whole sequence; a timeout leaves it running for the next `wait`.

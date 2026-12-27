@@ -26,8 +26,8 @@
 //!   `on_stepped_line`, `step_avoids`, inline-frame queries, `line_ranges`, `advance_line`,
 //!   `run_line_to`, `run_over_request`, `continue_line_thread`.
 //! - `---- Stops and cleanup ----`: site release, `exit_stepped_in_line`, `run_on`,
-//!   `cancel_line_step`, `retry_line_cleanup`, `finish_line_step`, `stale_trap`,
-//!   `line_stopped`.
+//!   `cancel_line_step`, `retry_line_cleanup`, `finish_line_step`,
+//!   `line_cleanup_pending_at`, `line_stopped`.
 //! - `---- Leaving filtered callers ----`: `leave_filtered`, `returned_past_filtered`
 //!   (issue #1021).
 //! - `---- Async continuations ----`: `suspend_if_async_pending`,
@@ -42,7 +42,7 @@ use super::step_closures::ClosureTraps;
 use super::stepping::Refusal;
 use super::{Session, SessionState, SourcePosition};
 use crate::backend::{ResumeRequest, StopEvent, ThreadAction};
-use crate::breakpoints::{BreakpointId, BreakpointKind};
+use crate::breakpoints::BreakpointId;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::FunctionAddress;
 use crate::types::{Address, FrameOrigin, Registers, ThreadId};
@@ -332,7 +332,7 @@ impl Session
             // runs instead of deferring a false-condition hit that `wait` would
             // auto-resume without a `LinePlan` (#926). Anything else is reported first.
             let stale_step = event == (StopEvent::SingleStep { thread });
-            if stale_step || self.stale_trap(None, &event)? || self.swallow_queued_breakpoint(&event)? {
+            if stale_step || self.stale_trap(&event)? || self.swallow_queued_breakpoint(&event)? {
                 continue;
             }
             tracing::debug!(?event, "retaining a queued stop instead of stepping");
@@ -815,44 +815,10 @@ impl Session
         }
     }
 
-    /// Whether `event` is a queued breakpoint stop left over from a private trap. An
-    /// interrupt can stop a thread just as it reaches a trap, whose exception is delivered
-    /// after the operation has ended. Retry any pending restore of that site before
-    /// checking for a trap in memory. With `thread`, only a stop of that thread qualifies.
-    pub(super) fn stale_trap(&mut self, thread: Option<ThreadId>, event: &StopEvent) -> Result<bool>
+    /// Whether the restore of trap `id` by an ended source step failed and is to be retried.
+    pub(super) fn line_cleanup_pending_at(&self, id: BreakpointId) -> bool
     {
-        let StopEvent::Breakpoint { thread: stopped, pc } = *event else {
-            return Ok(false);
-        };
-        if thread.is_some_and(|thread| stopped != thread) {
-            return Ok(false);
-        }
-        let arch = self.arch()?;
-        let address = arch.pc_after_trap(pc);
-        // A hardware breakpoint stop has no trap in memory; it is real while one is set.
-        if self.hardware_site_at(address) {
-            return Ok(false);
-        }
-        if let Some(id) = self.breakpoints.id_for_kind(address, BreakpointKind::Software) {
-            if self.breakpoint_at(address).is_some() || self.is_panic_trap(address) || self.is_image_load_trap(address) {
-                return Ok(false);
-            }
-            if self.line_plan.as_ref().is_some_and(|plan| plan.cleanup_pending_at(id)) {
-                self.retry_line_cleanup()?;
-            } else if self.handler_exits.as_ref().is_some_and(|exits| exits.cleanup_pending_at(id)) {
-                self.retry_handler_cleanup()?;
-            } else {
-                return Ok(false);
-            }
-            // A temporarily enabled site may still have a disabled entry after cleanup.
-            if self.breakpoints.get(id).is_some_and(|entry| entry.info.enabled) {
-                return Ok(false);
-            }
-        }
-        // Any trap instruction in memory makes the stop a real one: the program's own
-        // (an arm64 `brk #1` Rust emits for a trap) as well as a trap of this session.
-        let memory = self.backend.read_memory(address, arch.trap_instruction().len())?;
-        Ok(!arch.is_trap_instruction(&memory))
+        self.line_plan.as_ref().is_some_and(|plan| plan.cleanup_pending_at(id))
     }
 
     #[tracing::instrument(level = "debug", skip(self, plan), fields(mode = ?plan.mode))]
@@ -948,9 +914,6 @@ impl Session
                 if plan.leaving_filtered.take().is_some() {
                     return self.returned_past_filtered(plan, registers.pc);
                 }
-            } else if self.stale_trap(Some(plan.thread), &event)? {
-                self.advance_line(plan)?;
-                return Ok(None);
             } else if let StopEvent::Breakpoint { thread, pc } = event
                 && {
                     let address = self.arch()?.pc_after_trap(pc);
@@ -972,10 +935,6 @@ impl Session
             } else {
                 return Ok(Some(event));
             }
-        } else if self.stale_trap(Some(plan.thread), &event)? {
-            // The thread has not executed the instruction at the old trap's address yet.
-            self.advance_line(plan)?;
-            return Ok(None);
         } else if self.swallow_queued_breakpoint(&event)? {
             if self.interrupt_requested {
                 return Ok(Some(StopEvent::Interrupted {
@@ -1263,9 +1222,6 @@ impl Session
             plan.async_step.set_resuming_await();
             self.advance_line(plan)?;
             return Ok(None);
-        }
-        if self.stale_trap(None, &event)? {
-            return self.run_on(plan);
         }
         if let StopEvent::Breakpoint { thread, pc } = event
             && {

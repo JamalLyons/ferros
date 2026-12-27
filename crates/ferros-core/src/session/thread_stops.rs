@@ -42,8 +42,9 @@ impl Session
     /// report the queued stops as before.
     ///
     /// A queued completion of an abandoned internal step, which `wait` drops, is left
-    /// out, and so is a signal passed on without a stop
-    /// ([`set_signal_pass`](Self::set_signal_pass)).
+    /// out, and so are a signal passed on without a stop
+    /// ([`set_signal_pass`](Self::set_signal_pass)) and the late stop of a trap that was
+    /// removed.
     ///
     /// # Errors
     ///
@@ -73,6 +74,10 @@ impl Session
         for event in pending {
             // `backend_wait` passes it on without a stop.
             if self.passing.passes(&event) {
+                continue;
+            }
+            // `backend_wait` drops it.
+            if self.removed_trap_stop(&event).is_some() {
                 continue;
             }
             let event = match event {

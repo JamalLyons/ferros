@@ -51,15 +51,20 @@ fn resume_to_breakpoint_stop_follows_thread_and_counts_hit()
 fn disabled_breakpoint_hit_is_not_counted()
 {
     let mock = process();
+    // The late stop of a trap that is gone (see `stale_traps`): the program runs on.
     mock.script(MockStop::new(StopEvent::Breakpoint {
         thread: T1,
         pc: Address::new(BP),
     }));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: Some(T1) }).expect_resume(ResumeRequest::continue_all()));
     let mut session = launched(&mock);
     let id = session.add_address_breakpoint(software(BP)).expect("add");
     session.disable_address_breakpoint(id).expect("disable");
     session.resume().expect("resume");
-    session.wait(None).expect("wait");
+    assert_eq!(
+        session.wait(None).expect("wait"),
+        Some(StopEvent::Interrupted { thread: Some(T1) })
+    );
     assert_eq!(session.address_breakpoint_info(id).expect("info").hit_count, 0);
 }
 

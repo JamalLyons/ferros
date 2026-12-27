@@ -11,6 +11,7 @@
 mod basic_step;
 mod birth_policy;
 mod helpers;
+mod late_trap;
 mod new_thread_hold;
 mod real_step;
 mod register_cache;

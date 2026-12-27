@@ -1,3 +1,4 @@
+import FerrosDevKit
 @testable import ferros_dev
 import XCTest
 
@@ -45,5 +46,22 @@ final class StorageTests: XCTestCase {
         let written = try XCTUnwrap(Storage.lastReflogEntry(path))
         XCTAssertLessThan(abs(written.timeIntervalSinceNow), 60)
         XCTAssertNil(Storage.lastReflogEntry(path + "-missing"))
+    }
+
+    /// The whole decision, not only the parser: a reflog that git just rewrote does not make
+    /// its worktree active, and a file changed since the last entry does.
+    func testWorktreeWithARewrittenReflogStaysIdle() throws {
+        let path = NSTemporaryDirectory() + "ferros-worktree-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        try FileManager.default.createDirectory(atPath: path + "/.git/logs", withIntermediateDirectories: true)
+        try "0000 aaaa A Name <a@example.com> 1700000000 +0000\tcommit: a\n"
+            .write(toFile: path + "/.git/logs/HEAD", atomically: true, encoding: .utf8)
+        try "edited".write(toFile: path + "/edited.rs", atomically: true, encoding: .utf8)
+        let entry = WorktreeEntry(path: path, head: "aaaa", branch: "", primary: false, current: false, exists: true)
+        let worktree = Storage.Worktree(entry)
+
+        XCTAssertEqual(Storage.lastActive(worktree, changed: []), Date(timeIntervalSince1970: 1_700_000_000))
+        let edited = try XCTUnwrap(Storage.lastActive(worktree, changed: ["edited.rs"]))
+        XCTAssertLessThan(abs(edited.timeIntervalSinceNow), 60)
     }
 }

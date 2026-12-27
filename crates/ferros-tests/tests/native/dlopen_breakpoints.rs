@@ -631,8 +631,8 @@ fn assert_pending_for_host(session: &Session, host: &StrippedFixture)
     for breakpoint in session.breakpoints() {
         let reason = breakpoint.pending.as_deref().expect("pending until the library loads");
         assert!(reason.starts_with(&missing), "{breakpoint:?}");
-        assert!(reason.contains("Build with debug symbols"), "{breakpoint:?}");
-        assert!(reason.contains("when a library loads"), "{breakpoint:?}");
+        assert!(reason.contains("set `debug = 2`"), "{breakpoint:?}");
+        assert!(reason.contains("when that loads"), "{breakpoint:?}");
         assert!(breakpoint.sites.is_empty(), "{breakpoint:?}");
     }
 }

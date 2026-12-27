@@ -357,6 +357,14 @@ pub struct DebugSections
     pub dwarf: HashMap<DwarfSection, Arc<[u8]>>,
     /// `.debug_frame`, whose FDE ranges are file addresses.
     pub debug_frame: Option<SectionData>,
+    /// Why `dwarf` is known to leave out code that was compiled with debug information, and
+    /// how to build so that it does not. `None` when the format knows of nothing left out. A
+    /// breakpoint whose location is not found reports it.
+    pub incomplete: Option<String>,
+    /// Whether the image records that it was linked from code of its own with debug
+    /// information, besides libraries: `dwarf` without any then lost it on the way. `false`
+    /// when the format does not know.
+    pub own_code: bool,
 }
 
 impl std::fmt::Debug for DebugSections
@@ -366,6 +374,8 @@ impl std::fmt::Debug for DebugSections
         f.debug_struct("DebugSections")
             .field("dwarf", &self.dwarf.keys().collect::<Vec<_>>())
             .field("debug_frame", &self.debug_frame.is_some())
+            .field("incomplete", &self.incomplete)
+            .field("own_code", &self.own_code)
             .finish()
     }
 }

@@ -57,7 +57,7 @@ pub(crate) fn session_with(
     session_with_sections(&sections, omit, extra)
 }
 
-fn session_with_sections(
+pub(crate) fn session_with_sections(
     sections: &Sections<EndianVec<LittleEndian>>,
     omit: Option<DwarfSection>,
     extra: impl FnOnce(MockBackend) -> MockBackend,

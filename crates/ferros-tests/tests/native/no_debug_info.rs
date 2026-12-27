@@ -232,7 +232,7 @@ fn line_breakpoint_in_an_image_without_debug_info_reports_no_debug_info()
             let reason = breakpoint.pending.clone().expect("no line table to resolve the breakpoint");
             let missing = format!("No debug information for {}: ", stripped.fixture.path().display());
             assert!(reason.starts_with(&missing), "{reason}");
-            assert!(reason.contains("Build with debug symbols"), "{reason}");
+            assert!(reason.contains("set `debug = 2`"), "{reason}");
             assert_eq!(
                 d.preview_location(&breakpoint.location).expect("preview"),
                 ResolvedLocation::Pending(reason.clone())
@@ -288,7 +288,7 @@ fn run_to_in_a_program_without_debug_info_says_why_and_stays_stopped()
             stripped.fixture.path().display()
         );
         assert!(error.contains(&missing), "{error}");
-        assert!(error.contains("Build with debug symbols"), "{error}");
+        assert!(error.contains("set `debug = 2`"), "{error}");
         assert!(!error.contains("library"), "running to it does not wait for one: {error}");
         assert_eq!(controller.status().expect("status").state, SessionState::Stopped);
         assert_eq!(controller.breakpoints().expect("breakpoints"), []);

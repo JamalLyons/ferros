@@ -54,6 +54,21 @@ pub(crate) struct FrameIndex
     units: Vec<FrameUnit>,
     primary: AddressIndex<usize>,
     bounds: AddressIndex<usize>,
+    /// Whether a unit was left out because it could not be read.
+    skipped: bool,
+}
+
+/// Which units of an image have no line information, where the units themselves show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MissingLines
+{
+    /// Some were compiled by Cranelift, and lost their file or line table when linked: its
+    /// object files do not relocate debug information the way the tool that links it expects
+    /// (issue #1507).
+    Cranelift,
+    /// All the program's own: only crates that came compiled with the Rust toolchain have a
+    /// unit.
+    Program,
 }
 
 struct FrameUnit
@@ -74,6 +89,7 @@ impl FrameIndex
         let mut units = Vec::new();
         let mut primary = Vec::new();
         let mut fallback = Vec::new();
+        let mut skipped = false;
         let mut headers = dwarf.units();
         while let Some(header) = headers.next()? {
             let Some(offset) = header.offset().as_debug_info_offset() else {
@@ -88,6 +104,7 @@ impl FrameIndex
                 Ok(unit) => unit,
                 Err(error) => {
                     tracing::debug!(unit = offset.0, %error, "skipping unreadable frame unit");
+                    skipped = true;
                     continue;
                 }
             };
@@ -122,7 +139,22 @@ impl FrameIndex
             units,
             primary: AddressIndex::new(primary),
             bounds: AddressIndex::new(fallback),
+            skipped,
         })
+    }
+
+    /// Why a file or function of the program may have no line information here, as far as the
+    /// units tell.
+    pub(crate) fn missing_lines(&self, dwarf: &OwnedDwarf) -> Option<MissingLines>
+    {
+        let unusable = |record: &FrameUnit| {
+            record.is_cranelift(dwarf) && (record.unit.name.is_none() || record.lines(dwarf).sequences.0.is_empty())
+        };
+        if self.units.iter().any(unusable) {
+            return Some(MissingLines::Cranelift);
+        }
+        let toolchain_only = !self.skipped && !self.units.is_empty() && self.units.iter().all(FrameUnit::is_toolchain_crate);
+        toolchain_only.then_some(MissingLines::Program)
     }
 
     pub(crate) fn lookup<'a>(&'a self, dwarf: &'a OwnedDwarf, pc: u64) -> Result<Option<DwarfFrames<'a>>, String>
@@ -781,6 +813,28 @@ impl FrameUnit
         Some((root.to_owned(), crate_name))
     }
 
+    /// Whether the unit is of a crate that came compiled with the Rust toolchain: its
+    /// directory is the one the toolchain's own build is remapped to.
+    fn is_toolchain_crate(&self) -> bool
+    {
+        let directory = self.unit.comp_dir.as_ref().and_then(|dir| dir.to_string_lossy().ok());
+        self.rust_crate().is_some() && directory.is_some_and(|directory| directory.starts_with("/rustc/"))
+    }
+
+    /// Whether rustc's Cranelift backend compiled the unit: its producer reads
+    /// `rustc version 1.103.0 (...) with cranelift 0.138.0`.
+    fn is_cranelift(&self, dwarf: &OwnedDwarf) -> bool
+    {
+        let producer = || {
+            let mut entries = self.unit.entries();
+            let (_, root) = entries.next_dfs().ok()??;
+            let producer = root.attr_value(gimli::DW_AT_producer).ok()??;
+            let producer = safe_attr_string(dwarf, &self.unit, producer).ok()?;
+            Some(producer.to_string_lossy().ok()?.contains(" with cranelift "))
+        };
+        producer().unwrap_or(false)
+    }
+
     fn label(&self) -> UnitLabel
     {
         let text = |reader: &Option<OwnedReader>| {
@@ -789,8 +843,7 @@ impl FrameUnit
         };
         let directory = text(&self.unit.comp_dir);
         match self.rust_crate() {
-            // The directory the toolchain's own build is remapped to.
-            Some((root, name)) if directory.starts_with("/rustc/") => UnitLabel::ToolchainCrate(name.unwrap_or(root)),
+            Some((root, name)) if self.is_toolchain_crate() => UnitLabel::ToolchainCrate(name.unwrap_or(root)),
             Some((root, name)) => UnitLabel::Crate {
                 name,
                 root: Path::new(&directory).join(root),

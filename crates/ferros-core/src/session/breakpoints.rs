@@ -55,7 +55,7 @@
 //! In source order:
 //!
 //! - `---- Logical breakpoint types ----`: `LogicalBreakpointId`, `HitCondition`,
-//!   `LogicalBreakpoint`, `BreakpointHit`, `NO_PROCESS`, `pending_until_load`.
+//!   `LogicalBreakpoint`, `BreakpointHit`, `NO_PROCESS`.
 //! - `---- Address breakpoint table ----`: crate-internal `Session` address-table
 //!   operations (`add_address_breakpoint`, `claim_site`, `remove_address_breakpoint`,
 //!   `enable_address_breakpoint`, `disable_address_breakpoint`, `address_traps`,
@@ -78,7 +78,6 @@ use crate::breakpoints::{
     BreakpointEntry, BreakpointId, BreakpointInfo, BreakpointKind, BreakpointPayload, BreakpointState,
 };
 use crate::error::{DebuggerError, Result};
-use crate::symbols::SourceLookupError;
 use crate::types::Address;
 use crate::values::{LogMessage, ValueCondition};
 
@@ -243,23 +242,6 @@ pub struct BreakpointHit
 
 /// Pending reason of a breakpoint set while there is no process.
 pub(super) const NO_PROCESS: &str = "the program is not running";
-
-/// The pending reason for `error` when it means only that no loaded image has the
-/// location yet: a `file:line` naming an unknown file or a function name matching
-/// nothing, or either one when the main executable has no debug information (the reason then
-/// says so, not that the name is unknown). A library loaded later may have it, so the
-/// breakpoint is kept pending and resolved on load. `None` for any other error.
-pub(super) fn pending_until_load(error: &DebuggerError) -> Option<String>
-{
-    match error {
-        DebuggerError::SourceLookup(SourceLookupError::UnknownFile { .. } | SourceLookupError::UnknownFunction { .. }) => {
-            Some(format!("{error} in the loaded images; it may resolve when a library loads"))
-        }
-        // From a location's search, only ever the main executable's (`Session::resolve_location`).
-        DebuggerError::NoDebugInfo { .. } => Some(format!("{error}; it may resolve when a library loads")),
-        _ => None,
-    }
-}
 
 // ---- Address breakpoint table ----
 impl Session
@@ -666,7 +648,7 @@ impl Session
                     self.arm_sites(hardware, &sites)?;
                     (sites, None)
                 }
-                Err(error) => match pending_until_load(&error) {
+                Err(error) => match self.pending_until_load(&error) {
                     Some(reason) => (Vec::new(), Some(reason)),
                     None => return Err(error),
                 },
@@ -778,7 +760,7 @@ impl Session
                 match self.resolve_location(&location) {
                     Ok(sites) => sites,
                     Err(error) => {
-                        let Some(reason) = pending_until_load(&error) else {
+                        let Some(reason) = self.pending_until_load(&error) else {
                             return Err(error);
                         };
                         self.logical[index].pending = Some(reason);
@@ -921,16 +903,18 @@ impl Session
                 }
                 Ok(sites)
             });
-            let breakpoint = &mut self.logical[index];
             match resolved {
                 Ok(sites) => {
+                    let breakpoint = &mut self.logical[index];
                     breakpoint.sites = sites;
                     breakpoint.pending = None;
                 }
                 Err(error) => {
+                    let reason = self.pending_until_load(&error).unwrap_or_else(|| error.to_string());
+                    let breakpoint = &mut self.logical[index];
                     tracing::debug!("breakpoint {} at {} stays pending: {error}", breakpoint.id.raw(), location);
                     breakpoint.sites.clear();
-                    breakpoint.pending = Some(pending_until_load(&error).unwrap_or_else(|| error.to_string()));
+                    breakpoint.pending = Some(reason);
                 }
             }
         }

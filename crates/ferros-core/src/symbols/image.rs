@@ -47,7 +47,7 @@ use gimli::{AbbreviationsCacheStrategy, Dwarf, EndianArcSlice, RunTimeEndian, Se
 use once_cell::sync::OnceCell;
 
 use super::cache::Symbolication;
-use super::frames::{DwarfFrames, FrameIndex};
+use super::frames::{DwarfFrames, FrameIndex, MissingLines};
 use super::functions::FunctionIndex;
 use super::lines::LineIndex;
 use super::{OwnedDwarf, OwnedReader, SourceLookupError};
@@ -603,12 +603,47 @@ impl BinaryImage
     pub(crate) fn dwarf_frames(&self, pc: u64) -> std::result::Result<Option<DwarfFrames<'_>>, String>
     {
         let dwarf = self.dwarf().map_err(|error| error.to_string())?;
-        let index = self
-            .frame_index
-            .get_or_init(|| FrameIndex::build(dwarf))
-            .as_ref()
-            .map_err(|error| format!("failed to index frame units: {error}"))?;
-        index.lookup(dwarf, pc)
+        self.frame_index(dwarf)
+            .map_err(|error| format!("failed to index frame units: {error}"))?
+            .lookup(dwarf, pc)
+    }
+
+    fn frame_index(&self, dwarf: &OwnedDwarf) -> std::result::Result<&FrameIndex, &gimli::Error>
+    {
+        self.frame_index.get_or_init(|| FrameIndex::build(dwarf)).as_ref()
+    }
+
+    /// Which code the image's debug information is known to leave out, and how to build with
+    /// it. `None` when nothing is known to be left out, as when one crate of several was
+    /// built without debug information: nothing records that. Also `None` for an image
+    /// without any ([`Self::debug_error`]).
+    pub(crate) fn missing_debug_info(&self) -> Option<String>
+    {
+        let sections = self.debug.as_ref().ok()?;
+        let path = self.path().display();
+        let units = self
+            .dwarf()
+            .ok()
+            .and_then(|dwarf| self.frame_index(dwarf).ok()?.missing_lines(dwarf));
+        // Cranelift first: rebuilding as `incomplete` says would not bring those lines back.
+        match (units, &sections.incomplete) {
+            (Some(MissingLines::Cranelift), _) => Some(format!(
+                "{path} has code compiled by Cranelift, whose line information is not usable here. Build it with rustc's \
+                 default backend (no `codegen-backend = \"cranelift\"` in the Cargo profile) to break in it"
+            )),
+            (_, Some(incomplete)) => Some(format!("{path} is missing debug information: {incomplete}")),
+            (Some(MissingLines::Program), None) if sections.own_code => Some(format!(
+                "{path} was built with debug information, but only the Rust toolchain's own crates have any left after \
+                 linking. If that was linked after the object files were deleted, rebuild with split-debuginfo = \
+                 \"packed\" or \"unpacked\". If the Cargo profile has `codegen-backend = \"cranelift\"`, which loses it \
+                 too, build with the default backend"
+            )),
+            (Some(MissingLines::Program), None) => Some(format!(
+                "{path} has debug information for the Rust toolchain's own crates only. If Cargo built it with less than \
+                 `debug = 2`, set that in its profile (such as [profile.release]) and rebuild"
+            )),
+            (None, None) => None,
+        }
     }
 
     /// Symbolicate an address to function names and source locations.
@@ -745,6 +780,8 @@ mod tests
         let debug = DebugSections {
             dwarf,
             debug_frame: None,
+            incomplete: None,
+            own_code: false,
         };
         let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
 
@@ -777,5 +814,36 @@ mod tests
         set.insert(ID);
         set.insert(high);
         assert_eq!(set.len(), 2);
+    }
+
+    /// Issue #1402: an image that records code of its own with debug information, but whose
+    /// units are all the toolchain's, lost it when linked: `debug = 2` would not help. Nothing
+    /// tells deleted object files from Cranelift's (issue #1507), so both are named. What the format says is missing comes first.
+    #[test]
+    fn missing_debug_info_follows_what_the_format_records()
+    {
+        let mut unit = TestUnit::new("/rustc/0ef1bc38", "library/std/src/lib.rs/@/std.d28d9deb04fda6f8-cgu.0");
+        unit.functions = vec![("a", vec![(0x1000, 0x1008)], None)];
+        let written = write(&[unit]);
+        let dwarf = written
+            .sections
+            .iter()
+            .filter_map(|(&id, data)| Some((DwarfSection::from_id(id)?, Arc::<[u8]>::from(data.as_slice()))))
+            .collect::<HashMap<_, _>>();
+        let missing = |own_code, incomplete: Option<&str>| {
+            let debug = DebugSections {
+                dwarf: dwarf.clone(),
+                debug_frame: None,
+                incomplete: incomplete.map(str::to_owned),
+                own_code,
+            };
+            let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
+            image.missing_debug_info().expect("the program has no unit")
+        };
+        assert!(missing(false, None).contains("`debug = 2`"));
+        let lost = missing(true, None);
+        assert!(lost.contains("split-debuginfo") && lost.contains("cranelift"), "{lost}");
+        assert!(!lost.contains("debug = 2"), "{lost}");
+        assert!(missing(true, Some("the files are gone")).ends_with("is missing debug information: the files are gone"));
     }
 }

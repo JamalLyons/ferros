@@ -510,3 +510,87 @@ fn a_short_suffix_prefers_the_programs_own_file_over_a_dependency_source()
     assert_eq!(sites[0].address, TWO_IMAGES_LIBRARY + 0x1000);
     assert_eq!(sites[0].image.as_deref(), Some(library_path.as_path()));
 }
+
+/// The pending reason of a breakpoint on a file the program does not have. The program has a
+/// compilation unit of the toolchain's `std` and, when given, one of its own: its name, when
+/// it has one, and its producer. Neither has code.
+fn reason_with_unit(own: Option<(Option<&str>, &str)>) -> String
+{
+    use gimli::write::{AttributeValue, Dwarf, EndianVec, LineProgram, Sections, Unit};
+    use gimli::{Encoding, Format, LittleEndian};
+
+    let mut dwarf = Dwarf::default();
+    let mut add = |name: Option<&str>, directory: &str, producer: &str| {
+        let encoding = Encoding {
+            format: Format::Dwarf32,
+            version: 4,
+            address_size: 8,
+        };
+        let id = dwarf.units.add(Unit::new(encoding, LineProgram::none()));
+        let unit = dwarf.units.get_mut(id);
+        let root = unit.root();
+        let root = unit.get_mut(root);
+        let text = |text: &str| AttributeValue::String(text.as_bytes().to_vec());
+        root.set(gimli::DW_AT_producer, text(producer));
+        root.set(gimli::DW_AT_comp_dir, text(directory));
+        if let Some(name) = name {
+            root.set(gimli::DW_AT_name, text(name));
+        }
+    };
+    add(
+        Some("library/std/src/lib.rs/@/std.d28d9deb04fda6f8-cgu.0"),
+        "/rustc/0ef1bc38",
+        RUSTC,
+    );
+    if let Some((name, producer)) = own {
+        add(name, "/w", producer);
+    }
+    let mut sections = Sections::new(EndianVec::new(LittleEndian));
+    dwarf.write(&mut sections).expect("write synthetic DWARF");
+    let (mut session, _backend, _cleanup) =
+        crate::backend_mock::values::session_with_sections(&sections, None, |backend| backend);
+    let id = session
+        .set_breakpoint(BreakpointLocation::Line {
+            file: "main.rs".into(),
+            line: 1,
+        })
+        .expect("a pending breakpoint");
+    let breakpoint = session.breakpoint(id).expect("listed");
+    breakpoint.pending.clone().expect("no image has the file")
+}
+
+const RUSTC: &str = "clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-03))";
+
+/// Issue #1402: the reason for a file the program does not have says why its own code may be
+/// missing from the debug information, only when the compilation units show it.
+#[test]
+fn pending_reason_explains_a_program_without_line_information()
+{
+    const CRANELIFT: &str = "rustc version 1.103.0-nightly (bd0fb336e 2026-12-21) with cranelift 0.138.0";
+    const PLAIN: &str =
+        "no source file matching `main.rs` has line information in the loaded images; it may resolve when a library loads";
+
+    let toolchain_only = reason_with_unit(None);
+    assert!(
+        toolchain_only.contains("the Rust toolchain's own crates only"),
+        "{toolchain_only}"
+    );
+    assert!(toolchain_only.contains("`debug = 2`"), "{toolchain_only}");
+    assert!(
+        toolchain_only.ends_with("; or, if the code is in a library, it may resolve when that loads"),
+        "{toolchain_only}"
+    );
+
+    // What is left of a Cranelift unit once linked: no name, or no line table.
+    for name in [None, Some("src/main.rs/@/app.0123-cgu.0")] {
+        let cranelift = reason_with_unit(Some((name, CRANELIFT)));
+        assert!(cranelift.contains("compiled by Cranelift"), "{cranelift}");
+        assert!(!cranelift.contains("debug = 2"), "{cranelift}");
+    }
+
+    // One crate of the program, or C code, has a unit: nothing says that others lack one.
+    let one_crate = reason_with_unit(Some((Some("src/lib.rs/@/dep.0123-cgu.0"), RUSTC)));
+    assert_eq!(one_crate, PLAIN);
+    let c_code = reason_with_unit(Some((Some("shim.c"), "Apple clang version 21.0.0")));
+    assert_eq!(c_code, PLAIN);
+}

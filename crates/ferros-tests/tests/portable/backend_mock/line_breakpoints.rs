@@ -572,7 +572,7 @@ fn pending_reason_explains_a_program_without_line_information()
     );
     assert!(toolchain_only.contains("`debug = 2`"), "{toolchain_only}");
     assert!(
-        toolchain_only.ends_with("; it may resolve when a library loads"),
+        toolchain_only.ends_with("; or, if the code is in a library, it may resolve when that loads"),
         "{toolchain_only}"
     );
 

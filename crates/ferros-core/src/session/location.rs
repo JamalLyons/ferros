@@ -296,7 +296,9 @@ impl Session
     /// reason adds that and how to build with it (issue #1402): the location may be there.
     pub(super) fn pending_until_load(&self, error: &DebuggerError) -> Option<String>
     {
-        const HINT: &str = "it may resolve when a library loads";
+        // After advice to rebuild, the library is the other possibility, not a second answer.
+        // `ferros-controller` cuts either ending off for a run to a location.
+        const OR_LIBRARY: &str = "; or, if the code is in a library, it may resolve when that loads";
         match error {
             DebuggerError::SourceLookup(
                 SourceLookupError::UnknownFile { .. } | SourceLookupError::UnknownFunction { .. },
@@ -304,12 +306,14 @@ impl Session
                 let missing = self
                     .main_image_path()
                     .and_then(|(load_address, _)| self.symbols.image_for_address(load_address))
-                    .and_then(|image| image.missing_debug_info())
-                    .map_or_else(String::new, |missing| format!(": {missing}"));
-                Some(format!("{error} in the loaded images{missing}; {HINT}"))
+                    .and_then(|image| image.missing_debug_info());
+                Some(match missing {
+                    Some(missing) => format!("{error} in the loaded images: {missing}{OR_LIBRARY}"),
+                    None => format!("{error} in the loaded images; it may resolve when a library loads"),
+                })
             }
             // From a location's search, only ever the main executable's (`Self::resolve_location`).
-            DebuggerError::NoDebugInfo { .. } => Some(format!("{error}; {HINT}")),
+            DebuggerError::NoDebugInfo { .. } => Some(format!("{error}{OR_LIBRARY}")),
             _ => None,
         }
     }

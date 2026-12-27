@@ -3,13 +3,13 @@
 #![warn(missing_debug_implementations)]
 
 pub mod arm64;
+#[cfg(target_os = "macos")]
+pub mod cargo_program;
 pub mod control;
 #[cfg(target_os = "macos")]
 pub mod corpus;
 #[cfg(target_os = "macos")]
 pub mod dap_client;
-
-pub mod cargo_program;
 pub mod fixture;
 pub mod generated;
 pub mod golden;

@@ -1200,6 +1200,43 @@ fn pending_reason_names_split_debuginfo_off()
     });
 }
 
+/// Issue #1402: a dSYM made after the object files were deleted lacks the program's own code,
+/// as one of a Cranelift build does. Nothing tells the two apart, so the reason names the
+/// setting for each and blames neither. Homebrew's Rust has no line tables of its own, so
+/// that dSYM is empty and the reason is the one without it.
+#[test]
+fn pending_reason_after_a_late_dsym_does_not_blame_cranelift()
+{
+    run_cli(|t| {
+        // Without its dependency's debug information too, as for a program without one.
+        let config = ["profile.dev.split-debuginfo=\"off\"", "profile.dev.package.dep.debug=0"];
+        let built = CargoProgram::build(t, &[], &config);
+        let output = std::process::Command::new("dsymutil")
+            .arg(built.fixture.path())
+            .output()
+            .expect("run dsymutil");
+        assert!(output.status.success(), "{output:?}");
+        let line = format!("main.rs:{}", CargoProgram::line_in_work());
+        for reason in pending_reasons(t, &built, [&line, "app::inner::work", "wrok"]) {
+            let reason = reason.expect("the program's own code has no line information");
+            assert!(reason.contains("split-debuginfo = \"packed\" or \"unpacked\""), "{reason}");
+            assert!(!reason.contains("debug = 2"), "that setting would not help: {reason}");
+            if reason.contains("cranelift") {
+                assert!(
+                    reason.contains("If that was linked after the object files were deleted"),
+                    "{reason}"
+                );
+                assert!(
+                    reason.contains("If the Cargo profile has `codegen-backend = \"cranelift\"`"),
+                    "{reason}"
+                );
+            } else {
+                assert!(reason.contains("object files that hold it are gone"), "{reason}");
+            }
+        }
+    });
+}
+
 /// Issue #1402: a default `cargo build --release` has no debug information of its own. The
 /// pending reason names the setting that adds it, also when the toolchain's crates have
 /// line tables, as rustup's do and Homebrew's do not.

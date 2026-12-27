@@ -253,8 +253,9 @@ pub(crate) struct CompanionSearch
     architecture: object::Architecture,
     /// The debug map's object files, whose state decides whether a cache entry is current.
     objects: Vec<PathBuf>,
-    /// Those of `objects` that are object files of their own, not archives.
-    loose_objects: Vec<PathBuf>,
+    /// Those of `objects` that rustc wrote for the image's own crate: `<name>.rcgu.o`, not in
+    /// an archive. A C object linked beside them says nothing about the Rust code.
+    own_objects: Vec<PathBuf>,
     pub(crate) cache_path: PathBuf,
 }
 
@@ -290,9 +291,9 @@ impl CompanionSearch
         Ok(Some(Self {
             uuid,
             architecture,
-            loose_objects: objects
+            own_objects: objects
                 .iter()
-                .filter(|(_, loose)| *loose)
+                .filter(|(path, loose)| *loose && path.as_os_str().as_bytes().ends_with(b".rcgu.o"))
                 .map(|(path, _)| path.clone())
                 .collect(),
             objects: objects.into_iter().map(|(path, _)| path).collect(),
@@ -309,7 +310,7 @@ impl CompanionSearch
     /// links.
     fn objects_gone(&self, present: &ObjectRecord) -> Option<String>
     {
-        let gone = self.has_own_objects() && self.loose_objects.iter().all(|path| !present.has(path));
+        let gone = self.has_own_objects() && self.own_objects.iter().all(|path| !present.has(path));
         gone.then(|| {
             "the object files that hold it are gone, as after a build with split-debuginfo = \"off\" or `cargo clean`, and \
              there is no matching dSYM. Rebuild with split-debuginfo = \"packed\" or \"unpacked\""
@@ -317,11 +318,11 @@ impl CompanionSearch
         })
     }
 
-    /// Whether the debug map names object files outside archives. The linker lists only those
-    /// with debug information, so the image's own code was compiled with it.
+    /// Whether the debug map names object files of the image's own crate. The linker lists only
+    /// those with debug information, so that crate was compiled with it.
     pub(crate) const fn has_own_objects(&self) -> bool
     {
-        !self.loose_objects.is_empty()
+        !self.own_objects.is_empty()
     }
 }
 

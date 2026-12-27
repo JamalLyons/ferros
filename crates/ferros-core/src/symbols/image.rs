@@ -634,8 +634,9 @@ impl BinaryImage
             (_, Some(incomplete)) => Some(format!("{path} is missing debug information: {incomplete}")),
             (Some(MissingLines::Program), None) if sections.own_code => Some(format!(
                 "{path} was built with debug information, but only the Rust toolchain's own crates have any left after \
-                 linking. rustc's Cranelift backend causes this: if the Cargo profile has `codegen-backend = \
-                 \"cranelift\"`, build with the default backend"
+                 linking. If that was linked after the object files were deleted, rebuild with split-debuginfo = \
+                 \"packed\" or \"unpacked\". If the Cargo profile has `codegen-backend = \"cranelift\"`, which loses it \
+                 too, build with the default backend"
             )),
             (Some(MissingLines::Program), None) => Some(format!(
                 "{path} has debug information for the Rust toolchain's own crates only. If Cargo built it with less than \
@@ -816,8 +817,8 @@ mod tests
     }
 
     /// Issue #1402: an image that records code of its own with debug information, but whose
-    /// units are all the toolchain's, lost it when linked (issue #1507): `debug = 2` would not
-    /// help. What the format says is missing comes first.
+    /// units are all the toolchain's, lost it when linked: `debug = 2` would not help. Nothing
+    /// tells deleted object files from Cranelift's (issue #1507), so both are named. What the format says is missing comes first.
     #[test]
     fn missing_debug_info_follows_what_the_format_records()
     {
@@ -841,7 +842,7 @@ mod tests
         };
         assert!(missing(false, None).contains("`debug = 2`"));
         let lost = missing(true, None);
-        assert!(lost.contains("after linking") && lost.contains("Cranelift"), "{lost}");
+        assert!(lost.contains("split-debuginfo") && lost.contains("cranelift"), "{lost}");
         assert!(!lost.contains("debug = 2"), "{lost}");
         assert!(missing(true, Some("the files are gone")).ends_with("is missing debug information: the files are gone"));
     }

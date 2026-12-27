@@ -294,6 +294,28 @@ fn debug_map_objects_are_files_on_disk()
     assert!(debug_map_objects(&object::File::parse(bytes.as_slice()).unwrap()).is_empty());
 }
 
+/// Issue #1402: only rustc's own object files show that the program's Rust code was built with
+/// debug information. When a C object or an archive is gone, `split-debuginfo` is not why the
+/// Rust code has none.
+#[test]
+fn only_rustc_objects_stand_for_the_programs_own_code()
+{
+    let options = options(Path::new("/nowhere"));
+    for (name, own) in [
+        ("/gone/app.main.9709fde2-cgu.0.rcgu.o", true),
+        ("/gone/shim.o", false),
+        ("/gone/libdep.rlib(dep.0123-cgu.0.rcgu.o)", false),
+    ] {
+        let bytes = image_with_named_symbol(macho::N_OSO.0, name, 0);
+        let search =
+            CompanionSearch::for_executable(Path::new("/gone/app"), &object::File::parse(&*bytes).unwrap(), &options)
+                .unwrap()
+                .unwrap();
+        assert_eq!(search.has_own_objects(), own, "{name}");
+        assert_eq!(search.objects_gone(&ObjectRecord::default()).is_some(), own, "{name}");
+    }
+}
+
 /// Only object-file and library stabs establish a debug map (#174).
 #[test]
 fn debug_map_requires_object_file_or_library_stabs()

@@ -1030,7 +1030,10 @@ impl Worker
             return Err(DebuggerError::NotStopped);
         }
         if let ResolvedLocation::Pending(reason) = self.session.preview_location(&location)? {
-            let missing = reason.split("; it may resolve when").next().unwrap_or(&reason);
+            let missing = ["; it may resolve when", "; or, if the code is in a library"]
+                .iter()
+                .find_map(|ending| reason.split_once(ending))
+                .map_or(reason.as_str(), |(missing, _)| missing);
             return Err(DebuggerError::InvalidArgument(format!(
                 "cannot run to {location}: {}",
                 missing.strip_suffix(" in the loaded images").unwrap_or(missing)

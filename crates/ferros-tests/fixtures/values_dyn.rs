@@ -60,6 +60,34 @@ impl Shape for Aligned
 
 type Callback = dyn Fn() -> u32 + Send + Sync;
 
+trait Button
+{
+    fn on_click(&self) -> Arc<Callback>;
+}
+
+impl Rectangle
+{
+    fn on_resize(&self) -> Box<Callback>
+    {
+        let width = self.width;
+        Box::new(move || width)
+    }
+}
+
+impl Button for Rectangle
+{
+    fn on_click(&self) -> Arc<Callback>
+    {
+        let height = self.height;
+        Arc::new(move || height)
+    }
+}
+
+fn constant<T: Copy + Into<u32> + Send + Sync + 'static>(value: T) -> Box<Callback>
+{
+    Box::new(move || value.into())
+}
+
 fn main()
 {
     let reading = Reading { count: 11 };
@@ -73,6 +101,15 @@ fn main()
     let box_callback: Box<Callback> = Box::new(move || base);
     let box_once: Box<dyn FnOnce() -> u32 + Send> = Box::new(move || base + 2);
     let box_plain: Box<Callback> = Box::new(|| 23);
+    let method = Rectangle { width: 24, height: 25 }.on_resize();
+    let trait_method = Rectangle { width: 26, height: 27 }.on_click();
+    let generic_u8 = constant(28_u8);
+    let generic_u16 = constant(29_u16);
+    let mut calls = base;
+    let box_mut: Box<dyn FnMut() -> u32 + Send> = Box::new(move || {
+        calls += 1;
+        calls
+    });
     let arc_single: Arc<dyn Shape> = Arc::new(Square { side: 10 });
     let arc_multi: Arc<dyn Shape + Send + Sync> = Arc::new(Square { side: 11 });
     let arc_callback: Arc<Callback> = Arc::new(move || base + 1);
@@ -91,4 +128,7 @@ fn main()
     black_box((box_multi.area(), box_callback(), arc_single.area(), arc_multi.area()));
     black_box((arc_callback(), arc_aligned.area(), rc_single.area(), ref_multi.area()));
     black_box((mut_multi.area(), box_once(), box_plain()));
+    black_box((method(), trait_method(), generic_u8(), generic_u16()));
+    let mut box_mut = box_mut;
+    black_box(box_mut());
 }

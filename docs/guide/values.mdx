@@ -183,7 +183,7 @@ Ferros renders each value from its DWARF type, with Rust-specific pretty-printer
 - `Rc`, `Arc`, and `Weak`,
 - cells, locks, and atomics,
 - standard library newtypes,
-- trait objects behind a reference, `Box`, `Rc`, `Arc` or `Weak`, resolved through the vtable to the concrete type (a closure shows its captured variables, in a program built with Rust 1.97 or newer),
+- trait objects behind a reference, `Box`, `Rc`, `Arc` or `Weak`, resolved through the vtable to the concrete type (a closure shows its captured variables),
 - `async fn` and `async` block futures, shown as their state with the fields live in it.
 
 A future that has not started is `Unresumed`, one waiting at an `.await` is `Suspend0`, `Suspend1` and so on, and a finished one is `Returned` or `Panicked`.

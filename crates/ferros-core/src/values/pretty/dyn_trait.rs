@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gimli::RunTimeEndian;
 
-use super::futures::{closure_index, coroutine_for_resume};
+use super::futures::coroutine_for_resume;
 use super::{BOX_NAME, PrettyPrinter, field, raw_layout, thin_pointer, word};
 use crate::symbols::BinaryImage;
 use crate::symbols::functions::{find_top, group_end};
@@ -281,11 +281,15 @@ fn method_type(
 ) -> Option<(Arc<BinaryImage>, Arc<TypeTable>, TypeId)>
 {
     let image = formatter.image_at(address)?;
-    let name = image.function_name_at(address)?;
     let types = image.type_table().ok()?;
-    let ty = impl_type(name, principal, types)
-        .or_else(|| resume_type(name, principal, types))
-        .or_else(|| closure_type(name, principal, types))?;
+    let ty = if CLOSURE_TRAITS.contains(&trait_path(principal))
+        && let Some(captures) = image.closure_captures_at(address)
+    {
+        types.type_named(captures)?
+    } else {
+        let name = image.function_name_at(address)?;
+        impl_type(name, principal, types).or_else(|| resume_type(name, principal, types))?
+    };
     let concrete = types.get(ty)?;
     (!concrete.declaration && concrete.size == Some(size) && concrete.alignment.is_none_or(|alignment| alignment == align))
         .then(|| (image.clone(), types.clone(), ty))
@@ -294,22 +298,15 @@ fn method_type(
 /// The implementing type of `name`, a method `<T as Principal>::method`.
 fn impl_type(name: &str, principal: &str, types: &TypeTable) -> Option<TypeId>
 {
-    let (implementer, implemented) = split_method(name)?;
-    if implemented != principal {
-        return None;
-    }
-    types.type_named(implementer)
-}
-
-/// `T` and `Trait` of `name`, a method `<T as Trait>::method`.
-fn split_method(name: &str) -> Option<(&str, &str)>
-{
     let end = group_end(name)?;
     let qualifier = name
         .get(1..end)
         .filter(|_| name.starts_with('<') && name.get(end + 1..).is_some_and(|rest| rest.starts_with("::")))?;
     let separator = find_top(qualifier, " as ")?;
-    Some((qualifier.get(..separator)?, qualifier.get(separator + " as ".len()..)?))
+    if qualifier.get(separator + " as ".len()..)? != principal {
+        return None;
+    }
+    types.type_named(qualifier.get(..separator)?)
 }
 
 /// The coroutine whose resume function `name` is, when the vtable is a `dyn Future`'s: an
@@ -321,23 +318,6 @@ fn resume_type(name: &str, principal: &str, types: &TypeTable) -> Option<TypeId>
         return None;
     }
     coroutine_for_resume(name, types)
-}
-
-/// The closure whose body `name` is, when the vtable is a `dyn Fn`'s, `dyn FnMut`'s or
-/// `dyn FnOnce`'s: it holds the body itself (`f::{closure#0}`), whose captures are the type
-/// `f::{closure_env#0}`, and a shim `<f::{closure#0} as FnOnce<..>>::call_once`.
-fn closure_type(name: &str, principal: &str, types: &TypeTable) -> Option<TypeId>
-{
-    if !CLOSURE_TRAITS.contains(&trait_path(principal)) {
-        return None;
-    }
-    let body = match split_method(name) {
-        Some((closure, implemented)) if CLOSURE_TRAITS.contains(&trait_path(implemented)) => closure,
-        Some(_) => return None,
-        None => name,
-    };
-    let (parent, index) = closure_index(body)?;
-    types.type_named(&format!("{parent}::{{closure_env#{index}}}"))
 }
 
 /// `name`, a trait, without its generic arguments.

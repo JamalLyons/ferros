@@ -1,7 +1,6 @@
 //! Render trait objects from a stopped Rust program (issue #390).
 #![cfg(target_os = "macos")]
 
-use ferros_tests::fixture::fixture_rustc_at_least;
 use ferros_tests::{fixture, harness, transcript};
 
 #[test]
@@ -49,9 +48,17 @@ fn shared_trait_objects_print()
         ("box_callback", "main::{closure_env#0} { base: 20 }"),
         ("box_once", "main::{closure_env#1} { base: 20 }"),
         ("box_plain", "main::{closure_env#2} {}"),
+        ("box_mut", "main::{closure_env#3} { calls: 20 }"),
+        ("method", "{impl#3}::on_resize::{closure_env#0} { width: 24 }"),
+        (
+            "trait_method",
+            "Arc(strong: 1, weak: 0) {impl#4}::on_click::{closure_env#0} { height: 27 }",
+        ),
+        ("generic_u8", "constant::{closure_env#0}<u8> { value: 28 }"),
+        ("generic_u16", "constant::{closure_env#0}<u16> { value: 29 }"),
         ("arc_single", "Arc(strong: 1, weak: 1) Square { side: 10 }"),
         ("arc_multi", "Arc(strong: 1, weak: 0) Square { side: 11 }"),
-        ("arc_callback", "Arc(strong: 1, weak: 0) main::{closure_env#3} { base: 20 }"),
+        ("arc_callback", "Arc(strong: 1, weak: 0) main::{closure_env#4} { base: 20 }"),
         ("arc_aligned", "Arc(strong: 1, weak: 0) Aligned { side: 12 }"),
         ("rc_single", "Rc(strong: 2, weak: 1) Rectangle { width: 13, height: 14 }"),
         ("rc_weak", "Weak(strong: 2, weak: 1) Rectangle { width: 13, height: 14 }"),
@@ -84,16 +91,6 @@ fn shared_trait_objects_print()
                 .unwrap_or_else(|| panic!("missing {name} in:\n{}", run.stdout));
             let value = value.strip_suffix(" (type inferred from vtable methods)").unwrap_or(value);
             let value = value.replace("ferros_fixture_values_dyn::", "");
-            // Before 1.97 a closure's symbol does not say which closure of its function it is.
-            if expected.contains("closure_env") && !fixture_rustc_at_least(97) {
-                let counts = expected.split_once("main::").map_or("", |(counts, _)| counts);
-                assert!(
-                    value.starts_with(&format!("{counts}dyn {{ data: 0x")),
-                    "{name}:\n{}",
-                    run.stdout
-                );
-                continue;
-            }
             assert_eq!(value, expected, "{name}:\n{}", run.stdout);
         }
     });

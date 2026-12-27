@@ -153,12 +153,14 @@ pub(super) fn judge(lines: &[Line], expect: &Expect) -> Vec<String>
         .iter()
         .find_map(|line| line.response("locals"))
         .and_then(|locals| locals["variables"].as_array());
-    for name in expect.locals {
+    for (name, contains) in expect.locals {
         let variable = locals.and_then(|variables| variables.iter().find(|variable| variable["name"] == **name));
+        let value = variable.map_or("", |variable| variable["value"].as_str().unwrap_or_default());
         match variable {
             None => problems.push(format!("no local {name}")),
-            Some(variable) if variable["available"] != true => {
-                problems.push(format!("{name} is {}", variable["value"].as_str().unwrap_or_default()));
+            Some(variable) if variable["available"] != true => problems.push(format!("{name} is {value}")),
+            Some(_) if !value.contains(contains) => {
+                problems.push(format!("{name} is {}, without {contains}", shorten(value)));
             }
             Some(_) => {}
         }

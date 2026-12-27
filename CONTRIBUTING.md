@@ -362,11 +362,11 @@ just corpus --offline             # download nothing
 just corpus --list                # the rows and their commits
 ```
 
-Each row stops at a breakpoint, checks the function, the backtrace and some variables, steps, runs to further breakpoints, and lets the program end. The table shows `ok`, `FAILED` with the reasons, or `not run` when the project needs something this Mac does not have, such as a Rust toolchain. It exits 1 unless every row is `ok`. Egui's row opens a window for a moment.
+Each row stops at a breakpoint, checks the function, the backtrace and some variables (their values too, where the row's input or the project's source says what they are), steps, runs to further breakpoints, and lets the program end. The table shows `ok`, `FAILED` with the reasons, or `not run` when the project needs something this Mac does not have, such as a Rust toolchain. It exits 1 unless every row is `ok`. Egui's row opens a window for a moment.
 
 **It runs other people's code.** Building a project runs its build scripts. They get their own Cargo home and home directory and none of your environment variables, but that is no sandbox.
 
-**Disk and time.** Sources, crates, builds and Ferros's cache for them are in `~/Library/Caches/ferros-corpus` (`FERROS_CORPUS_DIR` overrides it): about 16 GB. Nothing else is there, so delete the directory to get the space back. A row whose disk space would leave less than 10 GB free is not run. The first run takes about ten minutes; later ones, with everything built, about one and a half.
+**Disk and time.** Sources, crates, builds and Ferros's cache for them are in `~/Library/Caches/ferros-corpus` (`FERROS_CORPUS_DIR` overrides it): about 16 GB. Nothing else is there, so delete the directory to get the space back. The command deletes and replaces folders in it, so it refuses a directory with files in it that it did not make. A row whose disk space would leave less than 10 GB free is not run. The first run takes about ten minutes; later ones, with everything built, about one and a half.
 
 **First-stop times.** `cold` is from starting Ferros to the first stop with its debug-info cache empty, as after a build; `warm` is the same again. The command applies no limit, because the times depend on the machine. The v0.1 goal (C8 in [#1388](https://github.com/JamalLyons/ferros/issues/1388)) is 15 s cold and 5 s warm for a dev build of about 200 MB on an M4 Mac, which is rust-analyzer's row.
 

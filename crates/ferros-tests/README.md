@@ -436,26 +436,37 @@ optimizer may drop them. What they hold comes from a second, unoptimized build o
 | `just test-integration` | Seed 1 at `opt-level` 0, 1, 2, 3 and `s` (`tests/native/generated_programs.rs`; `build.rs` compiles it) |
 | `just generated-check` | Seeds 1 to 8, the same way. For a change to how values are found or read |
 | `just generated-check --seeds 1-50` | More programs. Seeds above 8 have no recorded counts, and their compiler errors are not listed, so read the output |
-| `just generated-check --toolchain beta` | The same programs built by another installed toolchain. Same limits |
+| `just generated-check --toolchain beta` | The same programs built by another installed toolchain. No recorded counts and no excused values, so expect some failures and read the output |
 
 It fails on:
 
-- a wrong value, always. For the first few, `just generated-check` prints what LLDB shows there;
-- more variables missing from the list, or more unavailable, than `golden/generated/baseline.txt`
-  records for that program and level. The counts belong to the pinned compiler's release, so
-  another one's are not compared;
-- a timeout, a command that fails, or a stop that does not come.
+- a wrong value that is not a known compiler error (below). For the first few, `just
+  generated-check` prints what LLDB shows there;
+- fewer readings or fewer values than `golden/generated/baseline.txt` records for that program and
+  level, which is what a stop that does not come looks like, or more variables unavailable or
+  missing from the list. The counts belong to the pinned compiler's release, so another one's are
+  not compared;
+- a known compiler error that no longer occurs;
+- a timeout, a command that fails, or a program that does not reach its end.
 
 After a deliberate change to the generator, the pinned compiler, or what ferros can read, record
 the counts again with `just generated-check --bless` and review the diff. It never records a wrong
 value.
 
 **Wrong debug info.** The compiler's debug info is itself wrong now and then, and then every
-debugger shows a wrong value. `src/generated/compiler_errors.rs` lists the known cases by seed,
-level, function, stage and variable; anything else fails. A wrong value is a ferros bug until shown
-otherwise. To add a row, show from `dwarfdump` and the disassembly that the location list is wrong
-at that address, and that LLDB reads the same value. The rows are for rustc 1.100, so a new pinned
-compiler needs the list checked again.
+debugger shows a wrong value. `golden/generated/compiler_errors.txt` lists those readings, one a
+line: program, level, stage, stop and hit, variable, and the value shown. Any other wrong value
+fails. Where the value is whatever the stack held before, it differs between runs and the line has
+`*` instead: there, every value is accepted at that one stop.
+
+A wrong value is a ferros bug until shown otherwise. To add a line, show from `dwarfdump` and the
+disassembly that the location list is wrong at that address, and that LLDB reads the same value.
+`just generated-check` prints the line to add, with a `?` where the kind of error goes
+(`src/generated/compiler_errors.rs` explains them).
+
+The file is for one compiler release, named on its `rustc` line. With a new pinned compiler every
+wrong value fails: set that line to the new release, run `just generated-check`, remove the lines it
+reports as gone, check the values it reports as new, then `--bless`.
 
 The other command, `just corpus`, debugs real projects:
 [Project corpus](../../CONTRIBUTING.md#project-corpus).

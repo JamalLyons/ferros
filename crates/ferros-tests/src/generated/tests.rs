@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::baseline::{Baseline, Row, fingerprint, judge};
+use super::baseline::{Baseline, Row, Verdict, fingerprint, judge};
 use super::compare::{Comparison, Counts, Record, Stop, Wrong, compare, records};
+use super::compiler_errors::{CompilerErrors, line_for};
 use super::program::{FUNCTIONS, LEVELS, Program, SUITE_SEED, Stage, generate};
 use crate::generated::command::pinned_toolchain;
 use crate::script::Line;
@@ -132,7 +133,13 @@ fn a_wrong_value_fails_wherever_it_is_shown()
         );
         // Whatever the counts and the compiler are.
         for release in ["1.100.1", "1.101.0"] {
-            let verdict = judge(&comparison, &row(comparison.counts), release, &baseline(comparison.counts));
+            let verdict = judge(
+                &comparison,
+                &row(comparison.counts),
+                release,
+                &baseline(comparison.counts),
+                &CompilerErrors::load().unwrap(),
+            );
             assert_eq!(verdict.wrong.len(), 2, "{name} = {shown}");
             assert!(verdict.failure().unwrap().contains(&format!("{name} is ")));
         }
@@ -168,45 +175,86 @@ fn unavailable_and_missing_variables_are_counted_apart()
     );
 }
 
-#[test]
-fn only_more_than_the_recorded_counts_fail()
+fn judged(counts: Counts, release: &str, recorded: Counts) -> Verdict
 {
-    let recorded = Counts {
-        read: 10,
-        unavailable: 5,
-        missing: 3,
-        moved: 1,
+    let comparison = Comparison {
+        counts,
+        wrong: Vec::new(),
     };
-    let verdict = |counts: Counts, release: &str| {
-        judge(
-            &Comparison {
-                counts,
-                wrong: Vec::new(),
-            },
-            &row(counts),
-            release,
-            &baseline(recorded),
-        )
-    };
-    assert_eq!(verdict(recorded, "1.100.1").failure(), None);
-    let better = Counts {
-        unavailable: 4,
-        ..recorded
-    };
-    assert_eq!(verdict(better, "1.100.1").failure(), None);
-    assert_eq!(verdict(better, "1.100.1").notes.len(), 1);
+    let errors = CompilerErrors::default();
+    judge(&comparison, &row(counts), release, &baseline(recorded), &errors)
+}
+
+const RECORDED: Counts = Counts {
+    read: 10,
+    unavailable: 5,
+    missing: 3,
+    moved: 1,
+};
+
+#[test]
+fn counts_worse_than_recorded_fail()
+{
+    assert_eq!(judged(RECORDED, "1.100.1", RECORDED).failure(), None);
     for worse in [
+        // One variable went from read to unavailable, then to missing.
         Counts {
+            read: 9,
             unavailable: 6,
-            ..recorded
+            ..RECORDED
         },
-        Counts { missing: 4, ..recorded },
-        Counts { moved: 2, ..recorded },
+        Counts {
+            read: 9,
+            missing: 4,
+            ..RECORDED
+        },
+        Counts { moved: 2, ..RECORDED },
+        // New stops do not make up for it.
+        Counts {
+            read: 12,
+            unavailable: 6,
+            ..RECORDED
+        },
     ] {
-        assert!(verdict(worse, "1.100.1").failure().is_some(), "{worse:?}");
+        let verdict = judged(worse, "1.100.1", RECORDED);
+        assert!(verdict.failure().is_some() && verdict.notes.is_empty(), "{worse:?}");
         // Another compiler moves other variables.
-        assert_eq!(verdict(worse, "1.101.0-beta.2").failure(), None);
+        assert_eq!(judged(worse, "1.101.0-beta.2", RECORDED).failure(), None);
     }
+}
+
+/// A breakpoint that no longer stops takes unavailable and missing variables with it, which
+/// must not look like an improvement.
+#[test]
+fn a_lost_stop_fails_and_is_never_better_than_recorded()
+{
+    for lost in [
+        Counts { read: 8, ..RECORDED },
+        Counts {
+            unavailable: 4,
+            ..RECORDED
+        },
+        Counts { missing: 2, ..RECORDED },
+        Counts {
+            read: 8,
+            unavailable: 4,
+            missing: 2,
+            moved: 0,
+        },
+    ] {
+        let verdict = judged(lost, "1.100.1", RECORDED);
+        assert!(verdict.failure().unwrap().contains("readings: "), "{lost:?}");
+        assert_eq!(verdict.notes, Vec::<String>::new(), "{lost:?}");
+    }
+    // Unavailable variables that are read now are an improvement.
+    let better = Counts {
+        read: 11,
+        unavailable: 4,
+        ..RECORDED
+    };
+    let verdict = judged(better, "1.100.1", RECORDED);
+    assert_eq!(verdict.failure(), None);
+    assert!(verdict.notes[0].contains("--bless"));
 }
 
 #[test]
@@ -214,53 +262,121 @@ fn a_changed_generator_needs_a_new_baseline()
 {
     let mut current = row(Counts::default());
     "abd".clone_into(&mut current.source);
-    let verdict = judge(&Comparison::default(), &current, "1.100.1", &baseline(Counts::default()));
+    let (recorded, errors) = (baseline(Counts::default()), CompilerErrors::default());
+    let verdict = judge(&Comparison::default(), &current, "1.100.1", &recorded, &errors);
     assert!(verdict.failure().unwrap().contains("--bless"));
 }
 
-/// Only the variable, function, stage, level and program of the known error are excused.
-#[test]
-fn a_known_compiler_error_excuses_nothing_else()
+const KNOWN: &str = "# a comment\nrustc 1.100\n0 23 81 line9#2 v11 register [1, 2]\n0 1 81 line9#2 v11 store *\n";
+
+fn known_wrong() -> Wrong
 {
-    let known = Wrong {
+    Wrong {
         function: "generated::f8".to_owned(),
         tag: 81,
         variable: "v11".to_owned(),
-        shown: "177040".to_owned(),
-        truth: "22130".to_owned(),
-        stop: Stop { line: None, hit: 1 },
+        shown: "[1, 2]".to_owned(),
+        truth: "[3]".to_owned(),
+        stop: Stop { line: Some(9), hit: 2 },
+    }
+}
+
+fn judge_wrong(wrong: Vec<Wrong>, level: &str, release: &str) -> Verdict
+{
+    let comparison = Comparison {
+        counts: Counts::default(),
+        wrong,
     };
-    let judged = |wrong: Wrong, seed: u64| {
-        let comparison = Comparison {
-            counts: Counts::default(),
-            wrong: vec![wrong],
-        };
-        let current = Row {
-            seed,
-            ..row(Counts::default())
-        };
-        judge(&comparison, &current, "1.100.1", &baseline(Counts::default()))
-            .wrong
-            .len()
+    let current = Row {
+        functions: FUNCTIONS,
+        level: level.to_owned(),
+        ..row(Counts::default())
     };
-    assert_eq!(judged(known.clone(), 1), 0);
-    assert_eq!(judged(known.clone(), 2), 1);
+    let recorded = Baseline {
+        release: "1.100".to_owned(),
+        rows: Vec::new(),
+    };
+    judge(
+        &comparison,
+        &current,
+        release,
+        &recorded,
+        &CompilerErrors::parse(KNOWN).unwrap(),
+    )
+}
+
+/// Only the same value of the same variable, at the same stop, in the same program, built by the
+/// same compiler, is excused.
+#[test]
+fn a_known_compiler_error_excuses_nothing_else()
+{
+    assert_eq!(judge_wrong(vec![known_wrong()], "2", "1.100.1").failure(), None);
     for other in [
         Wrong {
+            shown: "[1, 3]".to_owned(),
+            ..known_wrong()
+        },
+        Wrong {
+            stop: Stop { line: Some(9), hit: 1 },
+            ..known_wrong()
+        },
+        Wrong {
+            stop: Stop { line: None, hit: 2 },
+            ..known_wrong()
+        },
+        Wrong {
             function: "generated::f7".to_owned(),
-            ..known.clone()
+            ..known_wrong()
         },
         Wrong {
             tag: 80,
-            ..known.clone()
+            ..known_wrong()
         },
         Wrong {
             variable: "v01".to_owned(),
-            ..known
+            ..known_wrong()
         },
     ] {
-        assert_eq!(judged(other.clone(), 1), 1, "{other}");
+        let verdict = judge_wrong(vec![known_wrong(), other.clone()], "2", "1.100.1");
+        assert_eq!(verdict.wrong, [other]);
     }
+    // Another level, another compiler.
+    assert_eq!(judge_wrong(vec![known_wrong()], "s", "1.100.1").wrong.len(), 1);
+    assert_eq!(judge_wrong(vec![known_wrong()], "2", "1.101.0").wrong.len(), 1);
+    // An unstable value: any value, at the same stop.
+    let garbage = Wrong {
+        shown: "[9]".to_owned(),
+        ..known_wrong()
+    };
+    assert_eq!(judge_wrong(vec![garbage], "1", "1.100.1").failure(), None);
+}
+
+/// Left in the file, it would excuse a later bug.
+#[test]
+fn a_known_error_that_no_longer_occurs_fails()
+{
+    let verdict = judge_wrong(Vec::new(), "3", "1.100.1");
+    assert_eq!(verdict.unused, ["v11 at line9#2, tag 81"]);
+    assert!(verdict.failure().unwrap().contains("remove it from compiler_errors.txt"));
+    // Not at a level the line does not name, and only a note for another compiler.
+    assert_eq!(judge_wrong(Vec::new(), "s", "1.100.1").failure(), None);
+    let other = judge_wrong(Vec::new(), "3", "1.101.0");
+    assert_eq!(other.failure(), None);
+    assert!(other.notes[0].starts_with("1 of the 1 known"), "{:?}", other.notes);
+}
+
+/// `just generated-check` prints the line to add, all but the kind.
+#[test]
+fn the_printed_line_of_a_wrong_value_is_one_the_file_takes()
+{
+    let current = Row {
+        functions: FUNCTIONS,
+        ..row(Counts::default())
+    };
+    let line = line_for(&known_wrong(), &current);
+    assert!(CompilerErrors::parse(&format!("rustc 1.100\n{line}\n")).is_err());
+    let errors = CompilerErrors::parse(&format!("rustc 1.100\n{}\n", line.replace('?', "loop"))).unwrap();
+    assert!(errors.known[0].explains(&known_wrong()));
 }
 
 #[test]
@@ -298,6 +414,12 @@ fn the_baseline_is_for_the_programs_the_generator_writes()
     let baseline = Baseline::load().unwrap();
     assert!(pinned_toolchain().unwrap().starts_with(&format!("{}.", baseline.release)));
     assert!(baseline.rows.iter().any(|row| row.seed == SUITE_SEED));
+    let errors = CompilerErrors::load().unwrap();
+    assert_eq!(
+        errors.release, baseline.release,
+        "check the known errors again for the new compiler"
+    );
+    assert_eq!(FUNCTIONS, baseline.rows[0].functions);
     for row in &baseline.rows {
         let program = generate(row.seed, row.functions);
         assert_eq!(row.source, fingerprint(&program), "seed {}", row.seed);

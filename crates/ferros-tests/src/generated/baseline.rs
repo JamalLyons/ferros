@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::{fs, io};
 
 use super::compare::{Comparison, Counts, Wrong};
-use super::compiler_errors;
-use super::program::Program;
+use super::compiler_errors::CompilerErrors;
+use super::program::{FUNCTIONS, Program};
 use crate::golden::golden_dir;
 
 /// One recorded result: a program at one optimization level.
@@ -137,34 +137,35 @@ pub fn fingerprint(program: &Program) -> String
     format!("{hash:016x}")
 }
 
-/// What a comparison means.
+/// What a comparison means. Anything but a note fails the check.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Verdict
 {
-    /// The check fails when there is one, or a wrong value.
-    pub problems: Vec<String>,
-    /// The wrong values that are not in `compiler_errors.rs`.
+    /// The wrong values that are not known compiler errors.
     pub wrong: Vec<Wrong>,
+    /// Known compiler errors that did not occur. Left in the file, they would excuse a later
+    /// bug that shows the same value.
+    pub unused: Vec<String>,
+    /// Differences from the recorded counts. Only these can be recorded with `--bless`.
+    pub counts: Vec<String>,
     pub notes: Vec<String>,
 }
 
 /// Judge the comparison of the program `current` describes. `current` holds the counts just
 /// measured, and `release` is the compiler that built the program (`1.100.1`).
 ///
-/// Any wrong value outside `compiler_errors.rs` is a problem. So is more missing, unavailable
-/// or moved than recorded, when the baseline is for this compiler; another one moves other
-/// variables, so its counts say nothing about ferros.
+/// A wrong value fails unless it is a known error of this compiler, and so does a known error
+/// that does not occur. When the baseline is for this compiler, so do fewer readings than
+/// recorded, fewer values, and more variables missing, unavailable or moved. Another compiler
+/// moves other variables: its counts say nothing about ferros, and its errors are its own.
 #[must_use]
-pub fn judge(comparison: &Comparison, current: &Row, release: &str, baseline: &Baseline) -> Verdict
+pub fn judge(comparison: &Comparison, current: &Row, release: &str, baseline: &Baseline, errors: &CompilerErrors)
+-> Verdict
 {
     let mut verdict = Verdict::default();
-    for wrong in &comparison.wrong {
-        match compiler_errors::reason(wrong, current) {
-            Some(reason) => verdict.notes.push(format!("expected: {wrong} ({reason})")),
-            None => verdict.wrong.push(wrong.clone()),
-        }
-    }
-    if minor_release(release) != baseline.release {
+    let release = minor_release(release);
+    judge_values(&mut verdict, comparison, current, release, errors);
+    if release != baseline.release {
         verdict.notes.push(format!(
             "counts not compared: rustc {release} built the program, the baseline is for {}",
             baseline.release
@@ -179,25 +180,72 @@ pub fn judge(comparison: &Comparison, current: &Row, release: &str, baseline: &B
     };
     if (recorded.functions, &recorded.source) != (current.functions, &current.source) {
         verdict
-            .problems
+            .counts
             .push("the generator changed since the baseline was recorded: just generated-check --bless".to_owned());
         return verdict;
     }
-    let (now, then) = (current.counts, recorded.counts);
+    judge_counts(&mut verdict, current.counts, recorded.counts);
+    verdict
+}
+
+fn judge_values(verdict: &mut Verdict, comparison: &Comparison, current: &Row, release: &str, errors: &CompilerErrors)
+{
+    // The file is for the recorded programs, which all have this many functions.
+    let known: Vec<_> = if current.functions == FUNCTIONS {
+        errors.of(current).collect()
+    } else {
+        Vec::new()
+    };
+    let applies = release == errors.release;
+    for wrong in &comparison.wrong {
+        match known.iter().find(|known| applies && known.explains(wrong)) {
+            Some(known) => verdict.notes.push(format!("expected: {wrong} ({})", known.reason())),
+            None => verdict.wrong.push(wrong.clone()),
+        }
+    }
+    let unused = known
+        .iter()
+        .filter(|known| !comparison.wrong.iter().any(|wrong| known.explains(wrong)));
+    if applies {
+        verdict.unused = unused.map(|known| known.place()).collect();
+    } else if !known.is_empty() {
+        verdict.notes.push(format!(
+            "{} of the {} known compiler errors of rustc {} do not occur with {release}; the others count as wrong here",
+            unused.count(),
+            known.len(),
+            errors.release
+        ));
+    }
+}
+
+fn judge_counts(verdict: &mut Verdict, now: Counts, then: Counts)
+{
+    // A breakpoint that no longer stops takes all its readings with it.
+    let total = |counts: Counts| counts.read + counts.unavailable + counts.missing;
+    for (what, now, then) in [("readings", total(now), total(then)), ("values read", now.read, then.read)] {
+        if now < then {
+            verdict.counts.push(format!("{what}: {now}, fewer than the recorded {then}"));
+        }
+    }
+    let mut better = Vec::new();
     for (what, now, then) in [
         ("missing from the list", now.missing, then.missing),
         ("unavailable", now.unavailable, then.unavailable),
         ("stops in another stage", now.moved, then.moved),
     ] {
         if now > then {
-            verdict.problems.push(format!("{what}: {now}, recorded {then}"));
+            verdict.counts.push(format!("{what}: {now}, recorded {then}"));
         } else if now < then {
-            verdict.notes.push(format!(
-                "{what}: {now}, better than the recorded {then}; record it with just generated-check --bless"
-            ));
+            better.push(format!("{what}: {now}, recorded {then}"));
         }
     }
-    verdict
+    // Fewer unavailable variables are only good news when nothing else was lost.
+    if verdict.counts.is_empty() && !better.is_empty() {
+        verdict.notes.push(format!(
+            "better than recorded ({}): just generated-check --bless",
+            better.join("; ")
+        ));
+    }
 }
 
 impl Verdict
@@ -207,7 +255,15 @@ impl Verdict
     pub fn failure(&self) -> Option<String>
     {
         let wrong = self.wrong.iter().map(|wrong| format!("wrong value in {wrong}"));
-        let reasons: Vec<String> = wrong.chain(self.problems.iter().cloned()).collect();
+        let reasons: Vec<String> = wrong.chain(self.unused_lines()).chain(self.counts.iter().cloned()).collect();
         (!reasons.is_empty()).then(|| reasons.join("\n"))
+    }
+
+    /// A line for each entry of `unused`.
+    pub fn unused_lines(&self) -> impl Iterator<Item = String>
+    {
+        self.unused
+            .iter()
+            .map(|place| format!("a known compiler error no longer occurs, remove it from compiler_errors.txt: {place}"))
     }
 }

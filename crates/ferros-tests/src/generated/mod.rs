@@ -2,8 +2,8 @@
 //! level.
 //!
 //! [`program`] writes a program from a seed, [`compare`] checks what `ferros` shows at every
-//! stop, and [`baseline`] says what fails: a wrong value always, and fewer readable
-//! variables than recorded. The integration tests (`tests/native/generated_programs.rs`)
+//! stop, and [`baseline`] says what fails: a wrong value that is not a known error of the
+//! compiler ([`compiler_errors`]), and fewer readings than recorded. The integration tests (`tests/native/generated_programs.rs`)
 //! check one seed, which `build.rs` compiles; `just generated-check` ([`command`]) checks
 //! them all.
 //!
@@ -21,7 +21,7 @@ pub mod command;
 #[cfg(target_os = "macos")]
 pub mod compare;
 #[cfg(target_os = "macos")]
-mod compiler_errors;
+pub mod compiler_errors;
 #[cfg(target_os = "macos")]
 mod lldb;
 pub mod program;
@@ -33,6 +33,8 @@ use std::{ffi::OsString, fs, path::Path, process::Command, time::Duration};
 
 #[cfg(target_os = "macos")]
 use self::baseline::{Baseline, Row, Verdict, fingerprint, judge};
+#[cfg(target_os = "macos")]
+use self::compiler_errors::CompilerErrors;
 #[cfg(target_os = "macos")]
 use self::program::{Build, Program};
 #[cfg(target_os = "macos")]
@@ -74,6 +76,7 @@ impl Built<'_>
         ferros: &Path,
         arguments: &[OsString],
         baseline: &Baseline,
+        errors: &CompilerErrors,
     ) -> Result<(Row, Verdict), String>
     {
         let release = self.directory.join(RELEASE_FILE);
@@ -103,7 +106,7 @@ impl Built<'_>
             level: level.to_owned(),
             counts: comparison.counts,
         };
-        let verdict = judge(&comparison, &row, release.trim(), baseline);
+        let verdict = judge(&comparison, &row, release.trim(), baseline, errors);
         Ok((row, verdict))
     }
 }

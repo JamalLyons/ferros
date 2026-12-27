@@ -85,9 +85,10 @@ pub struct Expect
     pub before: &'static [&'static str],
     /// The function of the first stop contains this.
     pub function: &'static str,
-    /// Variables with a value at the first stop. Empty for a build without variables in its
-    /// debug info.
-    pub locals: &'static [&'static str],
+    /// Variables with a value at the first stop, and what the value contains. That text must
+    /// follow from the row's input or the project's source, never from what ferros printed;
+    /// it is empty where neither says. No variables for a build without them in its debug info.
+    pub locals: &'static [(&'static str, &'static str)],
     /// Frames in the backtrace of the first stop, at least.
     pub frames: usize,
     /// Resuming commands after the first stop, none of which may end the program.
@@ -137,7 +138,10 @@ const RIPGREP: Project = Project {
     expect: Expect {
         first: "main.rs:108",
         function: "rg::search",
-        locals: &["args", "mode"],
+        locals: &[
+            ("args", "implicit: grep_searcher::searcher::BinaryDetection(Quit(0))"),
+            ("mode", "Standard"),
+        ],
         frames: 4,
         then: &["SearchWorkerBuilder::build"],
         ..DEFAULTS.expect
@@ -155,7 +159,7 @@ pub const PROJECTS: &[Project] = &[
         program: Program::Built("release/rg"),
         expect: Expect {
             // `mode` is optimized out, and stepping in optimized code moves further.
-            locals: &["args"],
+            locals: &[("args", "implicit: grep_searcher::searcher::BinaryDetection(Quit(0))")],
             steps: &["next", "step", "finish"],
             then: &[],
             ..RIPGREP.expect
@@ -174,7 +178,7 @@ pub const PROJECTS: &[Project] = &[
         expect: Expect {
             first: "controller.rs:46",
             function: "run",
-            locals: &["self", "inputs"],
+            locals: &[("self", ""), ("inputs", "OrdinaryFile("), ("output_handle", "None")],
             frames: 5,
             steps: &["step", "next", "next"],
             then: &["print_file"],
@@ -199,7 +203,7 @@ pub const PROJECTS: &[Project] = &[
         expect: Expect {
             first: "set.rs:130",
             function: "mini_redis::cmd::set::Set>::apply",
-            locals: &["self", "db"],
+            locals: &[("self", "Set { key: \"foo\""), ("db", "")],
             frames: 20,
             steps: &["step", "next", "finish"],
             then: &["mini_redis::connection::Connection::write_frame"],
@@ -224,7 +228,7 @@ pub const PROJECTS: &[Project] = &[
         expect: Expect {
             first: "main.rs:105",
             function: "example_key_value_store::kv_set",
-            locals: &["key", "state", "bytes"],
+            locals: &[("key", "\"mykey\""), ("state", "db: {}"), ("bytes", "len: 5,")],
             frames: 30,
             then: &[],
             tasks: true,
@@ -293,7 +297,7 @@ pub const PROJECTS: &[Project] = &[
         expect: Expect {
             first: "quicksort/mod.rs:79",
             function: "rayon_demo::quicksort::quick_sort",
-            locals: &["v"],
+            locals: &[("v", "")],
             frames: 4,
             ..DEFAULTS.expect
         },
@@ -312,7 +316,7 @@ pub const PROJECTS: &[Project] = &[
             // Rust called from C (`sqlite3_step`), itself called from Rust.
             first: "functions.rs:900",
             function: "half",
-            locals: &["ctx"],
+            locals: &[("ctx", "")],
             frames: 12,
             then: &["sqlite3_step"],
             ..DEFAULTS.expect
@@ -343,7 +347,7 @@ pub const PROJECTS: &[Project] = &[
             // Homebrew's `python3` replaces itself with the real interpreter.
             before: &["continue"],
             function: "count_line",
-            locals: &["line", "needle"],
+            locals: &[("line", "\"hello world hello\""), ("needle", "\"hello\"")],
             frames: 8,
             ..DEFAULTS.expect
         },
@@ -363,6 +367,7 @@ pub const PROJECTS: &[Project] = &[
         expect: Expect {
             first: "main.rs:15",
             function: "hello_world_simple::main",
+            locals: &[("options", "x: 320.0, y: 240.0")],
             frames: 4,
             // The next line runs the event loop, which calls back into the closure at line 20.
             steps: &["next"],
@@ -410,7 +415,7 @@ pub const PROJECTS: &[Project] = &[
         expect: Expect {
             first: "recipe.rs:461",
             function: "just::recipe::Recipe>::run_shell",
-            locals: &["self"],
+            locals: &[("self", ""), ("command", "\"echo one\""), ("line_number", "2")],
             frames: 6,
             ..DEFAULTS.expect
         },
@@ -434,7 +439,7 @@ pub const PROJECTS: &[Project] = &[
             // `rustc` signals its own threads, and ferros stops at that signal by default.
             before: &["handle SIGUSR1 pass"],
             function: "my_macro::compute_answer",
-            locals: &["base"],
+            locals: &[("base", "16")],
             frames: 6,
             ..DEFAULTS.expect
         },
@@ -447,7 +452,7 @@ pub const PROJECTS: &[Project] = &[
         expect: Expect {
             first: "build.rs:26",
             function: "main",
-            locals: &["map", "cfg"],
+            locals: &[("map", "{}"), ("cfg", "Config { name: \"ferros\", items: [10, 20, 30]")],
             frames: 4,
             ..DEFAULTS.expect
         },

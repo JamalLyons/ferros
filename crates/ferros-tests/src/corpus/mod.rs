@@ -32,6 +32,13 @@ use crate::script::shorten;
 /// Kept free on the disk beside what a project needs, in GB.
 const RESERVE_GB: u64 = 10;
 
+/// In the corpus directory, so that a mistyped `FERROS_CORPUS_DIR` cannot make this command
+/// delete somebody's files: it deletes and replaces folders only below a directory with this file.
+const MARKER: &str = "ferros-corpus.txt";
+
+const MARKER_TEXT: &str = "just corpus in the ferros repository made this directory. It is a cache: delete it to get the \
+                           space back.\nEverything in it may be deleted and replaced at any time.\n";
+
 /// Goes before `/usr/bin/make` on the `PATH` of a build. That is GNU Make 3.81, which stops with
 /// an error at the address of the compile permits (`--jobserver-fds=fifo:...`) that Cargo hands
 /// to a build script and the script to `make`. Two jobs without a permit instead.
@@ -254,6 +261,25 @@ impl Folders
             Some(root) => env::current_dir().map_err(|err| err.to_string())?.join(root),
             None => PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?).join("Library/Caches/ferros-corpus"),
         };
+        Self::at(root)
+    }
+
+    /// Use `root`: a directory this command made, or one that is empty or not there yet.
+    fn at(root: PathBuf) -> Result<Self, String>
+    {
+        let marker = root.join(MARKER);
+        if !marker.is_file() {
+            if fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
+                return Err(format!(
+                    "{} has files in it and was not made by this command (no {MARKER}); set FERROS_CORPUS_DIR to an empty \
+                     directory",
+                    root.display()
+                ));
+            }
+            fs::create_dir_all(&root)
+                .and_then(|()| fs::write(&marker, MARKER_TEXT))
+                .map_err(|err| format!("write {}: {err}", marker.display()))?;
+        }
         for name in ["src", "target", "cache", "cargo", "home", "work", "bin"] {
             let directory = root.join(name);
             fs::create_dir_all(&directory).map_err(|err| format!("create {}: {err}", directory.display()))?;
@@ -360,7 +386,6 @@ impl Folders
     /// The project's source at its pinned commit, fetched when it is not there yet.
     fn source(&self, project: &Project, offline: bool) -> Result<PathBuf, Obstacle>
     {
-        let broken = |err: std::io::Error| Obstacle::Broken(err.to_string());
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus");
         let Source::Git {
             repository,
@@ -377,24 +402,7 @@ impl Folders
         };
         let name = repository.rsplit('/').next().unwrap_or(repository);
         let source = self.root.join("src").join(name);
-        let git = |arguments: &[&str]| {
-            let mut command = Command::new("/usr/bin/git");
-            command
-                .arg("-C")
-                .arg(&source)
-                .args(["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false"])
-                .args(arguments)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_TERMINAL_PROMPT", "0");
-            output(&mut command)
-        };
-        let at_commit = source.join(".git").is_dir()
-            && git(&["rev-parse", "HEAD"]).is_ok_and(|head| head.trim() == commit)
-            && git(&["status", "--porcelain", "--untracked-files=no"]).is_ok_and(|changes| {
-                // The lock file this command adds to a project that does not track one.
-                changes.lines().all(|line| !locked && line.ends_with("Cargo.lock"))
-            });
-        if !at_commit {
+        if !is_checkout_of(&source, commit, locked) {
             if offline {
                 return Err(Obstacle::Missing(format!(
                     "{name} at {commit} is not in {}; run it once without --offline",
@@ -402,12 +410,7 @@ impl Folders
                 )));
             }
             check_free_space(&self.root, project.disk_gb)?;
-            fs::create_dir_all(&source).map_err(broken)?;
-            let url = format!("https://github.com/{repository}.git");
-            git(&["init", "--quiet"])
-                .and_then(|_| git(&["fetch", "--quiet", "--depth=1", &url, commit]))
-                .and_then(|_| git(&["checkout", "--quiet", "--force", "FETCH_HEAD"]))
-                .map_err(Obstacle::Broken)?;
+            fresh_checkout(&source, &format!("https://github.com/{repository}.git"), commit).map_err(Obstacle::Broken)?;
         }
         if !locked {
             let manifest = source.join(project.manifest);
@@ -434,6 +437,45 @@ impl Folders
         environment.extend(INHERITED.iter().filter_map(|name| Some((name.into(), env::var_os(name)?))));
         environment
     }
+}
+
+/// Run `git` in `source` without the user's configuration or any hook.
+fn git(source: &Path, arguments: &[&str]) -> Result<String, String>
+{
+    output(
+        Command::new("/usr/bin/git")
+            .arg("-C")
+            .arg(source)
+            .args(["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false"])
+            .args(arguments)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0"),
+    )
+}
+
+/// Whether every tracked file of `source` is as `commit` has it. A project that is not `locked`
+/// gets a `Cargo.lock` from this command, which does not count.
+fn is_checkout_of(source: &Path, commit: &str, locked: bool) -> bool
+{
+    source.join(".git").is_dir()
+        && git(source, &["rev-parse", "HEAD"]).is_ok_and(|head| head.trim() == commit)
+        && git(source, &["status", "--porcelain", "--untracked-files=no"])
+            .is_ok_and(|changes| changes.lines().all(|line| !locked && line.ends_with("Cargo.lock")))
+}
+
+/// Replace `source`, a folder of the corpus directory, with a checkout of `commit`. What is there
+/// goes first: a run killed in the middle leaves half a checkout, or an `index.lock` that makes
+/// every later `git checkout` fail.
+fn fresh_checkout(source: &Path, url: &str, commit: &str) -> Result<(), String>
+{
+    if source.exists() {
+        fs::remove_dir_all(source).map_err(|err| format!("delete {}: {err}", source.display()))?;
+    }
+    fs::create_dir_all(source).map_err(|err| format!("create {}: {err}", source.display()))?;
+    git(source, &["init", "--quiet"])?;
+    git(source, &["fetch", "--quiet", "--depth=1", url, commit])?;
+    git(source, &["checkout", "--quiet", "--force", "FETCH_HEAD"])?;
+    Ok(())
 }
 
 /// An installed Rust toolchain. Its own `cargo` and `rustc` run, whatever is first on `PATH`.

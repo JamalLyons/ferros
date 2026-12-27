@@ -7,11 +7,12 @@ use std::path::Path;
 
 use ferros_tests::generated::Built;
 use ferros_tests::generated::baseline::Baseline;
+use ferros_tests::generated::compiler_errors::CompilerErrors;
 use ferros_tests::generated::program::{FUNCTIONS, SUITE_SEED, generate};
 use ferros_tests::{harness, transcript};
 
-/// Read every variable at every stop. A wrong value, more missing or unavailable variables
-/// than recorded, and a run that does not finish in time all fail.
+/// Read every variable at every stop. A wrong value, fewer readings than recorded, and a run
+/// that does not finish in time all fail.
 fn check(level: &'static str)
 {
     let ferros = transcript::ferros_bin();
@@ -24,8 +25,9 @@ fn check(level: &'static str)
             directory: Path::new(env!("FERROS_GENERATED_PROGRAM")),
         };
         let baseline = Baseline::load().expect("the recorded counts");
+        let errors = CompilerErrors::load().expect("the known compiler errors");
         let (row, verdict) = built
-            .check(level, ferros, &[tag.as_str().into()], &baseline)
+            .check(level, ferros, &[tag.as_str().into()], &baseline, &errors)
             .unwrap_or_else(|message| panic!("opt-level {level}: {message}"));
         if let Some(failure) = verdict.failure() {
             // `just generated-check` also prints what LLDB shows (README.md, "Generated programs").

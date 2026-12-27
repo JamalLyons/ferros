@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use std::{fs, thread};
 
 use super::baseline::{Baseline, Row, Verdict, minor_release};
+use super::compiler_errors::{CompilerErrors, line_for};
 use super::program::{Build, FUNCTIONS, LEVELS, generate};
 use super::{Built, RELEASE_FILE, SOURCE_FILE, lldb};
 use crate::script::shorten;
@@ -25,11 +26,12 @@ const USAGE: &str = "usage: just generated-check [--seeds A,B,C-D] [--levels 0,1
                             [--toolchain NAME] [--bless]
 
 Builds generated programs, reads every variable in them with ferros, and fails on a wrong
-value or on fewer readable variables than crates/ferros-tests/golden/generated/baseline.txt
-records. Default: seeds 1-8, every optimization level, 25 functions, the pinned toolchain.
+value or on fewer readings than crates/ferros-tests/golden/generated/baseline.txt records. Default: seeds 1-8, every \
+                     optimization level, 25 functions, the pinned toolchain.
 
 --toolchain NAME  build the programs with another installed rustup toolchain (such as beta);
-                  its counts are not compared with the baseline
+                  its counts are not compared with the baseline, and no wrong value is
+                  excused, so expect some
 --bless           record the counts of the default programs as the new baseline";
 
 struct Options
@@ -227,6 +229,7 @@ fn check(options: &Options, ferros: &Path, target: &Path) -> Result<usize, Strin
         Err(_) if options.bless => Baseline::default(),
         loaded => loaded?,
     };
+    let errors = CompilerErrors::load()?;
     println!("rustc {} ({toolchain}), {} functions", compiler.release, options.functions);
     println!("seed level   read unavailable missing moved");
 
@@ -248,7 +251,7 @@ fn check(options: &Options, ferros: &Path, target: &Path) -> Result<usize, Strin
                                 program: &program,
                                 directory: &directory,
                             }
-                            .check(level, ferros, &[], &baseline)
+                            .check(level, ferros, &[], &baseline, &errors)
                         });
                         let program = directory.as_ref().map(|built| Build::Level(level).path_in(built));
                         print(seed, level, &checked, program.ok().as_deref(), options.bless);
@@ -284,11 +287,11 @@ fn check(options: &Options, ferros: &Path, target: &Path) -> Result<usize, Strin
     Ok(failures)
 }
 
-/// Blessing replaces the counts, never a wrong value.
+/// Blessing replaces the counts and nothing else.
 fn failed(checked: &Checked, bless: bool) -> bool
 {
     checked.as_ref().map_or(true, |(_, verdict)| {
-        !verdict.wrong.is_empty() || (!bless && !verdict.problems.is_empty())
+        !verdict.wrong.is_empty() || !verdict.unused.is_empty() || (!bless && !verdict.counts.is_empty())
     })
 }
 
@@ -311,9 +314,11 @@ fn print(seed: u64, level: &str, checked: &Checked, program: Option<&Path>, bles
                 if let Some(program) = program.filter(|_| index < LLDB_READINGS) {
                     lines.push(format!("           LLDB shows {}", lldb::reading(program, wrong)));
                 }
+                lines.push(format!("           as a known error: {}", line_for(wrong, row)));
             }
             let label = if bless { "was" } else { "FAIL" };
-            lines.extend(verdict.problems.iter().map(|problem| format!("     {label}: {problem}")));
+            lines.extend(verdict.unused_lines().map(|line| format!("     FAIL: {line}")));
+            lines.extend(verdict.counts.iter().map(|problem| format!("     {label}: {problem}")));
             lines.extend(verdict.notes.iter().map(|note| format!("     note: {note}")));
         }
     }

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
@@ -6,7 +7,8 @@ use serde_json::{Value, json};
 
 use super::drive::{FirstStop, checklist, judge};
 use super::projects::{Expect, PROJECTS, Program, Source};
-use super::{Artifacts, Options, Outcome, row};
+use super::{Artifacts, Folders, MARKER, Options, Outcome, fresh_checkout, git, is_checkout_of, row};
+use crate::scratch;
 use crate::script::Line;
 
 fn line(value: Value) -> Line
@@ -34,7 +36,7 @@ fn expect() -> Expect
     Expect {
         first: "src/main.rs:8",
         function: "app::run",
-        locals: &["x"],
+        locals: &[("x", "Set { key: 1 }")],
         frames: 2,
         steps: &["next"],
         then: &["later"],
@@ -52,7 +54,7 @@ fn good() -> Vec<Value>
         response("backtrace", &json!({"frames": [{}, {}]})),
         response(
             "locals",
-            &json!({"variables": [{"name": "x", "available": true, "value": "1"}]}),
+            &json!({"variables": [{"name": "x", "available": true, "value": "app::Set { key: 1 }"}]}),
         ),
         response("tasks", &json!({"tasks": [{}]})),
         stop("single_step", "app::run"),
@@ -76,6 +78,7 @@ fn a_run_that_shows_everything_passes()
 fn each_missing_answer_fails_the_row()
 {
     let unavailable = json!({"variables": [{"name": "x", "available": false, "value": "<unavailable: optimized out>"}]});
+    let garbage = json!({"variables": [{"name": "x", "available": true, "value": "<garbage 0xdead>"}]});
     for (index, other, problem) in [
         (1, stop("breakpoint", "app::main"), "the first stop is in app::main"),
         (1, stop("signal", "app::run"), "the first stop is "),
@@ -86,6 +89,7 @@ fn each_missing_answer_fails_the_row()
         ),
         (3, response("locals", &json!({"variables": []})), "no local x"),
         (3, response("locals", &unavailable), "x is <unavailable: optimized out>"),
+        (3, response("locals", &garbage), "x is <garbage 0xdead>, without Set"),
         (4, response("tasks", &json!({"tasks": []})), "no Tokio task listed"),
         (5, stop("exited", ""), "the program ended while stepping"),
         (6, stop("signal", "app::later"), "no stop at later"),
@@ -198,4 +202,53 @@ fn a_row_shows_times_only_when_it_passed()
         not_run,
         "bat              not run         -      0s       -       -  Rust 1.95.0 is not installed"
     );
+}
+
+/// A run killed during a checkout leaves `index.lock`, which stops every later one.
+#[test]
+fn a_checkout_recovers_from_a_killed_run()
+{
+    let folder = scratch::create_dir("ferros-corpus-test");
+    let (origin, source) = (folder.join("origin"), folder.join("src"));
+    fs::create_dir(&origin).unwrap();
+    fs::write(origin.join("main.rs"), "fn main() {}\n").unwrap();
+    git(&origin, &["init", "--quiet"]).unwrap();
+    git(&origin, &["add", "main.rs"]).unwrap();
+    let author = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    git(&origin, &[&author[..], &["commit", "--quiet", "-m", "one"]].concat()).unwrap();
+    let commit = git(&origin, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+    let url = origin.to_str().unwrap();
+
+    assert!(!is_checkout_of(&source, &commit, true));
+    fresh_checkout(&source, url, &commit).unwrap();
+    assert!(is_checkout_of(&source, &commit, true));
+
+    fs::remove_file(source.join("main.rs")).unwrap();
+    fs::write(source.join(".git/index.lock"), "").unwrap();
+    assert!(!is_checkout_of(&source, &commit, true));
+    assert!(
+        git(&source, &["checkout", "--force", "HEAD"]).is_err(),
+        "the lock has no effect"
+    );
+    fresh_checkout(&source, url, &commit).unwrap();
+    assert!(is_checkout_of(&source, &commit, true));
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// It deletes folders by name below its directory, so that must be its own.
+#[test]
+fn a_directory_with_other_files_is_refused()
+{
+    let folder = scratch::create_dir("ferros-corpus-test");
+    let own = folder.join("new");
+    assert!(Folders::at(own.clone()).is_ok());
+    assert!(own.join(MARKER).is_file());
+    assert!(Folders::at(own).is_ok(), "its own directory, again");
+
+    let other = folder.join("other");
+    fs::create_dir_all(other.join("src/just")).unwrap();
+    let message = Folders::at(other.clone()).err().unwrap();
+    assert!(message.contains("was not made by this command"), "{message}");
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 1, "nothing was added");
+    fs::remove_dir_all(&folder).unwrap();
 }

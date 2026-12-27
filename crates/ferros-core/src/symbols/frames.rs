@@ -2,6 +2,7 @@
 //! indexes are built only for units and subprograms reached by a lookup.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use gimli::{AttributeValue, DebugInfoOffset, DwTag, Range, Reader as _, UnitOffset, UnitType};
 use once_cell::sync::OnceCell;
@@ -749,9 +750,15 @@ struct FrameLines
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UnitLabel
 {
-    /// A crate built with the program, by name.
-    Crate(String),
-    /// A crate that came compiled with the Rust toolchain, by name.
+    /// A crate built with the program.
+    Crate
+    {
+        /// Its name, when the unit's name has it.
+        name: Option<String>,
+        /// Its root source file, with the directory it was compiled in when relative.
+        root: PathBuf,
+    },
+    /// A crate that came compiled with the Rust toolchain, by name (else its root file).
     ToolchainCrate(String),
     /// A source file of another language.
     File(String),
@@ -759,14 +766,19 @@ pub(crate) enum UnitLabel
 
 impl FrameUnit
 {
-    /// The root source file and the name of the crate a rustc unit is part of: rustc names
-    /// a unit `<root file>/@/<crate>.<hash>-cgu.<n>`.
-    fn rust_crate(&self) -> Option<(String, String)>
+    /// The root source file of the crate a rustc unit is part of, and the crate's name when
+    /// the unit's name has it. rustc names a unit `<root file>/@/<crate>.<hash>-cgu.<n>`, and
+    /// `<root file>/@/<hash>` in an incremental build, Cargo's default for the crates of a
+    /// workspace. That hash differs between the units of one crate, so it names nothing.
+    fn rust_crate(&self) -> Option<(String, Option<String>)>
     {
         let name = self.unit.name.as_ref()?.to_string_lossy().ok()?;
         let (root, unit) = name.split_once("/@/")?;
-        let crate_name = unit.split_once('.').map_or(unit, |(name, _)| name);
-        Some((root.to_owned(), crate_name.to_owned()))
+        let crate_name = unit
+            .split_once('.')
+            .filter(|(_, rest)| rest.contains("-cgu."))
+            .map(|(name, _)| name.to_owned());
+        Some((root.to_owned(), crate_name))
     }
 
     fn label(&self) -> UnitLabel
@@ -775,10 +787,14 @@ impl FrameUnit
             let text = reader.as_ref().and_then(|reader| reader.to_string_lossy().ok());
             text.map_or_else(String::new, |text| text.into_owned())
         };
+        let directory = text(&self.unit.comp_dir);
         match self.rust_crate() {
             // The directory the toolchain's own build is remapped to.
-            Some((_, name)) if text(&self.unit.comp_dir).starts_with("/rustc/") => UnitLabel::ToolchainCrate(name),
-            Some((_, name)) => UnitLabel::Crate(name),
+            Some((root, name)) if directory.starts_with("/rustc/") => UnitLabel::ToolchainCrate(name.unwrap_or(root)),
+            Some((root, name)) => UnitLabel::Crate {
+                name,
+                root: Path::new(&directory).join(root),
+            },
             None => UnitLabel::File(text(&self.unit.name)),
         }
     }

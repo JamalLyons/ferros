@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use ferros_tests::stale_source::StaleSource;
 use ferros_tests::transcript::{self, COMMAND_TIMEOUT};
-use ferros_tests::variable_info::{self, VariableInfo};
+use ferros_tests::variable_info::VariableInfo;
 use ferros_tests::{fixture, harness};
 use serde_json::{Value, json};
 
@@ -619,7 +619,7 @@ fn an_mcp_client_sees_that_the_build_has_no_variable_information()
         let locals = client.call_ok("locals", &json!({}));
         assert_eq!(
             locals["data"]["notices"],
-            json!([{"code": "no_variable_info", "message": variable_info::notice("app")}]),
+            json!([{"code": "no_variable_info", "message": built.notice()}]),
             "{locals}"
         );
         client.call_ok("quit", &json!({}));

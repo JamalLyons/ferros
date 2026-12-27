@@ -83,6 +83,14 @@ impl VariableInfo
         Self { directory, fixture }
     }
 
+    /// The text of the notice for a function of the program, built without variable
+    /// information.
+    #[must_use]
+    pub fn notice(&self) -> String
+    {
+        notice(&format!("crate app ({})", self.path("main.rs")))
+    }
+
     /// The absolute path of `file`.
     ///
     /// # Panics
@@ -106,12 +114,13 @@ impl VariableInfo
     }
 }
 
-/// The text of the notice for a function of `crate_name`, built without variable information.
+/// The text of the notice for a function of the crate `who` describes: `crate <name>
+/// (<root file>)`, or `the crate at <root file>` after an incremental build.
 #[must_use]
-pub fn notice(crate_name: &str) -> String
+pub fn notice(who: &str) -> String
 {
     format!(
-        "crate {crate_name} was built without variable information: to see its variables, set `debug = 2` in its Cargo \
-         profile (such as [profile.dev]) and rebuild"
+        "{who} has no variable information: if its Cargo profile (such as [profile.dev]) sets less than `debug = 2`, set \
+         that and rebuild to see its variables"
     )
 }

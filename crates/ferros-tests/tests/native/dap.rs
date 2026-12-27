@@ -4,7 +4,7 @@
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stale_source::{self, StaleSource};
-use ferros_tests::variable_info::{self, VariableInfo};
+use ferros_tests::variable_info::VariableInfo;
 use ferros_tests::{fixture, golden, transcript};
 use serde_json::{Value, json};
 
@@ -564,7 +564,7 @@ fn missing_variable_information_is_noted_on_the_debug_console()
             let variables = dap.request("variables", json!({"variablesReference": locals}));
             assert_eq!(variables["body"]["variables"], json!([]), "{variables}");
 
-            let notice = variable_info::notice("app");
+            let notice = built.notice();
             let evaluated = dap.request("evaluate", json!({"expression": "y", "frameId": frame}));
             let why = if noted { format!(": {notice}") } else { String::new() };
             assert_eq!(

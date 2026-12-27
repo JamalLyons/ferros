@@ -640,10 +640,11 @@ impl Session
     }
 
     /// The file of the listed image whose code holds `address`, whether or not its symbols
-    /// could be loaded.
-    pub(super) fn listed_image_path(&mut self, address: Address) -> Option<PathBuf>
+    /// could be loaded, and whether it is the program ([`ImageRole::MainExecutable`]).
+    pub(super) fn listed_image(&mut self, address: Address) -> Option<(PathBuf, bool)>
     {
-        self.image_containing(address).map(|image| image.descriptor.path.clone())
+        let image = self.image_containing(address)?;
+        Some((image.descriptor.path.clone(), image.role == ImageRole::MainExecutable))
     }
 
     fn image_containing(&mut self, address: Address) -> Option<&mut SessionImage>

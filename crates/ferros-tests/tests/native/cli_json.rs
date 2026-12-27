@@ -8,7 +8,7 @@ use ferros_protocol::payloads::OutputStream;
 use ferros_protocol::{ErrorCode, EventData, Message, Notice, NoticeCode, ResponseData, Stop, StopReason};
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stale_source::StaleSource;
-use ferros_tests::variable_info::{self, VariableInfo};
+use ferros_tests::variable_info::VariableInfo;
 use ferros_tests::{fixture, golden, transcript};
 
 /// Runs `body` under [`harness::run`] after `ferros` is built and signed.
@@ -698,9 +698,9 @@ fn missing_variable_information_is_a_notice()
 {
     run(|t| {
         for (level, noted) in [("1", true), ("2", false)] {
-            let notice = Notice::new(NoticeCode::NoVariableInfo, variable_info::notice("app"));
-            let notices = if noted { vec![notice] } else { Vec::new() };
             let built = VariableInfo::build(t, level, "2", &[]);
+            let notice = Notice::new(NoticeCode::NoVariableInfo, built.notice());
+            let notices = if noted { vec![notice] } else { Vec::new() };
             let breakpoint = format!("break {}", built.location("main.rs", "in_nothing"));
             let commands = [breakpoint.as_str(), "continue --show locals", "locals"];
             let out = transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], &commands, None);

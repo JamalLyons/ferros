@@ -11,9 +11,11 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
-use ferros_tests::{scratch, transcript};
+use ferros_tests::{scratch, transcript, variable_info};
+use serde_json::{Value, json};
 
 /// Runs `body` under [`harness::run`] after `ferros` is built and signed (see `cli.rs`).
 fn run<F>(body: F)
@@ -601,5 +603,85 @@ fn the_terminal_ui_works_with_cargo()
         };
         opens(ferros, words("run"));
         opens(Path::new("cargo"), through_cargo);
+    });
+}
+
+/// PR #1509: a workspace built by plain `cargo build` with `debug = 1`. Its build is
+/// incremental, so no unit's name has the crate's name, and each crate has several units: the
+/// debug console gets one note for each crate, which names the crate's root file.
+#[test]
+fn a_cargo_build_without_variable_information_names_each_crate_once()
+{
+    run(|t| {
+        let dir = scratch::create_dir("ferros-variable-info-workspace");
+        t.remove_on_cleanup(dir.clone());
+        let dir = dir.canonicalize().expect("resolve the scratch directory");
+        let manifest = "[workspace]\nmembers = [\"app\", \"one\", \"two\"]\nresolver = \"2\"\n\n[profile.dev]\ndebug = 1\n";
+        write(&dir.join("Cargo.toml"), manifest);
+        let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        for name in ["one", "two"] {
+            write(&dir.join(name).join("Cargo.toml"), &package(name));
+            let library = "pub mod inner { pub fn leaf(x: i32) -> i32 { let y = x + 1; y } }\npub mod outer { pub fn \
+                           call(x: i32) -> i32 { let y = super::inner::leaf(x); y } }\n";
+            write(&dir.join(name).join("src/lib.rs"), library);
+        }
+        let dependencies = "[dependencies]\none = { path = \"../one\" }\ntwo = { path = \"../two\" }\n";
+        write(&dir.join("app/Cargo.toml"), &format!("{}{dependencies}", package("app")));
+        let main = "mod run { pub fn both(x: i32) -> i32 { let y = one::outer::call(x); two::outer::call(y) } }\nfn main() \
+                    { let x = 1; println!(\"{}\", run::both(x)); }\n";
+        write(&dir.join("app/src/main.rs"), main);
+        let output = cargo_in(&dir, "build", ("--color", "never"), "--offline");
+        assert!(output.status.success(), "{}", text(&output.stderr));
+
+        let mut dap = DapClient::start();
+        let mut ok = |command: &str, arguments: Value| {
+            let response = dap.request(command, arguments);
+            assert_eq!(response["success"], true, "{command}: {response}");
+            response["body"].clone()
+        };
+        ok("initialize", json!({"adapterID": "ferros"}));
+        ok("launch", json!({"program": dir.join("target/debug/app")}));
+        let breakpoints = json!([{"name": "one::inner::leaf"}, {"name": "two::inner::leaf"}]);
+        ok("setFunctionBreakpoints", json!({"breakpoints": breakpoints}));
+        ok("configurationDone", Value::Null);
+        for stop in 0..2 {
+            let thread = dap.wait_event("stopped")["body"]["threadId"].clone();
+            let stack = dap.request("stackTrace", json!({"threadId": thread}));
+            let mut read = 0;
+            for frame in stack["body"]["stackFrames"].as_array().expect("frames") {
+                let ours = frame["source"]["path"]
+                    .as_str()
+                    .is_some_and(|path| Path::new(path).starts_with(&dir));
+                if !ours {
+                    continue;
+                }
+                let scopes = dap.request("scopes", json!({"frameId": frame["id"]}));
+                let locals = scopes["body"]["scopes"][0]["variablesReference"].clone();
+                let variables = dap.request("variables", json!({"variablesReference": locals}));
+                assert_eq!(variables["body"]["variables"], json!([]), "{variables}");
+                read += 1;
+            }
+            assert_eq!(read, 4, "leaf, call, both and main: {stack}");
+            if stop == 0 {
+                dap.request("continue", json!({"threadId": thread}));
+            }
+        }
+        // Its answer comes after the console output of the last `variables`.
+        dap.request("threads", Value::Null);
+        let notes: Vec<Value> = dap
+            .received()
+            .iter()
+            .filter(|message| message["event"] == "output" && message["body"]["category"] == "console")
+            .map(|message| message["body"]["output"].clone())
+            .collect();
+        let expected: Vec<Value> = ["one/src/lib.rs", "app/src/main.rs", "two/src/lib.rs"]
+            .iter()
+            .map(|root| {
+                let who = format!("the crate at {}", dir.join(root).display());
+                json!(format!("note: {}\n", variable_info::notice(&who)))
+            })
+            .collect();
+        assert_eq!(notes, expected);
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }

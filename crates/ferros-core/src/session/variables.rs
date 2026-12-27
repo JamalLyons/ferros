@@ -68,12 +68,16 @@ pub struct FrameKey
 #[non_exhaustive]
 pub enum NoVariableInfo
 {
-    /// The function's crate was built without variable information (`debug = 1`,
-    /// `"limited"` or `"line-tables-only"`).
+    /// The function's crate has no variable information, as when it was built with
+    /// `debug = 1`, `"limited"` or `"line-tables-only"`.
     Crate
     {
-        /// The crate's name.
-        name: String,
+        /// The crate's name. Unknown for an incremental build, Cargo's default for the
+        /// crates of a workspace.
+        name: Option<String>,
+        /// The crate's root source file, such as `<package>/src/lib.rs`, which tells it from
+        /// every other crate.
+        root: PathBuf,
     },
     /// The function is from a crate that came compiled with the Rust toolchain, which has
     /// no variable information whatever the program's build asks for.
@@ -94,6 +98,10 @@ pub enum NoVariableInfo
     {
         /// The file of the image.
         path: PathBuf,
+        /// For a program that has none at all, why not and what to do about it. `None` when
+        /// it has some for other code, and for a library: the build setting of the program
+        /// does not decide what those have.
+        reason: Option<String>,
     },
 }
 
@@ -102,24 +110,35 @@ impl fmt::Display for NoVariableInfo
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         match self {
-            Self::Crate { name } => write!(
-                f,
-                "crate {name} was built without variable information: to see its variables, set `debug = 2` in its Cargo \
-                 profile (such as [profile.dev]) and rebuild"
-            ),
+            Self::Crate { name, root } => {
+                match name {
+                    Some(name) => write!(f, "crate {name} ({})", root.display())?,
+                    None => write!(f, "the crate at {}", root.display())?,
+                }
+                f.write_str(
+                    " has no variable information: if its Cargo profile (such as [profile.dev]) sets less than `debug = \
+                     2`, set that and rebuild to see its variables",
+                )
+            }
             Self::ToolchainCrate { name } => write!(
                 f,
-                "crate {name} came with the Rust toolchain, which was built without variable information"
+                "crate {name} has no variable information: it came compiled with the Rust toolchain"
             ),
             Self::File { path } => write!(
                 f,
-                "{path} was compiled without variable information: to see its variables, compile it with full debug \
-                 information"
+                "{path} has no variable information: compile it with full debug information to see its variables"
             ),
-            Self::Image { path } => write!(
+            Self::Image {
+                path,
+                reason: Some(reason),
+            } => write!(
                 f,
-                "{} has no debug information for this code, so its variables are unknown; a Cargo build records them with \
-                 `debug = 2` in its profile",
+                "{} has no debug information, so the variables of this code are unknown: {reason}",
+                path.display()
+            ),
+            Self::Image { path, reason: None } => write!(
+                f,
+                "{} has no debug information for this code, so its variables are unknown",
                 path.display()
             ),
         }
@@ -301,7 +320,8 @@ impl Session
     /// Why frame `index` of `thread` has no variables to list although its function may have
     /// some: its build has no variable information. `None` when it has, so an empty
     /// [`frame_variables_for`](Self::frame_variables_for) means that nothing is in scope,
-    /// and for code in no listed image, such as the dynamic loader's at the entry stop. A
+    /// for the dynamic loader's code, where a launched program stops before any of its own
+    /// has run, and for code in no listed image. A
     /// variable the compiler optimized out is still listed, with the reason.
     ///
     /// The answer is about the frame's function: one program can have a crate with variable
@@ -318,28 +338,44 @@ impl Session
             count: trace.frames().len(),
         })?;
         let pc = trace.lookup_address(index).expect("a stack frame has a lookup address");
-        let Some(image) = self.symbols.image_for_address(pc) else {
-            // Listed, but nothing could be read of it, like a library of the system.
-            return Ok(self.listed_image_path(pc).map(|path| NoVariableInfo::Image { path }));
+        let Some((listed, is_program)) = self.listed_image(pc) else {
+            return Ok(None);
         };
-        let no_debug_info = Some(NoVariableInfo::Image {
-            path: image.path().to_path_buf(),
-        });
-        if !image.has_debug_info() {
-            return Ok(no_debug_info);
+        if self.runtime.is_dynamic_loader(&listed) {
+            return Ok(None);
+        }
+        let Some(image) = self.symbols.image_for_address(pc) else {
+            // Listed, but nothing could be read of it.
+            return Ok(Some(NoVariableInfo::Image {
+                path: listed,
+                reason: None,
+            }));
+        };
+        let no_debug_info = |reason| {
+            Some(NoVariableInfo::Image {
+                path: image.path().to_path_buf(),
+                reason,
+            })
+        };
+        if let Some(error) = image.debug_error() {
+            let reason = match error {
+                DebuggerError::NoDebugInfo { detail, .. } => detail.clone(),
+                error => error.to_string(),
+            };
+            return Ok(no_debug_info(is_program.then_some(reason)));
         }
         let Some(file_pc) = image.file_address(pc) else {
-            return Ok(no_debug_info);
+            return Ok(no_debug_info(None));
         };
         let frames = image.dwarf_frames(file_pc).map_err(|detail| DebuggerError::NoDebugInfo {
             path: image.path().to_path_buf(),
             detail: format!("failed to read the frame at PC {file_pc:#x}: {detail}"),
         })?;
         let Some(frames) = frames else {
-            return Ok(no_debug_info);
+            return Ok(no_debug_info(None));
         };
         Ok(frames.without_variables(frame.kind).map(|unit| match unit {
-            UnitLabel::Crate(name) => NoVariableInfo::Crate { name },
+            UnitLabel::Crate { name, root } => NoVariableInfo::Crate { name, root },
             UnitLabel::ToolchainCrate(name) => NoVariableInfo::ToolchainCrate { name },
             UnitLabel::File(path) => NoVariableInfo::File { path },
         }))

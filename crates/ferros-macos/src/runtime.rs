@@ -80,6 +80,7 @@
 //! - [libpthread `src/types_internal.h`, `src/pthread_mutex.c`](https://github.com/apple-oss-distributions/libpthread)
 //!   (`struct pthread_mutex_s`, `MUTEX_GETTID_ADDR`, the ulock owner value)
 
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use ferros_core::arch::Arm64;
@@ -215,6 +216,11 @@ impl TargetRuntime for MacOSRuntime
     fn is_panic_entry(&self, raw: &str) -> bool
     {
         is_rust_panic_entry(raw)
+    }
+
+    fn is_dynamic_loader(&self, path: &Path) -> bool
+    {
+        path.file_name().is_some_and(|name| name == "dyld")
     }
 
     fn is_image_load_event(&self, registers: &Registers) -> bool

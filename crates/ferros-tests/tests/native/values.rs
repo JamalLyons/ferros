@@ -6,8 +6,9 @@ use std::time::Duration;
 use ferros_core::values::{Unavailable, ValueLocation, Variable};
 use ferros_core::{BreakpointLocation, FrameKind, NoVariableInfo, StackFrame, StopEvent};
 use ferros_tests::harness::TestContext;
+use ferros_tests::relative_paths::rustc;
 use ferros_tests::transcript::Interactive;
-use ferros_tests::variable_info::{self, VariableInfo};
+use ferros_tests::variable_info::VariableInfo;
 use ferros_tests::{Fixture, fixture, golden, harness, scratch, transcript};
 
 #[test]
@@ -286,7 +287,7 @@ fn check_explained(t: &TestContext, level: &str)
 {
     let built = VariableInfo::build(t, level, level, &[]);
     let in_work = built.location("main.rs", "in_work");
-    let notice = variable_info::notice("app");
+    let notice = built.notice();
     let tag = t.tag();
     let mut repl = Interactive::launch(&tag, &built.fixture, &[]);
     repl.send(&format!("break {in_work}"));
@@ -324,7 +325,7 @@ fn a_condition_explains_missing_variable_information()
             &[],
             &[&format!("break {location} if y == 1"), "continue"],
         );
-        let explained = format!("no variable or static named `y` ({})", variable_info::notice("app"));
+        let explained = format!("no variable or static named `y` ({})", built.notice());
         assert!(transcript.stdout.contains(&explained), "{transcript:?}");
     });
 }
@@ -417,9 +418,11 @@ fn check_mixed(t: &TestContext, app: &str, dep: &str, flags: &[&str])
             let expected = match level {
                 "0" => NoVariableInfo::Image {
                     path: built.fixture.path().into(),
+                    reason: None,
                 },
                 _ => NoVariableInfo::Crate {
-                    name: crate_name.to_owned(),
+                    name: Some(crate_name.to_owned()),
+                    root: built.path(if crate_name == "app" { "main.rs" } else { "dep.rs" }).into(),
                 },
             };
             assert_eq!(missing, Some(expected), "{context}");
@@ -431,14 +434,20 @@ fn check_mixed(t: &TestContext, app: &str, dep: &str, flags: &[&str])
     if !flags.is_empty() {
         return;
     }
-    // The standard library came compiled, with line tables or (Homebrew's) without them.
-    let std = find("std::rt::lang_start_internal").index;
-    let missing = d.no_variable_info(thread, std).expect("read the frame");
-    let std = NoVariableInfo::ToolchainCrate { name: "std".to_owned() };
-    assert!(
-        missing == Some(std) || matches!(missing, Some(NoVariableInfo::Image { .. })),
-        "{context}: {missing:?}"
-    );
+    // The standard library came compiled, with line tables or (Homebrew's) without them, and
+    // the linker's `main` has none: no setting of the program changes that.
+    for name in ["std::rt::lang_start_internal", "main"] {
+        let missing = d.no_variable_info(thread, find(name).index).expect("read the frame");
+        let missing = missing.unwrap_or_else(|| panic!("{context}: {name}"));
+        assert!(
+            matches!(
+                missing,
+                NoVariableInfo::ToolchainCrate { .. } | NoVariableInfo::Image { reason: None, .. }
+            ),
+            "{context}: {missing:?}"
+        );
+        assert!(!missing.to_string().contains("debug = 2"), "{context}: {missing}");
+    }
 }
 
 /// Issue #1398: a C file compiled with line tables only is told from one with full debug
@@ -472,5 +481,42 @@ fn a_c_file_without_variable_information_is_named()
             assert_eq!(missing, (!recorded).then_some(NoVariableInfo::File { path }), "{flag}");
             d.kill().expect("kill");
         }
+    });
+}
+
+/// PR #1509: a launched program is first stopped in the dynamic loader, before any code of
+/// its own ran, and says nothing there: the terminal UI would log it at every launch.
+#[test]
+fn the_entry_stop_has_no_note()
+{
+    harness::run(|t| {
+        let built = VariableInfo::build(t, "2", "2", &[]);
+        let transcript = transcript::launch_batch(&t.tag(), &built.fixture, &[], &["locals"]);
+        assert!(transcript.stdout.contains("No variables in scope.\n"), "{transcript:?}");
+        assert!(!transcript.stdout.contains("note:"), "{transcript:?}");
+    });
+}
+
+/// PR #1509: a program without any debug information says why not, as a pending breakpoint
+/// does.
+#[test]
+fn a_program_without_debug_information_says_why()
+{
+    harness::run(|t| {
+        let directory = scratch::create_dir("ferros-no-debug");
+        t.remove_on_cleanup(directory.clone());
+        let source = "fn main() { unsafe { std::arch::asm!(\"udf #0\") } }\n";
+        std::fs::write(directory.join("main.rs"), source).expect("write the source");
+        rustc(&directory, "app", "main.rs", "bin", &["-Cdebuginfo=0"]);
+        let program = directory.join("app").to_str().expect("UTF-8 path").to_owned();
+        let mut d = t.launch(&Fixture::from_built("no_debug", Box::leak(program.into_boxed_str())));
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+        let thread = d.selected_thread().unwrap_or_else(|| panic!("no thread: {stop:?}"));
+        let missing = d.no_variable_info(thread, 0).expect("read the frame");
+        assert!(
+            matches!(&missing, Some(NoVariableInfo::Image { reason: Some(reason), .. }) if reason.contains("debug symbols")),
+            "{stop:?}: {missing:?}"
+        );
     });
 }

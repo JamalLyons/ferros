@@ -220,7 +220,8 @@ impl TargetRuntime for MacOSRuntime
 
     fn is_dynamic_loader(&self, path: &Path) -> bool
     {
-        path.file_name().is_some_and(|name| name == "dyld")
+        // The whole path: a user's program may be named `dyld`.
+        path == Path::new(crate::images::DEFAULT_DYLD_PATH)
     }
 
     fn is_image_load_event(&self, registers: &Registers) -> bool

@@ -8,7 +8,7 @@ use ferros_core::{BreakpointLocation, FrameKind, NoVariableInfo, StackFrame, Sto
 use ferros_tests::harness::TestContext;
 use ferros_tests::relative_paths::rustc;
 use ferros_tests::transcript::Interactive;
-use ferros_tests::variable_info::VariableInfo;
+use ferros_tests::variable_info::{self, VariableInfo};
 use ferros_tests::{Fixture, fixture, golden, harness, scratch, transcript};
 
 #[test]
@@ -316,6 +316,7 @@ fn check_explained(t: &TestContext, level: &str)
 #[test]
 fn a_condition_explains_missing_variable_information()
 {
+    let _ = transcript::ferros_bin();
     harness::run(|t| {
         let built = VariableInfo::build(t, "1", "1", &[]);
         let location = built.location("main.rs", "in_work");
@@ -418,7 +419,6 @@ fn check_mixed(t: &TestContext, app: &str, dep: &str, flags: &[&str])
             let expected = match level {
                 "0" => NoVariableInfo::Image {
                     path: built.fixture.path().into(),
-                    reason: None,
                 },
                 _ => NoVariableInfo::Crate {
                     name: Some(crate_name.to_owned()),
@@ -434,19 +434,18 @@ fn check_mixed(t: &TestContext, app: &str, dep: &str, flags: &[&str])
     if !flags.is_empty() {
         return;
     }
-    // The standard library came compiled, with line tables or (Homebrew's) without them, and
-    // the linker's `main` has none: no setting of the program changes that.
+    // The standard library came compiled, with line tables (rustup's) or without them
+    // (Homebrew's), and the linker's `main` has none. A setting is named only on a condition.
     for name in ["std::rt::lang_start_internal", "main"] {
         let missing = d.no_variable_info(thread, find(name).index).expect("read the frame");
         let missing = missing.unwrap_or_else(|| panic!("{context}: {name}"));
-        assert!(
-            matches!(
-                missing,
-                NoVariableInfo::ToolchainCrate { .. } | NoVariableInfo::Image { reason: None, .. }
-            ),
-            "{context}: {missing:?}"
-        );
-        assert!(!missing.to_string().contains("debug = 2"), "{context}: {missing}");
+        let expected = match missing {
+            NoVariableInfo::ToolchainCrate { .. } => {
+                "crate std has no variable information: it came compiled with the Rust toolchain".to_owned()
+            }
+            _ => variable_info::image_notice(built.fixture.path()),
+        };
+        assert_eq!(missing.to_string(), expected, "{context}: {name}");
     }
 }
 
@@ -489,6 +488,7 @@ fn a_c_file_without_variable_information_is_named()
 #[test]
 fn the_entry_stop_has_no_note()
 {
+    let _ = transcript::ferros_bin();
     harness::run(|t| {
         let built = VariableInfo::build(t, "2", "2", &[]);
         let transcript = transcript::launch_batch(&t.tag(), &built.fixture, &[], &["locals"]);
@@ -497,26 +497,30 @@ fn the_entry_stop_has_no_note()
     });
 }
 
-/// PR #1509: a program without any debug information says why not, as a pending breakpoint
-/// does.
+/// PR #1509: in a program without debug information the note names the setting, whether the
+/// toolchain's std has line tables (rustup's) or not (Homebrew's). The program may be named as
+/// the dynamic loader is.
 #[test]
-fn a_program_without_debug_information_says_why()
+fn a_program_without_debug_information_names_the_setting()
 {
     harness::run(|t| {
         let directory = scratch::create_dir("ferros-no-debug");
         t.remove_on_cleanup(directory.clone());
+        let directory = directory.canonicalize().expect("resolve the scratch directory");
         let source = "fn main() { unsafe { std::arch::asm!(\"udf #0\") } }\n";
         std::fs::write(directory.join("main.rs"), source).expect("write the source");
-        rustc(&directory, "app", "main.rs", "bin", &["-Cdebuginfo=0"]);
-        let program = directory.join("app").to_str().expect("UTF-8 path").to_owned();
-        let mut d = t.launch(&Fixture::from_built("no_debug", Box::leak(program.into_boxed_str())));
-        d.resume().expect("resume");
-        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
-        let thread = d.selected_thread().unwrap_or_else(|| panic!("no thread: {stop:?}"));
-        let missing = d.no_variable_info(thread, 0).expect("read the frame");
-        assert!(
-            matches!(&missing, Some(NoVariableInfo::Image { reason: Some(reason), .. }) if reason.contains("debug symbols")),
-            "{stop:?}: {missing:?}"
-        );
+        for name in ["app", "dyld"] {
+            rustc(&directory, name, "main.rs", "bin", &["-Cdebuginfo=0"]);
+            let program = directory.join(name).to_str().expect("UTF-8 path").to_owned();
+            let program: &'static str = Box::leak(program.into_boxed_str());
+            let mut d = t.launch(&Fixture::from_built("no_debug", program));
+            d.resume().expect("resume");
+            let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+            let thread = d.selected_thread().unwrap_or_else(|| panic!("no thread: {stop:?}"));
+            let missing = d.no_variable_info(thread, 0).expect("read the frame");
+            let text = missing.map(|missing| missing.to_string());
+            assert_eq!(text, Some(variable_info::image_notice(program.as_ref())), "{name}: {stop:?}");
+            d.kill().expect("kill");
+        }
     });
 }

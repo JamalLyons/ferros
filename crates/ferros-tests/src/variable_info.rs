@@ -1,6 +1,6 @@
 //! Programs built with and without variable information, crate by crate (issue #1398).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::harness::TestContext;
 use crate::relative_paths::{rustc, write};
@@ -122,5 +122,16 @@ pub fn notice(who: &str) -> String
     format!(
         "{who} has no variable information: if its Cargo profile (such as [profile.dev]) sets less than `debug = 2`, set \
          that and rebuild to see its variables"
+    )
+}
+
+/// The text of the notice for code that the image at `path` has no debug information for.
+#[must_use]
+pub fn image_notice(path: &Path) -> String
+{
+    format!(
+        "{} has no debug information for this code, so its variables are unknown: if Cargo built this code with less than \
+         `debug = 2`, set that in its profile (such as [profile.release]) and rebuild to see them",
+        path.display()
     )
 }

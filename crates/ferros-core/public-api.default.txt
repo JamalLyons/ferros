@@ -669,7 +669,6 @@ pub ferros_core::session::NoVariableInfo::File
 pub ferros_core::session::NoVariableInfo::File::path: alloc::string::String
 pub ferros_core::session::NoVariableInfo::Image
 pub ferros_core::session::NoVariableInfo::Image::path: std::path::PathBuf
-pub ferros_core::session::NoVariableInfo::Image::reason: core::option::Option<alloc::string::String>
 pub ferros_core::session::NoVariableInfo::ToolchainCrate
 pub ferros_core::session::NoVariableInfo::ToolchainCrate::name: alloc::string::String
 impl core::fmt::Display for ferros_core::NoVariableInfo
@@ -1793,7 +1792,6 @@ pub ferros_core::NoVariableInfo::File
 pub ferros_core::NoVariableInfo::File::path: alloc::string::String
 pub ferros_core::NoVariableInfo::Image
 pub ferros_core::NoVariableInfo::Image::path: std::path::PathBuf
-pub ferros_core::NoVariableInfo::Image::reason: core::option::Option<alloc::string::String>
 pub ferros_core::NoVariableInfo::ToolchainCrate
 pub ferros_core::NoVariableInfo::ToolchainCrate::name: alloc::string::String
 impl core::fmt::Display for ferros_core::NoVariableInfo

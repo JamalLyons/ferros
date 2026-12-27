@@ -93,15 +93,13 @@ pub enum NoVariableInfo
         /// The file, as the compiler recorded it.
         path: String,
     },
-    /// The image has no debug information for the code.
+    /// The image has no debug information for the code. Which build the code comes from is
+    /// not known then: a crate of the program built with less than `debug = 1`, or std, C and
+    /// system code that no Cargo profile changes.
     Image
     {
         /// The file of the image.
         path: PathBuf,
-        /// For a program that has none at all, why not and what to do about it. `None` when
-        /// it has some for other code, and for a library: the build setting of the program
-        /// does not decide what those have.
-        reason: Option<String>,
     },
 }
 
@@ -128,17 +126,10 @@ impl fmt::Display for NoVariableInfo
                 f,
                 "{path} has no variable information: compile it with full debug information to see its variables"
             ),
-            Self::Image {
-                path,
-                reason: Some(reason),
-            } => write!(
+            Self::Image { path } => write!(
                 f,
-                "{} has no debug information, so the variables of this code are unknown: {reason}",
-                path.display()
-            ),
-            Self::Image { path, reason: None } => write!(
-                f,
-                "{} has no debug information for this code, so its variables are unknown",
+                "{} has no debug information for this code, so its variables are unknown: if Cargo built this code with \
+                 less than `debug = 2`, set that in its profile (such as [profile.release]) and rebuild to see them",
                 path.display()
             ),
         }
@@ -338,41 +329,28 @@ impl Session
             count: trace.frames().len(),
         })?;
         let pc = trace.lookup_address(index).expect("a stack frame has a lookup address");
-        let Some((listed, is_program)) = self.listed_image(pc) else {
+        let Some(listed) = self.listed_image_path(pc) else {
             return Ok(None);
         };
         if self.runtime.is_dynamic_loader(&listed) {
             return Ok(None);
         }
+        let no_debug_info = Some(NoVariableInfo::Image { path: listed });
         let Some(image) = self.symbols.image_for_address(pc) else {
-            // Listed, but nothing could be read of it.
-            return Ok(Some(NoVariableInfo::Image {
-                path: listed,
-                reason: None,
-            }));
+            return Ok(no_debug_info);
         };
-        let no_debug_info = |reason| {
-            Some(NoVariableInfo::Image {
-                path: image.path().to_path_buf(),
-                reason,
-            })
-        };
-        if let Some(error) = image.debug_error() {
-            let reason = match error {
-                DebuggerError::NoDebugInfo { detail, .. } => detail.clone(),
-                error => error.to_string(),
-            };
-            return Ok(no_debug_info(is_program.then_some(reason)));
+        if !image.has_debug_info() {
+            return Ok(no_debug_info);
         }
         let Some(file_pc) = image.file_address(pc) else {
-            return Ok(no_debug_info(None));
+            return Ok(no_debug_info);
         };
         let frames = image.dwarf_frames(file_pc).map_err(|detail| DebuggerError::NoDebugInfo {
             path: image.path().to_path_buf(),
             detail: format!("failed to read the frame at PC {file_pc:#x}: {detail}"),
         })?;
         let Some(frames) = frames else {
-            return Ok(no_debug_info(None));
+            return Ok(no_debug_info);
         };
         Ok(frames.without_variables(frame.kind).map(|unit| match unit {
             UnitLabel::Crate { name, root } => NoVariableInfo::Crate { name, root },

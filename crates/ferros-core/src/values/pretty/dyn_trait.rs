@@ -12,7 +12,7 @@ use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView};
 use crate::values::path::{Place, Storage};
 use crate::values::tree::{self, Children};
-use crate::values::types::{Type, TypeId, TypeKind, TypeTable};
+use crate::values::types::{DieOffset, Type, TypeId, TypeKind, TypeTable};
 
 /// Whether a type name starts with a trait object: `dyn A`, or `(dyn A + B)` as rustc writes
 /// one with several bounds behind a pointer.
@@ -283,12 +283,14 @@ fn method_type(
     let image = formatter.image_at(address)?;
     let types = image.type_table().ok()?;
     let ty = if CLOSURE_TRAITS.contains(&trait_path(principal))
-        && let Some(captures) = image.closure_captures_at(address)
+        && let shims @ [_, ..] = image.closure_shims_at(address)
     {
-        types.type_named(captures)?
+        closure_type(shims, types)?
     } else {
         let name = image.function_name_at(address)?;
-        impl_type(name, principal, types).or_else(|| resume_type(name, principal, types))?
+        let ty = impl_type(name, principal, types).or_else(|| resume_type(name, principal, types))?;
+        // Different types can share a name; the symbol does not say which one it means.
+        types.sole_type_named(types.get(ty)?.name.as_deref()?, size, align)?
     };
     let concrete = types.get(ty)?;
     (!concrete.declaration && concrete.size == Some(size) && concrete.alignment.is_none_or(|alignment| alignment == align))
@@ -318,6 +320,16 @@ fn resume_type(name: &str, principal: &str, types: &TypeTable) -> Option<TypeId>
         return None;
     }
     coroutine_for_resume(name, types)
+}
+
+/// The closure that every function of `shims` calls (see `BinaryImage::closure_shims_at`).
+fn closure_type(shims: &[usize], types: &TypeTable) -> Option<TypeId>
+{
+    let mut closures = shims.iter().map(|&shim| types.self_argument(DieOffset(shim as u64)));
+    let first = closures.next()??;
+    closures
+        .all(|other| other.is_some_and(|other| types.same_type(first, other)))
+        .then_some(first)
 }
 
 /// `name`, a trait, without its generic arguments.

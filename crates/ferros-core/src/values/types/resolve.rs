@@ -8,7 +8,7 @@
 //! - `---- Tests ----`: a synthetic DWARF unit builder, then `mod tests`.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use gimli::{DwTag, RunTimeEndian, UnitOffset, constants};
 
@@ -93,6 +93,7 @@ impl TypeTable
             by_name,
             arrays,
             vtables,
+            sole_types: Mutex::default(),
             skipped,
             arena: RwLock::new(Arena::default()),
         }
@@ -197,26 +198,30 @@ impl TypeTable
         if let Some(&offset) = self.by_name.get(name).and_then(|entries| entries.first()) {
             return Some(self.resolve(offset));
         }
-        self.array_named(name)
+        self.arrays_named(name).next().map(|(_, id)| id)
     }
 
-    /// The first unnamed array entry spelled `[element; length]`.
-    fn array_named(&self, name: &str) -> Option<TypeId>
+    /// The unnamed array entries spelled `[element; length]`, and the type of each.
+    pub(super) fn arrays_named(&self, name: &str) -> impl Iterator<Item = (usize, TypeId)>
     {
-        let (element, length) = name.strip_prefix('[')?.strip_suffix(']')?.rsplit_once(';')?;
-        let element = element.trim();
-        let element = element.strip_prefix("::").unwrap_or(element);
-        let length: u64 = length.trim().parse().ok()?;
-        let spelling = format!("[{element}; {length}]");
-        self.arrays
-            .iter()
-            .filter(|&&(element_offset, _)| {
-                element.starts_with('[') || self.names.get(&element_offset).is_none_or(|found| found == element)
-            })
-            .find_map(|&(_, offset)| {
-                let id = self.resolve(offset);
-                (self.get(id)?.name.as_deref() == Some(spelling.as_str())).then_some(id)
-            })
+        let spelled = || {
+            let (element, length) = name.strip_prefix('[')?.strip_suffix(']')?.rsplit_once(';')?;
+            let element = element.trim();
+            let element = element.strip_prefix("::").unwrap_or(element);
+            let length: u64 = length.trim().parse().ok()?;
+            Some((element, format!("[{element}; {length}]")))
+        };
+        spelled().into_iter().flat_map(move |(element, spelling)| {
+            self.arrays
+                .iter()
+                .filter(move |&&(element_offset, _)| {
+                    element.starts_with('[') || self.names.get(&element_offset).is_none_or(|found| found == element)
+                })
+                .filter_map(move |&(_, offset)| {
+                    let id = self.resolve(offset);
+                    (self.get(id)?.name.as_deref() == Some(spelling.as_str())).then_some((offset, id))
+                })
+        })
     }
 
     /// The Rust release that compiled the unit holding `id`'s entry, from the unit's
@@ -252,7 +257,7 @@ impl TypeTable
         .take(ALIAS_DEPTH + 1)
     }
 
-    fn unit_at(&self, offset: usize) -> Option<&IndexedUnit>
+    pub(super) fn unit_at(&self, offset: usize) -> Option<&IndexedUnit>
     {
         let after = self.units.partition_point(|unit| unit.start <= offset);
         let unit = &self.units[after.checked_sub(1)?];
@@ -779,6 +784,58 @@ mod tests
         assert_eq!(table.len(), 3, "Node, its pointer and u32, each once");
         assert_eq!(table.type_named("list::Node"), Some(id));
         assert_eq!(table.len(), 3);
+    }
+
+    #[test]
+    fn a_name_means_one_type_only_when_its_definitions_agree()
+    {
+        let mut b = Builder::new();
+        let root = b.root();
+        let u32_ty = base(&mut b, "u32", 4, constants::DW_ATE_unsigned);
+        let f32_ty = base(&mut b, "f32", 4, constants::DW_ATE_float);
+        // `name { field: ty }`, with a method only some units list.
+        let mut structure = |text: &str, size: u8, field: &str, ty, method: bool| {
+            let id = b.add(
+                root,
+                constants::DW_TAG_structure_type,
+                &[name(text), (constants::DW_AT_byte_size, W::Data1(size))],
+            );
+            member(&mut b, id, Some(field), ty, 0);
+            if method {
+                b.add(id, constants::DW_TAG_subprogram, &[name("new")]);
+            }
+            let pointer = b.add(
+                root,
+                constants::DW_TAG_pointer_type,
+                &[name("&T"), (constants::DW_AT_type, W::UnitRef(id))],
+            );
+            (id, pointer)
+        };
+        structure("Repeated", 4, "x", u32_ty, false);
+        structure("Repeated", 4, "x", u32_ty, true);
+        structure("Member", 4, "x", u32_ty, false);
+        structure("Member", 4, "y", u32_ty, false);
+        structure("Sized", 4, "x", u32_ty, false);
+        structure("Sized", 8, "x", u32_ty, false);
+        // Alike themselves, but what they point to differs.
+        let (_, int) = structure("Inner", 4, "x", u32_ty, false);
+        let (_, float) = structure("Inner", 4, "x", f32_ty, false);
+        structure("Outer", 8, "inner", int, false);
+        structure("Outer", 8, "inner", float, false);
+        let declared = [name("Declared"), (constants::DW_AT_declaration, W::Flag(true))];
+        b.add(root, constants::DW_TAG_structure_type, &declared);
+        let table = b.table();
+
+        let sole = |name, size| table.sole_type_named(name, size, 4);
+        assert_eq!(sole("Repeated", 4), table.type_named("Repeated"));
+        assert!(sole("Repeated", 4).is_some());
+        assert_eq!(sole("Member", 4), None);
+        assert_eq!(sole("Sized", 4), table.type_named("Sized"), "one has this size");
+        assert_ne!(sole("Sized", 8), sole("Sized", 4));
+        assert!(sole("Sized", 8).is_some());
+        assert_eq!(sole("Outer", 8), None);
+        assert_eq!(sole("Declared", 4), None);
+        assert_eq!(sole("Absent", 4), None);
     }
 
     #[test]

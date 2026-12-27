@@ -56,6 +56,11 @@ fn shared_trait_objects_print()
         ),
         ("generic_u8", "constant::{closure_env#0}<u8> { value: 28 }"),
         ("generic_u16", "constant::{closure_env#0}<u16> { value: 29 }"),
+        ("same_int", "main::same::{closure_env#0} { int: 41 }"),
+        ("same_float", "main::same::{closure_env#0} { float: 2.5 }"),
+        // The symbol of a named type's method does not say which type of that name it is.
+        ("twin_int", "Arc(strong: 1, weak: 0) dyn { DATA }"),
+        ("twin_float", "Arc(strong: 1, weak: 0) dyn { DATA }"),
         ("arc_single", "Arc(strong: 1, weak: 1) Square { side: 10 }"),
         ("arc_multi", "Arc(strong: 1, weak: 0) Square { side: 11 }"),
         ("arc_callback", "Arc(strong: 1, weak: 0) main::{closure_env#4} { base: 20 }"),
@@ -89,7 +94,14 @@ fn shared_trait_objects_print()
                 .lines()
                 .find_map(|line| line.strip_prefix(&prefix)?.split_once(" = ").map(|(_, value)| value))
                 .unwrap_or_else(|| panic!("missing {name} in:\n{}", run.stdout));
-            let value = value.strip_suffix(" (type inferred from vtable methods)").unwrap_or(value);
+            let inferred = value.strip_suffix(" (type inferred from vtable methods)");
+            let has_type = !expected.contains("dangling") && !expected.contains("DATA");
+            assert_eq!(inferred.is_some(), has_type, "{name}:\n{}", run.stdout);
+            let value = inferred.unwrap_or(value);
+            let value = match value.split_once("dyn { data: 0x") {
+                Some((counts, _)) => format!("{counts}dyn {{ DATA }}"),
+                None => value.to_owned(),
+            };
             let value = value.replace("ferros_fixture_values_dyn::", "");
             assert_eq!(value, expected, "{name}:\n{}", run.stdout);
         }

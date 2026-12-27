@@ -105,6 +105,50 @@ fn main()
     let trait_method = Rectangle { width: 26, height: 27 }.on_click();
     let generic_u8 = constant(28_u8);
     let generic_u16 = constant(29_u16);
+    // Two functions, two closures and two structs whose names are the same.
+    let same_int = {
+        fn same(int: u32) -> Box<Callback>
+        {
+            Box::new(move || int)
+        }
+        same(41)
+    };
+    let same_float = {
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "2.5")]
+        fn same(float: f32) -> Box<Callback>
+        {
+            Box::new(move || float as u32 + 1)
+        }
+        same(2.5)
+    };
+    let twin_int: Arc<dyn Shape> = {
+        struct Twin
+        {
+            int: u32,
+        }
+        impl Shape for Twin
+        {
+            fn area(&self) -> u32
+            {
+                self.int
+            }
+        }
+        Arc::new(Twin { int: 42 })
+    };
+    let twin_float: Arc<dyn Shape> = {
+        struct Twin
+        {
+            float: f32,
+        }
+        impl Shape for Twin
+        {
+            fn area(&self) -> u32
+            {
+                self.float.to_bits()
+            }
+        }
+        Arc::new(Twin { float: 3.5 })
+    };
     let mut calls = base;
     let box_mut: Box<dyn FnMut() -> u32 + Send> = Box::new(move || {
         calls += 1;
@@ -129,6 +173,7 @@ fn main()
     black_box((arc_callback(), arc_aligned.area(), rc_single.area(), ref_multi.area()));
     black_box((mut_multi.area(), box_once(), box_plain()));
     black_box((method(), trait_method(), generic_u8(), generic_u16()));
+    black_box((same_int(), same_float(), twin_int.area(), twin_float.area()));
     let mut box_mut = box_mut;
     black_box(box_mut());
 }

@@ -47,13 +47,14 @@
 //! walker shows it as such instead of failing the whole value. Type units (`.debug_types`)
 //! are not read: a reference into them resolves to no type.
 
+mod definitions;
 mod display;
 mod dwarf;
 mod model;
 mod resolve;
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use gimli::{DebuggingInformationEntry, EntriesTreeNode, RunTimeEndian};
 
@@ -117,6 +118,8 @@ pub struct TypeTable
     arrays: Vec<(usize, usize)>,
     /// Vtable type entries by link-time address of the vtable variable.
     vtables: HashMap<u64, Vec<usize>>,
+    /// By name, size and alignment: what `sole_type_named` found.
+    sole_types: Mutex<HashMap<(String, u64, u64), Option<TypeId>>>,
     skipped: Vec<SkippedDebugInfo>,
     arena: RwLock<Arena>,
 }

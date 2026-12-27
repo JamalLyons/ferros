@@ -66,9 +66,9 @@
 //!
 //! - `---- FunctionAddress ----`: a lookup result.
 //! - `---- FunctionIndex ----`: built by `FunctionIndex::build` from `by_last_segment`, `index_die`,
-//!   `resolve_name`, `scoped_name`, `closure_captures_name`, `function_code`, `entry_base`, and `after_prologue`.
+//!   `resolve_name`, `scoped_name`, `function_code`, `entry_base`, and `after_prologue`.
 //! - `---- Name normalization ----`: `normalized_path`, `normalize`, `normalize_type`, `split_top`, `strip_generics`.
-//! - `---- impl BinaryImage ----`: `function_name_at`, `closure_captures_at`, `function_index`, `function_addresses`, `function_containing`.
+//! - `---- impl BinaryImage ----`: `function_name_at`, `closure_shims_at`, `function_index`, `function_addresses`, `function_containing`.
 //! - `---- Tests ----`: tests in `mod tests`.
 
 use std::collections::{BTreeSet, HashMap};
@@ -116,6 +116,10 @@ pub struct FunctionAddress
 }
 
 // ---- FunctionIndex ----
+/// How the scoped name of the function that calls a closure through `FnOnce` starts. The
+/// vtable of every `dyn Fn`, `dyn FnMut` and `dyn FnOnce` of a closure holds one.
+const CLOSURE_SHIM: &str = "core::ops::function::FnOnce::call_once<";
+
 /// One indexed function (file virtual addresses).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FunctionEntry
@@ -147,9 +151,9 @@ pub(crate) struct FunctionIndex
     by_address: Vec<FunctionEntry>,
     /// Entry addresses shared by functions with distinct display names, before path deduplication.
     ambiguous_entries: BTreeSet<u64>,
-    /// By entry of a closure's body or `call_once` shim, the name of the type holding the
-    /// closure's captures; `None` when functions of different closures share the entry.
-    closure_captures: HashMap<u64, Option<String>>,
+    /// The `.debug_info` offsets of the [`CLOSURE_SHIM`] functions at each entry: more than
+    /// one when the linker folded them.
+    closure_shims: HashMap<u64, Vec<usize>>,
     by_last: HashMap<String, Vec<usize>>,
     /// Inlined copies with a path, by start, and their positions by last segment: searched
     /// only when no concrete function matches a query.
@@ -258,17 +262,10 @@ impl FunctionIndex
         let mut fragments: Vec<Range<u64>> = concrete.iter().flat_map(|(_, code)| code.ranges.iter().cloned()).collect();
         fragments.sort_by_key(|range| (range.start, range.end));
         fragments.dedup();
-        let mut closure_captures = HashMap::<u64, Option<String>>::new();
+        let mut closure_shims = HashMap::<u64, Vec<usize>>::new();
         for (offset, code) in &concrete {
-            if let Some(captures) = scoped_name(&names, *offset).and_then(closure_captures_name) {
-                closure_captures
-                    .entry(code.entry)
-                    .and_modify(|known| {
-                        if known.as_ref() != Some(&captures) {
-                            *known = None;
-                        }
-                    })
-                    .or_insert(Some(captures));
+            if scoped_name(&names, *offset).is_some_and(|name| name.starts_with(CLOSURE_SHIM)) {
+                closure_shims.entry(code.entry).or_default().push(*offset);
             }
         }
         let mut by_address: Vec<FunctionEntry> = concrete
@@ -328,7 +325,7 @@ impl FunctionIndex
             functions,
             by_address,
             ambiguous_entries,
-            closure_captures,
+            closure_shims,
             by_last,
             inlined,
             inlined_by_last,
@@ -632,26 +629,6 @@ fn scoped_name(names: &HashMap<usize, DieName>, offset: usize) -> Option<&str>
     None
 }
 
-/// The name of the type holding a closure's captures, from the scoped name of the closure's
-/// body (`f::{closure#0}<u8>` has `f::{closure_env#0}<u8>`) or of the shim that calls it
-/// through `FnOnce` (`core::ops::function::FnOnce::call_once<f::{closure_env#0}<u8>, ()>`).
-/// Unlike linkage names, scoped names spell the enclosing `impl` and generic arguments as
-/// type names do, and number the closures of a function on every release.
-fn closure_captures_name(function: &str) -> Option<String>
-{
-    if let Some(args) = function.strip_prefix("core::ops::function::FnOnce::call_once<") {
-        let captures = args.get(..find_top(args, ", ")?)?;
-        return split_top(captures)?
-            .last()?
-            .starts_with("{closure_env#")
-            .then(|| captures.to_owned());
-    }
-    let body = *split_top(function)?.last()?;
-    let index = body.strip_prefix("{closure#")?;
-    let parent = function.strip_suffix(body)?;
-    Some(format!("{parent}{{closure_env#{index}"))
-}
-
 /// The global `.debug_info` offset an attribute refers to.
 fn reference(
     entry: &gimli::DebuggingInformationEntry<'_, '_, OwnedReader>,
@@ -934,12 +911,14 @@ impl BinaryImage
         self.function_index().ok()?.name_at_entry(self.file_address(address)?)
     }
 
-    /// The name of the type holding the captures of the closure whose body or `call_once` shim
-    /// starts at `address`.
-    pub(crate) fn closure_captures_at(&self, address: Address) -> Option<&str>
+    /// The `.debug_info` offsets of the functions starting at `address` that call a closure
+    /// through `FnOnce`. Their type argument `Self` is the closure's.
+    pub(crate) fn closure_shims_at(&self, address: Address) -> &[usize]
     {
-        let entry = self.file_address(address)?;
-        self.function_index().ok()?.closure_captures.get(&entry)?.as_deref()
+        self.file_address(address)
+            .zip(self.function_index().ok())
+            .and_then(|(entry, index)| index.closure_shims.get(&entry))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The image's function index, built on first use from every compilation unit that can
@@ -1424,29 +1403,6 @@ mod tests
     }
 
     #[test]
-    fn closure_functions_name_their_capture_type()
-    {
-        for (function, captures) in [
-            ("app::f::{closure#0}", Some("app::f::{closure_env#0}")),
-            ("app::{impl#1}::f::{closure#2}", Some("app::{impl#1}::f::{closure_env#2}")),
-            ("app::f::{closure#0}<(u8, a::B)>", Some("app::f::{closure_env#0}<(u8, a::B)>")),
-            (
-                "app::f::{closure#0}::{closure#1}",
-                Some("app::f::{closure#0}::{closure_env#1}"),
-            ),
-            (
-                "core::ops::function::FnOnce::call_once<app::f::{closure_env#0}<u8, i8>, (u8, i8)>",
-                Some("app::f::{closure_env#0}<u8, i8>"),
-            ),
-            ("core::ops::function::FnOnce::call_once<fn(), ()>", None),
-            ("app::f::{closure#0}::inner", None),
-            ("app::f", None),
-        ] {
-            assert_eq!(closure_captures_name(function).as_deref(), captures, "{function}");
-        }
-    }
-
-    #[test]
     fn lookup_matches_trailing_segments_and_prefers_an_exact_path()
     {
         let entry = |name: &str, entry| FunctionEntry {
@@ -1473,7 +1429,7 @@ mod tests
             functions,
             by_address: Vec::new(),
             ambiguous_entries: BTreeSet::new(),
-            closure_captures: HashMap::new(),
+            closure_shims: HashMap::new(),
             by_last,
             inlined: Vec::new(),
             inlined_by_last: HashMap::new(),

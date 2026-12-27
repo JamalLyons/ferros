@@ -370,7 +370,6 @@ impl Session
         let entry = self.entry(id)?.clone();
         if entry.info.enabled {
             self.restore_original(&entry)?;
-            self.removed_traps.note(entry.info.address);
         }
         self.breakpoints.remove(id);
         Ok(())
@@ -423,7 +422,6 @@ impl Session
             return Ok(());
         }
         self.restore_original(&entry)?;
-        self.removed_traps.note(entry.info.address);
         self.mark_disabled(id);
         Ok(())
     }
@@ -484,6 +482,8 @@ impl Session
     {
         let BreakpointPayload::Software { original_bytes } = &entry.payload;
         self.write_backend_memory(entry.info.address, original_bytes)?;
+        // Every way a trap leaves memory comes here, so its late stop is known for what it is.
+        self.removed_traps.note(entry.info.address);
         // With its trap gone, a stopped handler cannot return to it as a rendezvous; a
         // trap enabled there later counts its hits.
         if self

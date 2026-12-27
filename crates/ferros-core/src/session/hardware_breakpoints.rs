@@ -129,7 +129,12 @@ impl Session
     {
         self.backend.set_hardware_breakpoints(&wanted)?;
         tracing::debug!(count = wanted.len(), "hardware breakpoints programmed");
-        self.hardware_armed = wanted;
+        let previous = std::mem::replace(&mut self.hardware_armed, wanted);
+        for address in previous {
+            if !self.hardware_armed.contains(&address) {
+                self.removed_traps.note(address);
+            }
+        }
         Ok(())
     }
 

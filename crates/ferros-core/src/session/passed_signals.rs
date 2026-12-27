@@ -158,13 +158,13 @@ impl Session
                 }
                 None if self.passing.rerun => {
                     if let Some(thread) = self.finished_step()? {
-                        self.passing.clear_run();
+                        self.end_run();
                         // Its own completion, should it still come, is this one.
                         self.stale_step = Some(thread);
                         return Ok(Some(StopEvent::SingleStep { thread }));
                     }
                     if self.interrupt_requested {
-                        self.passing.clear_run();
+                        self.end_run();
                         return Ok(Some(StopEvent::Interrupted { thread: None }));
                     }
                     let restarted = self.rerun_after_passed()?;
@@ -175,13 +175,19 @@ impl Session
                 }
                 event => {
                     if event.is_some() {
-                        self.passing.clear_run();
-                        self.removed_traps.stop_returned();
+                        self.end_run();
                     }
                     return Ok(event);
                 }
             }
         }
+    }
+
+    /// `backend_wait` returns a stop, the backend's or one it makes up: the run is over.
+    fn end_run(&mut self)
+    {
+        self.passing.clear_run();
+        self.removed_traps.stop_returned();
     }
 
     /// Take a passed signal's stop: keep the signal for delivery, and note that the run it

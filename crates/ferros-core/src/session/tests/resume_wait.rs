@@ -68,6 +68,26 @@ fn disabled_breakpoint_hit_is_not_counted()
     assert_eq!(session.address_breakpoint_info(id).expect("info").hit_count, 0);
 }
 
+/// The program's own trap instruction under a disabled breakpoint stops the program, and is no
+/// hit of that breakpoint.
+#[test]
+fn a_programs_own_trap_is_no_hit_of_the_disabled_breakpoint_there()
+{
+    let mock = process();
+    mock.overwrite_memory(Address::new(BP), &0xD420_0020_u32.to_le_bytes());
+    let own = StopEvent::Breakpoint {
+        thread: T1,
+        pc: Address::new(BP),
+    };
+    mock.script(MockStop::new(own.clone()).set_pc(T1, Address::new(BP)));
+    let mut session = launched(&mock);
+    let id = session.add_address_breakpoint(software(BP)).expect("add");
+    session.disable_address_breakpoint(id).expect("disable");
+    session.resume().expect("resume");
+    assert_eq!(session.wait(None).expect("wait"), Some(own));
+    assert_eq!(session.address_breakpoint_info(id).expect("info").hit_count, 0);
+}
+
 #[test]
 fn selection_falls_back_to_first_thread_when_selected_thread_exits()
 {

@@ -181,6 +181,8 @@ struct Inner
     /// Running `wait`s that return nothing and leave the script queued. See
     /// [`MockBackend::hold_scripted_stops`].
     holds: usize,
+    /// Hardware watchpoint slots, and as many hardware breakpoint slots.
+    debug_slots: usize,
     calls: Vec<MockCall>,
     failures: VecDeque<(MockCallKind, usize, BackendError)>,
 }
@@ -240,6 +242,19 @@ impl Inner
         }
     }
 
+    /// The slots `call` may use, if the target is stopped and `wanted` fit.
+    fn debug_slots(&self, call: &str, wanted: usize) -> BackendResult<usize>
+    {
+        self.require_stopped(call)?;
+        if wanted > self.debug_slots {
+            return Err(BackendError::Unsupported(format!(
+                "{call}: {wanted} do not fit in {} slots",
+                self.debug_slots
+            )));
+        }
+        Ok(self.debug_slots)
+    }
+
     fn require_process(&self, call: &str) -> BackendResult<()>
     {
         if self.state == MockState::NoProcess {
@@ -288,6 +303,7 @@ impl MockBackend
                 drop_interrupts: false,
                 script_beats_interrupt: false,
                 holds: 0,
+                debug_slots: 0,
                 calls: Vec::new(),
                 failures: VecDeque::new(),
             })),
@@ -340,6 +356,16 @@ impl MockBackend
     pub fn with_thread(self, thread: ThreadId, registers: Registers) -> Self
     {
         self.lock().threads.insert(thread.raw(), registers);
+        self
+    }
+
+    /// Give the target `slots` hardware watchpoints and as many hardware breakpoints
+    /// (default: none). Programming them has no effect of its own: script the stops. These
+    /// calls are not recorded.
+    #[must_use]
+    pub fn with_debug_slots(self, slots: usize) -> Self
+    {
+        self.lock().debug_slots = slots;
         self
     }
 

@@ -10,8 +10,10 @@
 //! `Session::backend_wait` takes such a stop itself and starts the run it cut short again,
 //! with the same request, as it does for a signal passed on without a stop (see
 //! `passed_signals`). The operation in progress never sees it, so its own traps stay as they
-//! are. Only an address whose trap this session removed qualifies: a breakpoint exception
-//! anywhere else is the program's own.
+//! are. Only an address whose trap or hardware breakpoint this session removed qualifies, its
+//! own or the user's: a breakpoint exception anywhere else is the program's own. Both are
+//! noted where they leave the target (`restore_original`, `program_hardware`), so every way
+//! to remove one is covered.
 
 use std::collections::HashSet;
 
@@ -25,8 +27,9 @@ use crate::types::{Address, ThreadId};
 #[derive(Debug, Default)]
 pub(super) struct RemovedTraps
 {
-    /// Every address in the current program whose trap was removed. A suspended thread can
-    /// hold its exception for any number of commands.
+    /// Every address in the current program whose trap or hardware breakpoint was taken out,
+    /// if only for a step over it: one that is back is found there again (`trap_is_gone`). A
+    /// suspended thread can hold its exception for any number of commands.
     addresses: HashSet<Address>,
     /// The stops taken since the last one returned to the engine. A trap raises one stop per
     /// thread, so the same stop again is raised by the instruction itself, and is real.

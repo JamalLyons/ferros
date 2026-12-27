@@ -415,22 +415,22 @@ fn step_over_reports_a_stop_that_arrives_before_its_final_continue()
 // exception is raised. The step ends and removes the trap; the exception comes only once the
 // thread runs again, under the next command. No drain sees it.
 
-const LATE_BASE: Address = Address::new(0x5_0000_0000);
+pub(crate) const LATE_BASE: Address = Address::new(0x5_0000_0000);
 
 /// Line 7 of `late.rs`: a call.
-const CALL: Address = Address::new(0x5_0000_1000);
+pub(crate) const CALL: Address = Address::new(0x5_0000_1000);
 
 /// Line 8: where the call returns to.
-const AFTER_CALL: Address = Address::new(0x5_0000_1004);
+pub(crate) const AFTER_CALL: Address = Address::new(0x5_0000_1004);
 
 /// Code without line information, called from `CALL`'s caller.
-const LATE_CALLEE: Address = Address::new(0x5_0000_1100);
+pub(crate) const LATE_CALLEE: Address = Address::new(0x5_0000_1100);
 
-const PEER: ThreadId = ThreadId::new(2);
+pub(crate) const PEER: ThreadId = ThreadId::new(2);
 
-/// A thread at `CALL` after an interrupted `finish` to it: the private trap that was there is
-/// gone, and its exception (`late_trap`) is still to come. `PEER` is suspended elsewhere.
-fn interrupted_at_a_private_trap() -> (MockBackend, Session, RemoveOnDrop)
+/// A launched program with `THREAD` in `LATE_CALLEE`, which returns to `CALL`, and `PEER`
+/// elsewhere. The target has debug registers.
+pub(crate) fn late_program() -> (MockBackend, Session, RemoveOnDrop)
 {
     use ferros_core::backend::ImageRole;
 
@@ -451,11 +451,19 @@ fn interrupted_at_a_private_trap() -> (MockBackend, Session, RemoveOnDrop)
         .with_thread(PEER, peer)
         .with_region(LATE_BASE, "r-x", code)
         .with_region(STACK, "rw-", stack)
-        .with_image(listed_image(&path, LATE_BASE, ImageRole::MainExecutable));
+        .with_image(listed_image(&path, LATE_BASE, ImageRole::MainExecutable))
+        .with_debug_slots(4);
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
     session.select_thread(THREAD).expect("select the stepping thread");
+    (mock, session, files)
+}
 
+/// A thread at `CALL` after an interrupted `finish` to it: the private trap that was there is
+/// gone, and its exception (`late_trap`) is still to come.
+fn interrupted_at_a_private_trap() -> (MockBackend, Session, RemoveOnDrop)
+{
+    let (mock, mut session, files) = late_program();
     let caller = session.stack_trace(8).expect("stack")[1].clone();
     assert_eq!(caller.pc, CALL);
     let mut at_call = session.read_registers_for(THREAD).expect("registers");
@@ -475,7 +483,7 @@ fn interrupted_at_a_private_trap() -> (MockBackend, Session, RemoveOnDrop)
 }
 
 /// The exception of the trap that was at `CALL`, raised once `request` runs the thread.
-fn late_trap(request: ResumeRequest) -> MockStop
+pub(crate) fn late_trap(request: ResumeRequest) -> MockStop
 {
     stale_trap_stop(THREAD, CALL).expect_resume(request)
 }

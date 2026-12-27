@@ -415,3 +415,59 @@ impl Session
         }
     }
 }
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::backend::LaunchSpec;
+    use crate::backend::mock::{MockBackend, MockStop, arm64_registers};
+    use crate::objfile::mock::MockObjectFormat;
+
+    /// The late stop of a removed trap (see `stale_traps`) during the step over a watched
+    /// access does not cut that step short: the access still completes and is recorded.
+    #[test]
+    fn a_late_trap_stop_does_not_end_a_watchpoint_step()
+    {
+        const THREAD: ThreadId = ThreadId::new(1);
+        const ACCESS: Address = Address::new(0x1000);
+        let mut registers = arm64_registers();
+        registers.pc = ACCESS;
+        let mock = MockBackend::new()
+            .with_thread(THREAD, registers)
+            .with_region(ACCESS, "r-x", vec![0; 32]);
+        let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+        let id = session
+            .set_breakpoint(crate::BreakpointLocation::Address(ACCESS))
+            .expect("breakpoint");
+        session.delete_breakpoint(id).expect("delete");
+
+        let step = ResumeRequest::step(THREAD);
+        session.watches.step = Some(Step {
+            thread: THREAD,
+            id: WatchpointId(1),
+        });
+        mock.script(
+            MockStop::new(StopEvent::Breakpoint {
+                thread: THREAD,
+                pc: ACCESS,
+            })
+            .expect_resume(step.clone()),
+        );
+        mock.script(
+            MockStop::new(StopEvent::SingleStep { thread: THREAD })
+                .set_pc(THREAD, ACCESS + 4)
+                .expect_resume(step.clone()),
+        );
+        session.resume_backend(&step).expect("step over the access");
+        // No watchpoint has that id, so the recorded access is reported as the plain step.
+        assert_eq!(
+            session.wait(None).expect("wait"),
+            Some(StopEvent::SingleStep { thread: THREAD })
+        );
+        assert!(session.watches.step.is_none());
+        assert_eq!(session.stale_step, None, "the step was abandoned");
+        assert_eq!(mock.script_len(), 0);
+    }
+}

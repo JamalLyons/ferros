@@ -43,8 +43,8 @@ impl Session
     ///
     /// A queued completion of an abandoned internal step, which `wait` drops, is left
     /// out, and so are a signal passed on without a stop
-    /// ([`set_signal_pass`](Self::set_signal_pass)) and the late stop of a trap that was
-    /// removed.
+    /// ([`set_signal_pass`](Self::set_signal_pass)) and the late stop of a breakpoint
+    /// that was removed.
     ///
     /// # Errors
     ///

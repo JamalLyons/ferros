@@ -93,7 +93,7 @@ impl TypeTable
             by_name,
             arrays,
             vtables,
-            sole_types: Mutex::default(),
+            definitions: Mutex::default(),
             skipped,
             arena: RwLock::new(Arena::default()),
         }
@@ -642,7 +642,7 @@ impl TypeTable
 
 // ---- Tests ----
 #[cfg(test)]
-mod tests
+pub(super) mod tests
 {
     use std::collections::HashMap;
 
@@ -654,26 +654,31 @@ mod tests
     use crate::symbols::lines::synthetic::{ENCODING, TestDwarf};
 
     /// A unit under construction.
-    struct Builder
+    pub(in crate::values::types) struct Builder
     {
         unit: write::Unit,
     }
 
     impl Builder
     {
-        fn new() -> Self
+        pub(in crate::values::types) fn new() -> Self
         {
             Self {
                 unit: write::Unit::new(ENCODING, LineProgram::none()),
             }
         }
 
-        fn root(&self) -> UnitEntryId
+        pub(in crate::values::types) fn root(&self) -> UnitEntryId
         {
             self.unit.root()
         }
 
-        fn add(&mut self, parent: UnitEntryId, tag: DwTag, attributes: &[(DwAt, W)]) -> UnitEntryId
+        pub(in crate::values::types) fn add(
+            &mut self,
+            parent: UnitEntryId,
+            tag: DwTag,
+            attributes: &[(DwAt, W)],
+        ) -> UnitEntryId
         {
             let id = self.unit.add(parent, tag);
             for (name, value) in attributes {
@@ -687,7 +692,7 @@ mod tests
             self.unit.get_mut(id).set(name, value);
         }
 
-        fn table(self) -> TypeTable
+        pub(in crate::values::types) fn table(self) -> TypeTable
         {
             let mut dwarf = write::Dwarf::new();
             dwarf.units.add(self.unit);
@@ -704,12 +709,12 @@ mod tests
         }
     }
 
-    fn name(text: &str) -> (DwAt, W)
+    pub(in crate::values::types) fn name(text: &str) -> (DwAt, W)
     {
         (constants::DW_AT_name, W::String(text.into()))
     }
 
-    fn base(b: &mut Builder, text: &str, size: u8, encoding: gimli::DwAte) -> UnitEntryId
+    pub(in crate::values::types) fn base(b: &mut Builder, text: &str, size: u8, encoding: gimli::DwAte) -> UnitEntryId
     {
         let root = b.root();
         b.add(
@@ -723,7 +728,13 @@ mod tests
         )
     }
 
-    fn member(b: &mut Builder, parent: UnitEntryId, text: Option<&str>, ty: UnitEntryId, offset: u8) -> UnitEntryId
+    pub(in crate::values::types) fn member(
+        b: &mut Builder,
+        parent: UnitEntryId,
+        text: Option<&str>,
+        ty: UnitEntryId,
+        offset: u8,
+    ) -> UnitEntryId
     {
         let id = b.add(
             parent,
@@ -784,58 +795,6 @@ mod tests
         assert_eq!(table.len(), 3, "Node, its pointer and u32, each once");
         assert_eq!(table.type_named("list::Node"), Some(id));
         assert_eq!(table.len(), 3);
-    }
-
-    #[test]
-    fn a_name_means_one_type_only_when_its_definitions_agree()
-    {
-        let mut b = Builder::new();
-        let root = b.root();
-        let u32_ty = base(&mut b, "u32", 4, constants::DW_ATE_unsigned);
-        let f32_ty = base(&mut b, "f32", 4, constants::DW_ATE_float);
-        // `name { field: ty }`, with a method only some units list.
-        let mut structure = |text: &str, size: u8, field: &str, ty, method: bool| {
-            let id = b.add(
-                root,
-                constants::DW_TAG_structure_type,
-                &[name(text), (constants::DW_AT_byte_size, W::Data1(size))],
-            );
-            member(&mut b, id, Some(field), ty, 0);
-            if method {
-                b.add(id, constants::DW_TAG_subprogram, &[name("new")]);
-            }
-            let pointer = b.add(
-                root,
-                constants::DW_TAG_pointer_type,
-                &[name("&T"), (constants::DW_AT_type, W::UnitRef(id))],
-            );
-            (id, pointer)
-        };
-        structure("Repeated", 4, "x", u32_ty, false);
-        structure("Repeated", 4, "x", u32_ty, true);
-        structure("Member", 4, "x", u32_ty, false);
-        structure("Member", 4, "y", u32_ty, false);
-        structure("Sized", 4, "x", u32_ty, false);
-        structure("Sized", 8, "x", u32_ty, false);
-        // Alike themselves, but what they point to differs.
-        let (_, int) = structure("Inner", 4, "x", u32_ty, false);
-        let (_, float) = structure("Inner", 4, "x", f32_ty, false);
-        structure("Outer", 8, "inner", int, false);
-        structure("Outer", 8, "inner", float, false);
-        let declared = [name("Declared"), (constants::DW_AT_declaration, W::Flag(true))];
-        b.add(root, constants::DW_TAG_structure_type, &declared);
-        let table = b.table();
-
-        let sole = |name, size| table.sole_type_named(name, size, 4);
-        assert_eq!(sole("Repeated", 4), table.type_named("Repeated"));
-        assert!(sole("Repeated", 4).is_some());
-        assert_eq!(sole("Member", 4), None);
-        assert_eq!(sole("Sized", 4), table.type_named("Sized"), "one has this size");
-        assert_ne!(sole("Sized", 8), sole("Sized", 4));
-        assert!(sole("Sized", 8).is_some());
-        assert_eq!(sole("Outer", 8), None);
-        assert_eq!(sole("Declared", 4), None);
-        assert_eq!(sole("Absent", 4), None);
     }
 
     #[test]

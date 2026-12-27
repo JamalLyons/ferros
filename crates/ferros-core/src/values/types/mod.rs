@@ -118,8 +118,7 @@ pub struct TypeTable
     arrays: Vec<(usize, usize)>,
     /// Vtable type entries by link-time address of the vtable variable.
     vtables: HashMap<u64, Vec<usize>>,
-    /// By name, size and alignment: what `sole_type_named` found.
-    sole_types: Mutex<HashMap<(String, u64, u64), Option<TypeId>>>,
+    definitions: Mutex<definitions::Definitions>,
     skipped: Vec<SkippedDebugInfo>,
     arena: RwLock<Arena>,
 }

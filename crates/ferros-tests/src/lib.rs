@@ -36,5 +36,7 @@ mod toolchain_dir;
 pub mod transcript;
 #[cfg(target_os = "macos")]
 pub mod tui_screen;
+#[cfg(target_os = "macos")]
+pub mod variable_info;
 
 pub use fixture::{Fixture, MarkerError, find_marker, marker_names};

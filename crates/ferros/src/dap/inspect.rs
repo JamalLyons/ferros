@@ -67,6 +67,7 @@ use ferros_protocol::payloads::RegisterSet;
 use super::handles::{FrameRef, Reference, ThreadRef};
 use super::lifecycle::arguments;
 use super::{Handler, Reply, Server, to_value};
+use crate::notices;
 
 /// The `stackTrace` page size and unwind granularity, matching `backtrace`'s default.
 /// A request for the first page unwinds this many frames, as before paging.
@@ -643,7 +644,12 @@ fn evaluate(server: &mut Server, request: &Request) -> Reply
             match evaluation {
                 NodeEvaluation::Value(node) => node,
                 NodeEvaluation::NotFound => {
-                    return Err(format!("no variable or static named '{}' in the frame", path.root()));
+                    let notices = server.controller()?.frame_notices(thread, index).unwrap_or_default();
+                    return Err(format!(
+                        "no variable or static named '{}' in the frame{}",
+                        path.root(),
+                        notices::why_not_found(&notices)
+                    ));
                 }
                 NodeEvaluation::Invalid(error) => return Err(format!("cannot evaluate '{path}': {error}")),
             }

@@ -4,8 +4,11 @@
 use std::time::Duration;
 
 use ferros_core::values::{Unavailable, ValueLocation, Variable};
-use ferros_core::{BreakpointLocation, StopEvent};
-use ferros_tests::{fixture, golden, harness, transcript};
+use ferros_core::{BreakpointLocation, FrameKind, NoVariableInfo, StackFrame, StopEvent};
+use ferros_tests::harness::TestContext;
+use ferros_tests::transcript::Interactive;
+use ferros_tests::variable_info::{self, VariableInfo};
+use ferros_tests::{Fixture, fixture, golden, harness, scratch, transcript};
 
 #[test]
 fn reads_locals_and_arguments_in_the_callee_and_caller()
@@ -259,4 +262,215 @@ fn assert_value(vars: &[Variable], name: &str, expected_type: &str, bytes: &[u8]
     assert!(var.die_offset() > 0, "{var:?}");
     assert!(matches!(var.value.location, Some(ValueLocation::Memory(_))), "{var:?}");
     assert_eq!(var.value.bytes.as_deref(), Ok(bytes), "{name}");
+}
+
+/// Issue #1398: `locals` on a build that recorded no variables says so and names the Cargo
+/// setting, and so does each command that looks a variable up by name.
+#[test]
+fn line_tables_only_build_explains_missing_locals()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        std::thread::scope(|scope| {
+            for level in ["line-tables-only", "1"] {
+                scope.spawn(move || check_explained(t, level));
+            }
+        });
+    });
+}
+
+/// Names to look up, and how. Any name will do: the build recorded none.
+const NAMES: &[(&str, &str)] = &[("y", "print y"), ("x", "query x | len"), ("z", "watch z")];
+
+fn check_explained(t: &TestContext, level: &str)
+{
+    let built = VariableInfo::build(t, level, level, &[]);
+    let in_work = built.location("main.rs", "in_work");
+    let notice = variable_info::notice("app");
+    let tag = t.tag();
+    let mut repl = Interactive::launch(&tag, &built.fixture, &[]);
+    repl.send(&format!("break {in_work}"));
+    repl.send("continue");
+    assert_eq!(
+        repl.send("locals"),
+        format!("No variables in scope.\nnote: {notice}\n"),
+        "{level}"
+    );
+    for (name, command) in NAMES {
+        repl.send(command);
+        let explained = format!("no variable or static named '{name}' in the selected frame: {notice}\n");
+        assert!(
+            repl.wait_for_stderr(&explained, Duration::from_secs(5)),
+            "{level}: {command}: {}",
+            repl.stderr()
+        );
+    }
+    // The session fails for the commands that found nothing.
+    let (status, _) = repl.finish();
+    assert_eq!(status.code(), Some(1), "status {status}");
+}
+
+/// Issue #1398: a breakpoint condition on a variable the build did not record says why it
+/// cannot be evaluated.
+#[test]
+fn a_condition_explains_missing_variable_information()
+{
+    harness::run(|t| {
+        let built = VariableInfo::build(t, "1", "1", &[]);
+        let location = built.location("main.rs", "in_work");
+        let transcript = transcript::launch_batch(
+            &t.tag(),
+            &built.fixture,
+            &[],
+            &[&format!("break {location} if y == 1"), "continue"],
+        );
+        let explained = format!("no variable or static named `y` ({})", variable_info::notice("app"));
+        assert!(transcript.stdout.contains(&explained), "{transcript:?}");
+    });
+}
+
+/// Issue #1398: with variable information, a function that has no variables is only that,
+/// and a variable the compiler optimized out is listed as such.
+#[test]
+fn full_debug_info_keeps_empty_and_optimized_out_apart()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let built = VariableInfo::build(t, "2", "2", &["-Copt-level=1"]);
+        let tag = t.tag();
+        let mut repl = Interactive::launch(&tag, &built.fixture, &[]);
+        repl.send(&format!("break {}", built.location("main.rs", "in_nothing")));
+        repl.send("continue");
+        assert_eq!(repl.send("locals"), "No variables in scope.\n");
+        repl.send("continue");
+        repl.send("up");
+        let caller = repl.send("locals");
+        assert!(caller.contains("gone: i32 = <unavailable: optimized out>\n"), "{caller}");
+        assert!(!caller.contains("note:"), "{caller}");
+        let (status, _) = repl.finish();
+        assert!(status.success(), "status {status}");
+    });
+}
+
+/// The `debuginfo` settings of the program and of its library.
+const MIXED: &[(&str, &str)] = &[("2", "1"), ("1", "2")];
+
+/// Issue #1398: the answer is about the frame's crate, not the program, also when link-time
+/// optimization inlined a function of one crate into a function of the other.
+#[test]
+fn missing_variable_information_follows_the_frames_crate()
+{
+    harness::run(|t| {
+        std::thread::scope(|scope| {
+            for (app, dep) in MIXED {
+                for flags in [&[][..], &["-Copt-level=3", "-Clto=fat"]] {
+                    scope.spawn(move || check_mixed(t, app, dep, flags));
+                }
+            }
+            scope.spawn(|| check_mixed(t, "0", "2", &[]));
+        });
+    });
+}
+
+fn check_mixed(t: &TestContext, app: &str, dep: &str, flags: &[&str])
+{
+    let context = format!("app {app}, dep {dep}, {flags:?}");
+    let built = VariableInfo::build(t, app, dep, flags);
+    let mut d = t.launch(&built.fixture);
+    let location = built.location("dep.rs", "in_dep");
+    let (file, line) = location.split_once(':').expect("file:line");
+    d.set_breakpoint(BreakpointLocation::Line {
+        file: file.to_owned(),
+        line: line.parse().expect("a line"),
+    })
+    .expect("break in dep");
+    d.resume().expect("resume");
+    let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+    let Some(StopEvent::Breakpoint { thread, .. }) = stop else {
+        panic!("{context}: {stop:?}");
+    };
+    let frames = d.stack_trace_for(thread, 64).expect("stack");
+    let find = |name: &str| {
+        let frame = frames
+            .iter()
+            .find(|frame| frame.symbol.as_ref().is_some_and(|symbol| symbol.display_name() == name));
+        frame.unwrap_or_else(|| panic!("{context}: no {name} in {frames:#?}"))
+    };
+    let inner = find("dep::double");
+    assert_eq!(
+        matches!(inner.kind, FrameKind::Inlined { .. }),
+        !flags.is_empty(),
+        "{context}"
+    );
+    let mut check = |crate_name: &str, level: &str, frame: &StackFrame| {
+        let names: Vec<_> = d
+            .frame_variables_for(thread, frame.index)
+            .expect("variables")
+            .into_iter()
+            .map(|variable| variable.name)
+            .collect();
+        let missing = d.no_variable_info(thread, frame.index).expect("read the frame");
+        if level == "2" {
+            assert_eq!(missing, None, "{context}: {crate_name}");
+            assert!(names.iter().any(|name| name == "x"), "{context}: {crate_name} {names:?}");
+        } else {
+            let expected = match level {
+                "0" => NoVariableInfo::Image {
+                    path: built.fixture.path().into(),
+                },
+                _ => NoVariableInfo::Crate {
+                    name: crate_name.to_owned(),
+                },
+            };
+            assert_eq!(missing, Some(expected), "{context}");
+            assert_eq!(names, Vec::<String>::new(), "{context}: {crate_name}");
+        }
+    };
+    check("dep", dep, inner);
+    check("app", app, find("app::caller"));
+    if !flags.is_empty() {
+        return;
+    }
+    // The standard library came compiled, with line tables or (Homebrew's) without them.
+    let std = find("std::rt::lang_start_internal").index;
+    let missing = d.no_variable_info(thread, std).expect("read the frame");
+    let std = NoVariableInfo::ToolchainCrate { name: "std".to_owned() };
+    assert!(
+        missing == Some(std) || matches!(missing, Some(NoVariableInfo::Image { .. })),
+        "{context}: {missing:?}"
+    );
+}
+
+/// Issue #1398: a C file compiled with line tables only is told from one with full debug
+/// information though no function in either has a variable.
+#[test]
+fn a_c_file_without_variable_information_is_named()
+{
+    harness::run(|t| {
+        let directory = scratch::create_dir("ferros-c-variable-info");
+        t.remove_on_cleanup(directory.clone());
+        let source = "static void quiet(void) { __asm__(\"nop\"); }\nint main(void) { quiet(); }\n";
+        std::fs::write(directory.join("quiet.c"), source).expect("write the source");
+        for (flag, recorded) in [("-gline-tables-only", false), ("-g", true)] {
+            // Linked in a second step, so that the object file with the debug info stays.
+            for arguments in [&[flag, "-c", "quiet.c"][..], &["quiet.o", "-o", "quiet"]] {
+                let mut cc = std::process::Command::new("cc");
+                let built = cc.current_dir(&directory).args(arguments).status().expect("run cc");
+                assert!(built.success(), "cc {arguments:?}");
+            }
+            let program = directory.join("quiet").to_str().expect("UTF-8 path").to_owned();
+            let mut d = t.launch(&Fixture::from_built("quiet", Box::leak(program.into_boxed_str())));
+            d.set_breakpoint(BreakpointLocation::Function("quiet".to_owned()))
+                .expect("break in quiet");
+            d.resume().expect("resume");
+            let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+            let Some(StopEvent::Breakpoint { thread, .. }) = stop else {
+                panic!("{flag}: {stop:?}");
+            };
+            let missing = d.no_variable_info(thread, 0).expect("read the frame");
+            let path = "quiet.c".to_owned();
+            assert_eq!(missing, (!recorded).then_some(NoVariableInfo::File { path }), "{flag}");
+            d.kill().expect("kill");
+        }
+    });
 }

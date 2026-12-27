@@ -552,7 +552,10 @@ impl Session
         }
         match self.static_variable(root) {
             Ok(Some(found)) => Ok(found.variable),
-            Ok(None) => Err(format!("no variable or static named `{root}`")),
+            Ok(None) => {
+                let missing = self.no_variable_info(thread, frame).ok().flatten();
+                Err(super::variables::not_found(root, missing.as_ref()))
+            }
             Err(error) => Err(error.to_string()),
         }
     }

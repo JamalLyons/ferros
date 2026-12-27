@@ -4,6 +4,7 @@
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stale_source::{self, StaleSource};
+use ferros_tests::variable_info::{self, VariableInfo};
 use ferros_tests::{fixture, golden, transcript};
 use serde_json::{Value, json};
 
@@ -530,5 +531,60 @@ fn an_edited_source_is_noted_on_the_debug_console()
         dap.wait_event("stopped");
         assert_eq!(notes(&dap), [json!(format!("note: {}\n", built.notice("main.rs", "app")))]);
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}
+
+/// Issue #1398: opening the `Locals` scope of a function whose crate has no variable
+/// information says so on the debug console, `evaluate` says why it finds no variable, and
+/// neither says it of a function that has no variables.
+#[test]
+fn missing_variable_information_is_noted_on_the_debug_console()
+{
+    run(|t| {
+        for (level, noted) in [("line-tables-only", true), ("2", false)] {
+            let built = VariableInfo::build(t, level, "2", &[]);
+            let location = built.location("main.rs", "in_nothing");
+            let (_, line) = location.rsplit_once(':').expect("file:line");
+            let line: u32 = line.parse().expect("a line");
+            let mut dap = DapClient::start();
+            assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+            let launch = dap.request("launch", json!({"program": built.fixture.path()}));
+            assert_eq!(launch["success"], true, "{launch}");
+            let set = dap.request(
+                "setBreakpoints",
+                json!({"source": {"path": built.path("main.rs")}, "breakpoints": [{"line": line}]}),
+            );
+            assert_eq!(set["success"], true, "{set}");
+            assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+            let thread = dap.wait_event("stopped")["body"]["threadId"].clone();
+            let stack = dap.request("stackTrace", json!({"threadId": thread, "levels": 1}));
+            let frame = stack["body"]["stackFrames"][0]["id"].clone();
+            let scopes = dap.request("scopes", json!({"frameId": frame}));
+            let locals = scopes["body"]["scopes"][0]["variablesReference"].clone();
+            let variables = dap.request("variables", json!({"variablesReference": locals}));
+            assert_eq!(variables["body"]["variables"], json!([]), "{variables}");
+
+            let notice = variable_info::notice("app");
+            let evaluated = dap.request("evaluate", json!({"expression": "y", "frameId": frame}));
+            let why = if noted { format!(": {notice}") } else { String::new() };
+            assert_eq!(
+                evaluated["message"],
+                format!("no variable or static named 'y' in the frame{why}")
+            );
+            // The answer to `evaluate` came after the console output of `variables`.
+            let notes: Vec<Value> = dap
+                .received()
+                .iter()
+                .filter(|message| message["event"] == "output" && message["body"]["category"] == "console")
+                .map(|message| message["body"]["output"].clone())
+                .collect();
+            let expected = if noted {
+                vec![json!(format!("note: {notice}\n"))]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(notes, expected, "debug = {level}");
+            assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+        }
     });
 }

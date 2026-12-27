@@ -1,10 +1,13 @@
 //! Variable inspection through a stopped session.
 
 use std::cell::{OnceCell, RefCell};
+use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::Session;
 use crate::error::{DebuggerError, Result};
+use crate::symbols::frames::UnitLabel;
 use crate::symbols::{BinaryImage, ImageId};
 use crate::types::{Address, FrameKind, FrameRegisters, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue, ValueFormatter, format_raw};
@@ -56,6 +59,81 @@ pub struct FrameKey
     pub cfa: Address,
     /// Logical frame's scope (DWARF subprogram/inlined DIE or symbol name).
     pub scope: FrameScopeId,
+}
+
+/// Why a stopped frame has no variables to list although its function may have some
+/// ([`Session::no_variable_info`]). [`Display`](fmt::Display) is one line that says so and
+/// how to build with them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NoVariableInfo
+{
+    /// The function's crate was built without variable information (`debug = 1`,
+    /// `"limited"` or `"line-tables-only"`).
+    Crate
+    {
+        /// The crate's name.
+        name: String,
+    },
+    /// The function is from a crate that came compiled with the Rust toolchain, which has
+    /// no variable information whatever the program's build asks for.
+    ToolchainCrate
+    {
+        /// The crate's name (`std`, `core`).
+        name: String,
+    },
+    /// The function is from a file in another language, compiled without variable
+    /// information.
+    File
+    {
+        /// The file, as the compiler recorded it.
+        path: String,
+    },
+    /// The image has no debug information for the code.
+    Image
+    {
+        /// The file of the image.
+        path: PathBuf,
+    },
+}
+
+impl fmt::Display for NoVariableInfo
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        match self {
+            Self::Crate { name } => write!(
+                f,
+                "crate {name} was built without variable information: to see its variables, set `debug = 2` in its Cargo \
+                 profile (such as [profile.dev]) and rebuild"
+            ),
+            Self::ToolchainCrate { name } => write!(
+                f,
+                "crate {name} came with the Rust toolchain, which was built without variable information"
+            ),
+            Self::File { path } => write!(
+                f,
+                "{path} was compiled without variable information: to see its variables, compile it with full debug \
+                 information"
+            ),
+            Self::Image { path } => write!(
+                f,
+                "{} has no debug information for this code, so its variables are unknown; a Cargo build records them with \
+                 `debug = 2` in its profile",
+                path.display()
+            ),
+        }
+    }
+}
+
+/// `no variable or static named <root>`, and why there can be none when the frame's build
+/// has no variable information.
+pub(super) fn not_found(root: &str, missing: Option<&NoVariableInfo>) -> String
+{
+    match missing {
+        Some(missing) => format!("no variable or static named `{root}` ({missing})"),
+        None => format!("no variable or static named `{root}`"),
+    }
 }
 
 impl Session
@@ -218,6 +296,53 @@ impl Session
             variables = self.live_resume_variables(&image, &function, variables);
         }
         Ok(variables)
+    }
+
+    /// Why frame `index` of `thread` has no variables to list although its function may have
+    /// some: its build has no variable information. `None` when it has, so an empty
+    /// [`frame_variables_for`](Self::frame_variables_for) means that nothing is in scope,
+    /// and for code in no listed image, such as the dynamic loader's at the entry stop. A
+    /// variable the compiler optimized out is still listed, with the reason.
+    ///
+    /// The answer is about the frame's function: one program can have a crate with variable
+    /// information and one without, and an inlined function is judged by its own crate.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::frame_variables_for`].
+    pub fn no_variable_info(&mut self, thread: ThreadId, index: usize) -> Result<Option<NoVariableInfo>>
+    {
+        let trace = self.stack_trace_with_registers_for(thread, index.saturating_add(1))?;
+        let frame = trace.frames().get(index).ok_or_else(|| DebuggerError::FrameNotFound {
+            index,
+            count: trace.frames().len(),
+        })?;
+        let pc = trace.lookup_address(index).expect("a stack frame has a lookup address");
+        let Some(image) = self.symbols.image_for_address(pc) else {
+            // Listed, but nothing could be read of it, like a library of the system.
+            return Ok(self.listed_image_path(pc).map(|path| NoVariableInfo::Image { path }));
+        };
+        let no_debug_info = Some(NoVariableInfo::Image {
+            path: image.path().to_path_buf(),
+        });
+        if !image.has_debug_info() {
+            return Ok(no_debug_info);
+        }
+        let Some(file_pc) = image.file_address(pc) else {
+            return Ok(no_debug_info);
+        };
+        let frames = image.dwarf_frames(file_pc).map_err(|detail| DebuggerError::NoDebugInfo {
+            path: image.path().to_path_buf(),
+            detail: format!("failed to read the frame at PC {file_pc:#x}: {detail}"),
+        })?;
+        let Some(frames) = frames else {
+            return Ok(no_debug_info);
+        };
+        Ok(frames.without_variables(frame.kind).map(|unit| match unit {
+            UnitLabel::Crate(name) => NoVariableInfo::Crate { name },
+            UnitLabel::ToolchainCrate(name) => NoVariableInfo::ToolchainCrate { name },
+            UnitLabel::File(path) => NoVariableInfo::File { path },
+        }))
     }
 
     /// The operands on `source_line`, the text of the line frame `index` of `thread` is

@@ -658,6 +658,17 @@ impl ferros_core::HitCondition
 pub const fn ferros_core::HitCondition::matches(self, u64) -> bool
 impl core::fmt::Display for ferros_core::HitCondition
 pub fn ferros_core::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ferros_core::session::NoVariableInfo
+pub ferros_core::session::NoVariableInfo::Crate
+pub ferros_core::session::NoVariableInfo::Crate::name: alloc::string::String
+pub ferros_core::session::NoVariableInfo::File
+pub ferros_core::session::NoVariableInfo::File::path: alloc::string::String
+pub ferros_core::session::NoVariableInfo::Image
+pub ferros_core::session::NoVariableInfo::Image::path: std::path::PathBuf
+pub ferros_core::session::NoVariableInfo::ToolchainCrate
+pub ferros_core::session::NoVariableInfo::ToolchainCrate::name: alloc::string::String
+impl core::fmt::Display for ferros_core::NoVariableInfo
+pub fn ferros_core::NoVariableInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::session::ProcessOwnership
 pub ferros_core::session::ProcessOwnership::Attached
 pub ferros_core::session::ProcessOwnership::Launched
@@ -838,6 +849,7 @@ pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core:
 pub fn ferros_core::session::Session::frame_key_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
+pub fn ferros_core::session::Session::no_variable_info(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::NoVariableInfo>>
 pub fn ferros_core::session::Session::selected_frame_key(&mut self) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::source_line_operands(&mut self, ferros_core::ThreadId, usize, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::SourceOperand>>
@@ -1766,6 +1778,17 @@ pub const fn ferros_core::ImageLoadNotifier::address(self) -> ferros_core::Addre
 pub enum ferros_core::ImageRole
 pub ferros_core::ImageRole::Library
 pub ferros_core::ImageRole::MainExecutable
+#[non_exhaustive] pub enum ferros_core::NoVariableInfo
+pub ferros_core::NoVariableInfo::Crate
+pub ferros_core::NoVariableInfo::Crate::name: alloc::string::String
+pub ferros_core::NoVariableInfo::File
+pub ferros_core::NoVariableInfo::File::path: alloc::string::String
+pub ferros_core::NoVariableInfo::Image
+pub ferros_core::NoVariableInfo::Image::path: std::path::PathBuf
+pub ferros_core::NoVariableInfo::ToolchainCrate
+pub ferros_core::NoVariableInfo::ToolchainCrate::name: alloc::string::String
+impl core::fmt::Display for ferros_core::NoVariableInfo
+pub fn ferros_core::NoVariableInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::ProcessGroup
 pub ferros_core::ProcessGroup::New
 pub ferros_core::ProcessGroup::NewSession
@@ -2344,6 +2367,7 @@ pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core:
 pub fn ferros_core::session::Session::frame_key_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
+pub fn ferros_core::session::Session::no_variable_info(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::NoVariableInfo>>
 pub fn ferros_core::session::Session::selected_frame_key(&mut self) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::source_line_operands(&mut self, ferros_core::ThreadId, usize, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::SourceOperand>>

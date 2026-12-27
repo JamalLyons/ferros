@@ -29,7 +29,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `location.rs`: `BreakpointLocation` to sites in the main executable and loaded libraries with debug info.
 - `stack.rs`: `Session::stack_trace_with_registers`.
 - `frames.rs`: selected frame (`Session::select_frame`, `Session::select_frame_at`).
-- `variables.rs`: `Session::frame_variables` and `Session::selected_frame_variables`.
+- `variables.rs`: `Session::frame_variables` and `Session::selected_frame_variables`; `Session::no_variable_info` (why a frame has none to list).
 - `statics.rs`: `Session::statics` and `Session::static_variable`.
 - `images.rs`: `Backend::images` into the symbol cache (`types::same_build`).
 - `image_loads.rs`: dynamic loader image-load hook and pending breakpoint re-resolution.

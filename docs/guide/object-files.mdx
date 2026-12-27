@@ -32,7 +32,7 @@ On macOS, the linker does not copy DWARF into the executable. The executable onl
 
 Ferros reports `no_debug_info` (`NoDebugInfo` in the Rust API) when none of the four sources produced usable DWARF. The message names the image and what was looked for. A `file:line` or function breakpoint in a program without debug information is not an error: it is [pending](/docs/breakpoints/#breakpoints-in-libraries-that-load-later) with this message as the reason, because a library may still have the location. Check, in order:
 
-- **Was the binary built with debug info?** Cargo's `dev` profile (`cargo build`) has it. For `--release`, add `debug = true` to `[profile.release]`.
+- **Was the binary built with debug info?** Cargo's `dev` profile (`cargo build`) has it. For `--release`, add `debug = true` to `[profile.release]`. `debug = 1`, `"limited"` or `"line-tables-only"` is enough for breakpoints and stepping, but [records no variables](/docs/values/#locals).
 - **Do the object files still exist?** If you ran `cargo clean` or copied the binary from elsewhere, rebuild, or build with `split-debuginfo = "packed"` so the dSYM travels with the binary.
 - **Is `dsymutil` available?** It ships with the Xcode Command Line Tools (`xcode-select --install`). `xcrun -f dsymutil` prints its path.
 - **Does the dSYM match?** A `.dSYM` from a different build has a different UUID and is ignored. `dwarfdump --uuid <executable> <executable>.dSYM` shows both; rebuild if they differ.

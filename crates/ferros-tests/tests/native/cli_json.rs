@@ -8,6 +8,7 @@ use ferros_protocol::payloads::OutputStream;
 use ferros_protocol::{ErrorCode, EventData, Message, Notice, NoticeCode, ResponseData, Stop, StopReason};
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stale_source::StaleSource;
+use ferros_tests::variable_info::{self, VariableInfo};
 use ferros_tests::{fixture, golden, transcript};
 
 /// Runs `body` under [`harness::run`] after `ferros` is built and signed.
@@ -686,5 +687,37 @@ fn edited_library_source_is_compared_with_the_library()
 
         set_modified("libplugin.dylib", 60);
         assert_eq!(stops(t, &built, &commands)[0].notices, [], "built after the edit");
+    });
+}
+
+/// Issue #1398: a client tells a build without variable information from a function without
+/// variables by the `no_variable_info` notice, on the `locals` reply and on a stop that
+/// brings the locals.
+#[test]
+fn missing_variable_information_is_a_notice()
+{
+    run(|t| {
+        for (level, noted) in [("1", true), ("2", false)] {
+            let notice = Notice::new(NoticeCode::NoVariableInfo, variable_info::notice("app"));
+            let notices = if noted { vec![notice] } else { Vec::new() };
+            let built = VariableInfo::build(t, level, "2", &[]);
+            let breakpoint = format!("break {}", built.location("main.rs", "in_nothing"));
+            let commands = [breakpoint.as_str(), "continue --show locals", "locals"];
+            let out = transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], &commands, None);
+            let mut answers = parse_messages(&out.stdout).into_iter().filter_map(|message| match message {
+                Message::Response(response) => Some(response.data),
+                _ => None,
+            });
+            let (stop, locals) = (answers.nth(1), answers.next());
+            let Some(ResponseData::Stop(stop)) = stop else {
+                panic!("no stop: {out:?}");
+            };
+            assert_eq!(stop.notices, notices, "debug = {level}");
+            let Some(ResponseData::Locals(locals)) = locals else {
+                panic!("no locals: {out:?}");
+            };
+            assert_eq!(locals.variables, [], "debug = {level}");
+            assert_eq!(locals.notices, notices, "debug = {level}");
+        }
     });
 }

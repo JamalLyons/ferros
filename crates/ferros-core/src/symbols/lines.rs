@@ -1697,7 +1697,7 @@ mod tests
         unit.non_statements = vec![0x1004, 0x100c];
         unit.functions = vec![("f", vec![(0x1000, 0x1014)], None)];
         let dwarf = write(&[unit]).load();
-        let functions = FunctionIndex::build(&dwarf);
+        let functions = FunctionIndex::build(&dwarf, None);
         let index = LineIndex::build(&dwarf, functions.fragments());
         let (sequence, at) = index.row_at(0x1000).expect("row");
         assert!(!sequence.rows[1].is_stmt, "the writer emits non-statement rows");
@@ -1726,7 +1726,7 @@ mod tests
         unit.non_statements = vec![0x200c];
         unit.functions = vec![("f", vec![(0x2000, 0x2008)], None), ("g", vec![(0x2008, 0x2014)], None)];
         let dwarf = write(&[unit]).load();
-        let functions = FunctionIndex::build(&dwarf);
+        let functions = FunctionIndex::build(&dwarf, None);
         let index = LineIndex::build(&dwarf, functions.fragments());
         let (sequence, at) = index.row_at(0x200c).expect("row");
         assert_eq!(index.statement_at(sequence, at).map(|(key, _)| key.1), Some(9));
@@ -1811,7 +1811,7 @@ mod tests
             ("h", vec![(0x1024, 0x1030), (0x1038, 0x1040)], None),
         ];
         let dwarf = write(&[unit]).load();
-        let functions = FunctionIndex::build(&dwarf);
+        let functions = FunctionIndex::build(&dwarf, None);
         let index = LineIndex::build(&dwarf, functions.fragments());
         let mut seen = 0;
         for address in 0x1000..0x1040 {
@@ -1893,7 +1893,7 @@ mod tests
             ("h", vec![(0x1020, 0x1030)], None),
         ];
         let dwarf = write(&[unit]).load();
-        let functions = FunctionIndex::build(&dwarf);
+        let functions = FunctionIndex::build(&dwarf, None);
         assert!(functions.skipped().is_empty(), "{:?}", functions.skipped());
         LineIndex::build(&dwarf, functions.fragments())
     }
@@ -2011,7 +2011,7 @@ mod tests
             })
             .expect("collect");
         let dwarf = synthetic::TestDwarf { sections: bytes }.load();
-        let functions = super::super::functions::FunctionIndex::build(&dwarf);
+        let functions = super::super::functions::FunctionIndex::build(&dwarf, None);
         let index = LineIndex::build(&dwarf, functions.fragments());
         assert!(index.skipped().is_empty(), "{:?}", index.skipped());
 

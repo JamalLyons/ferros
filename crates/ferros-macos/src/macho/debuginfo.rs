@@ -1,23 +1,26 @@
 //! Discovery of a Mach-O image's DWARF: embedded in the image, in an adjacent `.dSYM`
 //! bundle, in a cache keyed by UUID and debug map, or linked from the image's debug map by `dsymutil`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferros_core::error::{DebuggerError, Result};
+use ferros_core::objfile::LinkerNames;
 use ferros_utils::session_files::{Claim, claim_unused, hold};
 use object::read::macho::{FatArch, MachHeader, MachOFatFile32, MachOFatFile64, MachOFile, Nlist};
-use object::{Object, ObjectSection, macho};
+use object::{Object, ObjectSection, ObjectSymbol, macho};
 
 use super::object_record::ObjectRecord;
+use super::symtab::strip_symbol_prefix;
 use crate::hash::Fnv1a;
 
 /// Default maximum size (in bytes) of the on-disk debug-info cache (2 GiB).
@@ -263,6 +266,8 @@ pub(crate) struct CompanionSearch
 #[derive(Debug)]
 pub(crate) struct Companion
 {
+    /// The file `bytes` came from.
+    pub(crate) path: PathBuf,
     pub(crate) bytes: Vec<u8>,
     /// Why it leaves out some of the image's code, for
     /// [`DebugSections::incomplete`](ferros_core::objfile::DebugSections::incomplete).
@@ -326,6 +331,69 @@ impl CompanionSearch
     }
 }
 
+/// The symbol table of the file at `path` that an image's DWARF was read from, read again
+/// when asked. Most programs never need it, and it can take tens of megabytes.
+///
+/// `dsymutil` copies the executable's table into the file it writes, so a companion made
+/// before the executable was stripped still names its functions.
+struct FileLinkerNames
+{
+    path: PathBuf,
+    /// Identify the slice, and that the file is still the same build.
+    uuid: [u8; 16],
+    architecture: object::Architecture,
+}
+
+impl LinkerNames for FileLinkerNames
+{
+    fn names_at(&self, addresses: &HashSet<u64>) -> HashMap<u64, Vec<String>>
+    {
+        let mut names = HashMap::<u64, Vec<String>>::new();
+        let Some(bytes) = companion(&self.path, self.uuid, self.architecture) else {
+            tracing::debug!(path = %self.path.display(), "no linker names: the file is gone or another build's");
+            return names;
+        };
+        let Ok(file) = object::File::parse(&*bytes) else {
+            return names;
+        };
+        for symbol in file.symbols().filter(ObjectSymbol::is_definition) {
+            if addresses.contains(&symbol.address())
+                && let Ok(name) = symbol.name()
+            {
+                names
+                    .entry(symbol.address())
+                    .or_default()
+                    .push(strip_symbol_prefix(name).to_owned());
+            }
+        }
+        names
+    }
+}
+
+impl CompanionSearch
+{
+    /// The linker's names in the companion at `path`.
+    pub(crate) fn linker_names(&self, path: PathBuf) -> Option<Arc<dyn LinkerNames>>
+    {
+        Some(Arc::new(FileLinkerNames {
+            path,
+            uuid: self.uuid,
+            architecture: self.architecture,
+        }))
+    }
+}
+
+/// The linker's names in `file` itself, the image at `path` with DWARF of its own. `None`
+/// without a UUID, which tells whether the file is still the same build.
+pub(crate) fn embedded_linker_names(path: &Path, file: &object::File<'_>) -> Option<Arc<dyn LinkerNames>>
+{
+    Some(Arc::new(FileLinkerNames {
+        path: path.to_path_buf(),
+        uuid: file.mach_uuid().ok()??,
+        architecture: file.architecture(),
+    }))
+}
+
 /// What the cache holds for a [`CompanionSearch`].
 enum CacheEntry
 {
@@ -370,8 +438,13 @@ pub(crate) fn discover_companion(
     if let Ok(entries) = fs::read_dir(dwarf_directory(path)) {
         // UUID and architecture, not the DWARF member's name, establish identity.
         for entry in entries.flatten() {
-            if let Some(bytes) = companion(&entry.path(), uuid, architecture) {
-                return Ok(Companion { bytes, incomplete: None });
+            let path = entry.path();
+            if let Some(bytes) = companion(&path, uuid, architecture) {
+                return Ok(Companion {
+                    path,
+                    bytes,
+                    incomplete: None,
+                });
             }
         }
     }
@@ -384,6 +457,7 @@ pub(crate) fn discover_companion(
             touch_modified(cache_path);
             sweep_stale_workspaces(&options.cache_directory);
             return Ok(Companion {
+                path: cache_path.clone(),
                 bytes,
                 incomplete: search.objects_gone(&recorded),
             });
@@ -474,7 +548,11 @@ pub(crate) fn discover_companion(
         return Err(no_debug_info(path, format!("cannot publish debug cache: {error}")));
     }
     prune_cache(&options.cache_directory, options.max_cache_bytes, Some(cache_path));
-    Ok(Companion { bytes, incomplete })
+    Ok(Companion {
+        path: cache_path.clone(),
+        bytes,
+        incomplete,
+    })
 }
 
 /// Update `path`'s modification time so LRU eviction treats a cache hit as recently used.

@@ -1,7 +1,7 @@
 //! What an [`ObjectFormat`](super::ObjectFormat) reads from a mapped header and from an
 //! image's file, in terms the engine understands without knowing the format.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gimli::{RunTimeEndian, SectionId};
@@ -365,6 +365,9 @@ pub struct DebugSections
     /// information, besides libraries: `dwarf` without any then lost it on the way. `false`
     /// when the format does not know.
     pub own_code: bool,
+    /// The names the linker recorded for the same code, for functions `dwarf` names without
+    /// their path. `None` when the format has none to offer.
+    pub linker_names: Option<Arc<dyn LinkerNames>>,
 }
 
 impl std::fmt::Debug for DebugSections
@@ -376,8 +379,26 @@ impl std::fmt::Debug for DebugSections
             .field("debug_frame", &self.debug_frame.is_some())
             .field("incomplete", &self.incomplete)
             .field("own_code", &self.own_code)
+            .field("linker_names", &self.linker_names.is_some())
             .finish()
     }
+}
+
+/// The names in the symbol table of a file with debug information
+/// ([`DebugSections::linker_names`]).
+///
+/// Debug information with line tables only names a function without its module and type
+/// (`work` for `my_crate::inner::work`); the linker's symbol for it has the whole path. The
+/// engine asks at most once per image, and only when it met such a function, so an
+/// implementor reads the table when asked, not when it opens the image.
+pub trait LinkerNames: Send + Sync
+{
+    /// Every name of each function that starts exactly at one of `addresses` (link-time
+    /// addresses, as in the debug information), still mangled but without the decoration the
+    /// format adds. Functions with the same code can share an address and then all of them
+    /// are named. An address without a symbol is left out, and all are when the table can no
+    /// longer be read or is another build's.
+    fn names_at(&self, addresses: &HashSet<u64>) -> HashMap<u64, Vec<String>>;
 }
 
 /// A format's own per-function unwind table, as hints the unwinder applies before the

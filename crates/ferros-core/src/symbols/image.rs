@@ -53,8 +53,8 @@ use super::lines::LineIndex;
 use super::{OwnedDwarf, OwnedReader, SourceLookupError};
 use crate::error::{DebuggerError, Result};
 use crate::objfile::{
-    ByteOrder, DebugInfoRetry, DebugSections, DwarfSection, ImageContents, ImageMapping, ImageSlice, LoadInputs,
-    SectionData, UnwindHints,
+    ByteOrder, DebugInfoRetry, DebugSections, DwarfSection, ImageContents, ImageMapping, ImageSlice, LinkerNames,
+    LoadInputs, SectionData, UnwindHints,
 };
 use crate::types::{Address, Architecture};
 
@@ -600,6 +600,12 @@ impl BinaryImage
         EndianArcSlice::new(data, self.executable.endian.runtime())
     }
 
+    /// The linker's names for the code its debug information describes.
+    pub(super) fn linker_names(&self) -> Option<&dyn LinkerNames>
+    {
+        self.debug.as_ref().ok()?.linker_names.as_deref()
+    }
+
     pub(crate) fn dwarf_frames(&self, pc: u64) -> std::result::Result<Option<DwarfFrames<'_>>, String>
     {
         let dwarf = self.dwarf().map_err(|error| error.to_string())?;
@@ -700,7 +706,7 @@ impl BinaryImage
         };
 
         let frames = match self.dwarf_frames(file_addr) {
-            Ok(Some(frames)) => frames.symbols(file_addr),
+            Ok(Some(frames)) => frames.symbols(file_addr, self),
             Ok(None) => return None,
             Err(error) => {
                 tracing::debug!(file_addr, path = %self.executable.path.display(), %error, "failed to find DWARF frames");
@@ -782,6 +788,7 @@ mod tests
             debug_frame: None,
             incomplete: None,
             own_code: false,
+            linker_names: None,
         };
         let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
 
@@ -836,6 +843,7 @@ mod tests
                 debug_frame: None,
                 incomplete: incomplete.map(str::to_owned),
                 own_code,
+                linker_names: None,
             };
             let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
             image.missing_debug_info().expect("the program has no unit")

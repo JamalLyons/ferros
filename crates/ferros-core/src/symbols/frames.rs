@@ -9,7 +9,8 @@ use once_cell::sync::OnceCell;
 
 use super::cache::SymbolFrame;
 use super::demangle::make_symbol_name;
-use super::functions::unit_without_lines;
+use super::functions::{is_rust_unit, unit_without_lines};
+use super::image::BinaryImage;
 use super::lines::{LineSequence, read_sequences, render_file};
 use super::{OwnedDwarf, OwnedReader};
 use crate::types::{FrameKind, SourceLocation, SymbolName, SymbolSource};
@@ -222,11 +223,11 @@ impl FrameIndex
                 } else {
                     None
                 };
+                let (name, linkage) = self.function_name(unit, &die)?;
                 frames.push(FunctionFrame {
                     offset,
-                    symbol: self
-                        .function_name(unit, &die)?
-                        .map(|name| make_symbol_name(name, SymbolSource::DebugInfo)),
+                    symbol: name.map(|name| make_symbol_name(name, SymbolSource::DebugInfo)),
+                    short: (!linkage && is_rust_unit(unit.unit)).then(|| named_by(unit, &die)).flatten(),
                     call_site,
                 });
                 children.push(Vec::new());
@@ -240,13 +241,15 @@ impl FrameIndex
         })
     }
 
-    fn function_name(&self, unit: Unit<'_>, entry: &Die<'_, '_>) -> Result<Option<String>, String>
+    /// The function's name, and whether it is the linkage name.
+    fn function_name(&self, unit: Unit<'_>, entry: &Die<'_, '_>) -> Result<(Option<String>, bool), String>
     {
         let mut source_name = None;
         match self.linkage_name(unit, entry, &mut source_name, 16) {
-            Ok(linkage) => Ok(linkage.or(source_name)),
+            Ok(Some(linkage)) => Ok((Some(linkage), true)),
             // A readable source name is still usable if inheritance is corrupt.
-            Err(_) if source_name.is_some() => Ok(source_name),
+            Ok(None) => Ok((source_name, false)),
+            Err(_) if source_name.is_some() => Ok((source_name, false)),
             Err(error) => Err(error),
         }
     }
@@ -341,6 +344,21 @@ impl FrameIndex
             }
             _ => None,
         }
+    }
+}
+
+/// The `.debug_info` offset of the entry that says which function `die` is: itself, or for
+/// an inlined call the function it is a copy of.
+fn named_by(unit: Unit<'_>, die: &Die<'_, '_>) -> Option<usize>
+{
+    let global = |offset: UnitOffset<usize>| offset.to_debug_info_offset(&unit.header).map(|offset| offset.0);
+    if die.tag() != gimli::DW_TAG_inlined_subroutine {
+        return global(die.offset());
+    }
+    match die.attr_value(gimli::DW_AT_abstract_origin).ok()?? {
+        AttributeValue::UnitRef(offset) => global(offset),
+        AttributeValue::DebugInfoRef(offset) => Some(offset.0),
+        _ => None,
     }
 }
 
@@ -650,7 +668,22 @@ struct FunctionFrame
     offset: UnitOffset<usize>,
     /// Demangled once when the subprogram's frames are indexed, not on every lookup.
     symbol: Option<SymbolName>,
+    /// The entry the function index may know a longer name for ([`FunctionIndex::full_name`]):
+    /// `symbol` is not a linkage name.
+    ///
+    /// [`FunctionIndex::full_name`]: super::functions::FunctionIndex::full_name
+    short: Option<usize>,
     call_site: Option<CallSite>,
+}
+
+impl FunctionFrame
+{
+    /// The function's name, with its path when only `image`'s function index has it.
+    fn name(&self, image: &BinaryImage) -> Option<SymbolName>
+    {
+        let full = self.short.and_then(|entry| image.function_index().ok()?.full_name(entry));
+        full.or(self.symbol.as_ref()).cloned()
+    }
 }
 
 struct FunctionFrames
@@ -720,7 +753,8 @@ impl DwarfFrames<'_>
         (!self.index.records_variables(self.unit.dwarf, record)).then(|| record.label())
     }
 
-    pub(super) fn symbols(&self, pc: u64) -> Vec<SymbolFrame>
+    /// The frames at `pc`, in `image`, innermost first.
+    pub(super) fn symbols(&self, pc: u64, image: &BinaryImage) -> Vec<SymbolFrame>
     {
         let lines = self.record.lines(self.unit.dwarf);
         let mut location = lines.at(pc);
@@ -731,7 +765,7 @@ impl DwarfFrames<'_>
                 let current = location.take();
                 location = frame.call_site.as_ref().and_then(|call| lines.location(call));
                 Some(SymbolFrame {
-                    symbol: frame.symbol.clone()?,
+                    symbol: frame.name(image)?,
                     location: current,
                     parameters: Vec::new(),
                 })

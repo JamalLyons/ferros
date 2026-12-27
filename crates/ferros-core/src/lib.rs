@@ -155,7 +155,7 @@ pub mod spi
 {
     pub use crate::arch::Arch;
     pub use crate::backend::{Backend, StdioCapture, StreamProbe};
-    pub use crate::objfile::{MappedSymbols, ObjectFormat, SymbolIndex, TargetMemory, UnwindHints};
+    pub use crate::objfile::{LinkerNames, MappedSymbols, ObjectFormat, SymbolIndex, TargetMemory, UnwindHints};
     pub use crate::runtime::{MemoryAccess, TargetRuntime};
 }
 

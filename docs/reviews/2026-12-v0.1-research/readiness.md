@@ -461,7 +461,7 @@ G3 (Cargo's environment), G7 (stale source reaching agents) and G17 (files witho
 
 ### Files
 
-The reports, `corpus/` and `matrix/fuzz/` are in this folder. The rest is on the [`archive/v0.1-research`](https://github.com/JamalLyons/ferros/tree/archive/v0.1-research/docs/reviews/2026-12-v0.1-research) branch; [`README.md`](README.md) says what was left out.
+The reports are in this folder. The rest is on the [`archive/v0.1-research`](https://github.com/JamalLyons/ferros/tree/archive/v0.1-research/docs/reviews/2026-12-v0.1-research) branch; [`README.md`](README.md) says what was left out.
 
 | What | Where |
 |---|---|

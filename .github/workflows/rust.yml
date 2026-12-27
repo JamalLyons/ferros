@@ -72,6 +72,13 @@ on:
       # Swift developer tools (tools/ferros-dev); the tools-macos job builds and tests them.
       - 'tools/**'
 
+# A new push to a pull request cancels that pull request's older run, which would only hold
+# macOS runners. Every push to trunk gets a group of its own: runs that share a group also
+# replace each other while they wait, so trunk commits would lose their results.
+concurrency:
+  group: rust-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 

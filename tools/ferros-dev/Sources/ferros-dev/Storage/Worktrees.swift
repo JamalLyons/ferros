@@ -77,12 +77,24 @@ extension Storage {
     ///
     /// Not the index: plain `git status` rewrites it. Not `target/`: rust-analyzer's
     /// background `cargo check` touches it in every worktree an editor or agent has open,
-    /// including long-merged ones.
+    /// including long-merged ones. Not the reflog's modification time either: git's automatic
+    /// maintenance rewrites the reflog of every worktree at once.
     static func lastActive(_ wt: Worktree, changed: [String]) -> Date? {
         var dates: [Date?] = []
-        if let dir = gitDir(worktree: wt.path) { dates.append(modified(dir + "/logs/HEAD")) }
+        if let dir = gitDir(worktree: wt.path) { dates.append(lastReflogEntry(dir + "/logs/HEAD")) }
         for file in changed { dates.append(modified(wt.path + "/" + file)) }
         return dates.compactMap { $0 }.max()
+    }
+
+    /// When the last entry of the reflog at `path` was made: `<old> <new> <who> <seconds>
+    /// <zone>`, then a tab and a message. The file's modification time when it has no entry
+    /// that can be read, which errs towards "active".
+    static func lastReflogEntry(_ path: String) -> Date? {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return modified(path) }
+        let entry = text.split(separator: "\n").last?.split(separator: "\t", maxSplits: 1).first
+        let fields = entry?.split(separator: " ") ?? []
+        guard fields.count >= 4, let seconds = TimeInterval(fields[fields.count - 2]) else { return modified(path) }
+        return Date(timeIntervalSince1970: seconds)
     }
 
     /// Dirty state and activity for one worktree.

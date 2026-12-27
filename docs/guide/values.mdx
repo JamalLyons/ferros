@@ -183,7 +183,7 @@ Ferros renders each value from its DWARF type, with Rust-specific pretty-printer
 - `Rc`, `Arc`, and `Weak`,
 - cells, locks, and atomics,
 - standard library newtypes,
-- trait objects, resolved through the vtable to the concrete type,
+- trait objects behind a reference, `Box`, `Rc`, `Arc` or `Weak`, resolved through the vtable to the concrete type (see [Trait objects](#trait-objects)),
 - `async fn` and `async` block futures, shown as their state with the fields live in it.
 
 A future that has not started is `Unresumed`, one waiting at an `.await` is `Suspend0`, `Suspend1` and so on, and a finished one is `Returned` or `Panicked`.
@@ -193,6 +193,20 @@ The live fields are the captured variables, the locals held across the `.await`,
 Output is bounded: nesting stops at depth 8 and collections show 16 elements by default.
 
 Printers that read private standard library layouts support Rust releases from about one year back to the newest stable. A value from code compiled by an older `rustc` shows its raw fields and a note naming that release, rather than a pretty form that could be wrong.
+
+### Trait objects
+
+A trait object prints the value behind it, and a boxed or shared closure prints its captured variables. When the type comes from the functions in the vtable rather than from debug info about the vtable itself, the value ends with `(type inferred from vtable methods)`.
+
+An optimized build can merge functions that compile to the same code. A value marked as inferred can then show another type whose merged function does the same: a closure that returns its captured `u32` can print as one that returns a captured `i32`.
+
+Ferros prints `dyn { data, vtable }` with the two addresses when it cannot tell the type:
+
+- several different types with the same name fit, such as structs declared in separate blocks of one function or in two versions of a crate,
+- the type is so large that comparing its copies in the debug info would take too long,
+- the value is a function itself, such as `Box::new(my_fn)` behind `dyn Fn` (a function pointer prints),
+- the type has a type parameter with a default, such as a `Vec<i32>` behind `dyn Debug`,
+- some async futures and types that Rust 1.96 or older compiled.
 
 ### Unavailable values
 

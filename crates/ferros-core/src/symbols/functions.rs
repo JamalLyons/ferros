@@ -66,9 +66,9 @@
 //!
 //! - `---- FunctionAddress ----`: a lookup result.
 //! - `---- FunctionIndex ----`: built by `FunctionIndex::build` from `by_last_segment`, `index_die`,
-//!   `resolve_name`, `function_code`, `entry_base`, and `after_prologue`.
+//!   `resolve_name`, `scoped_name`, `function_code`, `entry_base`, and `after_prologue`.
 //! - `---- Name normalization ----`: `normalized_path`, `normalize`, `normalize_type`, `split_top`, `strip_generics`.
-//! - `---- impl BinaryImage ----`: `function_name_at`, `function_index`, `function_addresses`, `function_containing`.
+//! - `---- impl BinaryImage ----`: `function_name_at`, `closure_shims_at`, `function_index`, `function_addresses`, `function_containing`.
 //! - `---- Tests ----`: tests in `mod tests`.
 
 use std::collections::{BTreeSet, HashMap};
@@ -116,6 +116,10 @@ pub struct FunctionAddress
 }
 
 // ---- FunctionIndex ----
+/// How the scoped name of the function that calls a closure through `FnOnce` starts. The
+/// vtable of every `dyn Fn`, `dyn FnMut` and `dyn FnOnce` of a closure holds one.
+const CLOSURE_SHIM: &str = "core::ops::function::FnOnce::call_once<";
+
 /// One indexed function (file virtual addresses).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FunctionEntry
@@ -147,6 +151,9 @@ pub(crate) struct FunctionIndex
     by_address: Vec<FunctionEntry>,
     /// Entry addresses shared by functions with distinct display names, before path deduplication.
     ambiguous_entries: BTreeSet<u64>,
+    /// The `.debug_info` offsets of the [`CLOSURE_SHIM`] functions at each entry: more than
+    /// one when the linker folded them.
+    closure_shims: HashMap<u64, Vec<usize>>,
     by_last: HashMap<String, Vec<usize>>,
     /// Inlined copies with a path, by start, and their positions by last segment: searched
     /// only when no concrete function matches a query.
@@ -255,6 +262,12 @@ impl FunctionIndex
         let mut fragments: Vec<Range<u64>> = concrete.iter().flat_map(|(_, code)| code.ranges.iter().cloned()).collect();
         fragments.sort_by_key(|range| (range.start, range.end));
         fragments.dedup();
+        let mut closure_shims = HashMap::<u64, Vec<usize>>::new();
+        for (offset, code) in &concrete {
+            if scoped_name(&names, *offset).is_some_and(|name| name.starts_with(CLOSURE_SHIM)) {
+                closure_shims.entry(code.entry).or_default().push(*offset);
+            }
+        }
         let mut by_address: Vec<FunctionEntry> = concrete
             .into_iter()
             .filter_map(|(offset, code)| {
@@ -312,6 +325,7 @@ impl FunctionIndex
             functions,
             by_address,
             ambiguous_entries,
+            closure_shims,
             by_last,
             inlined,
             inlined_by_last,
@@ -600,6 +614,21 @@ fn resolve_name(names: &HashMap<usize, DieName>, offset: usize) -> Option<String
     scoped
 }
 
+/// The scoped `DW_AT_name` of subprogram `offset`, its own or that of a DIE it refers to.
+fn scoped_name(names: &HashMap<usize, DieName>, offset: usize) -> Option<&str>
+{
+    let mut next = Some(offset);
+    // Bounded as `resolve_name` is.
+    for _ in 0..8 {
+        let die = names.get(&next?)?;
+        if die.scoped.is_some() {
+            return die.scoped.as_deref();
+        }
+        next = die.reference;
+    }
+    None
+}
+
 /// The global `.debug_info` offset an attribute refers to.
 fn reference(
     entry: &gimli::DebuggingInformationEntry<'_, '_, OwnedReader>,
@@ -880,6 +909,16 @@ impl BinaryImage
     pub(crate) fn function_name_at(&self, address: Address) -> Option<&str>
     {
         self.function_index().ok()?.name_at_entry(self.file_address(address)?)
+    }
+
+    /// The `.debug_info` offsets of the functions starting at `address` that call a closure
+    /// through `FnOnce`. Their type argument `Self` is the closure's.
+    pub(crate) fn closure_shims_at(&self, address: Address) -> &[usize]
+    {
+        self.file_address(address)
+            .zip(self.function_index().ok())
+            .and_then(|(entry, index)| index.closure_shims.get(&entry))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The image's function index, built on first use from every compilation unit that can
@@ -1390,6 +1429,7 @@ mod tests
             functions,
             by_address: Vec::new(),
             ambiguous_entries: BTreeSet::new(),
+            closure_shims: HashMap::new(),
             by_last,
             inlined: Vec::new(),
             inlined_by_last: HashMap::new(),

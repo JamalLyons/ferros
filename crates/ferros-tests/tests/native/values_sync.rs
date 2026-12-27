@@ -135,6 +135,14 @@ fn print_reads_unsized_and_large_guard_payloads()
             "RwLockWriteGuard ferros_fixture_values_sync::Reading { count: 9, spare: (0, 0, 0, 0, 0, 0, 0, 0) }",
         ),
         (
+            "send_guard",
+            "MutexGuard ferros_fixture_values_sync::Reading { count: 10, spare: (0, 0, 0, 0, 0, 0, 0, 0) }",
+        ),
+        (
+            "send_reader",
+            "RwLockReadGuard ferros_fixture_values_sync::Reading { count: 11, spare: (0, 0, 0, 0, 0, 0, 0, 0) }",
+        ),
+        (
             "large_guard",
             "MutexGuard [7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...]",
         ),

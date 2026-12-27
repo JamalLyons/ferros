@@ -151,6 +151,15 @@ fn inspect_guard_payloads()
         spare: (0, 0, 0, 0, 0, 0, 0, 0),
     }));
 
+    let send_object: Box<Mutex<dyn Debug + Send>> = Box::new(Mutex::new(Reading {
+        count: 10,
+        spare: (0, 0, 0, 0, 0, 0, 0, 0),
+    }));
+    let send_read_object: Box<RwLock<dyn Debug + Send>> = Box::new(RwLock::new(Reading {
+        count: 11,
+        spare: (0, 0, 0, 0, 0, 0, 0, 0),
+    }));
+
     let slice_guard = slice.lock().unwrap();
     let array_slice_guard = arrays.lock().unwrap();
     let slice_reader = read_slice.read().unwrap();
@@ -158,6 +167,8 @@ fn inspect_guard_payloads()
     let object_guard = object.lock().unwrap();
     let object_reader = read_object.read().unwrap();
     let object_writer = write_object.write().unwrap();
+    let send_guard = send_object.lock().unwrap();
+    let send_reader = send_read_object.read().unwrap();
     let mut large_guard = LARGE.lock().unwrap();
     large_guard[0] = 7;
 
@@ -169,6 +180,8 @@ fn inspect_guard_payloads()
         &object_guard,
         &object_reader,
         &object_writer,
+        &send_guard,
+        &send_reader,
         &large_guard,
     ));
 }

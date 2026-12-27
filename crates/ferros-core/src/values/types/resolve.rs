@@ -8,7 +8,7 @@
 //! - `---- Tests ----`: a synthetic DWARF unit builder, then `mod tests`.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use gimli::{DwTag, RunTimeEndian, UnitOffset, constants};
 
@@ -93,6 +93,7 @@ impl TypeTable
             by_name,
             arrays,
             vtables,
+            definitions: Mutex::default(),
             skipped,
             arena: RwLock::new(Arena::default()),
         }
@@ -197,26 +198,30 @@ impl TypeTable
         if let Some(&offset) = self.by_name.get(name).and_then(|entries| entries.first()) {
             return Some(self.resolve(offset));
         }
-        self.array_named(name)
+        self.arrays_named(name).next().map(|(_, id)| id)
     }
 
-    /// The first unnamed array entry spelled `[element; length]`.
-    fn array_named(&self, name: &str) -> Option<TypeId>
+    /// The unnamed array entries spelled `[element; length]`, and the type of each.
+    pub(super) fn arrays_named(&self, name: &str) -> impl Iterator<Item = (usize, TypeId)>
     {
-        let (element, length) = name.strip_prefix('[')?.strip_suffix(']')?.rsplit_once(';')?;
-        let element = element.trim();
-        let element = element.strip_prefix("::").unwrap_or(element);
-        let length: u64 = length.trim().parse().ok()?;
-        let spelling = format!("[{element}; {length}]");
-        self.arrays
-            .iter()
-            .filter(|&&(element_offset, _)| {
-                element.starts_with('[') || self.names.get(&element_offset).is_none_or(|found| found == element)
-            })
-            .find_map(|&(_, offset)| {
-                let id = self.resolve(offset);
-                (self.get(id)?.name.as_deref() == Some(spelling.as_str())).then_some(id)
-            })
+        let spelled = || {
+            let (element, length) = name.strip_prefix('[')?.strip_suffix(']')?.rsplit_once(';')?;
+            let element = element.trim();
+            let element = element.strip_prefix("::").unwrap_or(element);
+            let length: u64 = length.trim().parse().ok()?;
+            Some((element, format!("[{element}; {length}]")))
+        };
+        spelled().into_iter().flat_map(move |(element, spelling)| {
+            self.arrays
+                .iter()
+                .filter(move |&&(element_offset, _)| {
+                    element.starts_with('[') || self.names.get(&element_offset).is_none_or(|found| found == element)
+                })
+                .filter_map(move |&(_, offset)| {
+                    let id = self.resolve(offset);
+                    (self.get(id)?.name.as_deref() == Some(spelling.as_str())).then_some((offset, id))
+                })
+        })
     }
 
     /// The Rust release that compiled the unit holding `id`'s entry, from the unit's
@@ -252,7 +257,7 @@ impl TypeTable
         .take(ALIAS_DEPTH + 1)
     }
 
-    fn unit_at(&self, offset: usize) -> Option<&IndexedUnit>
+    pub(super) fn unit_at(&self, offset: usize) -> Option<&IndexedUnit>
     {
         let after = self.units.partition_point(|unit| unit.start <= offset);
         let unit = &self.units[after.checked_sub(1)?];
@@ -637,7 +642,7 @@ impl TypeTable
 
 // ---- Tests ----
 #[cfg(test)]
-mod tests
+pub(super) mod tests
 {
     use std::collections::HashMap;
 
@@ -649,26 +654,31 @@ mod tests
     use crate::symbols::lines::synthetic::{ENCODING, TestDwarf};
 
     /// A unit under construction.
-    struct Builder
+    pub(in crate::values::types) struct Builder
     {
         unit: write::Unit,
     }
 
     impl Builder
     {
-        fn new() -> Self
+        pub(in crate::values::types) fn new() -> Self
         {
             Self {
                 unit: write::Unit::new(ENCODING, LineProgram::none()),
             }
         }
 
-        fn root(&self) -> UnitEntryId
+        pub(in crate::values::types) fn root(&self) -> UnitEntryId
         {
             self.unit.root()
         }
 
-        fn add(&mut self, parent: UnitEntryId, tag: DwTag, attributes: &[(DwAt, W)]) -> UnitEntryId
+        pub(in crate::values::types) fn add(
+            &mut self,
+            parent: UnitEntryId,
+            tag: DwTag,
+            attributes: &[(DwAt, W)],
+        ) -> UnitEntryId
         {
             let id = self.unit.add(parent, tag);
             for (name, value) in attributes {
@@ -682,7 +692,7 @@ mod tests
             self.unit.get_mut(id).set(name, value);
         }
 
-        fn table(self) -> TypeTable
+        pub(in crate::values::types) fn table(self) -> TypeTable
         {
             let mut dwarf = write::Dwarf::new();
             dwarf.units.add(self.unit);
@@ -699,12 +709,12 @@ mod tests
         }
     }
 
-    fn name(text: &str) -> (DwAt, W)
+    pub(in crate::values::types) fn name(text: &str) -> (DwAt, W)
     {
         (constants::DW_AT_name, W::String(text.into()))
     }
 
-    fn base(b: &mut Builder, text: &str, size: u8, encoding: gimli::DwAte) -> UnitEntryId
+    pub(in crate::values::types) fn base(b: &mut Builder, text: &str, size: u8, encoding: gimli::DwAte) -> UnitEntryId
     {
         let root = b.root();
         b.add(
@@ -718,7 +728,13 @@ mod tests
         )
     }
 
-    fn member(b: &mut Builder, parent: UnitEntryId, text: Option<&str>, ty: UnitEntryId, offset: u8) -> UnitEntryId
+    pub(in crate::values::types) fn member(
+        b: &mut Builder,
+        parent: UnitEntryId,
+        text: Option<&str>,
+        ty: UnitEntryId,
+        offset: u8,
+    ) -> UnitEntryId
     {
         let id = b.add(
             parent,

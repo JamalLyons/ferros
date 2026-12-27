@@ -64,6 +64,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `types/model.rs`: DWARF type model (`Type`, `TypeKind`, `Composite`, `RustEnum`).
 - `types/display.rs`: Rust-source-style display names (`format_rust_type_name`, `format_rust_type_names`, `rust_type_name`, `rust_type_names`, `display_type_name`) with default-parameter elision and collision fallback.
 - `types/resolve.rs`: lazy DWARF type resolution into `TypeTable`.
+- `types/definitions.rs`: which definition a name means when several types share it (`sole_type_named`), and a function's `Self` type argument.
 - `types/dwarf.rs`: DWARF unit indexing, derived type metadata, and attribute helpers.
 - `format.rs`: text for `locals`, `print`, and `globals` (`ferros/src/repl/commands/`).
 - `tree.rs`: value-tree nodes and paged children.

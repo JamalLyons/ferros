@@ -21,6 +21,9 @@ const CLAIM_WAIT: Duration = Duration::from_secs(1);
 /// second while another process has [claimed](claim_unused) the path, which lasts as long as
 /// removing it.
 ///
+/// A child process shares the lock from the moment it is created until its own program starts,
+/// so a path let go in between looks [in use](claim_unused) for that long.
+///
 /// # Errors
 ///
 /// `open` failed, the file system has no locks, or another program kept the path locked.
@@ -99,6 +102,13 @@ pub fn claim_unused(path: &Path) -> io::Result<Claim>
     }
 }
 
+/// Orders the unit tests that start child processes and those that expect a lock to end with
+/// its handle. `cargo test` runs them as threads of one process, where a child created by one
+/// test briefly shares every lock the others hold ([`hold`]). Starting a child takes it shared;
+/// a test of a lock's end takes it exclusively for its whole length.
+#[cfg(test)]
+pub(crate) static CHILD_STARTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 /// The directory that holds the ferros caches, always an absolute path.
 ///
 /// `$XDG_CACHE_HOME/ferros`, else `$HOME/.cache/ferros`, else `ferros` in the OS temporary
@@ -143,6 +153,8 @@ pub(crate) fn absolute_directory(directory: PathBuf) -> PathBuf
 #[cfg(test)]
 mod tests
 {
+    use std::sync::PoisonError;
+
     use super::*;
 
     struct Scratch(PathBuf);
@@ -180,6 +192,7 @@ mod tests
     #[test]
     fn a_held_file_or_directory_is_in_use_until_it_is_let_go()
     {
+        let _no_child = CHILD_STARTS.write().unwrap_or_else(PoisonError::into_inner);
         let scratch = Scratch::new("held");
         let file = scratch.0.join("session.log");
         fs::write(&file, "").unwrap();

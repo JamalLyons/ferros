@@ -219,8 +219,13 @@ jobs:
     # fails here by design. It never builds target/debug/ferros either (the integration
     # recipe signs its own copies), so the debugger-signature and debugger-entitlement
     # checks report `skip`, not fail.
+    # `csrutil status` too: the hosted runner has System Integrity Protection off, so macOS
+    # protects no program from the debugger there and a few tests expect that
+    # (`host_policy::host_enforces_debugging_restrictions`).
     - name: Debugging permission status
-      run: just doctor || true
+      run: |
+        csrutil status
+        just doctor || true
     # The values-toolchains jobs run this job's `native` test binary, fixtures and ferros
     # instead of compiling their own. Packed before the tests, so a failing test does not take
     # the value jobs with it; the test step reuses the build.

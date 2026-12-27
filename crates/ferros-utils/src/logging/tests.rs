@@ -1,6 +1,9 @@
 //! Unit tests for [`super`], and subprocess tests that install a global subscriber.
 
+use std::sync::PoisonError;
+
 use super::*;
+use crate::session_files::CHILD_STARTS;
 
 #[test]
 fn civil_date_matches_known_dates()
@@ -148,6 +151,7 @@ fn reused_pid_on_the_same_day_does_not_append_to_the_old_log()
 #[test]
 fn running_session_log_stays_under_its_size_limit_and_stays_held()
 {
+    let _no_child = CHILD_STARTS.write().unwrap_or_else(PoisonError::into_inner);
     let root = env::temp_dir().join(format!("ferros-logging-size-cap-{}", std::process::id()));
     let _ = files::remove_dir_all(&root);
     files::create_dir_all(&root).unwrap();
@@ -254,9 +258,11 @@ mod session_tests
     //! child process and never touches the test runner's own subscriber.
 
     use std::path::Path;
-    use std::process::{Command, Output};
+    use std::process::{Command, Output, Stdio};
+    use std::sync::PoisonError;
 
     use super::super::*;
+    use crate::session_files::CHILD_STARTS;
 
     /// Milliseconds the worker holds each record: well under the guard's
     /// one-second flush bound, far longer than the child takes to exit.
@@ -293,19 +299,10 @@ mod session_tests
     /// Re-run this test binary on `child` with `mode`, `HOME=home`, and a report file.
     fn run_child(mode: &str, home: &Path, report: &Path) -> Output
     {
-        Command::new(env::current_exe().unwrap())
-            .args(["--exact", CHILD, "--nocapture", "--test-threads=1"])
-            .env(MODE, mode)
-            .env(REPORT, report)
-            .env("HOME", home)
-            .env(TEST_WRITE_DELAY, SLOW_WRITE_MS)
-            .env_remove("RUST_LOG")
-            .env_remove(LOG_FILE_ENV)
-            .output()
-            .unwrap()
+        run_child_with(mode, home, report, &[(TEST_WRITE_DELAY, SLOW_WRITE_MS.as_ref())])
     }
 
-    /// [`run_child`] with extra environment variables.
+    /// [`run_child`] with its environment variables given, and no write delay by default.
     fn run_child_with(mode: &str, home: &Path, report: &Path, env: &[(&str, &std::ffi::OsStr)]) -> Output
     {
         let mut command = Command::new(env::current_exe().unwrap());
@@ -319,7 +316,12 @@ mod session_tests
         for (name, value) in env {
             command.env(name, value);
         }
-        command.output().unwrap()
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = {
+            let _starting = CHILD_STARTS.read().unwrap_or_else(PoisonError::into_inner);
+            command.spawn().unwrap()
+        };
+        child.wait_with_output().unwrap()
     }
 
     fn assert_clean_exit(output: &Output)

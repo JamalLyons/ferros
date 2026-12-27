@@ -7,6 +7,10 @@
 //! sets that allow bit, and a custom configuration says so on its `Debugging Restrictions`
 //! line. That line decides when it is present; the one-line summary decides otherwise.
 //! Unrecognized text is [`None`], so a caller does not treat an unknown host as unrestricted.
+//!
+//! The same setting decides what `exec` of a platform binary does to a debugged process. macOS
+//! takes the debugger's exception port away only while it enforces the restrictions; otherwise
+//! the program is followed like any other. GitHub-hosted macOS runners do not enforce them.
 
 /// Whether `csrutil status` output says this host refuses `task_for_pid` on a restricted
 /// binary.
@@ -36,6 +40,39 @@ pub fn debugging_restrictions_enforced(csrutil_status: &str) -> Option<bool>
         .lines()
         .find_map(|line| line.trim().strip_prefix("System Integrity Protection status:"))?;
     restriction_state(summary)
+}
+
+/// Whether this host refuses a debugger on a Hardened Runtime program without
+/// `get-task-allow` and on an Apple platform binary.
+///
+/// # Panics
+///
+/// Panics when `csrutil` cannot be run or prints a status [`debugging_restrictions_enforced`]
+/// does not know: a test must not take an unknown host for an unrestricted one.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn host_enforces_debugging_restrictions() -> bool
+{
+    let output = std::process::Command::new("/usr/bin/csrutil")
+        .arg("status")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap_or_else(|error| panic!("ferros-tests: cannot run csrutil status: {error}"));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success(),
+        "ferros-tests: csrutil status failed ({:?}): {text}",
+        output.status
+    );
+    debugging_restrictions_enforced(&text).unwrap_or_else(|| {
+        panic!(
+            "ferros-tests: unrecognized csrutil status; cannot tell whether this host refuses restricted binaries:\n{text}"
+        )
+    })
 }
 
 /// `enabled` or `disabled`, ignoring a trailing `.` or `,` on the first word.

@@ -156,6 +156,11 @@ fn interrupt_failed(edit: &mut Edit<'_>, request: Request, error: DebuggerError)
 /// Bound the wait for the interrupt's stop. On the deadline the edit fails and the
 /// worker stays in its normal wait loop (`running` is left set); a stop that arrives
 /// later is published there.
+///
+/// Only a wait that answered "no stop" ends the edit at the deadline. A failed wait says
+/// nothing about the stop, and the sleep after it can outlast the deadline on a busy
+/// machine, so the backend is asked again without blocking, at most
+/// [`MAX_WAIT_FAILURES`](super::worker::MAX_WAIT_FAILURES) times in all.
 fn wait_for_stop(edit: &mut Edit<'_>) -> std::result::Result<StopEvent, Box<Outcome>>
 {
     let budget = interrupt_wait_budget(edit.wait_slice);
@@ -163,10 +168,8 @@ fn wait_for_stop(edit: &mut Edit<'_>) -> std::result::Result<StopEvent, Box<Outc
         return Err(Box::new(Outcome::Ready(Err(interrupt_timeout()))));
     };
     loop {
+        // Zero past the deadline: that wait only takes a stop that is already there.
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(Box::new(Outcome::Ready(Err(interrupt_timeout()))));
-        }
         // A zero slice would spin. One wait then covers whatever budget is left.
         let slice = if edit.wait_slice.is_zero() {
             remaining
@@ -182,6 +185,9 @@ fn wait_for_stop(edit: &mut Edit<'_>) -> std::result::Result<StopEvent, Box<Outc
             Ok(None) => {
                 *edit.wait_failures = 0;
                 *edit.wait_failed_reported = false;
+                if remaining.is_zero() {
+                    return Err(Box::new(Outcome::Ready(Err(interrupt_timeout()))));
+                }
             }
             Err(error) => {
                 if edit.session.state() != SessionState::Running {

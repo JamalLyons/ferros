@@ -25,7 +25,9 @@
 //! macOS resets the exception ports when the new program is one it protects from debuggers
 //! (a platform binary such as `/bin/sh`). No message arrives then, the kernel finds nobody
 //! to ask about the `SIGTRAP`, and the process dies of it. The exit watcher sees an `exec`
-//! nobody followed and says so in the terminal event ([`ExecNotes`]).
+//! nobody followed and says so in the terminal event ([`ExecNotes`]). With System Integrity
+//! Protection's debugging restrictions off, macOS leaves the ports, and such a program is
+//! followed like any other.
 
 use std::path::PathBuf;
 

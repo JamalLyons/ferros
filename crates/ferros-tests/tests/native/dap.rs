@@ -468,6 +468,15 @@ fn a_replaced_program_stops_once_and_a_protected_one_is_explained()
 
         let mut dap = start("/usr/bin/true", tag.as_str());
         assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+        if !ferros_tests::host_policy::host_enforces_debugging_restrictions() {
+            // Nothing is protected on this host: it is followed like any other program.
+            let stopped = dap.wait_event("stopped");
+            assert_eq!(stopped["body"]["text"], "new program /usr/bin/true", "{stopped}");
+            dap.request("continue", json!({"threadId": stopped["body"]["threadId"]}));
+            assert_eq!(dap.wait_event("exited")["body"]["exitCode"], 0);
+            assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+            return;
+        }
         dap.wait_event("terminated");
         assert!(
             dap.received().iter().any(|message| {

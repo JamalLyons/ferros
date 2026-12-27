@@ -11,9 +11,10 @@
 #![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::host_policy::host_enforces_debugging_restrictions;
 use ferros_tests::transcript::{self, Transcript};
 use ferros_tests::{fixture, scratch};
 
@@ -122,40 +123,6 @@ fn assert_debuggable_copy(copy: &Path, source_dir: &Path)
         entitlements(copy)
     );
     assert!(!has_runtime_flag(&signature(copy)), "{}", signature(copy));
-}
-
-/// Whether this host refuses `task_for_pid` on a Hardened Runtime program without
-/// `get-task-allow` and on an Apple platform binary.
-///
-/// `host_policy::debugging_restrictions_enforced` parses `csrutil status`. Unrecognized
-/// output fails the test: skipping the refusal check is only for a host the probe can see
-/// does not enforce it.
-///
-/// # Panics
-///
-/// Panics when `csrutil` cannot be run or its output is not a status this parser knows.
-fn host_enforces_debugging_restrictions() -> bool
-{
-    let output = Command::new("/usr/bin/csrutil")
-        .arg("status")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap_or_else(|error| panic!("ferros-tests: cannot run csrutil status: {error}"));
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        output.status.success(),
-        "ferros-tests: csrutil status failed ({:?}): {text}",
-        output.status
-    );
-    ferros_tests::host_policy::debugging_restrictions_enforced(&text).unwrap_or_else(|| {
-        panic!(
-            "ferros-tests: unrecognized csrutil status; cannot tell whether this host refuses restricted binaries:\n{text}"
-        )
-    })
 }
 
 /// On a host that enforces debugging restrictions, `run` must be that refusal

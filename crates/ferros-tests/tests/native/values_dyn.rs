@@ -56,8 +56,8 @@ fn shared_trait_objects_print()
         ),
         ("generic_u8", "constant::{closure_env#0}<u8> { value: 28 }"),
         ("generic_u16", "constant::{closure_env#0}<u16> { value: 29 }"),
-        ("same_int", "main::same::{closure_env#0} { int: 41 }"),
-        ("same_float", "main::same::{closure_env#0} { float: 2.5 }"),
+        ("same_int", "same_named_closures::same::{closure_env#0} { int: 41 }"),
+        ("same_float", "same_named_closures::same::{closure_env#0} { float: 2.5 }"),
         // The symbol of a named type's method does not say which type of that name it is.
         ("twin_int", "Arc(strong: 1, weak: 0) dyn { DATA }"),
         ("twin_float", "Arc(strong: 1, weak: 0) dyn { DATA }"),

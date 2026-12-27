@@ -88,24 +88,9 @@ fn constant<T: Copy + Into<u32> + Send + Sync + 'static>(value: T) -> Box<Callba
     Box::new(move || value.into())
 }
 
-fn main()
+/// Closures of two functions with one name.
+fn same_named_closures() -> (Box<Callback>, Box<Callback>)
 {
-    let reading = Reading { count: 11 };
-    let debug: &dyn Debug = &reading;
-    let rectangle: Box<dyn Shape> = Box::new(Rectangle { width: 3, height: 5 });
-    let square: Box<dyn Shape> = Box::new(Square { side: 7 });
-
-    let mut other = Square { side: 8 };
-    let base = black_box(20_u32);
-    let box_multi: Box<dyn Shape + Send> = Box::new(Square { side: 9 });
-    let box_callback: Box<Callback> = Box::new(move || base);
-    let box_once: Box<dyn FnOnce() -> u32 + Send> = Box::new(move || base + 2);
-    let box_plain: Box<Callback> = Box::new(|| 23);
-    let method = Rectangle { width: 24, height: 25 }.on_resize();
-    let trait_method = Rectangle { width: 26, height: 27 }.on_click();
-    let generic_u8 = constant(28_u8);
-    let generic_u16 = constant(29_u16);
-    // Two functions, two closures and two structs whose names are the same.
     let same_int = {
         fn same(int: u32) -> Box<Callback>
         {
@@ -121,6 +106,12 @@ fn main()
         }
         same(2.5)
     };
+    (same_int, same_float)
+}
+
+/// Two structs with one name.
+fn same_named_structs() -> (Arc<dyn Shape>, Arc<dyn Shape>)
+{
     let twin_int: Arc<dyn Shape> = {
         struct Twin
         {
@@ -149,6 +140,28 @@ fn main()
         }
         Arc::new(Twin { float: 3.5 })
     };
+    (twin_int, twin_float)
+}
+
+fn main()
+{
+    let reading = Reading { count: 11 };
+    let debug: &dyn Debug = &reading;
+    let rectangle: Box<dyn Shape> = Box::new(Rectangle { width: 3, height: 5 });
+    let square: Box<dyn Shape> = Box::new(Square { side: 7 });
+
+    let mut other = Square { side: 8 };
+    let base = black_box(20_u32);
+    let box_multi: Box<dyn Shape + Send> = Box::new(Square { side: 9 });
+    let box_callback: Box<Callback> = Box::new(move || base);
+    let box_once: Box<dyn FnOnce() -> u32 + Send> = Box::new(move || base + 2);
+    let box_plain: Box<Callback> = Box::new(|| 23);
+    let method = Rectangle { width: 24, height: 25 }.on_resize();
+    let trait_method = Rectangle { width: 26, height: 27 }.on_click();
+    let generic_u8 = constant(28_u8);
+    let generic_u16 = constant(29_u16);
+    let (same_int, same_float) = same_named_closures();
+    let (twin_int, twin_float) = same_named_structs();
     let mut calls = base;
     let box_mut: Box<dyn FnMut() -> u32 + Send> = Box::new(move || {
         calls += 1;

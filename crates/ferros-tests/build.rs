@@ -1,7 +1,7 @@
 //! Emits `FERROS_FIXTURE_BIN_<name>` paths for every fixture binary, builds the dynamic
 //! library loaded by the `dyld_aliases` test, plus the standalone `rustc`-built fixtures
 //! (`values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`, `async_dylib`, and
-//! `async_tokio_unstable`).
+//! `async_tokio_unstable`), and the first generated program (`src/generated/`).
 //!
 //! The 46 Cargo-built fixture binaries live in the separate `ferros-fixtures` package at
 //! `crates/ferros-tests/fixtures/`; this script points `FERROS_FIXTURE_BIN_<name>` at
@@ -22,6 +22,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 use std::{env, fs};
+
+/// The generator of the program `tests/native/generated_programs.rs` checks.
+#[path = "src/generated/program.rs"]
+#[allow(dead_code, reason = "the library uses the rest")]
+mod program;
 
 const FIXTURES_MANIFEST: &str = "fixtures/Cargo.toml";
 const ALIAS_LIBRARY_SOURCE: &str = "fixtures/c/alias_library.c";
@@ -73,6 +78,7 @@ fn main()
         println!("cargo::rerun-if-changed=fixtures/{name}/main.rs");
     }
     println!("cargo::rerun-if-changed={TOKIO_UNSTABLE_MAIN_SOURCE}");
+    println!("cargo::rerun-if-changed=src/generated/program.rs");
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
@@ -87,6 +93,7 @@ fn main()
             build_dlopen_fixture(&out_dir, name);
         }
         build_tokio_unstable_fixture(&out_dir);
+        build_generated_program(&out_dir);
     }
     if os != "macos" || arch != "aarch64" {
         return;
@@ -395,6 +402,41 @@ fn build_tokio_unstable_fixture(out_dir: &Path)
         "cargo::rustc-env=FERROS_FIXTURE_BIN_async_tokio_unstable={}",
         binary.display()
     );
+}
+
+/// Build the generated program of the integration tests at every optimization level, and once
+/// more to print the truth, one `rustc` at a time, and point `FERROS_GENERATED_PROGRAM` at the
+/// directory. `rustc-release` in it names the compiler (`src/generated/mod.rs` reads it).
+fn build_generated_program(out_dir: &Path)
+{
+    let rustc = env::var_os("RUSTC").expect("RUSTC is set by cargo");
+    let directory = out_dir.join("generated");
+    fs::create_dir_all(&directory).unwrap_or_else(|err| panic!("create {}: {err}", directory.display()));
+    let source = directory.join("generated.rs");
+    let program = program::generate(program::SUITE_SEED, program::FUNCTIONS);
+    if fs::read_to_string(&source).ok().as_ref() != Some(&program.source) {
+        fs::write(&source, &program.source).unwrap_or_else(|err| panic!("write {}: {err}", source.display()));
+    }
+    for build in program::Build::all() {
+        let binary = build.path_in(&directory);
+        let inputs = [&source, Path::new("src/generated/program.rs"), Path::new("build.rs")];
+        if is_up_to_date(&[&binary], &inputs) {
+            continue;
+        }
+        let status = Command::new(&rustc)
+            .args(build.rustc_arguments(&source, &directory))
+            .status()
+            .unwrap_or_else(|err| panic!("run rustc to build {}: {err}", source.display()));
+        assert!(status.success(), "rustc failed to build {}: {status}", source.display());
+    }
+    let version = Command::new(&rustc).arg("-vV").output().expect("run rustc -vV");
+    let version = String::from_utf8_lossy(&version.stdout).into_owned();
+    let release = version
+        .lines()
+        .find_map(|line| line.strip_prefix("release: "))
+        .expect("a release");
+    fs::write(directory.join("rustc-release"), release).expect("write rustc-release");
+    println!("cargo::rustc-env=FERROS_GENERATED_PROGRAM={}", directory.display());
 }
 
 /// The source directory Cargo unpacked for the registry package `name` at the version

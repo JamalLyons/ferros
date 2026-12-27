@@ -61,6 +61,8 @@ just test-integration         # launches real fixture processes with signed runn
 just test-affected            # inner loop: only the tests that paths changed since trunk can affect
 just test-affected-map        # record which tests reach which code, for test-affected (macOS)
 just test-crate ferros-core   # one crate
+just generated-check          # what ferros reads in generated programs at five opt levels (macOS; after a change to how values are read)
+just corpus                   # 13 pinned open-source projects; network, 16 GB, other people's code: only when asked
 just fmt-check
 just lint                     # clippy, warnings denied
 just check-boundary

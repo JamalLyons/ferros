@@ -63,6 +63,7 @@ const RPC_AREAS: &[&str] = &[
     "cli_json",
     "cli_rpc",
     "error_remedies",
+    "generated_programs",
     "harness",
     "launch_errors",
     "lifecycle",
@@ -287,6 +288,13 @@ fn integration(path: &str) -> Row
         ["tests", "exceptions.rs"] => Row::Tests(vec![binary("exceptions")]),
         ["tests", "images.rs"] => Row::Tests(vec![binary("images")]),
         ["tests", "replay_common", ..] | ["traces", ..] => Row::Tests(vec![binary("portable"), areas(&["replay"])]),
+        ["golden", "generated", ..] => Row::Tests(vec![
+            // The library's own tests read the baseline too.
+            Filter::Binary("ferros-tests".to_owned()),
+            areas(&["generated_programs"]),
+        ]),
+        // What `just corpus` builds; no test reads it.
+        ["corpus", ..] => Row::Tests(Vec::new()),
         ["golden", "values", ..] => Row::Tests(vec![areas(&["values", "values_*"])]),
         // The harness and fixtures, and any path nobody has mapped.
         _ => Row::Everything,
@@ -407,6 +415,12 @@ mod tests
             names(&row("crates/ferros-tests/golden/values/x.txt")),
             native("values|values_.*")
         );
+        let baseline = names(&row("crates/ferros-tests/golden/generated/baseline.txt"));
+        assert!(
+            baseline.contains("binary_id(=ferros-tests)") && baseline.contains(&native("generated_programs")),
+            "{baseline}"
+        );
+        assert_eq!(names(&row("crates/ferros-tests/corpus/locks/rayon.lock")), "");
         assert_eq!(row("scripts/tests/new.sh"), Row::Scripts);
         for path in ["src/choose.rs", "tests/cli.rs", "sample/kinds.jsonl"] {
             let path = format!("crates/ferros-test-affected/{path}");

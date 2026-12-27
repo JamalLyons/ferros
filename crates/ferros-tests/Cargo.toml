@@ -11,6 +11,16 @@ readme = "README.md"
 keywords = ["debugger", "rust", "testing", "fixtures"]
 categories = ["development-tools"]
 
+# `just generated-check` and `just corpus`. Its code is in the library, where it is linted and
+# tested; without the feature nothing links this binary.
+[features]
+check-commands = []
+
+[[bin]]
+name = "ferros-check"
+path = "src/bin/ferros-check.rs"
+required-features = ["check-commands"]
+
 # The macOS debugger. The crate keeps building on other OSes because the harness and
 # symbol modules that use these are gated on macOS.
 [dependencies]

@@ -8,3 +8,5 @@ Off macOS only `portable` runs (everything else compiles empty and passes):
 ```sh
 cargo nextest run -p ferros-tests --test portable
 ```
+
+`src/generated/` is the generated-program check: `program.rs` (generator, also included by `build.rs`), `compare.rs`, `baseline.rs`, `compiler_errors.rs`, `command.rs` (`just generated-check`). `src/corpus/` is `just corpus`; `corpus/` holds its lock files and demo workspace. Both drive ferros through `src/script.rs`, and `src/bin/ferros-check.rs` is their binary, built only with the feature `check-commands`.

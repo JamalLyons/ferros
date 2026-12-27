@@ -375,7 +375,7 @@ fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize>
 }
 
 /// Wait up to `timeout` for `child` to exit.
-fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus>
+pub(crate) fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus>
 {
     let deadline = Instant::now() + timeout;
     loop {

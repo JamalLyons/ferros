@@ -235,7 +235,8 @@ fn a_failed_build_launches_nothing()
 }
 
 /// `cargo <subcommand> <flag> <value> <rest>` (`rest` split at whitespace) in `dir`, without
-/// the settings of the nextest run and the Cargo runner this test itself runs under.
+/// the settings of the nextest run and the Cargo runner this test itself runs under. The build
+/// is incremental, Cargo's default for `dev`: CI turns that off with `CARGO_INCREMENTAL=0`.
 fn cargo_in(dir: &Path, subcommand: &str, (flag, value): (&str, &str), rest: &str) -> Output
 {
     let mut command = Command::new("cargo");
@@ -245,6 +246,7 @@ fn cargo_in(dir: &Path, subcommand: &str, (flag, value): (&str, &str), rest: &st
     command
         .current_dir(dir)
         .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env("CARGO_INCREMENTAL", "1")
         .args(subcommand.split_whitespace())
         .args([flag, value])
         .args(rest.split_whitespace())

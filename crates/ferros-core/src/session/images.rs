@@ -99,6 +99,9 @@ pub(super) struct SessionImage
     /// Why the image or its source debug information could not be read, and its inputs.
     /// With `symbols` set, the cache still holds a usable executable.
     failed_load: Option<FailedLoad>,
+    /// Whether the debug information loaded for this image was asked for its compilers (see
+    /// `unverified_compiler`).
+    pub(super) compilers_read: bool,
     /// The image's symbol table layout as mapped in the target, read on the first frame
     /// that needs it (see [`Session::symbol_table_name`](super::Session)). Like `mapping`,
     /// it holds until the loader reports a different path, address or build ([`same_build`]).
@@ -173,6 +176,12 @@ impl SessionImage
     pub(super) fn role(&self) -> ImageRole
     {
         self.role
+    }
+
+    /// The [`SymbolCache`] entry of the image, once loaded.
+    pub(super) fn symbols(&self) -> Option<ImageId>
+    {
+        self.symbols
     }
 
     pub(super) fn has_mapping(&self) -> bool
@@ -442,6 +451,7 @@ impl Session
                     slice,
                     symbols: None,
                     failed_load: None,
+                    compilers_read: false,
                     symtab: None,
                     symtab_failed_in_request: None,
                     symtab_entry_failed_in_stop: None,
@@ -612,6 +622,7 @@ impl Session
             }
             Ok(Some(loaded)) => {
                 image.symbols = Some(loaded.id());
+                image.compilers_read = false;
                 image.failed_load = loaded.debug_error().map(|error| FailedLoad {
                     reported: None,
                     checked: request,

@@ -156,9 +156,78 @@ pub(crate) fn no_variable_info(session: &mut Session, thread: ThreadId, index: u
     }
 }
 
-/// The notices kept for the messages the worker answers with. [`source_stale`] is found at
-/// each stop and [`no_variable_info`] for each frame instead; no check in this build fills
-/// these in yet.
+/// The [`NoticeCode::UnverifiedCompiler`] notice of a session: the first one found is the only
+/// one, and goes with one message.
+///
+/// The compiler is known once the session has read an image's debug information. That is at
+/// the start when a breakpoint was set before it, and else before the first stop in the
+/// program or the first value; a library's may be read later still. So every message that
+/// can carry a notice looks for it, and the first one after it is known has it.
+#[derive(Debug, Default)]
+pub(crate) struct Compiler
+{
+    found: Option<(Notice, CarriedBy)>,
+}
+
+/// The message that carries the [`Compiler`] notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CarriedBy
+{
+    /// The one that says the process started.
+    Start,
+    /// The one about the stop of this generation, which `status` reads again.
+    Stop(u64),
+    /// The first list of variables, when no stop came before it (after an attach).
+    Variables,
+}
+
+impl Compiler
+{
+    /// The notice for the message that says the process started.
+    pub(crate) fn at_start(&mut self, session: &mut Session) -> Option<Notice>
+    {
+        self.find(session, CarriedBy::Start);
+        self.carried_by(CarriedBy::Start)
+    }
+
+    /// The notice for the message about the current stop.
+    pub(crate) fn at_stop(&mut self, session: &mut Session) -> Option<Notice>
+    {
+        let stop = CarriedBy::Stop(session.stop_generation());
+        self.find(session, stop);
+        self.carried_by(stop)
+    }
+
+    /// The notice for a list of variables: once, because each `locals` is a message of its own.
+    pub(crate) fn with_variables(&mut self, session: &mut Session) -> Option<Notice>
+    {
+        self.find(session, CarriedBy::Variables)
+            .then(|| self.carried_by(CarriedBy::Variables))
+            .flatten()
+    }
+
+    /// Look for the notice, for `message` to carry. Whether it was found just now.
+    fn find(&mut self, session: &mut Session, message: CarriedBy) -> bool
+    {
+        if self.found.is_some() {
+            return false;
+        }
+        self.found = session
+            .take_unverified_compiler()
+            .map(|compiler| (Notice::new(NoticeCode::UnverifiedCompiler, compiler.to_string()), message));
+        self.found.is_some()
+    }
+
+    fn carried_by(&self, message: CarriedBy) -> Option<Notice>
+    {
+        let (notice, carrier) = self.found.as_ref()?;
+        (*carrier == message).then(|| notice.clone())
+    }
+}
+
+/// The notices tests attach to the messages the worker answers with
+/// ([`Requester::add_notice`](crate::Requester::add_notice)). The real ones are found when a
+/// message needs them: [`source_stale`], [`no_variable_info`] and [`Compiler`].
 #[derive(Debug, Default)]
 pub(crate) struct Notices
 {

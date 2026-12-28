@@ -52,7 +52,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use ferros_controller::{FrameOrigin, NodeEvaluation, Stamped, Status};
+use ferros_controller::{FrameOrigin, NodeEvaluation, NoticeCode, Stamped, Status};
 use ferros_core::types::{Architecture, FrameKind, FrameRegisters, Registers};
 use ferros_core::values::{ChildKind, MAX_PAGE, Path, ValueHandle, ValueNode};
 use ferros_core::{AsyncTask, AsyncTaskState, DebuggerError, ThreadId};
@@ -356,9 +356,11 @@ fn variables(server: &mut Server, request: &Request) -> Reply
         Reference::Locals(FrameRef::Os { thread, index }) => {
             let read = server.controller()?.frame_nodes_stamped(thread, index);
             let nodes = served(server, Some(looked_up), read)?;
-            if let Ok(notices) = server.controller()?.frame_notices_stamped(thread, index)
-                && notices.stop_generation == looked_up
-            {
+            if let Ok(mut notices) = server.controller()?.frame_notices_stamped(thread, index) {
+                if notices.stop_generation != looked_up {
+                    // The program moved on: what is left to say is about the session.
+                    notices.value.retain(|notice| notice.code == NoticeCode::UnverifiedCompiler);
+                }
                 server.queue_notices(&notices.value);
             }
             page(nodes, start, count)
@@ -644,7 +646,7 @@ fn evaluate(server: &mut Server, request: &Request) -> Reply
             match evaluation {
                 NodeEvaluation::Value(node) => node,
                 NodeEvaluation::NotFound => {
-                    let notices = server.controller()?.frame_notices(thread, index).unwrap_or_default();
+                    let notices = server.controller()?.lookup_notices(thread, index).unwrap_or_default();
                     return Err(format!(
                         "no variable or static named '{}' in the frame{}",
                         path.root(),

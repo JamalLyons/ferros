@@ -167,6 +167,9 @@ pub ferros_controller::ReadRequest::FrameNotices::thread: ferros_core::types::pr
 pub ferros_controller::ReadRequest::FrameRegisters
 pub ferros_controller::ReadRequest::FrameRegisters::index: usize
 pub ferros_controller::ReadRequest::FrameRegisters::thread: ferros_core::types::process::ThreadId
+pub ferros_controller::ReadRequest::LookupNotices
+pub ferros_controller::ReadRequest::LookupNotices::index: usize
+pub ferros_controller::ReadRequest::LookupNotices::thread: ferros_core::types::process::ThreadId
 pub ferros_controller::ReadRequest::Query
 pub ferros_controller::ReadRequest::Query::query: alloc::boxed::Box<ferros_core::values::query::Query>
 pub ferros_controller::ReadRequest::Query::start: u64
@@ -551,6 +554,7 @@ pub fn ferros_controller::Requester::interrupt(&self) -> ferros_core::error::Res
 pub fn ferros_controller::Requester::interrupter(&self) -> ferros_controller::Interrupter
 pub fn ferros_controller::Requester::kill(&self) -> ferros_core::error::Result<ferros_core::backend::types::StopEvent>
 pub fn ferros_controller::Requester::locals(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::RenderedValue>>
+pub fn ferros_controller::Requester::lookup_notices(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::Notice>>
 pub fn ferros_controller::Requester::memory_regions(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::types::process::MemoryRegion>>
 pub fn ferros_controller::Requester::named_threads(&self) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_controller::NamedThread>, core::option::Option<ferros_core::types::process::ThreadId>)>
 pub fn ferros_controller::Requester::observe_delta(&self, core::option::Option<u64>, bool, core::option::Option<alloc::string::String>) -> ferros_core::error::Result<ferros_controller::DeltaObservation>

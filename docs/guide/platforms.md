@@ -20,7 +20,7 @@ Ferros runs on **macOS on Apple Silicon (arm64)**. Linux and Windows are planned
 
 System libraries are listed and their functions are named in backtraces, but Ferros does not load their debug information.
 
-Pretty-printing of standard library types such as `Vec` and `HashMap` supports code built with Rust releases from roughly the last year. Values from code built with an older compiler still print, as raw fields with a note.
+Pretty-printing of standard library types such as `Vec` and `HashMap` supports code built with Rust releases from roughly the last year. Values from code built with an older compiler still print, as raw fields with a note. A compiler newer than the last verified release gets a note once per run, with the start, the first stop or the first `locals`.
 
 ## For contributors
 

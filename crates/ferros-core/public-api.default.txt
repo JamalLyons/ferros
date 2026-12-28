@@ -911,6 +911,8 @@ pub fn ferros_core::session::Session::symbolicate(&mut self, ferros_core::Addres
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::take_breakpoint_changes(&mut self) -> alloc::vec::Vec<ferros_core::LogicalBreakpoint>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::take_unverified_compiler(&mut self) -> core::option::Option<ferros_core::UnverifiedCompiler>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::thread_stop_reasons(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ThreadStopReason>>
 impl core::fmt::Debug for ferros_core::session::Session
 pub fn ferros_core::session::Session::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -925,6 +927,11 @@ pub ferros_core::session::ThreadStopReason::breakpoint: core::option::Option<fer
 pub ferros_core::session::ThreadStopReason::event: ferros_core::StopEvent
 pub ferros_core::session::ThreadStopReason::queued: bool
 pub ferros_core::session::ThreadStopReason::thread: ferros_core::ThreadId
+#[non_exhaustive] pub struct ferros_core::session::UnverifiedCompiler
+pub ferros_core::session::UnverifiedCompiler::image: std::path::PathBuf
+pub ferros_core::session::UnverifiedCompiler::version: alloc::string::String
+impl core::fmt::Display for ferros_core::UnverifiedCompiler
+pub fn ferros_core::UnverifiedCompiler::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::session::Watchpoint
 pub ferros_core::session::Watchpoint::access: ferros_core::WatchAccess
 pub ferros_core::session::Watchpoint::address: ferros_core::Address
@@ -2434,6 +2441,8 @@ pub fn ferros_core::session::Session::symbolicate(&mut self, ferros_core::Addres
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::take_breakpoint_changes(&mut self) -> alloc::vec::Vec<ferros_core::LogicalBreakpoint>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::take_unverified_compiler(&mut self) -> core::option::Option<ferros_core::UnverifiedCompiler>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::thread_stop_reasons(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ThreadStopReason>>
 impl core::fmt::Debug for ferros_core::session::Session
 pub fn ferros_core::session::Session::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -2550,6 +2559,11 @@ pub struct ferros_core::ToolsInfo
 pub ferros_core::ToolsInfo::cargo: core::option::Option<alloc::string::String>
 pub ferros_core::ToolsInfo::developer_tools: core::option::Option<alloc::string::String>
 pub ferros_core::ToolsInfo::rustc: core::option::Option<alloc::string::String>
+#[non_exhaustive] pub struct ferros_core::UnverifiedCompiler
+pub ferros_core::UnverifiedCompiler::image: std::path::PathBuf
+pub ferros_core::UnverifiedCompiler::version: alloc::string::String
+impl core::fmt::Display for ferros_core::UnverifiedCompiler
+pub fn ferros_core::UnverifiedCompiler::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::ValueChildren
 pub ferros_core::ValueChildren::count: u64
 pub ferros_core::ValueChildren::handle: ferros_core::ValueHandle

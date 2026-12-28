@@ -108,6 +108,7 @@ mod stepping;
 #[cfg(test)]
 mod tests;
 mod thread_stops;
+mod unverified_compiler;
 mod value_tree;
 mod variables;
 mod watchpoints;
@@ -125,6 +126,7 @@ pub use self::conditions::{
 pub use self::disassemble::{DisassembledInstruction, MAX_DISASSEMBLY};
 pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
 pub use self::thread_stops::ThreadStopReason;
+pub use self::unverified_compiler::UnverifiedCompiler;
 pub use self::variables::{FrameKey, FrameScopeId, NoVariableInfo};
 pub use self::watchpoints::{Watchpoint, WatchpointHit, WatchpointId};
 use crate::backend::{Backend, StopEvent};

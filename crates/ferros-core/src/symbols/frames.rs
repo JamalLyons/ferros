@@ -465,6 +465,39 @@ fn preferred_ranges(unit: Unit<'_>, die: &Die<'_, '_>) -> gimli::Result<impl Ite
     Ok(ranges.into_iter().chain(bounds))
 }
 
+/// The first answer `find` gives for the `DW_AT_producer` text of a unit, in unit order.
+/// Reads only each unit's root entry; a unit that cannot be read is skipped.
+pub(crate) fn find_producer<T>(dwarf: &OwnedDwarf, mut find: impl FnMut(&str) -> Option<T>) -> Option<T>
+{
+    let mut headers = dwarf.units();
+    while let Ok(Some(header)) = headers.next() {
+        let found = root_producer(dwarf, header).ok().flatten();
+        if let Some(found) = found.and_then(|producer| find(&producer.to_string_lossy().ok()?)) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn root_producer(dwarf: &OwnedDwarf, header: gimli::UnitHeader<OwnedReader>) -> gimli::Result<Option<OwnedReader>>
+{
+    let abbrevs = dwarf.abbreviations(&header)?;
+    let mut entries = header.entries(&abbrevs);
+    let Some((_, root)) = entries.next_dfs()? else {
+        return Ok(None);
+    };
+    match root.attr_value(gimli::DW_AT_producer)? {
+        None => Ok(None),
+        // These need nothing of the unit, whose line program header is then not parsed.
+        Some(AttributeValue::String(text)) => Ok(Some(text)),
+        Some(AttributeValue::DebugStrRef(offset)) => dwarf.debug_str.get_str(offset).map(Some),
+        Some(value) => {
+            let unit = safe_unit(dwarf, header.clone())?;
+            safe_attr_string(dwarf, &unit, value).map(Some)
+        }
+    }
+}
+
 /// Guard against `gimli::Unit::new` overflowing `index * address_size` inside
 /// `DebugAddr::get_address` when a compilation unit root DIE carries a `DW_FORM_addrx*`
 /// attribute with an overflowing index.

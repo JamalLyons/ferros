@@ -411,7 +411,7 @@ Homebrew's `cargo` and `rustc` ignore `rust-toolchain.toml`, so with `/opt/homeb
 - **Not the pinned one, said once:** when a recipe will not use the pinned toolchain, it prints one `toolchain:` line on stderr naming what runs instead.
 - **Not installed, or no rustup:** the line says so, and the recipe carries on with whichever `cargo` is first in `PATH`, which may be Homebrew's. It does not stop. This also applies to a `FERROS_TOOLCHAIN` that is not installed. Install the pinned one with `just install-rust` (or `rustup toolchain install <version> --profile minimal`) and run again.
 - **Another toolchain on purpose:** set `FERROS_TOOLCHAIN` to an installed rustup toolchain name, for example `FERROS_TOOLCHAIN=beta just test`. The line names it. Homebrew's Rust on purpose: `rustup toolchain link homebrew /opt/homebrew`, then `FERROS_TOOLCHAIN=homebrew just test`. `just test-values`, `just corpus`, `just generated-check --toolchain` and the fuzz recipe take their own toolchains and are unaffected.
-- **CI:** with `CI` set the script changes nothing; CI installs the pinned toolchain itself.
+- **CI:** with `CI` set the script changes nothing and prints nothing; CI installs the pinned toolchain itself.
 - Outside `just`, use `cargo +<version>` or a shell where rustup's `cargo` comes first. Nothing here changes or removes Homebrew's Rust or your shell setup.
 - Tests that run `cargo` or `rustc` (`crates/ferros-tests`) take the choice from `PATH` and `RUSTUP_TOOLCHAIN`; a helper that builds in a temporary folder has no `rust-toolchain.toml` there, so it depends on `RUSTUP_TOOLCHAIN`. Do not hard-code a version in a test.
 

@@ -127,6 +127,7 @@ Sits above `values` and below `session`: a runtime reads the stopped program thr
 - `image.rs`: `BinaryImage` through `ObjectFormat`, and its opaque extension slot (`BinaryImage::extension`). `symbols` never names `values` (`tests/core_layers.rs`).
 - `cache.rs`: per-session symbol cache and address symbolication.
 - `lines.rs`: line tables (`file:line` to addresses and back), and `unit_file_path` (a `DW_AT_decl_file` index to a path).
+- `full_names.rs`: the path of a function that debug info names without one (line tables only), from the linker's symbols.
 - `functions.rs`: function name to entry and post-prologue address.
 - `listing.rs`: `SourceFile` and `FunctionSymbol`: one image's source files and functions with line information.
 - `frames.rs`: compilation unit and logical frames for a lookup.

@@ -5,19 +5,23 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
+use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferros_core::error::{DebuggerError, Result};
+use ferros_core::objfile::LinkerNames;
 use ferros_utils::session_files::{Claim, claim_unused, hold};
 use object::read::macho::{FatArch, MachHeader, MachOFatFile32, MachOFatFile64, MachOFile, Nlist};
-use object::{Object, ObjectSection, macho};
+use object::{Object, ObjectSection, ObjectSymbol, macho};
 
 use super::object_record::ObjectRecord;
+use super::symtab::strip_symbol_prefix;
 use crate::hash::Fnv1a;
 
 /// Default maximum size (in bytes) of the on-disk debug-info cache (2 GiB).
@@ -263,6 +267,8 @@ pub(crate) struct CompanionSearch
 #[derive(Debug)]
 pub(crate) struct Companion
 {
+    /// The file `bytes` came from.
+    pub(crate) path: PathBuf,
     pub(crate) bytes: Vec<u8>,
     /// Why it leaves out some of the image's code, for
     /// [`DebugSections::incomplete`](ferros_core::objfile::DebugSections::incomplete).
@@ -326,6 +332,93 @@ impl CompanionSearch
     }
 }
 
+/// The symbol table of the file at `path` that an image's DWARF was read from, read again
+/// when first asked. Most programs never need it, and it can take tens of megabytes.
+///
+/// `dsymutil` copies the executable's table into the file it writes, so a companion made
+/// before the executable was stripped still names its functions.
+struct FileLinkerNames
+{
+    path: PathBuf,
+    /// Identify the slice, and that the file is still the same build.
+    uuid: [u8; 16],
+    architecture: object::Architecture,
+    names: OnceLock<NameTable>,
+}
+
+/// The names of a symbol table by address.
+#[derive(Default)]
+struct NameTable
+{
+    /// `(address, range of the name in text)`, sorted.
+    symbols: Vec<(u64, Range<usize>)>,
+    text: String,
+}
+
+impl NameTable
+{
+    fn read(file: &object::File<'_>) -> Self
+    {
+        let mut table = Self::default();
+        for symbol in file.symbols().filter(ObjectSymbol::is_definition) {
+            if let Ok(name) = symbol.name() {
+                let start = table.text.len();
+                table.text.push_str(strip_symbol_prefix(name));
+                table.symbols.push((symbol.address(), start..table.text.len()));
+            }
+        }
+        table.symbols.sort_unstable_by_key(|(address, name)| (*address, name.start));
+        table
+    }
+}
+
+impl LinkerNames for FileLinkerNames
+{
+    fn names_at(&self, address: u64) -> Vec<String>
+    {
+        let table = self.names.get_or_init(|| {
+            let bytes = companion(&self.path, self.uuid, self.architecture);
+            let Some(file) = bytes.as_deref().and_then(|bytes| object::File::parse(bytes).ok()) else {
+                tracing::debug!(path = %self.path.display(), "no linker names: the file is gone or another build's");
+                return NameTable::default();
+            };
+            NameTable::read(&file)
+        });
+        let first = table.symbols.partition_point(|&(at, _)| at < address);
+        table.symbols[first..]
+            .iter()
+            .take_while(|&&(at, _)| at == address)
+            .filter_map(|(_, name)| table.text.get(name.clone()).map(str::to_owned))
+            .collect()
+    }
+}
+
+impl CompanionSearch
+{
+    /// The linker's names in the companion at `path`.
+    pub(crate) fn linker_names(&self, path: PathBuf) -> Option<Arc<dyn LinkerNames>>
+    {
+        Some(Arc::new(FileLinkerNames {
+            path,
+            uuid: self.uuid,
+            architecture: self.architecture,
+            names: OnceLock::new(),
+        }))
+    }
+}
+
+/// The linker's names in `file` itself, the image at `path` with DWARF of its own. `None`
+/// without a UUID, which tells whether the file is still the same build.
+pub(crate) fn embedded_linker_names(path: &Path, file: &object::File<'_>) -> Option<Arc<dyn LinkerNames>>
+{
+    Some(Arc::new(FileLinkerNames {
+        path: path.to_path_buf(),
+        uuid: file.mach_uuid().ok()??,
+        architecture: file.architecture(),
+        names: OnceLock::new(),
+    }))
+}
+
 /// What the cache holds for a [`CompanionSearch`].
 enum CacheEntry
 {
@@ -370,8 +463,13 @@ pub(crate) fn discover_companion(
     if let Ok(entries) = fs::read_dir(dwarf_directory(path)) {
         // UUID and architecture, not the DWARF member's name, establish identity.
         for entry in entries.flatten() {
-            if let Some(bytes) = companion(&entry.path(), uuid, architecture) {
-                return Ok(Companion { bytes, incomplete: None });
+            let path = entry.path();
+            if let Some(bytes) = companion(&path, uuid, architecture) {
+                return Ok(Companion {
+                    path,
+                    bytes,
+                    incomplete: None,
+                });
             }
         }
     }
@@ -384,6 +482,7 @@ pub(crate) fn discover_companion(
             touch_modified(cache_path);
             sweep_stale_workspaces(&options.cache_directory);
             return Ok(Companion {
+                path: cache_path.clone(),
                 bytes,
                 incomplete: search.objects_gone(&recorded),
             });
@@ -474,7 +573,11 @@ pub(crate) fn discover_companion(
         return Err(no_debug_info(path, format!("cannot publish debug cache: {error}")));
     }
     prune_cache(&options.cache_directory, options.max_cache_bytes, Some(cache_path));
-    Ok(Companion { bytes, incomplete })
+    Ok(Companion {
+        path: cache_path.clone(),
+        bytes,
+        incomplete,
+    })
 }
 
 /// Update `path`'s modification time so LRU eviction treats a cache hit as recently used.

@@ -1,21 +1,29 @@
 //! Source line lookups (`file:line` <-> address) against fixture dSYMs, for issue #35.
 //!
 //! These tests read fixture executables and their dSYM bundles only. They launch no
-//! process and need no debugger entitlement.
+//! process and need no debugger entitlement, except the last section: programs built with
+//! line tables only (issue #1400).
 #![cfg(target_os = "macos")]
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat};
-use ferros_core::objfile::{DWARF_SECTIONS, DwarfSection};
+use ferros_core::objfile::{
+    DWARF_SECTIONS, DwarfSection, ImageContents, ImageSlice, LinkerNames, MappedImage, MappedSymbols, ObjectFormat,
+    TargetMemory,
+};
 use ferros_core::symbols::{BinaryImage, FunctionAddress, ImageDescriptor, SourceLookupError};
 use ferros_core::types::SymbolSource;
-use ferros_core::{Address, SymbolCache};
+use ferros_core::{Address, BreakpointLocation, Session, StopEvent, SymbolCache};
 use ferros_macos::{DebugInfoOptions, MachOFormat};
+use ferros_tests::harness::{MARKER_STOP_TIMEOUT, TestContext};
+use ferros_tests::line_tables::{LEGACY_SYMBOLS, LineTables};
 use ferros_tests::{Fixture, fixture, harness, marker_names, scratch};
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol, SymbolKind};
 
@@ -1056,4 +1064,297 @@ fn functions_resolve_without_readable_line_programs()
         assert!(!found.is_empty(), "{name}");
         assert_eq!(found, entries(&intact), "{name}");
     }
+}
+
+// ---- Programs with line tables only ----
+
+/// The functions of the program and its library, by name.
+fn own_functions(session: &mut Session) -> BTreeSet<String>
+{
+    let (_, functions) = session.functions(None, 0, usize::MAX).expect("functions");
+    functions
+        .into_iter()
+        .filter(|function| function.file.ends_with("/main.rs") || function.file.ends_with("/dep.rs"))
+        .map(|function| function.name)
+        .collect()
+}
+
+fn frame_names(session: &mut Session) -> Vec<String>
+{
+    let frames = session.stack_trace(64).expect("backtrace");
+    frames
+        .iter()
+        .map(|frame| {
+            let name = frame.symbol.as_ref().map(|symbol| symbol.display_name().to_owned());
+            name.unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Issue #1400: with line tables only, debug info calls `app::inner::work` just `work`. Its
+/// full name comes from the linker's symbols, the same one as with full debug info,
+/// everywhere a function's name is shown or matched.
+#[test]
+fn line_tables_only_function_names_are_qualified()
+{
+    harness::run(|t| {
+        std::thread::scope(|scope| {
+            for symbols in [&[][..], LEGACY_SYMBOLS] {
+                scope.spawn(move || check_qualified(t, symbols));
+            }
+        });
+    });
+}
+
+fn check_qualified(t: &TestContext, symbols: &[&str])
+{
+    let full = LineTables::build(t, "2", symbols);
+    let built = LineTables::build(t, "line-tables-only", symbols);
+    let mut session = t.launch(&built.fixture);
+    let mut names = own_functions(&mut session);
+    let mut expected = own_functions(&mut t.launch(&full.fixture));
+    // Which of the merged `twin`s is left is not known; a `#[no_mangle]` function's symbol has
+    // no path.
+    assert!(names.remove("twin") && names.remove("plain_c"), "{names:#?}");
+    assert!(
+        expected.remove("dep::a::twin") || expected.remove("dep::b::twin"),
+        "{expected:#?}"
+    );
+    assert!(expected.remove("app::plain_c"), "{expected:#?}");
+    assert_eq!(names, expected);
+    for name in ["app::inner::work", "app::main"] {
+        assert!(names.contains(name), "{names:#?}");
+    }
+
+    session
+        .set_breakpoint(BreakpointLocation::Function("app::inner::work".into()))
+        .expect("break on the full name");
+    session.resume().expect("resume");
+    let Ok(Some(StopEvent::Breakpoint { thread, pc })) = session.wait(Some(MARKER_STOP_TIMEOUT)) else {
+        panic!("no stop in app::inner::work");
+    };
+    session.select_thread(thread).expect("select the stopped thread");
+    let position = session.source_position(pc).expect("position");
+    assert_eq!(position.function.as_deref(), Some("app::inner::work"));
+    let frames = frame_names(&mut session);
+    assert_eq!(frames[..2], ["app::inner::work", "app::main"], "{frames:#?}");
+    // The standard library's generic functions are compiled into the program.
+    assert!(
+        frames.iter().any(|name| name.starts_with("std::rt::lang_start")),
+        "{frames:#?}"
+    );
+    let symbol = session.disassemble(pc, 1).expect("disassemble")[0].symbol.clone();
+    assert_eq!(symbol.expect("a function").display_name(), "app::inner::work");
+    session.step_out().expect("finish");
+    let stop = session.wait(Some(MARKER_STOP_TIMEOUT)).expect("wait for finish");
+    assert!(matches!(stop, Some(StopEvent::SingleStep { .. })), "{stop:?}");
+    let frames = frame_names(&mut session);
+    assert_eq!(frames[0], "app::main", "{frames:#?}");
+}
+
+/// Issue #1400: with line tables only, a short name still resolves, every instance of a
+/// generic function is found, and a function without a symbol of its own keeps the name its
+/// debug info has.
+#[test]
+fn line_tables_only_names_without_a_symbol_stay_short()
+{
+    harness::run(|t| {
+        let built = LineTables::build(t, "line-tables-only", &["-Csplit-debuginfo=packed"]);
+        let image = load(&built.fixture);
+        let work = one_function(&image, "app::inner::work");
+        for query in ["inner::work", "work"] {
+            assert_eq!(one_function(&image, query), work, "{query}");
+        }
+        assert_eq!(
+            one_function(&image, "app::inner::Counter::bump").name,
+            "<app::inner::Counter>::bump"
+        );
+        assert_eq!(
+            one_function(&image, "inner::Counter::fmt").name,
+            "<app::inner::Counter as core::fmt::Display>::fmt"
+        );
+        assert_eq!(one_function(&image, "app::main::{closure#0}").name, "app::main::{closure#0}");
+        let generic = image.function_addresses("app::inner::generic").expect("generic");
+        let names: BTreeSet<&str> = generic.iter().map(|function| function.name.as_str()).collect();
+        assert_eq!(
+            names,
+            BTreeSet::from(["app::inner::generic::<u64>", "app::inner::generic::<u8>"])
+        );
+
+        // Two functions share it: refused, as with full debug info, with the names to choose from.
+        let error = image.function_addresses("shared").expect_err("two functions");
+        assert_eq!(
+            error.to_string(),
+            "`shared` matches more than one function: app::inner::shared, dep::shared"
+        );
+        assert_eq!(one_function(&image, "dep::shared").name, "dep::shared");
+
+        assert_eq!(one_function(&image, "plain_c").name, "plain_c");
+        let inlined = one_function(&image, "only_inlined");
+        assert!(inlined.inlined && inlined.name == "only_inlined", "{inlined:?}");
+        let frames = image.symbolicate(inlined.entry).expect("symbolicated").frames;
+        let names: Vec<_> = frames.iter().map(|frame| frame.symbol.display_name()).collect();
+        assert!(names.ends_with(&["only_inlined", "app::main"]), "{names:?}");
+        assert!(matches!(
+            image.function_addresses("app::inner::only_inlined"),
+            Err(SourceLookupError::UnknownFunction { .. })
+        ));
+    });
+}
+
+/// Issue #1400: the compiler merged `dep::a::twin` and `dep::b::twin`. Nothing says whose code
+/// was kept, so it is shown under the name they share, and found under all of its names.
+#[test]
+fn line_tables_only_merged_functions_are_not_misnamed()
+{
+    harness::run(|t| {
+        let built = LineTables::build(t, "line-tables-only", &["-Csplit-debuginfo=packed"]);
+        assert_eq!(
+            text_symbol(&built.fixture, "dep::a::twin"),
+            text_symbol(&built.fixture, "dep::b::twin"),
+            "the compiler merges the two"
+        );
+        let image = load(&built.fixture);
+        let twin = one_function(&image, "twin");
+        assert_eq!(twin.name, "twin");
+        assert_eq!(twin.entry.value(), text_symbol(&built.fixture, "dep::a::twin"));
+        for query in ["dep::a::twin", "b::twin"] {
+            assert_eq!(one_function(&image, query), twin, "{query}");
+        }
+        assert!(matches!(
+            image.function_addresses("dep::c::twin"),
+            Err(SourceLookupError::UnknownFunction { .. })
+        ));
+        let frames = image.symbolicate(twin.after_prologue).expect("symbolicated").frames;
+        assert_eq!(frames.last().expect("a frame").symbol.display_name(), "twin");
+
+        let mut session = t.launch(&built.fixture);
+        let at = image_address(&mut session, "twin");
+        let symbol = session.disassemble(at, 1).expect("disassemble")[0].symbol.clone();
+        assert_eq!(symbol.expect("a function").display_name(), "twin");
+    });
+}
+
+fn image_address(session: &mut Session, name: &str) -> Address
+{
+    let id = session
+        .set_breakpoint(BreakpointLocation::Function(name.into()))
+        .expect("break on a function");
+    session.breakpoint(id).expect("the breakpoint").sites[0].address
+}
+
+/// Issue #1400: the symbols are read from the file that has the debug info. They outlast
+/// stripping the program, and without them (or with another build's) names stay short.
+#[test]
+fn line_tables_only_names_come_with_the_debug_info()
+{
+    harness::run(|t| {
+        let built = LineTables::build(t, "line-tables-only", &["-Csplit-debuginfo=packed"]);
+        let program = built.fixture.path();
+        let stripped = Command::new("strip").arg(program).output().expect("run strip");
+        assert!(stripped.status.success(), "{stripped:?}");
+        let image = load(&built.fixture);
+        assert_eq!(one_function(&image, "work").name, "app::inner::work");
+
+        let image = load(&built.fixture);
+        fs::remove_dir_all(built.directory.join("app.dSYM")).expect("remove the dSYM");
+        assert_eq!(one_function(&image, "work").name, "work");
+        assert!(image.function_addresses("app::inner::work").is_err());
+    });
+}
+
+/// Functions of [`LineTables`] with code of their own.
+const OWN_FUNCTIONS: &[&str] = &["work", "app::main", "generic", "bump", "plain_c", "twin", "also_inlined"];
+
+/// Issue #1400: a frame is named without the function index, and has the name the index has. An
+/// inlined call has the name of the function's own code.
+#[test]
+fn line_tables_only_frames_agree_with_the_function_index()
+{
+    harness::run(|t| {
+        let built = LineTables::build(t, "line-tables-only", &["-Csplit-debuginfo=packed"]);
+        let image = load(&built.fixture);
+        let mut inlined_names = BTreeSet::new();
+        for query in OWN_FUNCTIONS {
+            for function in image.function_addresses(query).expect("a function") {
+                for pc in (function.entry.value()..function.end.value()).step_by(4) {
+                    let frames = image.symbolicate(Address::new(pc)).expect("symbolicated").frames;
+                    let mut names: Vec<_> = frames.iter().map(|frame| frame.symbol.display_name()).collect();
+                    assert_eq!(names.pop(), Some(function.name.as_str()), "{pc:#x}");
+                    inlined_names.extend(names.into_iter().map(str::to_owned));
+                }
+            }
+        }
+        assert!(inlined_names.contains("app::inner::also_inlined"), "{inlined_names:#?}");
+        assert!(inlined_names.contains("only_inlined"), "{inlined_names:#?}");
+    });
+}
+
+/// Counts how often the linker's names are asked for.
+struct CountedNames(Arc<dyn LinkerNames>, Arc<AtomicUsize>);
+
+impl LinkerNames for CountedNames
+{
+    fn names_at(&self, address: u64) -> Vec<String>
+    {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.0.names_at(address)
+    }
+}
+
+/// [`MachOFormat`] with [`CountedNames`].
+struct CountingFormat(MachOFormat, Arc<AtomicUsize>);
+
+impl ObjectFormat for CountingFormat
+{
+    fn mapped_symbols(&self, memory: &mut dyn TargetMemory, load_address: Address)
+    -> Result<Arc<dyn MappedSymbols>, String>
+    {
+        self.0.mapped_symbols(memory, load_address)
+    }
+
+    fn map_image(&self, memory: &mut dyn TargetMemory, load_address: Address) -> MappedImage
+    {
+        self.0.map_image(memory, load_address)
+    }
+
+    fn open_image(&self, path: &Path, load_address: u64, slice: Option<&ImageSlice>) -> ferros_core::Result<ImageContents>
+    {
+        let mut contents = self.0.open_image(path, load_address, slice)?;
+        if let Ok(debug) = &mut contents.debug {
+            let names = debug.linker_names.take().expect("a dSYM has linker names");
+            debug.linker_names = Some(Arc::new(CountedNames(names, self.1.clone())));
+        }
+        Ok(contents)
+    }
+}
+
+/// Issue #1400: the symbol table is read for a build with line tables only. With full debug info
+/// it never is, not even for a `#[no_mangle]` function, which has no linkage name there either.
+#[test]
+fn full_debug_info_never_reads_the_linker_names()
+{
+    harness::run(|t| {
+        let asked = |debuginfo: &str| {
+            let built = LineTables::build(t, debuginfo, &["-Csplit-debuginfo=packed"]);
+            let count = Arc::new(AtomicUsize::new(0));
+            let format = CountingFormat(MachOFormat::new(), count.clone());
+            let image = SymbolCache::new(Arc::new(format))
+                .load_image(ImageDescriptor {
+                    path: built.fixture.path().to_path_buf(),
+                    load_address: 0x1_0000_0000,
+                })
+                .expect("load the program");
+            let bytes = fs::read(built.fixture.path()).expect("read executable");
+            let file = object::File::parse(&*bytes).expect("parse executable");
+            let plain_c = file.symbols().find(|symbol| symbol.name() == Ok("_plain_c"));
+            let plain_c = Address::new(plain_c.expect("the symbol").address());
+            let frames = image.symbolicate(plain_c).expect("symbolicated").frames;
+            assert_eq!(frames.last().expect("a frame").symbol.display_name(), "plain_c");
+            assert_eq!(one_function(&image, "app::inner::work").name, "app::inner::work");
+            count.load(Ordering::Relaxed)
+        };
+        assert_eq!(asked("2"), 0);
+        assert!(asked("line-tables-only") > 0);
+    });
 }

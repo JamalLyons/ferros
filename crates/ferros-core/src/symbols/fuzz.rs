@@ -217,6 +217,7 @@ pub(crate) fn load_dwarf_image(data: &[u8]) -> Option<(SymbolCache, Arc<BinaryIm
             debug_frame,
             incomplete: None,
             own_code: false,
+            linker_names: None,
         },
     )?;
     Some((cache, image, load_address, cursor))
@@ -462,6 +463,7 @@ pub fn check_unwind_eh_frame(data: &[u8])
         debug_frame,
         incomplete: None,
         own_code: false,
+        linker_names: None,
     });
 
     let contents = ImageContents {

@@ -438,6 +438,7 @@ pub struct ferros_core::objfile::DebugSections
 pub ferros_core::objfile::DebugSections::debug_frame: core::option::Option<ferros_core::objfile::SectionData>
 pub ferros_core::objfile::DebugSections::dwarf: std::collections::hash::map::HashMap<ferros_core::objfile::DwarfSection, alloc::sync::Arc<[u8]>>
 pub ferros_core::objfile::DebugSections::incomplete: core::option::Option<alloc::string::String>
+pub ferros_core::objfile::DebugSections::linker_names: core::option::Option<alloc::sync::Arc<dyn ferros_core::objfile::LinkerNames>>
 pub ferros_core::objfile::DebugSections::own_code: bool
 impl core::fmt::Debug for ferros_core::objfile::DebugSections
 pub fn ferros_core::objfile::DebugSections::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -495,6 +496,8 @@ pub ferros_core::objfile::SectionData::address: u64
 pub ferros_core::objfile::SectionData::data: alloc::sync::Arc<[u8]>
 pub struct ferros_core::objfile::SymbolKey(pub u64)
 pub const ferros_core::objfile::DWARF_SECTIONS: &[ferros_core::objfile::DwarfSection]
+pub trait ferros_core::objfile::LinkerNames: core::marker::Send + core::marker::Sync
+pub fn ferros_core::objfile::LinkerNames::names_at(&self, u64) -> alloc::vec::Vec<alloc::string::String>
 pub trait ferros_core::objfile::MappedSymbols: core::marker::Send + core::marker::Sync
 pub fn ferros_core::objfile::MappedSymbols::contains(&self, ferros_core::Address) -> bool
 pub fn ferros_core::objfile::MappedSymbols::function_name<'a>(&self, &'a str) -> &'a str
@@ -1018,6 +1021,8 @@ pub fn ferros_core::spi::Backend::wait(&mut self, core::option::Option<core::tim
 pub fn ferros_core::spi::Backend::watchpoint_slots(&mut self) -> ferros_core::BackendResult<usize>
 pub fn ferros_core::spi::Backend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::spi::Backend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
+pub trait ferros_core::spi::LinkerNames: core::marker::Send + core::marker::Sync
+pub fn ferros_core::spi::LinkerNames::names_at(&self, u64) -> alloc::vec::Vec<alloc::string::String>
 pub trait ferros_core::spi::MappedSymbols: core::marker::Send + core::marker::Sync
 pub fn ferros_core::spi::MappedSymbols::contains(&self, ferros_core::Address) -> bool
 pub fn ferros_core::spi::MappedSymbols::function_name<'a>(&self, &'a str) -> &'a str

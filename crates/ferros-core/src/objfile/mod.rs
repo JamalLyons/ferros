@@ -47,7 +47,7 @@ use std::sync::Arc;
 
 pub use self::contents::{
     ByteOrder, DWARF_SECTIONS, DebugInfoRetry, DebugSections, DwarfSection, FunctionUnwind, ImageContents, ImageSlice,
-    MappedImage, SavedRegisterSlots, SectionData, UnwindHint, UnwindHints,
+    LinkerNames, MappedImage, SavedRegisterSlots, SectionData, UnwindHint, UnwindHints,
 };
 pub use self::load_inputs::{FileIdentity, FileIdentityReader, LoadInputs};
 pub use self::mapping::{ImageMapping, ImageSegment};

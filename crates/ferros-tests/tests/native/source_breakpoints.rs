@@ -20,6 +20,7 @@ use ferros_core::{
 use ferros_tests::arm64::TRAP;
 use ferros_tests::cargo_program::CargoProgram;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::line_tables::LineTables;
 use ferros_tests::relative_paths::{Member, RelativePaths};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::symbols::function_address;
@@ -1283,6 +1284,33 @@ fn a_build_with_debug_info_keeps_the_plain_pending_reason()
                 Some(format!("no function matching `{without_info}` {hint}")),
                 "{config:?}"
             );
+        }
+    });
+}
+
+/// What a program with line tables only is debugged with.
+const LINE_TABLES_COMMANDS: &[&str] = &["break app::inner::work", "break app::nowhere", "continue", "bt", "finish"];
+
+/// What [`LINE_TABLES_COMMANDS`] print of the breakpoint, the pending one, both stops and the backtrace.
+const LINE_TABLES_PRINTED: &[&str] = &[
+    ": app::inner::work at ",
+    "no function matching `app::nowhere`",
+    "\n  app::inner::work at ",
+    " in app::inner::work at ",
+    " in app::main at ",
+    "\n  app::main at ",
+];
+
+/// Issue #1400: what `ferros` prints for a program with line tables only.
+#[test]
+fn line_tables_only_names_reach_the_command_line()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let built = LineTables::build(t, "line-tables-only", &[]);
+        let output = transcript::launch_batch(&t.tag(), &built.fixture, &[], LINE_TABLES_COMMANDS).stdout;
+        for expected in LINE_TABLES_PRINTED {
+            assert!(output.contains(expected), "no {expected:?}: {output}");
         }
     });
 }

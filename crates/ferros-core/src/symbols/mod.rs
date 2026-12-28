@@ -9,6 +9,8 @@
 //! - **`cache`**: Symbol cache for binary images and address symbolication
 //! - **`demangle`**: Symbol demangling utilities (Rust, C++)
 //! - **`frames`**: Frame ownership and inline symbolication
+//! - **`full_names`**: The path of a function that debug info names without one, from the
+//!   linker's symbols
 //! - **`functions`**: Function index: function name to entry and post-prologue addresses
 //! - **`image`**: Binary images: DWARF sections, segment mapping and unwind information
 //!   read by the session's [`ObjectFormat`](crate::objfile::ObjectFormat)
@@ -37,6 +39,7 @@ use gimli::{Dwarf, EndianArcSlice, RunTimeEndian};
 pub(crate) mod cache;
 pub(crate) mod demangle;
 pub(crate) mod frames;
+mod full_names;
 pub(crate) mod functions;
 #[cfg(any(test, fuzzing))]
 pub mod fuzz;

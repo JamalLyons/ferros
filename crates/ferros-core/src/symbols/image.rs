@@ -53,8 +53,8 @@ use super::lines::LineIndex;
 use super::{OwnedDwarf, OwnedReader, SourceLookupError};
 use crate::error::{DebuggerError, Result};
 use crate::objfile::{
-    ByteOrder, DebugInfoRetry, DebugSections, DwarfSection, ImageContents, ImageMapping, ImageSlice, LoadInputs,
-    SectionData, UnwindHints,
+    ByteOrder, DebugInfoRetry, DebugSections, DwarfSection, ImageContents, ImageMapping, ImageSlice, LinkerNames,
+    LoadInputs, SectionData, UnwindHints,
 };
 use crate::types::{Address, Architecture};
 
@@ -600,12 +600,18 @@ impl BinaryImage
         EndianArcSlice::new(data, self.executable.endian.runtime())
     }
 
+    /// The linker's names for the code its debug information describes.
+    pub(super) fn linker_names(&self) -> Option<&dyn LinkerNames>
+    {
+        self.debug.as_ref().ok()?.linker_names.as_deref()
+    }
+
     pub(crate) fn dwarf_frames(&self, pc: u64) -> std::result::Result<Option<DwarfFrames<'_>>, String>
     {
         let dwarf = self.dwarf().map_err(|error| error.to_string())?;
         self.frame_index(dwarf)
             .map_err(|error| format!("failed to index frame units: {error}"))?
-            .lookup(dwarf, pc)
+            .lookup(dwarf, self.linker_names(), pc)
     }
 
     fn frame_index(&self, dwarf: &OwnedDwarf) -> std::result::Result<&FrameIndex, &gimli::Error>
@@ -756,11 +762,12 @@ mod tests
 {
     use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::ImageId;
-    use crate::objfile::{ByteOrder, DebugSections, DwarfSection};
+    use crate::objfile::{ByteOrder, DebugSections, DwarfSection, LinkerNames};
     use crate::symbols::fuzz::{FILE_BASE, load_sections};
-    use crate::symbols::lines::synthetic::{TestUnit, write};
+    use crate::symbols::lines::synthetic::{Naming, TestUnit, write};
 
     /// Each index parses every unit of the shared DWARF handle, so its abbreviation tables
     /// are parsed once, when the DWARF loads, and handed out from the cache after that.
@@ -782,6 +789,7 @@ mod tests
             debug_frame: None,
             incomplete: None,
             own_code: false,
+            linker_names: None,
         };
         let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
 
@@ -836,6 +844,7 @@ mod tests
                 debug_frame: None,
                 incomplete: incomplete.map(str::to_owned),
                 own_code,
+                linker_names: None,
             };
             let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
             image.missing_debug_info().expect("the program has no unit")
@@ -845,5 +854,55 @@ mod tests
         assert!(lost.contains("split-debuginfo") && lost.contains("cranelift"), "{lost}");
         assert!(!lost.contains("debug = 2"), "{lost}");
         assert!(missing(true, Some("the files are gone")).ends_with("is missing debug information: the files are gone"));
+    }
+
+    /// Names the function at `FILE_BASE + 0x1000`, and counts how often it is asked.
+    struct Names(Arc<AtomicUsize>);
+
+    impl LinkerNames for Names
+    {
+        fn names_at(&self, address: u64) -> Vec<String>
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            let name = "_RNvNtCs8taJvbrgsMz_2lt5inner4work".to_owned();
+            if address == FILE_BASE + 0x1000 {
+                vec![name]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    /// Issue #1400: naming the frames of a backtrace never builds the function index, which
+    /// reads the whole image, and asks for the linker's names only with line tables only: not
+    /// for the `#[no_mangle]` function of a build with full debug info, though it has no
+    /// linkage name either.
+    #[test]
+    fn a_frame_is_named_without_the_function_index()
+    {
+        for (naming, expected, lookups) in [(Naming::Namespace("lt"), "work", 0), (Naming::Bare, "lt::inner::work", 1)] {
+            let mut unit = TestUnit::new("/src", "lt.rs");
+            let function = |name, at| (name, vec![(FILE_BASE + at, FILE_BASE + at + 8)], None);
+            unit.functions = vec![function("work", 0x1000), function("other", 0x2000)];
+            unit.naming = naming;
+            unit.rows = vec![(FILE_BASE + 0x1000, 3)];
+            unit.end = FILE_BASE + 0x1008;
+            let asked = Arc::new(AtomicUsize::new(0));
+            let debug = DebugSections {
+                dwarf: write(&[unit])
+                    .sections
+                    .iter()
+                    .filter_map(|(&id, data)| Some((DwarfSection::from_id(id)?, Arc::<[u8]>::from(data.as_slice()))))
+                    .collect(),
+                linker_names: Some(Arc::new(Names(asked.clone()))),
+                ..DebugSections::default()
+            };
+            let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
+            let at = image.runtime_address(FILE_BASE + 0x1004).expect("in the image");
+            let frames = image.symbolicate(at).expect("symbolicated").frames;
+            assert_eq!(frames[0].symbol.display_name(), expected);
+            assert_eq!(asked.load(Ordering::Relaxed), lookups, "{expected}");
+            assert!(image.function_index_cell().get().is_none(), "{expected}: the index was built");
+        }
     }
 }

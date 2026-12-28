@@ -365,6 +365,9 @@ pub struct DebugSections
     /// information, besides libraries: `dwarf` without any then lost it on the way. `false`
     /// when the format does not know.
     pub own_code: bool,
+    /// The names the linker recorded for the same code, for functions `dwarf` names without
+    /// their path. `None` when the format has none to offer.
+    pub linker_names: Option<Arc<dyn LinkerNames>>,
 }
 
 impl std::fmt::Debug for DebugSections
@@ -376,8 +379,27 @@ impl std::fmt::Debug for DebugSections
             .field("debug_frame", &self.debug_frame.is_some())
             .field("incomplete", &self.incomplete)
             .field("own_code", &self.own_code)
+            .field("linker_names", &self.linker_names.is_some())
             .finish()
     }
+}
+
+/// The names in the symbol table of a file with debug information
+/// ([`DebugSections::linker_names`]).
+///
+/// Debug information with line tables only names a function without its module and type
+/// (`work` for `my_crate::inner::work`); the linker's symbol for it has the whole path. The
+/// engine asks only about such functions, so an implementor reads the table when first
+/// asked, not when it opens the image. It is then asked often and keeps what it read: the
+/// answers for one image must not change.
+pub trait LinkerNames: Send + Sync
+{
+    /// Every name of the function that starts exactly at `address` (a link-time address, as in
+    /// the debug information), still mangled but without the decoration the format adds.
+    /// Functions with the same code can share an address and then all of them are named.
+    /// Empty without a symbol there, and always when the table can no longer be read or is
+    /// another build's.
+    fn names_at(&self, address: u64) -> Vec<String>;
 }
 
 /// A format's own per-function unwind table, as hints the unwinder applies before the

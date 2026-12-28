@@ -406,12 +406,13 @@ Contributors and agents often work in several git worktrees at once. [Worktrunk]
 
 ### Which Rust the recipes use
 
-Homebrew's `cargo` and `rustc` ignore `rust-toolchain.toml`, so with `/opt/homebrew/bin` first in `PATH` a bare `cargo test` uses Homebrew's Rust, not the pinned one. The `just` recipes that build or test do not: they read the version from `rust-toolchain.toml`, ask rustup for that toolchain's `bin` folder, put it first in `PATH` and export `RUSTUP_TOOLCHAIN`. Everything a recipe starts then gets the same compiler: Cargo, nextest, and the `cargo` or `rustc` that tests run by name.
+Homebrew's `cargo` and `rustc` ignore `rust-toolchain.toml`, so with `/opt/homebrew/bin` first in `PATH` a bare `cargo test` uses Homebrew's Rust, not the pinned one. The `just` recipes do not. When `just` loads, `scripts/toolchain.sh` reads the channel from `rust-toolchain.toml`, asks rustup (`rustup which`) for that toolchain's `bin` folder, and the `JustFile` puts it first in `PATH` and exports `RUSTUP_TOOLCHAIN`. Everything a recipe starts gets the same compiler: Cargo, nextest, and the `cargo` or `rustc` that tests run by name. Nothing is ever installed for you.
 
-- A recipe prints one line naming the toolchain when it is not the pinned one: rustup is missing, the pinned version is not installed (`rustup toolchain install <version> --profile minimal`; nothing is installed for you), or you chose another on purpose.
-- To use another toolchain on purpose, set `FERROS_TOOLCHAIN` to a rustup toolchain name: `FERROS_TOOLCHAIN=beta just test`. It must be installed. `just test-values`, `just corpus`, `just generated-check --toolchain` and the fuzz recipe take their own toolchain and are unaffected.
-- CI is unchanged.
-- Outside `just`, use `cargo +<version>` or run in a shell where rustup's `cargo` comes first. Nothing here changes or removes Homebrew's Rust or your shell setup.
+- **Not the pinned one, said once:** when a recipe will not use the pinned toolchain, it prints one `toolchain:` line on stderr naming what runs instead.
+- **Not installed, or no rustup:** the line says so, and the recipe carries on with whichever `cargo` is first in `PATH`, which may be Homebrew's. It does not stop. This also applies to a `FERROS_TOOLCHAIN` that is not installed. Install the pinned one with `just install-rust` (or `rustup toolchain install <version> --profile minimal`) and run again.
+- **Another toolchain on purpose:** set `FERROS_TOOLCHAIN` to an installed rustup toolchain name, for example `FERROS_TOOLCHAIN=beta just test`. The line names it. Homebrew's Rust on purpose: `rustup toolchain link homebrew /opt/homebrew`, then `FERROS_TOOLCHAIN=homebrew just test`. `just test-values`, `just corpus`, `just generated-check --toolchain` and the fuzz recipe take their own toolchains and are unaffected.
+- **CI:** with `CI` set the script changes nothing; CI installs the pinned toolchain itself.
+- Outside `just`, use `cargo +<version>` or a shell where rustup's `cargo` comes first. Nothing here changes or removes Homebrew's Rust or your shell setup.
 - Tests that run `cargo` or `rustc` (`crates/ferros-tests`) take the choice from `PATH` and `RUSTUP_TOOLCHAIN`; a helper that builds in a temporary folder has no `rust-toolchain.toml` there, so it depends on `RUSTUP_TOOLCHAIN`. Do not hard-code a version in a test.
 
 <a id="compile-permits"></a>

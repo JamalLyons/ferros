@@ -651,6 +651,14 @@ fn an_mcp_client_sees_why_the_program_crashed()
             assert!(stop["stopped"].get("stack_overflow").is_none(), "{stop}");
             client.call_ok("quit", &json!({}));
 
+            // Both views have the two addresses to compare after a call through a bad pointer.
+            let faults = fixture!("soft_faults");
+            client.call_ok("launch", &json!({"program": faults.path(), "args": ["--jump-null"]}));
+            let stop = client.call_ok("continue", &json!({"view": view}));
+            assert_eq!(stop["stopped"]["fault_address"], "0x0", "{stop}");
+            assert_eq!(stop["stopped"]["pc"], "0x0", "{stop}");
+            client.call_ok("quit", &json!({}));
+
             client.call_ok(
                 "launch",
                 &json!({"program": fixture!("crashes").path(), "args": ["--overflow"]}),

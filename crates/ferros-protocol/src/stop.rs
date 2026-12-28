@@ -93,34 +93,38 @@ pub fn describe_signal(signal: i32, name: Option<&str>) -> String
     }
 }
 
-/// A fault in words, without the address of the code: `stack overflow: ...`, `memory access
-/// fault: cannot access address 0x8, where there is no memory`, or the name of `kind` when no
-/// address is known.
+/// The fault of `stop` in words, without the address of the code unless that is what the
+/// program could not access: `stack overflow: ...`, `memory access fault: cannot access address
+/// 0x8, where there is no memory`, or the name of its kind when no address is known.
 #[must_use]
-pub fn describe_fault(
-    kind: Option<&FaultKind>,
-    address: Option<HexAddress>,
-    cause: Option<&FaultCause>,
-    stack_overflow: bool,
-) -> String
+pub fn describe_fault(stop: &Stop) -> String
 {
-    if stack_overflow {
-        return match address {
+    let cause = stop.fault_cause.as_ref();
+    if stop.stack_overflow {
+        return match stop.fault_address {
             Some(address) => {
                 format!("stack overflow: the thread used all of its stack and cannot access address {address} past its end")
             }
             None => "stack overflow: the thread used all of its stack".to_owned(),
         };
     }
-    let name = match kind {
+    let name = match stop.fault_kind {
         Some(FaultKind::MemoryAccess) => "memory access fault",
         Some(FaultKind::IllegalInstruction) => "illegal instruction",
         Some(FaultKind::Arithmetic) => "arithmetic fault",
         Some(FaultKind::Other | FaultKind::Unrecognized(_)) | None => "fault",
     };
-    let Some(address) = address else {
+    let Some(address) = stop.fault_address else {
         return name.to_owned();
     };
+    if stop.ran_outside_code() {
+        let why = match cause {
+            Some(FaultCause::Unmapped) => ", where there is no memory",
+            Some(FaultCause::NotPermitted) => ", in memory that does not allow it",
+            _ => "",
+        };
+        return format!("{name}: the program tried to run code at address {address}{why}");
+    }
     match cause {
         Some(FaultCause::Unmapped) => format!("{name}: cannot access address {address}, where there is no memory"),
         Some(FaultCause::NotPermitted) => {
@@ -524,6 +528,14 @@ impl Stop
             self.suppressed = Some(suppressed);
         }
         self
+    }
+
+    /// Whether the address a fault could not access is the thread's own pc: the program went to
+    /// an address that holds no code it may run.
+    #[must_use]
+    pub fn ran_outside_code(&self) -> bool
+    {
+        self.fault_address.is_some() && self.fault_address == self.pc && !self.stack_overflow
     }
 
     /// Name `signal` with `names`.

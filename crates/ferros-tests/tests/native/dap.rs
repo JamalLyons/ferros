@@ -606,6 +606,11 @@ fn a_crash_says_what_went_wrong()
                 "--overflow-thread",
                 "stack overflow: the thread used all of its stack and cannot access address 0x",
             ),
+            (
+                fixture!("soft_faults"),
+                "--jump-null",
+                "memory access fault: the program tried to run code at address 0x0, where there is no memory",
+            ),
             (fixture!("crashes"), "--abort", "signal 6 (SIGABRT)"),
         ];
         for (fixture, mode, expected) in cases {

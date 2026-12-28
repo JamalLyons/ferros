@@ -810,7 +810,19 @@ fn missing_variable_information_is_a_notice()
 fn stop_and_backtrace(t: &TestContext, built: &BadCall, args: &[&str]) -> (Stop, Vec<Frame>)
 {
     let commands = ["continue", "backtrace"];
-    let out = transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], args, &commands, None);
+    stop_and_frames(&transcript::launch_batch_with(
+        &t.tag(),
+        &built.fixture,
+        &["--json"],
+        args,
+        &commands,
+        None,
+    ))
+}
+
+/// The stop and the backtrace that a batch of `continue` and `backtrace` printed.
+fn stop_and_frames(out: &transcript::Transcript) -> (Stop, Vec<Frame>)
+{
     let (mut stop, mut frames) = (None, None);
     for message in parse_messages(&out.stdout) {
         if let Message::Response(response) = message {
@@ -915,5 +927,135 @@ fn a_jump_to_a_bad_address_names_no_wrong_place()
                 assert!(frames[0].selected, "{context}");
             }
         }
+    });
+}
+
+/// The places of the program's own frames among `frames`.
+fn own_places(frames: &[Frame]) -> Vec<(String, u32)>
+{
+    frames
+        .iter()
+        .filter(|frame| frame.function.as_deref().is_some_and(|name| name.starts_with("app::")))
+        .map(|frame| {
+            let line = frame.location.as_ref().and_then(|location| location.line);
+            place(frame.function.as_deref(), line)
+        })
+        .collect()
+}
+
+/// What the program passes a bad pointer to, which is the marker of its line, and the sizes.
+const LIBRARY_CALLS: &[(&str, &[&str])] = &[
+    ("copy_to", &["8", "100", "1000"]),
+    ("copy_from", &["8", "100", "1000"]),
+    ("fill", &["8", "100", "1000"]),
+    ("zero", &["8", "100", "1000"]),
+    ("memcmp_first", &["8", "1000"]),
+    ("memcmp_second", &["8", "1000"]),
+    ("strcmp_first", &["8"]),
+    ("strcmp_second", &["8"]),
+    ("strlen", &["8"]),
+    ("snprintf", &["100"]),
+];
+
+/// Issue #1401: a crash inside a library function is reported at the line of the program that
+/// called it. Functions such as `memcpy` have no frame and branch before they touch memory, so
+/// the frame-pointer chain leaves their caller out.
+#[test]
+fn a_bad_pointer_in_a_library_call_is_reported_at_the_call()
+{
+    run(|t| {
+        for opt_level in ["0", "3"] {
+            let built = BadCall::build_memory(t, opt_level);
+            for (what, sizes) in LIBRARY_CALLS {
+                for size in *sizes {
+                    let (stop, frames) = stop_and_backtrace(t, &built, &[what, size]);
+                    let context = describe(&stop, &frames);
+                    let location = stop.location.as_ref().expect(&context);
+                    let call = ("app::work".to_owned(), built.line(what));
+                    assert_eq!(place(location.function.as_deref(), location.line), call, "{context}");
+                    let own = own_places(&frames);
+                    let main = ("app::main".to_owned(), built.line("call_work"));
+                    assert_eq!((&own[0], &own[1..]), (&call, std::slice::from_ref(&main)), "{context}");
+                    let selected = frames.iter().find(|frame| frame.selected).expect(&context);
+                    assert_eq!(selected.function.as_deref(), Some("app::work"), "{context}");
+                }
+            }
+            let (stop, frames) = stop_and_backtrace(t, &built, &["in_main", "100"]);
+            let context = describe(&stop, &frames);
+            assert_eq!(
+                own_places(&frames),
+                [("app::main".to_owned(), built.line("in_main"))],
+                "{context}"
+            );
+            assert_eq!(
+                stop.location.and_then(|location| location.line),
+                Some(built.line("in_main")),
+                "{context}"
+            );
+        }
+    });
+}
+
+/// The program's frames in a crash in its leaf: function and marker.
+const LEAF_CRASH: &[(&str, &str)] = &[("app::sum", "sum"), ("app::work", "call_sum"), ("app::main", "call_work")];
+
+/// Issue #1401: a crash in a leaf of the program keeps its callers; one in generated code,
+/// where nothing says who called, names no place rather than a wrong one.
+#[test]
+fn a_crash_states_no_place_that_is_not_certain()
+{
+    run(|t| {
+        for opt_level in ["0", "3"] {
+            let built = BadCall::build_memory(t, opt_level);
+            let (stop, frames) = stop_and_backtrace(t, &built, &["sum", "100"]);
+            let context = describe(&stop, &frames);
+            let expected: Vec<_> = LEAF_CRASH
+                .iter()
+                .map(|(function, marker)| ((*function).to_owned(), built.line(marker)))
+                .collect();
+            assert_eq!(own_places(&frames), expected, "{context}");
+            assert_eq!(
+                stop.location.and_then(|location| location.line),
+                Some(built.line("sum")),
+                "{context}"
+            );
+
+            let (stop, frames) = stop_and_backtrace(t, &built, &["generated", "8"]);
+            let context = describe(&stop, &frames);
+            assert_eq!(stop.fault_address, Some(HexAddress(0x1000)), "{context}");
+            assert_eq!(stop.location, None, "{context}");
+            assert!(frames[0].selected && frames.len() > 1, "{context}");
+        }
+    });
+}
+
+/// Issue #1401: a call to a weak function that no library has goes through a stub and is
+/// reported at the call. A jump out of a function that still has its frame is no tail call:
+/// the frame is listed once, and the stop names no place.
+#[test]
+fn a_stub_is_seen_through_and_a_jump_is_no_call()
+{
+    run(|t| {
+        let fixture = fixture!("soft_faults");
+        let crash = |mode: &str| {
+            let commands = ["continue", "backtrace"];
+            stop_and_frames(&transcript::launch_batch_with(
+                &t.tag(),
+                &fixture,
+                &["--json"],
+                &[mode],
+                &commands,
+                None,
+            ))
+        };
+        let (stop, frames) = crash("--missing-function");
+        let line = fixture.marker_line("call_missing");
+        assert_eq!(stop.location.and_then(|location| location.line), Some(line), "{frames:?}");
+        assert_eq!(frames[1].function.as_deref(), Some("crash"), "{frames:?}");
+
+        let (stop, frames) = crash("--bad-goto");
+        assert_eq!(stop.location, None, "{frames:?}");
+        let functions: Vec<_> = frames[..3].iter().map(|frame| frame.function.as_deref()).collect();
+        assert_eq!(functions, [None, Some("crash"), Some("main")], "{frames:?}");
     });
 }

@@ -13,7 +13,7 @@ use crate::objfile::{ImageProbe, MappedSymbols, ObjectFormat, TargetMemory};
 use crate::runtime::MemoryAccess;
 use crate::symbols::Symbolication;
 use crate::symbols::demangle::make_symbol_name;
-use crate::symbols::unwind::StackUnwinder;
+use crate::symbols::unwind::{FunctionRanges, StackUnwinder};
 use crate::types::{Address, FrameRegisters, MemoryRegion, StackFrame, StackTrace, SymbolName, SymbolSource, ThreadId};
 
 /// Cached stack trace for one thread within a single stop.
@@ -265,12 +265,12 @@ impl Session
         // Missing symbols never prevent returning raw stack frames.
         self.load_symbols_for_frame(registers.pc);
         let arch = self.arch()?;
-        // Function starts from symbol tables for frames stopped at an instruction (not a
-        // return address) in code outside every loaded image; see "Code outside loaded
+        // Functions from symbol tables for frames stopped at an instruction (not a return
+        // address) in code without debug information; see "Code outside loaded
         // images" in `symbols/unwind/`.
-        let mut starts: HashMap<Address, Address> = HashMap::new();
-        if let Some(start) = self.outside_image_function_start(registers.pc) {
-            starts.insert(registers.pc, start);
+        let mut functions = FunctionRanges::new();
+        if let Some(function) = self.undescribed_function(registers.pc) {
+            functions.insert(registers.pc, function);
         }
         // Each pass repeats only after a successful load, which marks one live image as
         // loaded, or after a new function start for a pc, of which a trace has at most one
@@ -284,7 +284,7 @@ impl Session
                 let memory = BackendMemory::new(self.backend.as_mut(), traps);
                 StackUnwinder::new(&*arch, &self.symbols, &memory)
                     .with_runtime(self.runtime.as_ref())
-                    .with_function_starts(&starts)
+                    .with_functions(&functions)
                     .unwind_stack(thread, &registers, max_frames)?
             };
             let mut added = false;
@@ -296,10 +296,10 @@ impl Session
                 // A frame looked up at its own pc was stopped there (innermost, or
                 // interrupted by a signal), so its function's prologue can be analysed.
                 if lookup == frame.pc
-                    && !starts.contains_key(&frame.pc)
-                    && let Some(start) = self.outside_image_function_start(frame.pc)
+                    && !functions.contains_key(&frame.pc)
+                    && let Some(function) = self.undescribed_function(frame.pc)
                 {
-                    starts.insert(frame.pc, start);
+                    functions.insert(frame.pc, function);
                     added = true;
                 }
             }
@@ -309,17 +309,16 @@ impl Session
         }
     }
 
-    /// The start of the function containing `pc` from a listed image's mapped symbol
-    /// table, when `pc` is in no image the symbol cache loaded (whose own unwind
-    /// information applies instead).
-    fn outside_image_function_start(&mut self, pc: Address) -> Option<Address>
+    /// The start and end of the function containing `pc` from a listed image's mapped symbol
+    /// table, when no debug information the symbol cache loaded describes it.
+    fn undescribed_function(&mut self, pc: Address) -> Option<(Address, Option<Address>)>
     {
-        if self.symbols.image_for_address(pc).is_some() {
+        if self.symbols.image_for_address(pc).is_some() && self.symbols.symbolicate(pc).is_some() {
             return None;
         }
         // Reads the table and the index, as naming the frame will.
         self.listed_symbol_table_name(pc, SymbolMatch::Containing).0??;
-        self.listed_function_start(pc)
+        self.listed_function(pc)
     }
 
     /// The symbol-table name of the function containing `pc` in a listed image, and the
@@ -327,12 +326,12 @@ impl Session
     pub(super) fn symbol_table_function(&mut self, pc: Address) -> Option<(SymbolName, Address)>
     {
         let name = self.listed_symbol_table_name(pc, SymbolMatch::Containing).0??;
-        Some((name, self.listed_function_start(pc)?))
+        Some((name, self.listed_function(pc)?.0))
     }
 
-    /// The start of the symbol-table function containing `pc`, from the listed image
-    /// whose table and index a lookup already read.
-    fn listed_function_start(&self, pc: Address) -> Option<Address>
+    /// The start of the symbol-table function containing `pc` and of the next function, from
+    /// the listed image whose table and index a lookup already read.
+    fn listed_function(&self, pc: Address) -> Option<(Address, Option<Address>)>
     {
         let entry = self
             .loaded_images
@@ -341,12 +340,14 @@ impl Session
             .find(|entry| entry.symbols.contains(pc))?;
         let index = entry.index.as_ref()?;
         let key = index.lookup(pc)?;
-        index
+        let start = index
             .symbols()
             .take_while(|&(start, _)| start <= pc)
             .filter(|&(_, found)| found == key)
             .last()
-            .map(|(start, _)| start)
+            .map(|(start, _)| start)?;
+        let next = index.symbols().map(|(start, _)| start).find(|&start| start > pc);
+        Some((start, next))
     }
 
     /// Name each physical frame that has no DWARF symbol from its image's symbol table.

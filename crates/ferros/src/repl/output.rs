@@ -36,8 +36,8 @@ use ferros_protocol::payloads::{
 use ferros_protocol::stop::{describe_fault, describe_signal};
 use ferros_protocol::{
     AsyncBacktrace, AsyncFrame, AsyncTaskChains, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation,
-    BreakpointSite, CoroutineState, Disassembly, FaultCause, Frame, FrameKind, HexAddress, ResponseData, SourcePosition,
-    Stop, StopReason, Variable, Watchpoint,
+    BreakpointSite, CoroutineState, Disassembly, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
+    StopReason, Variable, Watchpoint,
 };
 
 use crate::notices;
@@ -633,21 +633,9 @@ fn signal_text(stop: &Stop) -> String
 /// known, told apart from the address of the code that used it.
 fn fault_head(stop: &Stop) -> String
 {
-    let fault = describe_fault(
-        stop.fault_kind.as_ref(),
-        stop.fault_address,
-        stop.fault_cause.as_ref(),
-        stop.stack_overflow,
-    );
+    let fault = describe_fault(stop);
     match (stop.pc, stop.fault_address) {
-        (Some(pc), Some(address)) if pc == address && !stop.stack_overflow => {
-            let why = match &stop.fault_cause {
-                Some(FaultCause::Unmapped) => ", where there is no memory",
-                Some(FaultCause::NotPermitted) => ", in memory that does not allow it",
-                _ => "",
-            };
-            format!("stopped: memory access fault: the program tried to run code at address {address}{why}")
-        }
+        _ if stop.ran_outside_code() => format!("stopped: {fault}"),
         (Some(pc), None) => format!("stopped: {fault} in the code at {pc}"),
         (Some(pc), Some(_)) => format!("stopped: {fault}, from the code at {pc}"),
         (None, _) => format!("stopped: {fault}"),
@@ -1428,7 +1416,7 @@ mod tests
     #[test]
     fn faults_tell_the_bad_address_from_the_code_address()
     {
-        use ferros_protocol::FaultKind;
+        use ferros_protocol::{FaultCause, FaultKind};
         const HINT: &str = "'continue' tries the same instruction again and usually stops here again";
         type Case = (Option<u64>, Option<u64>, Option<FaultCause>, &'static str);
         const CASES: &[Case] = &[

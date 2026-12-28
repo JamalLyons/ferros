@@ -74,6 +74,20 @@ struct PhysicalFrame
     /// Exclusive end of the logical frames produced for this physical frame.
     logical_end: usize,
     registers: FrameRegisters,
+    caller: CallerProof,
+}
+
+/// Why the frame after a physical frame is believed to be its caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallerProof
+{
+    /// The frame's unwind information or instructions say so.
+    Certain,
+    /// The frame-pointer chain says so, which is enough if the frame has a name: then it is
+    /// in a system library, whose functions keep frame records.
+    IfNamed,
+    /// Nothing but the frame-pointer chain, or there is no caller.
+    None,
 }
 
 impl StackTrace
@@ -100,12 +114,38 @@ impl StackTrace
         self.lookups.get(index).copied()
     }
 
-    pub(crate) fn record_physical_frame(&mut self, lookup: Address, registers: FrameRegisters)
+    /// How many frames, innermost first, are certain to be a gapless part of the stack. After
+    /// them the trace rests on a frame-pointer chain that nothing confirmed, so a function
+    /// can be missing and a later frame is not known to be the one that made the call.
+    pub fn certain_frames(&self) -> usize
+    {
+        let mut start = 0;
+        for physical in &self.physical_frames {
+            let named = || {
+                self.frames
+                    .get(start..physical.logical_end)
+                    .is_some_and(|frames| frames.iter().any(|frame| frame.symbol.is_some()))
+            };
+            let certain = match physical.caller {
+                CallerProof::Certain => true,
+                CallerProof::IfNamed => named(),
+                CallerProof::None => false,
+            };
+            if !certain {
+                return physical.logical_end;
+            }
+            start = physical.logical_end;
+        }
+        self.frames.len()
+    }
+
+    pub(crate) fn record_physical_frame(&mut self, lookup: Address, registers: FrameRegisters, caller: CallerProof)
     {
         self.lookups.resize(self.frames.len(), lookup);
         self.physical_frames.push(PhysicalFrame {
             logical_end: self.frames.len(),
             registers,
+            caller,
         });
     }
 

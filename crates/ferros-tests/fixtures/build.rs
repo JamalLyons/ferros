@@ -19,7 +19,10 @@ static SOURCES: [(&str, &[&str], &str); 7] = [
 ];
 
 /// Extra linker arguments Cargo passes for individual fixtures.
-const FIXTURE_LINK_ARGS: &[(&str, &str)] = &[];
+const FIXTURE_LINK_ARGS: &[(&str, &str)] = &[
+    // `ferros_missing_function` is in no library.
+    ("soft_faults", "-Wl,-U,_ferros_missing_function"),
+];
 
 fn main()
 {

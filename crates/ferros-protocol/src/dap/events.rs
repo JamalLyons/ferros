@@ -4,11 +4,11 @@
 //! them and [`ThreadId`] without loss (the raw `u64` is reinterpreted, never truncated).
 
 use ferros_controller::{Output, OutputStream};
-use ferros_core::{StopEvent, ThreadId};
+use ferros_core::{Address, StopEvent, ThreadId};
 use serde::{Deserialize, Serialize};
 
 use crate::hex::HexAddress;
-use crate::stop::{FaultCause, FaultKind, SignalNames, describe_fault, describe_signal};
+use crate::stop::{SignalNames, Stop, describe_fault, describe_signal};
 
 /// The DAP id of `thread`: its raw value reinterpreted as `i64`.
 #[must_use]
@@ -92,9 +92,10 @@ impl StoppedEventBody
     /// (those end the session: `exited` and `terminated`). The mapping is the one in
     /// `docs/design/interface-layer.md`: a signal or fault is an `exception` whose `text`
     /// names it, an interrupt is a `pause`, a replaced program is `exec`, and any other stop is a `pause` carrying the
-    /// raw reason. `signals` names the signal.
+    /// raw reason. `signals` names the signal, and
+    /// `pc` is the thread's.
     #[must_use]
-    pub fn from_stop(event: &StopEvent, signals: SignalNames) -> Option<Self>
+    pub fn from_stop(event: &StopEvent, signals: SignalNames, pc: Option<Address>) -> Option<Self>
     {
         let (reason, text) = match event {
             StopEvent::Breakpoint { .. } => (StoppedReason::Breakpoint, None),
@@ -108,26 +109,18 @@ impl StoppedEventBody
             StopEvent::SingleStep { .. } => (StoppedReason::Step, None),
             StopEvent::Watchpoint { .. } => (StoppedReason::DataBreakpoint, None),
             StopEvent::Signal { signal, .. } => (StoppedReason::Exception, Some(describe_signal(*signal, signals(*signal)))),
-            StopEvent::Fault {
-                kind,
-                detail,
-                address,
-                cause,
-                stack_overflow,
-                ..
-            } => {
-                let mut text = describe_fault(
-                    Some(&FaultKind::from(*kind)),
-                    address.map(HexAddress::from),
-                    cause.and_then(FaultCause::from_core).as_ref(),
-                    *stack_overflow,
-                );
+            StopEvent::Fault { kind, detail, .. } => {
+                let stop = Stop {
+                    pc: pc.map(HexAddress::from),
+                    ..Stop::from(event)
+                };
+                let mut text = describe_fault(&stop);
                 // The operating system's own words, for a fault the text says nothing more about.
                 let plain = matches!(
                     kind,
                     ferros_core::FaultKind::IllegalInstruction | ferros_core::FaultKind::Arithmetic
                 );
-                if address.is_none() && !plain && !detail.is_empty() {
+                if stop.fault_address.is_none() && !plain && !detail.is_empty() {
                     text = format!("{text}: {detail}");
                 }
                 (StoppedReason::Exception, Some(text))

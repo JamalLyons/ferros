@@ -9,16 +9,14 @@
 //! instructions must show how the thread got there ([`Cursor`]'s registers are untouched):
 //!
 //! - the instruction before the return address is `blr xN`, and `xN` holds the pc; or
-//! - it is `bl f`, and `f` ends in `br xN` with the pc in `xN`: `f` made the call as its last
-//!   act (a tail call), and has no frame any more. The caller of `f` is then the caller.
+//! - it is `bl f`, and `f` reaches a `br xN` with the pc in `xN` and without a frame: a tail
+//!   call, or the stub of a function in a library that is missing. The caller of `f` is then
+//!   the caller. A jump out of a function that still has its frame proves nothing.
 
 use super::{Cursor, MemoryAccess, StackUnwinder, UnwindStep};
-use crate::arch::Arm64;
 use crate::arch::arm64_branch::{Branch, branch};
+use crate::arch::{Arm64, arm64_flow};
 use crate::types::{Address, Architecture};
-
-/// Most instructions of a function searched for its tail call.
-const TAIL_CALL_LIMIT: u64 = 4096;
 
 impl<M: MemoryAccess> StackUnwinder<'_, M>
 {
@@ -66,32 +64,37 @@ impl<M: MemoryAccess> StackUnwinder<'_, M>
         value.is_some_and(|value| self.arch.strip_pointer_auth(Address::new(value)) == cursor.regs.pc)
     }
 
-    /// Whether the function that starts at `function` has a jump through a register that
-    /// holds the pc. `false` when the function's end is not known.
+    /// Whether the function that starts at `function` jumps, having no frame, through a register
+    /// that holds the pc, and never does so with a frame.
     fn tail_calls_pc(&self, cursor: &Cursor, function: Address) -> bool
     {
-        let Some(image) = self.symbols.image_for_address(function) else {
+        let read = |address| self.memory.read_u32(Address::new(address)).ok();
+        let Some(flow) = arm64_flow::explore(function.value(), self.function_end(function).map(Address::value), read) else {
             return false;
         };
-        let (Some(start), Ok(index)) = (image.file_address(function), image.function_index()) else {
-            return false;
-        };
+        let mut states = flow
+            .jumps
+            .iter()
+            .filter(|&&(_, register)| self.holds_pc(cursor, register))
+            .flat_map(|&(at, _)| flow.at(at))
+            .peekable();
+        states.peek().is_some() && states.all(|state| state.has_no_frame())
+    }
+
+    /// The start of the function after the one that starts at `function`, from debug
+    /// information.
+    pub(super) fn function_end(&self, function: Address) -> Option<Address>
+    {
+        let image = self.symbols.image_for_address(function)?;
+        let start = image.file_address(function)?;
+        let index = image.function_index().ok()?;
         let starts = index.starts();
         let next = starts.partition_point(|&other| other <= start);
         // The function itself must be known too, or `next` may belong to another one.
-        if next.checked_sub(1).and_then(|at| starts.get(at)) != Some(&start) {
-            return false;
+        if starts.get(next.checked_sub(1)?) != Some(&start) {
+            return None;
         }
-        let Some(size) = starts.get(next).map(|end| end - start) else {
-            return false;
-        };
-        (0..(size / 4).min(TAIL_CALL_LIMIT)).any(|index| {
-            let instruction = self.memory.read_u32(Address::new(function.value() + index * 4));
-            matches!(
-                instruction.ok().and_then(branch),
-                Some(Branch::JumpRegister(register)) if self.holds_pc(cursor, register)
-            )
-        })
+        image.runtime_address(*starts.get(next)?)
     }
 }
 

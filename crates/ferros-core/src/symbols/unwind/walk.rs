@@ -35,6 +35,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             next,
             known: cursor.known & unchanged,
             status: FrameStatus::CfiFallback,
+            certain: true,
         })
     }
 
@@ -52,6 +53,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             next,
             known: cursor.known & self.arch.callee_saved_register_mask(),
             status: FrameStatus::CfiFallback,
+            certain: true,
         })
     }
 
@@ -64,7 +66,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         if cursor.is_caller {
             return None;
         }
-        let start = *self.function_starts?.get(&cursor.regs.pc)?;
+        let (start, _) = *self.functions?.get(&cursor.regs.pc)?;
         if start == cursor.regs.pc {
             self.entry_step(cursor)
         } else {
@@ -155,6 +157,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             next,
             known: caller.known & self.arch.callee_saved_register_mask(),
             status: FrameStatus::InstructionAnalysis,
+            certain: true,
         })
     }
 
@@ -188,6 +191,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             next,
             known: FRAME_POINTER,
             status: FrameStatus::CfiFallback,
+            certain: false,
         })
     }
 
@@ -195,6 +199,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     pub(super) fn frame_record_step(&self, cursor: &Cursor, saved: SavedRegisterSlots) -> Option<UnwindStep>
     {
         let mut step = self.frame_pointer_step(cursor)?;
+        step.certain = true;
         self.restore_saved_registers(cursor, cursor.regs.fp.value(), saved, &mut step);
         Some(step)
     }
@@ -277,6 +282,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             next,
             known: ALL_GENERAL,
             status: FrameStatus::Complete,
+            certain: true,
         };
         if on_alternate_stack {
             self.accept_alternate_stack(step)

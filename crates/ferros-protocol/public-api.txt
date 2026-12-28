@@ -332,7 +332,7 @@ pub ferros_protocol::dap::events::StoppedEventBody::text: core::option::Option<a
 pub ferros_protocol::dap::events::StoppedEventBody::thread_id: core::option::Option<i64>
 impl ferros_protocol::dap::events::StoppedEventBody
 pub fn ferros_protocol::dap::events::StoppedEventBody::entry(core::option::Option<ferros_core::types::process::ThreadId>) -> Self
-pub fn ferros_protocol::dap::events::StoppedEventBody::from_stop(&ferros_core::backend::types::StopEvent, ferros_protocol::stop::SignalNames) -> core::option::Option<Self>
+pub fn ferros_protocol::dap::events::StoppedEventBody::from_stop(&ferros_core::backend::types::StopEvent, ferros_protocol::stop::SignalNames, core::option::Option<ferros_core::types::address::Address>) -> core::option::Option<Self>
 pub struct ferros_protocol::dap::events::Thread
 pub ferros_protocol::dap::events::Thread::id: i64
 pub ferros_protocol::dap::events::Thread::name: alloc::string::String
@@ -695,7 +695,7 @@ pub ferros_protocol::dap::StoppedEventBody::text: core::option::Option<alloc::st
 pub ferros_protocol::dap::StoppedEventBody::thread_id: core::option::Option<i64>
 impl ferros_protocol::dap::events::StoppedEventBody
 pub fn ferros_protocol::dap::events::StoppedEventBody::entry(core::option::Option<ferros_core::types::process::ThreadId>) -> Self
-pub fn ferros_protocol::dap::events::StoppedEventBody::from_stop(&ferros_core::backend::types::StopEvent, ferros_protocol::stop::SignalNames) -> core::option::Option<Self>
+pub fn ferros_protocol::dap::events::StoppedEventBody::from_stop(&ferros_core::backend::types::StopEvent, ferros_protocol::stop::SignalNames, core::option::Option<ferros_core::types::address::Address>) -> core::option::Option<Self>
 pub struct ferros_protocol::dap::TerminateArguments
 pub ferros_protocol::dap::TerminateArguments::restart: core::option::Option<bool>
 pub struct ferros_protocol::dap::Thread
@@ -1538,6 +1538,7 @@ pub ferros_protocol::stop::Stop::watchpoint: core::option::Option<ferros_protoco
 impl ferros_protocol::stop::Stop
 pub fn ferros_protocol::stop::Stop::add_notices(&mut self, &[ferros_controller::notices::Notice])
 pub fn ferros_protocol::stop::Stop::new(ferros_protocol::stop::StopReason) -> Self
+pub fn ferros_protocol::stop::Stop::ran_outside_code(&self) -> bool
 pub fn ferros_protocol::stop::Stop::with_details(self, &ferros_controller::inspect::StopDetails) -> Self
 pub fn ferros_protocol::stop::Stop::with_signal_name(self, ferros_protocol::stop::SignalNames) -> Self
 pub fn ferros_protocol::stop::Stop::with_source_line(self, core::option::Option<&str>) -> Self
@@ -1566,7 +1567,7 @@ pub ferros_protocol::stop::StopBundle::operands: core::option::Option<alloc::vec
 pub ferros_protocol::stop::StopBundle::pins: core::option::Option<alloc::vec::Vec<ferros_protocol::payloads::PinnedValue>>
 impl ferros_protocol::stop::StopBundle
 pub fn ferros_protocol::stop::StopBundle::is_empty(&self) -> bool
-pub fn ferros_protocol::stop::describe_fault(core::option::Option<&ferros_protocol::stop::FaultKind>, core::option::Option<ferros_protocol::hex::HexAddress>, core::option::Option<&ferros_protocol::stop::FaultCause>, bool) -> alloc::string::String
+pub fn ferros_protocol::stop::describe_fault(&ferros_protocol::stop::Stop) -> alloc::string::String
 pub fn ferros_protocol::stop::describe_signal(i32, core::option::Option<&str>) -> alloc::string::String
 pub type ferros_protocol::stop::SignalNames = fn(i32) -> core::option::Option<&'static str>
 pub mod ferros_protocol::variable
@@ -2102,6 +2103,7 @@ pub ferros_protocol::Stop::watchpoint: core::option::Option<ferros_protocol::wat
 impl ferros_protocol::stop::Stop
 pub fn ferros_protocol::stop::Stop::add_notices(&mut self, &[ferros_controller::notices::Notice])
 pub fn ferros_protocol::stop::Stop::new(ferros_protocol::stop::StopReason) -> Self
+pub fn ferros_protocol::stop::Stop::ran_outside_code(&self) -> bool
 pub fn ferros_protocol::stop::Stop::with_details(self, &ferros_controller::inspect::StopDetails) -> Self
 pub fn ferros_protocol::stop::Stop::with_signal_name(self, ferros_protocol::stop::SignalNames) -> Self
 pub fn ferros_protocol::stop::Stop::with_source_line(self, core::option::Option<&str>) -> Self

@@ -6,7 +6,7 @@
 //! session and value types such as [`LogicalBreakpoint`],
 //! [`StackFrame`](ferros_core::types::StackFrame) and [`ValueNode`]).
 
-use ferros_core::backend::{FaultKind, StopEvent, WatchAccess};
+use ferros_core::backend::{StopEvent, WatchAccess};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{
     BreakpointHit, BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, NoVariableInfo, Session,
@@ -504,7 +504,7 @@ pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
     }
     if let StopEvent::Interrupted { thread: Some(thread) } | StopEvent::Fault { thread, .. } = event {
         let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
-        let (frame_index, position) = stopped_position(session, event, *thread, pc);
+        let (frame_index, position) = user_position(session, *thread, pc);
         if let Some(index) = frame_index {
             if let Err(error) = session.select_frame(index) {
                 tracing::debug!("no frame selected for the stop's user frame: {error}");
@@ -585,7 +585,7 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> (StopDet
         },
         StopEvent::Interrupted { thread: Some(thread) } | StopEvent::Fault { thread, .. } => {
             let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
-            let (frame_index, position) = stopped_position(session, event, *thread, pc);
+            let (frame_index, position) = user_position(session, *thread, pc);
             frame_pc = frame_index.and_then(|index| pc_of_frame(session, *thread, index));
             StopDetails {
                 pc,
@@ -610,34 +610,10 @@ fn pc_of_frame(session: &mut Session, thread: ThreadId, index: usize) -> Option<
     frames.get(index).map(|frame| frame.pc)
 }
 
-/// The source position of an interrupt or fault: [`user_position`], unless the thread is at an
-/// address it could not run code at and the function that sent it there is not known. The
-/// frames that are known are then further out, and a line of one of them would be wrong.
-fn stopped_position(
-    session: &mut Session,
-    event: &StopEvent,
-    thread: ThreadId,
-    pc: Option<Address>,
-) -> (Option<usize>, SourcePosition)
-{
-    if let StopEvent::Fault { kind, address, .. } = event {
-        let frames = session.stack_trace_for(thread, 2).unwrap_or_default();
-        // Constants can share an image's executable memory, where running them fails later.
-        let no_function = frames.first().is_none_or(|frame| frame.symbol.is_none());
-        let ran_data = *kind == FaultKind::IllegalInstruction && no_function;
-        // A call that just happened leaves `sp` as it is; any other rule for finding a
-        // caller moves it.
-        let called = matches!(frames.as_slice(), [inner, outer] if inner.sp == outer.sp);
-        if (ran_data || (address.is_some() && *address == pc)) && !called {
-            return (None, SourcePosition::default());
-        }
-    }
-    user_position(session, thread, pc)
-}
-
 /// Best-effort source position for a thread that was interrupted or faulted: its own pc when that is user
 /// code, else the innermost user frame in its stack, else its pc's position (if any),
-/// else the innermost frame with a source location or symbol name.
+/// else the innermost frame with a source location or symbol name. Only the frames that are
+/// certain to have no gap before them count.
 fn user_position(session: &mut Session, thread: ThreadId, pc: Option<Address>) -> (Option<usize>, SourcePosition)
 {
     const MAX_INTERRUPT_FRAMES: usize = 64;
@@ -650,7 +626,9 @@ fn user_position(session: &mut Session, thread: ThreadId, pc: Option<Address>) -
         return (None, position.clone());
     }
 
-    if let Ok(frames) = session.stack_trace_for(thread, MAX_INTERRUPT_FRAMES) {
+    if let Ok(trace) = session.stack_trace_with_registers_for(thread, MAX_INTERRUPT_FRAMES) {
+        // A frame after a gap is not the one that made the call, and its line would be wrong.
+        let frames = &trace.frames()[..trace.certain_frames()];
         if let Some(frame) = frames.iter().find(|frame| frame.origin() == FrameOrigin::User) {
             return (Some(frame.index), frame_position(frame));
         }

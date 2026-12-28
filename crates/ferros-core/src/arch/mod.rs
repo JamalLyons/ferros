@@ -21,6 +21,7 @@
 
 mod arm64;
 pub(crate) mod arm64_branch;
+pub(crate) mod arm64_flow;
 pub(crate) mod arm64_frame;
 mod x86_64;
 

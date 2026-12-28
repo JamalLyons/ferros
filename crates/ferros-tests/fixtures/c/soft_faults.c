@@ -10,6 +10,10 @@
 // - `--null-read`: a load from address 0.
 // - `--write-read-only`: a store to a string literal, which is mapped read-only.
 // - `--jump-null`: a call through a null function pointer.
+// - `--missing-function`: a call to a weak function that no library has (marker
+//   `call_missing`), which goes through a stub without debug information.
+// - `--bad-goto`: a jump, not a call, to an address without code by `bad_goto`, which has a
+//   frame (marker `call_goto` in its caller).
 // - `--undefined-instruction`: an instruction the processor cannot run.
 // - `--large-frames`: `large_frames` calls itself until its stack is used up. Its frame is
 //   larger than a page, so the compiler's stack check finds the end of the stack.
@@ -211,6 +215,19 @@ static volatile char *stack_end(void)
     return (volatile char *)pthread_get_stackaddr_np(self) - pthread_get_stacksize_np(self);
 }
 
+extern void ferros_missing_function(void) __attribute__((weak_import));
+
+__attribute__((noinline)) static int bad_goto(void *volatile target)
+{
+    // The call makes the compiler build a frame record.
+    if (target == 0) {
+        return *stack_end();
+    }
+    goto *target;
+here:
+    return target == &&here;
+}
+
 __attribute__((noinline)) static int write_guard_deep(volatile char *end)
 {
     volatile char frame[64];
@@ -252,6 +269,13 @@ static int crash(const char *mode)
         void (*volatile function)(void) = 0;
         function();
         return 0;
+    }
+    if (strcmp(mode, "--missing-function") == 0) {
+        ferros_missing_function(); // BREAK: call_missing
+        return 0;
+    }
+    if (strcmp(mode, "--bad-goto") == 0) {
+        return bad_goto((void *)0x500000000); // BREAK: call_goto
     }
     if (strcmp(mode, "--undefined-instruction") == 0) {
         __asm__ volatile("udf #0");

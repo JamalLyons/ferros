@@ -720,8 +720,14 @@ fn exception_info(server: &mut Server, request: &Request) -> Reply
         _ => return Err(format!("thread {} is not stopped at an exception", arguments.thread_id)),
     };
     let description = stop
-        .as_ref()
-        .and_then(|stop| StoppedEventBody::from_stop(stop, platform::signal_name))
+        .and_then(|stop| {
+            let pc = debuggee
+                .controller
+                .stop_details(stop.clone())
+                .ok()
+                .and_then(|details| details.pc);
+            StoppedEventBody::from_stop(&stop, platform::signal_name, pc)
+        })
         .and_then(|body| body.text);
     Ok(Some(to_value(ExceptionInfoResponseBody {
         exception_id: exception_id.to_owned(),

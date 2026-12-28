@@ -275,7 +275,7 @@ pub struct AgentStop
     /// The stopping thread (`full` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<u64>,
-    /// The pc at the stop (`full` only).
+    /// The pc at the stop (`full` only, and when it is the address a fault could not access).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pc: Option<HexAddress>,
     /// The logical breakpoint hit.
@@ -474,7 +474,7 @@ impl Stop
         let agent = AgentStop {
             reason: self.reason.clone(),
             thread_id: if options.full { self.thread_id } else { None },
-            pc: if options.full { self.pc } else { None },
+            pc: self.pc.filter(|_| options.full || self.ran_outside_code()),
             breakpoint_id: self.breakpoint_id,
             signal: self.signal,
             suppressed: self.suppressed,

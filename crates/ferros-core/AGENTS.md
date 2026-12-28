@@ -134,6 +134,7 @@ Sits above `values` and below `session`: a runtime reads the stopped program thr
 - `unwind/mod.rs`: stack unwinder (`StackUnwinder`, outer walk, and register helpers).
 - `unwind/cfi.rs`: DWARF CFI (`.eh_frame`, `.debug_frame`) evaluation.
 - `unwind/bad_call.rs`: the caller of a call through a bad function pointer, from the link register.
+- `unwind/proof.rs`: the innermost frame's caller when every path through its function agrees on it.
 - `unwind/walk.rs`: unwind hints, instruction analysis, frame-pointer chain, and signal trampolines.
 - `demangle.rs`: Rust and C++ demangling.
 
@@ -141,6 +142,7 @@ Sits above `values` and below `session`: a runtime reads the stopped program thr
 - `mod.rs`: instruction-set module root; `Arch::decode_instruction` and `DecodedInstruction`.
 - `arm64.rs`: arm64 instruction knowledge, and decoding through `exarmo-aarch64` (ADR 0003).
 - `arm64_branch.rs`: arm64 calls and indirect jumps, for `symbols::unwind`.
+- `arm64_flow.rs`: what an arm64 function has done to its caller's frame at an instruction, along every path, for `symbols::unwind`.
 - `arm64_frame.rs`: arm64 prologue and epilogue analysis for `symbols::unwind`.
 - `x86_64.rs`: x86_64 placeholder.
 

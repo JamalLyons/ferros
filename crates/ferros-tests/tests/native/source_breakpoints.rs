@@ -21,7 +21,7 @@ use ferros_tests::arm64::TRAP;
 use ferros_tests::cargo_program::CargoProgram;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::line_tables::LineTables;
-use ferros_tests::relative_paths::{Member, RelativePaths};
+use ferros_tests::relative_paths::{self, Member, RelativePaths};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::symbols::function_address;
 use ferros_tests::transcript::{self, Interactive, normalize};
@@ -1156,6 +1156,224 @@ fn absolute_path_picks_the_longest_relative_path_across_images()
         assert_eq!(site.position.line, Some(line));
         assert_eq!(site.image, Some(built.directory.join("libmember.dylib")));
         assert_eq!(continue_to_hit(&mut d).id, id);
+    });
+}
+
+/// The text of a run's stops and notices without what differs between runs: `<position>`, the
+/// source line and `note: ` lines under each `stopped: `.
+fn shown_at_stops(run: &transcript::Transcript) -> Vec<&str>
+{
+    let mut shown = Vec::new();
+    let mut in_stop = false;
+    for line in run.stdout.lines() {
+        in_stop = line.starts_with("stopped: ") || in_stop && (line.starts_with("  ") || line.starts_with("note: "));
+        if in_stop && !line.starts_with("stopped: ") {
+            shown.push(line.trim());
+        }
+    }
+    shown
+}
+
+/// Issue #1406: with the map Cargo writes for `trim-paths` beside the program, a stop shows
+/// its source, in the program's crate and in another, and every path is the local file's. An
+/// absolute path is then compared with that file: a symbolic link to it is the same file, and
+/// a file of another project that ends in the same components is not.
+#[test]
+fn trimmed_paths_show_source()
+{
+    run_cli(|t| {
+        let built = RelativePaths::build(t, Member::Relative);
+        built.write_map("app", &built.directory, Path::new("/no/rust-src"));
+        let (main, in_main) = built.location("src/main.rs", "in_main");
+        let (member, in_member) = built.location("member/src/main.rs", "in_member");
+        let link = built.directory.join("link");
+        std::os::unix::fs::symlink(&built.directory, &link).expect("link to the workspace");
+        let linked = format!("{}/src/main.rs:{in_main}", link.display());
+        let inside = format!("member/src/main.rs:{in_member}");
+        let other = format!("/other/project/src/main.rs:{in_main}");
+        let breaks = [&linked, &inside, &other].map(|place| format!("break {place}"));
+        let mut commands: Vec<&str> = breaks.iter().map(String::as_str).collect();
+        commands.extend(["continue", "bt", "continue"]);
+        let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &commands);
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(
+            shown_at_stops(&run),
+            vec![
+                format!("member_add at {member}:{in_member}"),
+                format!("{in_member}      std::hint::black_box(value) + 1 // BREAK: in_member"),
+                format!("app::main at {main}:{in_main}"),
+                format!("{in_main}      println!(\"sum {{sum}}\"); // BREAK: in_main"),
+            ],
+            "{run:?}"
+        );
+        assert!(run.stdout.contains(&format!("in app::main at {main}:")), "{run:?}");
+        assert!(run.stdout.contains("breakpoint 3 at /other/project/src/main.rs"), "{run:?}");
+        assert!(
+            run.stdout.contains("no source file matching `/other/project/src/main.rs`"),
+            "{run:?}"
+        );
+    });
+}
+
+/// Issue #1406: when no source is found, the first stop in a file says which path was tried,
+/// and the next one does not repeat it. A map that is absent, out of date or damaged changes
+/// nothing else: breakpoints work as without one, by an absolute path too.
+#[test]
+fn a_source_not_found_says_which_path_was_tried()
+{
+    run_cli(|t| {
+        let built = RelativePaths::build(t, Member::Relative);
+        let (main, in_main) = built.location("src/main.rs", "in_main");
+        let map = built.map_path("app").display().to_string();
+        let run = |options: &[&str]| {
+            let commands = [format!("break {main}:{in_main}"), "break app::main".to_owned()];
+            let commands = vec![&*commands[0], &*commands[1], "continue", "continue"];
+            let run = transcript::launch_batch_with(&t.tag(), &built.fixture, options, &[], &commands, None);
+            assert!(run.status.success(), "{run:?}");
+            let shown = shown_at_stops(&run);
+            let [first, note, second] = shown[..] else {
+                panic!("expected two stops and one note: {run:?}");
+            };
+            assert!(first.starts_with("app::main at src/main.rs:"), "{run:?}");
+            assert_eq!(second, format!("app::main at src/main.rs:{in_main}"), "{run:?}");
+            note.to_owned()
+        };
+        let hint = "name the directory it is in with --source-map .=DIR";
+        let no_map = format!("there is no {map}, Cargo's map of the directories it removed; {hint}");
+        assert_eq!(
+            run(&[]),
+            format!("note: no source for src/main.rs: the build removed its directory; {no_map}")
+        );
+        assert_eq!(
+            run(&["--source-map", ".=/no/such/place"]),
+            format!("note: no source for src/main.rs: tried /no/such/place/src/main.rs; {no_map}")
+        );
+        built.write_map("app", Path::new("/moved/away"), Path::new("/no/rust-src"));
+        assert_eq!(
+            run(&[]),
+            format!("note: no source for src/main.rs: tried /moved/away/src/main.rs; {hint}")
+        );
+        built.write_map_text("app", "{\"v\":1,\"remaps\":[{\"from\"");
+        let damaged = run(&[]);
+        let start =
+            format!("note: no source for src/main.rs: the build removed its directory; cannot use {map}: it is not JSON: ");
+        assert!(damaged.starts_with(&start), "{damaged}");
+    });
+}
+
+/// Issue #1406: a program copied without its map shows source with `--source-map`, or with
+/// config `[source.map]`. The flag goes over the map beside the program, and that over the
+/// config, each only where it leads to a file.
+#[test]
+fn a_source_map_can_be_given_for_a_copied_program()
+{
+    run_cli(|t| {
+        let built = RelativePaths::build(t, Member::Relative);
+        let (main, _) = built.location("src/main.rs", "in_main");
+        let elsewhere = |name: &str| {
+            let root = built.directory.join(name);
+            std::fs::create_dir_all(root.join("src")).expect("create a source directory");
+            std::fs::copy(&main, root.join("src/main.rs")).expect("copy the source");
+            root.display().to_string()
+        };
+        let (flag, config) = (elsewhere("flag"), elsewhere("config"));
+        let home = built.directory.join("home");
+        std::fs::create_dir_all(home.join("ferros")).expect("create a config directory");
+        std::fs::write(
+            home.join("ferros/config.toml"),
+            format!("[source.map]\n\".\" = \"{config}\"\n"),
+        )
+        .expect("write the config file");
+        // The root of the file the stop in `main` shows.
+        let root = |fixture: &Fixture, with_config: bool, options: &[&str]| {
+            let mut command = transcript::ferros_command();
+            if with_config {
+                command.env("XDG_CONFIG_HOME", &home);
+            }
+            let output = command
+                .args(["launch", "-c", "break app::main"])
+                .args(["-c", "continue"])
+                .args(options)
+                .arg(fixture.path())
+                .arg(t.tag().as_str())
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("run ferros");
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            assert!(text.contains("      let sum = member_add(2);\n"), "{text}");
+            let position = text
+                .lines()
+                .find_map(|line| line.strip_prefix("  app::main at "))
+                .unwrap_or_else(|| panic!("no stop: {text}"));
+            let (root, _) = position.split_once("/src/main.rs:").unwrap_or_else(|| panic!("{text}"));
+            root.to_owned()
+        };
+        let copied = built.copied();
+        let from_flag = format!(".={flag}");
+        assert_eq!(root(&copied, false, &["--source-map", &from_flag]), flag);
+        assert_eq!(root(&copied, true, &[]), config);
+        assert_eq!(root(&copied, true, &["--source-map", &from_flag]), flag);
+        assert_eq!(root(&copied, true, &["--source-map", ".=/no/such/place"]), config);
+
+        built.write_map("app", &built.directory, Path::new("/no/rust-src"));
+        let own = built.directory.display().to_string();
+        assert_eq!(root(&built.fixture, true, &[]), own);
+        assert_eq!(root(&built.fixture, true, &["--source-map", &from_flag]), flag);
+    });
+}
+
+/// Issue #1406: a library's paths are mapped by the file beside the library. Here it was built
+/// in another directory than the program, which has the same relative path to a file of its own.
+#[test]
+fn a_library_has_a_map_of_its_own()
+{
+    run_cli(|t| {
+        let built = RelativePaths::build(t, Member::SharedLibrary);
+        let (member, in_member) = built.location("member/src/main.rs", "in_member");
+        let library = built.directory.join("library");
+        let moved = library.join("member/src/main.rs");
+        std::fs::create_dir_all(moved.parent().expect("a parent")).expect("create a directory");
+        std::fs::copy(&member, &moved).expect("copy the library's source");
+        built.write_map("app", &built.directory, Path::new("/no/rust-src"));
+        built.write_map("libmember.dylib", &library, Path::new("/no/rust-src"));
+        let commands = ["break member_add", "continue", "bt"];
+        let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &commands);
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(
+            shown_at_stops(&run)[..2],
+            [
+                format!("member_add at {}:{in_member}", moved.display()),
+                format!("{in_member}      std::hint::black_box(value) + 1 // BREAK: in_member"),
+            ],
+            "{run:?}"
+        );
+        let (main, _) = built.location("src/main.rs", "in_main");
+        assert!(run.stdout.contains(&format!("in app::main at {main}:")), "{run:?}");
+    });
+}
+
+/// Issue #1406: Cargo's map leads from `/rustc/<commit>` to the toolchain's `rust-src`. With
+/// it a frame of the standard library has the local path, without it the recorded one.
+#[test]
+fn a_standard_library_frame_is_mapped_when_its_source_is_installed()
+{
+    run_cli(|t| {
+        let built = RelativePaths::build(t, Member::Relative);
+        let source = built.directory.join("rust");
+        built.write_map("app", &built.directory, &source);
+        let (_, recorded) = relative_paths::toolchain_source();
+        let frame = |root: &str| {
+            let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &["break app::main", "continue", "bt"]);
+            let found = run.stdout.lines().any(|line| {
+                line.contains(" in std::rt::lang_start::<()> at ")
+                    && line.contains(&format!(" at {root}/library/std/src/rt.rs:"))
+            });
+            assert!(found, "no frame under {root}: {run:?}");
+        };
+        frame(&recorded);
+        std::fs::create_dir_all(source.join("library/std/src")).expect("create rust-src");
+        std::fs::write(source.join("library/std/src/rt.rs"), "").expect("write rust-src");
+        frame(source.to_str().expect("UTF-8 path"));
     });
 }
 

@@ -11,6 +11,7 @@ use ferros_protocol::{
 use ferros_tests::bad_call::BadCall;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::missed_caller::MissedCaller;
+use ferros_tests::relative_paths::{Member, RelativePaths};
 use ferros_tests::stale_source::StaleSource;
 use ferros_tests::variable_info::VariableInfo;
 use ferros_tests::{Fixture, fixture, golden, transcript};
@@ -666,6 +667,55 @@ fn edited_source_is_marked_stale()
         );
         let agent = stops(t, &built, &[breakpoint.as_str(), "continue --view agent"]);
         assert_eq!(agent[0].notices, [stale]);
+    });
+}
+
+/// Issue #1406: with the map Cargo writes for `trim-paths`, a stop has the local file and its
+/// `source_line`, and a `source_stale` notice after an edit. Without it the first stop in the
+/// file says why there is no line, in the v1 and the agent view, and so does `status` there.
+#[test]
+fn trimmed_paths_have_their_source_line()
+{
+    run(|t| {
+        let built = RelativePaths::build(t, Member::Relative);
+        let (main, line) = built.location("src/main.rs", "in_main");
+        let breakpoint = format!("break {main}:{line}");
+        let place = |stop: &Stop| {
+            let location = stop.location.clone().expect("a source position");
+            (location.file.expect("a file"), location.line)
+        };
+        for resume in ["continue", "continue --view agent"] {
+            let commands = [breakpoint.as_str(), resume, "next"];
+            let stops = fixture_stops(t, &built.fixture, &[], &commands);
+            assert_eq!(stops[0].source_line, None, "{stops:#?}");
+            let [notice] = &stops[0].notices[..] else {
+                panic!("expected one notice: {stops:#?}");
+            };
+            assert_eq!(notice.code, NoticeCode::SourceNotFound, "{notice:?}");
+            assert!(notice.message.starts_with("no source for src/main.rs: "), "{notice:?}");
+            assert_eq!(stops[1].notices, [], "said once: {stops:#?}");
+        }
+
+        built.write_map("app", &built.directory, std::path::Path::new("/no/rust-src"));
+        let stop = fixture_stops(t, &built.fixture, &[], &[&breakpoint, "continue"]).remove(0);
+        assert_eq!(place(&stop), (main.clone(), Some(line)));
+        assert!(
+            stop.source_line.as_deref().is_some_and(|text| text.contains("println!")),
+            "{stop:#?}"
+        );
+        assert_eq!(stop.notices, [], "{stop:#?}");
+
+        std::fs::File::options()
+            .write(true)
+            .open(&main)
+            .and_then(|file| file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)))
+            .expect("an edit");
+        let stop = fixture_stops(t, &built.fixture, &[], &[&breakpoint, "continue"]).remove(0);
+        let [notice] = &stop.notices[..] else {
+            panic!("expected one notice: {stop:#?}");
+        };
+        assert_eq!(notice.code, NoticeCode::SourceStale, "{notice:?}");
+        assert!(notice.message.starts_with(&format!("{main} changed after ")), "{notice:?}");
     });
 }
 

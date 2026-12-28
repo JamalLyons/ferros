@@ -438,12 +438,16 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             None if self.is_outside_code(cursor) => self.bad_call_step(cursor).or_else(|| self.frame_pointer_step(cursor)),
             None => self.symbol_table_step(cursor).or_else(|| self.frame_pointer_step(cursor)),
         };
-        // The bare chain is right only when the function has built its frame record.
-        let step = match step {
-            Some(step) if step.certain || cursor.is_caller => step,
-            unproven => self.proven_step(cursor).or(unproven)?,
-        };
-        self.accept(cursor, step)
+        // The bare chain is right only when the function has built its frame record. When
+        // what is proven leads nowhere (a damaged link register), the chain may still list
+        // something useful, as frames that are not certain.
+        match step {
+            Some(step) if step.certain || cursor.is_caller => self.accept(cursor, step),
+            unproven => self
+                .proven_step(cursor)
+                .and_then(|step| self.accept(cursor, step))
+                .or_else(|| self.accept(cursor, unproven?)),
+        }
     }
 
     /// Steps 1-4 of the module documentation for a pc inside a loaded image.

@@ -117,6 +117,58 @@ pub extern "C-unwind" fn boom()
 }
 "#;
 
+/// Calls a function of a library with a bad pointer and the address after `never_called`, which
+/// the function puts into `x30`. The arguments are the function and the library.
+const LINK_REGISTER: &str = r#"#include <dlfcn.h>
+#include <string.h>
+#include <unistd.h>
+
+__attribute__((noinline)) void never_called(void) { __asm__ volatile("nop"); }
+__attribute__((noinline)) void after_never_called(void) { __asm__ volatile("nop"); }
+
+__attribute__((noinline)) void caller(void (*function)(long *, void *))
+{
+    function((long *)0x1000, (void *)after_never_called); // BREAK: call
+    __asm__ volatile("nop");
+}
+
+int main(int argc, char **argv)
+{
+    void *library = dlopen(argv[2], RTLD_NOW);
+    void *function = dlsym(library, argv[1]);
+    if (strcmp(argv[1], "outer_part") == 0) {
+        // Without the file, only the mapped symbols and function starts describe the library.
+        unlink(argv[2]);
+    }
+    caller((void (*)(long *, void *))function);
+    return 0;
+}
+"#;
+
+/// A library for [`LINK_REGISTER`]. The function is `naked`, so the unwind entry says that it
+/// is a leaf that never changes `x30`.
+const SCRATCH: &str = r#"__attribute__((naked, noinline)) void scratch(long *bad, void *other)
+{
+    __asm__("cbz x0, 1f\n mov x19, x30\n mov x30, x1\n ldr x0, [x0]\n mov x30, x19\n 1: ret");
+}
+"#;
+
+/// A library for [`LINK_REGISTER`]. `outer_part` jumps into `inner_part` with its frame, and that
+/// is a function of its own in the list of function starts.
+const PARTS: &str = r".globl _outer_part
+.p2align 2
+_outer_part:
+    str x30, [sp, #-16]!
+    mov x30, x1
+    b _inner_part
+.globl _inner_part
+_inner_part:
+    ldr x0, [x0]
+    ldr x30, [sp], #16
+    ret
+.subsections_via_symbols
+";
+
 /// One of the programs, built in a scratch directory removed when the test ends.
 #[derive(Debug)]
 pub struct MissedCaller
@@ -178,6 +230,30 @@ impl MissedCaller
         rustc(&directory, "boom", "boom.rs", "rlib", &["-Cdebuginfo=0"]);
         rustc(&directory, "app", "main.rs", "bin", &["-L."]);
         Self::built(&directory, PANIC)
+    }
+
+    /// The program that calls a library function that changes `x30`, and the paths of the
+    /// libraries with `scratch` and with `outer_part`. Its arguments are a function and its
+    /// library; it deletes the second library once it is loaded.
+    ///
+    /// # Panics
+    /// Panics if a file cannot be written or the compiler fails.
+    #[must_use]
+    pub fn link_register(t: &TestContext) -> (Self, String, String)
+    {
+        let directory = directory(t);
+        write(&directory.join("main.c"), LINK_REGISTER);
+        write(&directory.join("scratch.c"), SCRATCH);
+        write(&directory.join("parts.s"), PARTS);
+        run(&directory, "cc -g -O0 main.c -o app");
+        run(&directory, "cc -O2 -dynamiclib scratch.c -o libscratch.dylib");
+        run(&directory, "cc -dynamiclib parts.s -o libparts.dylib");
+        let path = |library: &str| directory.join(library).to_str().expect("UTF-8 path").to_owned();
+        (
+            Self::built(&directory, LINK_REGISTER),
+            path("libscratch.dylib"),
+            path("libparts.dylib"),
+        )
     }
 
     fn built(directory: &Path, source: &'static str) -> Self

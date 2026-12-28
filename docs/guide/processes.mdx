@@ -97,7 +97,9 @@ What Ferros says about the address depends on what was wrong:
 | `address 0x… is not aligned as this instruction needs` | The memory may be fine, but an atomic or similar instruction needs an address that is a multiple of its size. |
 | `the program tried to run code at address 0x…` | A bad function pointer was called. The line below is the call. |
 
-Ferros shows a line of your code only when unwind information or the instructions themselves prove every call from there to the crash. Sometimes that is not possible: after the program's stack was overwritten, in code generated while the program runs, or in a few system functions, such as the one behind a C++ `dynamic_cast`. The stop then has no line, and at most the name of the function that crashed. `bt` still lists the frames it can find, but one may be missing between them.
+Ferros shows a line of your code only when unwind information or the instructions themselves show every call from there to the crash. Sometimes that is not possible: after the program's stack was overwritten, in code generated while the program runs, or in a few system functions, such as the one behind a C++ `dynamic_cast`. The stop then names the innermost function that is certain, which can be in a library, with its file and line if they are known. If none is certain, it names nothing. `bt` still lists the frames it can find, but one may be missing between them.
+
+Two things can still make the line wrong: hand-written assembly that breaks the platform's calling rules or describes itself wrongly, and, in C, a `goto *p` to a bad address right after a call through a pointer, which can be reported at that call.
 
 A thread that runs out of stack gets a message of its own:
 

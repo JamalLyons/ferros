@@ -52,6 +52,14 @@ impl<M: MemoryAccess> StackUnwinder<'_, M>
         })
     }
 
+    /// Whether the instructions show that a function can reach `pc` with something else than the
+    /// return address in the link register. `false` when they cannot be followed.
+    pub(super) fn changes_link_register(&self, pc: Address) -> bool
+    {
+        let flow = self.function_of(pc).and_then(|function| self.flow(&function));
+        flow.is_some_and(|flow| flow.at(pc.value()).iter().any(|state| !state.lr))
+    }
+
     fn flow(&self, function: &FunctionRange) -> Option<Flow>
     {
         let read = |address| self.memory.read_u32(Address::new(address)).ok();
@@ -70,7 +78,7 @@ impl<M: MemoryAccess> StackUnwinder<'_, M>
     /// Whether the function before `function` runs into it with a frame. The start is then a
     /// label inside one function: assembly code can have those in its symbols, and the linker in
     /// the list of function starts.
-    fn is_run_into(&self, function: &FunctionRange) -> bool
+    pub(super) fn is_run_into(&self, function: &FunctionRange) -> bool
     {
         const MOST_PADDING: u64 = 16;
         const NOP: u32 = 0xd503_201f;

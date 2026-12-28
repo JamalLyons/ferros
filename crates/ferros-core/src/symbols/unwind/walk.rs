@@ -35,8 +35,9 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             next,
             known: cursor.known & unchanged,
             status: FrameStatus::CfiFallback,
-            // Before the allocation, on a path that code_step cannot follow, `sp` is wrong.
-            certain: stack_size == 0,
+            // Before the allocation, on a path that code_step cannot follow, `sp` is wrong. And
+            // the linker gives a `naked` function this hint whatever it does with `x30`.
+            certain: stack_size == 0 && !self.changes_link_register(cursor.regs.pc),
         })
     }
 
@@ -74,7 +75,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             self.code_step(cursor, function.start)
         }?;
         Some(UnwindStep {
-            certain: function.confirmed && !function.label,
+            certain: function.confirmed && !function.label && !self.is_run_into(&function),
             ..step
         })
     }

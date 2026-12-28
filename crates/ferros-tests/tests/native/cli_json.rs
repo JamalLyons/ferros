@@ -1125,3 +1125,30 @@ fn a_panic_below_a_missed_caller_names_no_place()
         );
     });
 }
+
+/// Issue #1401: a function that keeps another address in `x30` does not make the stop name the
+/// function at that address, neither with an unwind entry that calls it a leaf, nor when it is
+/// entered with the frame of the function before it.
+#[test]
+fn a_changed_link_register_names_no_uncalled_function()
+{
+    run(|t| {
+        let (built, scratch, parts) = MissedCaller::link_register(t);
+        for (function, library) in [("scratch", &scratch), ("outer_part", &parts)] {
+            let out = transcript::launch_batch_with(
+                &t.tag(),
+                &built.fixture,
+                &["--json"],
+                &[function, library.as_str()],
+                &["continue", "backtrace"],
+                None,
+            );
+            let (stop, frames) = stop_and_frames(&out);
+            let context = describe(&stop, &frames);
+            assert_eq!(stop.fault_address, Some(HexAddress(0x1000)), "{context}");
+            let named = stop.location.as_ref().and_then(|location| location.function.as_deref());
+            // The function that crashed, `caller` or none would all be right.
+            assert_ne!(named, Some("never_called"), "{function}: {context}");
+        }
+    });
+}

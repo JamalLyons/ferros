@@ -154,6 +154,11 @@ enum Next
 /// through a table to some place in the function, so the places not reached otherwise are
 /// reached in the state of the jump: when the function's end is known and all its jumps are
 /// made in one state.
+///
+/// This assumes that such a jump never brings another state to an instruction that is also
+/// reached directly. Compilers give each instruction one frame layout, so it holds for their
+/// code, but assembly can be written that breaks it. The targets are not known, and adding the
+/// state of the jump to every instruction would leave no function with a jump table a proof.
 pub(crate) fn explore(start: u64, end: Option<u64>, read_code: impl Fn(u64) -> Option<u32>) -> Option<Flow>
 {
     let inside = |address: u64| address >= start && end.is_none_or(|end| address < end);

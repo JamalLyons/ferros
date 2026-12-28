@@ -121,6 +121,10 @@
 //!   caller is the link register (`memcpy`, which branches before it copies), or its frame
 //!   record is built, so the chain is right.
 //!
+//! This trusts two things that hand-written assembly can break: that code describes itself
+//! correctly, and that it keeps to the procedure call standard, with one frame layout for each
+//! instruction (`arch/arm64_flow.rs`). `bad_call` has one more limit.
+//!
 //! What starts at a function's first instruction needs that instruction to be known from debug
 //! information or the image's list of function starts. A symbol or an entry of an unwind table
 //! can stand for several functions. For a caller with only the chain, the session looks for

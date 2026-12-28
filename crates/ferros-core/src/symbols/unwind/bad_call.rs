@@ -12,6 +12,11 @@
 //! - it is `bl f`, and `f` reaches a `br xN` with the pc in `xN` and without a frame: a tail
 //!   call, or the stub of a function in a library that is missing. The caller of `f` is then
 //!   the caller. A jump out of a function that still has its frame proves nothing.
+//!
+//! One case cannot be told apart. After a call through `xN` that returned, a jump through the
+//! same register (`goto *p` in C, which has no counterpart in Rust) to an address without code
+//! leaves the registers and the stack exactly as if the call had gone there. When the call left
+//! the bad address in `xN`, the function is right, but the line is that of the earlier call.
 
 use super::{Cursor, MemoryAccess, StackUnwinder, UnwindStep};
 use crate::arch::arm64_branch::{Branch, branch};

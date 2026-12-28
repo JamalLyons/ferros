@@ -207,7 +207,7 @@ Output is bounded: nesting stops at depth 8 and collections show 16 elements by 
 
 Printers that read private standard library layouts support Rust releases from about one year back to the newest stable. A value from code compiled by an older `rustc` shows its raw fields and a note naming that release, rather than a pretty form that could be wrong.
 
-Code from a Rust release newer than the last one Ferros was verified with prints as usual, because most releases change no layout. Ferros says so once per run, with the first stop or value (0.1.0-beta.4 does not yet):
+Code from a Rust release newer than the last one Ferros was verified with prints as usual, because most releases change no layout. Ferros says so once per run, with the start, the first stop or the first `locals` (0.1.0-beta.4 does not yet):
 
 ```text
 note: /Users/me/app/target/debug/app has code built with Rust 1.102.0, and this ferros was verified up to Rust 1.101: if a standard library value shows as raw fields, update ferros or build with Rust 1.101

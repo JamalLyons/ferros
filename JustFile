@@ -5,6 +5,15 @@
 # NEXTEST_PROFILE picks the nextest profile for `test` and `test-integration`.
 export VERBOSE := env("VERBOSE", "")
 
+# Every recipe builds and tests with the toolchain rust-toolchain.toml pins, or FERROS_TOOLCHAIN
+# (a rustup toolchain name) when set, even when another `cargo` (Homebrew's) comes first in PATH:
+# its bin folder goes first in PATH and RUSTUP_TOOLCHAIN names it, so the programs a recipe
+# starts get it too. scripts/toolchain.sh says on stderr when it is not the pinned one; with
+# CI set it changes nothing. FERROS_TOOLCHAIN_NOTED keeps nested `just` runs from saying it again.
+export PATH := `sh scripts/toolchain.sh path`
+export RUSTUP_TOOLCHAIN := `sh scripts/toolchain.sh name`
+export FERROS_TOOLCHAIN_NOTED := "1"
+
 # Default recipe - show available commands
 default:
     @just --list
@@ -130,15 +139,16 @@ verify-setup:
     command -v jq >/dev/null 2>&1 || fail "jq not found. Install it with: brew install jq"
     echo "  jq: $(jq --version)"
 
+# Nightly's bin folder goes first so cargo-fmt runs nightly's rustfmt, not the first one in PATH.
 # Format all code
 fmt:
     @echo "Formatting code..."
-    @"$(rustup which --toolchain nightly cargo-fmt)" --all
+    @fmt=$(rustup which --toolchain nightly cargo-fmt) && PATH="$(dirname "$fmt"):$PATH" RUSTUP_TOOLCHAIN=nightly "$fmt" --all
 
 # Check formatting without making changes
 fmt-check:
     @echo "Checking code formatting..."
-    @"$(rustup which --toolchain nightly cargo-fmt)" --all -- --check
+    @fmt=$(rustup which --toolchain nightly cargo-fmt) && PATH="$(dirname "$fmt"):$PATH" RUSTUP_TOOLCHAIN=nightly "$fmt" --all -- --check
 
 # Check the portable platform boundary
 check-boundary:
@@ -306,7 +316,8 @@ fuzz TARGET *ARGS:
     # shadow rustup's proxies, so `cargo +nightly` is not reliable.
     nightly_bin=$(dirname "$(rustup which --toolchain nightly cargo)")
     PATH="$nightly_bin:$PATH"
-    export PATH
+    RUSTUP_TOOLCHAIN=nightly
+    export PATH RUSTUP_TOOLCHAIN
     cd fuzz
     mkdir -p found/{{TARGET}}
     # libFuzzer binaries are not debuggers: skip the runner's signing.

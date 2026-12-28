@@ -485,7 +485,9 @@ printer keeps one probe function per layout, so a std change costs one more arm.
 
 Supported debuggees form a rolling window, from about one year (8–9 stable releases)
 before the newest stable up to the newest stable. The window is currently **1.92** to
-stable (1.100.1 at the time of writing). CI tests it in the `values-toolchains` job of
+stable (1.101.0 at the time of writing). `NEWEST_VERIFIED` in
+`crates/ferros-core/src/values/release.rs` is the newest final release these tests passed with;
+ferros tells the user when a program comes from a newer one. CI tests it in the `values-toolchains` job of
 `.github/workflows/rust.yml`, which runs the `values*` areas with value fixtures built by:
 
 | `just test-values …` | Fixture toolchain | Why |
@@ -557,6 +559,10 @@ To move the window forward when a stable release ships:
 3. When a std layout change falls inside the window, add its arm and point
    `fixture_middle` at a release on the side neither end covers.
 4. Run `just test-values oldest`, `middle`, `stable` and `older` locally.
+5. When only `values_release::the_newest_verified_release_is_current` fails with `stable`, raise
+   `NEWEST_VERIFIED` to that release. The test fails on purpose, here and in CI's `stable` job,
+   from the day a release is out until someone has looked at its result. It ignores betas and
+   nightlies. A point release needs nothing.
 
 ## Writing an integration test
 

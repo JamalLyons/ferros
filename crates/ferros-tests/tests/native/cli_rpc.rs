@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::newer_compiler::{Newer, NewerCompiler};
 use ferros_tests::stale_source::{self, StaleSource};
 use ferros_tests::transcript::{self, JsonSession};
 use ferros_tests::{Fixture, fixture};
@@ -1309,5 +1310,45 @@ fn json_rpc_marks_an_edited_source_stale()
         assert_eq!(kind, "quit");
         let (status, _) = client.session.finish();
         assert!(status.success(), "status {status}");
+    });
+}
+
+/// Issue #1403: a client that attaches gets the `unverified_compiler` notice in the first
+/// message after the program's debug information is read, here the `locals` reply, and once.
+#[test]
+fn json_rpc_attach_marks_an_unverified_compiler_once()
+{
+    run(|t| {
+        for newer in [Newer::Both, Newer::Neither] {
+            let built = NewerCompiler::build(t, newer);
+            let target = t.spawn(&built.fixture, &["wait"]);
+            let mut client = Client::attach(t, Framing::JsonRpc, target.pid().raw());
+            let attached = client.expect_event("attached");
+            assert!(attached.get("notices").is_none(), "nothing is read yet: {attached}");
+            let (kind, _) = client.request("break", &built.location("main.rs", "after_load"));
+            assert_eq!(kind, "breakpoint");
+            let (_, first) = client.request("locals", "");
+            let (_, second) = client.request("locals", "");
+            assert!(
+                second
+                    .get("notices")
+                    .is_none_or(|notices| !notices.to_string().contains("unverified")),
+                "{second}"
+            );
+            let unverified: Vec<&Value> = first["notices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|notice| notice["code"] == "unverified_compiler")
+                .collect();
+            assert_eq!(unverified.len(), usize::from(newer == Newer::Both), "{first}");
+            for notice in unverified {
+                let message = notice["message"].as_str().expect("a message");
+                assert!(message.starts_with(&built.notice_start("app")), "{message}");
+            }
+            let (kind, _) = client.request("quit", "");
+            assert_eq!(kind, "quit");
+            drop(target);
+        }
     });
 }

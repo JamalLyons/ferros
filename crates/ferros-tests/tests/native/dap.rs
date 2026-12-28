@@ -3,6 +3,7 @@
 
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::newer_compiler::{Newer, NewerCompiler};
 use ferros_tests::stale_source::{self, StaleSource};
 use ferros_tests::variable_info::VariableInfo;
 use ferros_tests::{fixture, golden, transcript};
@@ -627,6 +628,56 @@ fn a_crash_says_what_went_wrong()
             let info = dap.request("exceptionInfo", json!({"threadId": stopped["body"]["threadId"]}));
             assert_eq!(info["body"]["description"], text, "{info}");
             assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+        }
+    });
+}
+
+/// Issue #1403: the debug console says once that the program comes from a newer Rust release
+/// than the last verified one, though a client reads every stop and its variables.
+#[test]
+fn an_unverified_compiler_is_noted_once_on_the_debug_console()
+{
+    run(|t| {
+        for newer in [Newer::Both, Newer::Neither] {
+            let built = NewerCompiler::build(t, newer);
+            let mut dap = DapClient::start();
+            assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+            let launch = dap.request("launch", json!({"program": built.fixture.path()}));
+            assert_eq!(launch["success"], true, "{launch}");
+            for file in ["main.rs", "plugin.rs"] {
+                let marker = if file == "main.rs" { "before_load" } else { "in_plugin" };
+                let location = built.location(file, marker);
+                let (_, line) = location.rsplit_once(':').expect("file:line");
+                let line: u32 = line.parse().expect("a line");
+                let set = dap.request(
+                    "setBreakpoints",
+                    json!({"source": {"path": built.path(file)}, "breakpoints": [{"line": line}]}),
+                );
+                assert_eq!(set["success"], true, "{set}");
+            }
+            assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+            for stop in 0..2 {
+                let thread = dap.wait_event("stopped")["body"]["threadId"].clone();
+                let stack = dap.request("stackTrace", json!({"threadId": thread, "levels": 1}));
+                let frame = stack["body"]["stackFrames"][0]["id"].clone();
+                let scopes = dap.request("scopes", json!({"frameId": frame}));
+                let locals = scopes["body"]["scopes"][0]["variablesReference"].clone();
+                let variables = dap.request("variables", json!({"variablesReference": locals}));
+                assert_eq!(variables["success"], true, "{variables}");
+                if stop == 0 {
+                    assert_eq!(dap.request("continue", json!({"threadId": thread}))["success"], true);
+                }
+            }
+            assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+            let notes: Vec<&str> = dap
+                .received()
+                .iter()
+                .filter(|message| message["event"] == "output" && message["body"]["category"] == "console")
+                .filter_map(|message| message["body"]["output"].as_str())
+                .collect();
+            assert_eq!(notes.len(), usize::from(newer == Newer::Both), "{notes:?}");
+            let start = format!("note: {}", built.notice_start("app"));
+            assert!(notes.iter().all(|note| note.starts_with(&start)), "{notes:?}");
         }
     });
 }

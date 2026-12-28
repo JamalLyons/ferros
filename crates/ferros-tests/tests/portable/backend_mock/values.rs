@@ -1998,3 +1998,61 @@ fn a_statics_page_reads_only_its_slice()
     assert_eq!((total, empty.len()), (5, 0));
     assert_eq!(static_reads(&mock).len(), before + 2, "a count of 0 reads nothing");
 }
+
+/// Issue #1403: one unit from a newer release is enough, whatever the others are and wherever
+/// it is; verified releases, their point releases, C code and compilers that name no rustc
+/// version are not. Each image is answered for once.
+#[test]
+fn a_unit_from_a_newer_release_is_reported_once()
+{
+    use ferros_core::test_util::{NEWEST_VERIFIED, RustRelease};
+
+    let RustRelease { major, minor, .. } = NEWEST_VERIFIED;
+    let rustc =
+        |minor: u32, rest: &str| format!("clang LLVM (rustc version {major}.{minor}.{rest} (0123456789 2026-01-01))");
+    let session_with = |producers: &[Option<&str>]| {
+        let mut dwarf = Dwarf::default();
+        for producer in producers {
+            let encoding = gimli::Encoding {
+                format: gimli::Format::Dwarf32,
+                version: 4,
+                address_size: 8,
+            };
+            let id = dwarf.units.add(Unit::new(encoding, LineProgram::none()));
+            let text = producer.map(|text| dwarf.strings.add(text));
+            let unit = dwarf.units.get_mut(id);
+            if let Some(text) = text {
+                unit.get_mut(unit.root()).set(gimli::DW_AT_producer, Attr::StringRef(text));
+            }
+        }
+        let mut sections = Sections::new(EndianVec::new(LittleEndian));
+        dwarf.write(&mut sections).expect("write synthetic DWARF");
+        session_with_sections(&sections, None, |backend| backend)
+    };
+    let check = |producers: &[Option<&str>], expected: Option<String>| {
+        let (mut session, _backend, _cleanup) = session_with(producers);
+        assert_eq!(session.take_unverified_compiler(), None, "no debug information is read yet");
+        let _ = session.set_breakpoint(ferros_core::BreakpointLocation::Line {
+            file: "main.rs".into(),
+            line: 1,
+        });
+        let found = session.take_unverified_compiler();
+        assert_eq!(found.map(|found| found.version), expected, "{producers:?}");
+        assert_eq!(session.take_unverified_compiler(), None, "{producers:?}: once");
+    };
+
+    let clang = Some("Apple clang version 21.0.0");
+    let (verified, point) = (rustc(minor, "0"), rustc(minor, "1"));
+    let (upcoming, older) = (rustc(minor, "0-nightly"), rustc(minor - 1, "0"));
+    check(&[], None);
+    check(&[clang, None, Some("my toolchain 7")], None);
+    check(&[Some(&verified), Some(&point), clang], None);
+    check(&[Some(&upcoming), Some(&older)], None);
+    for rest in ["0", "0-beta.3", "0-nightly"] {
+        let newer = rustc(minor + 1, rest);
+        let version = Some(format!("{major}.{}.{rest}", minor + 1));
+        check(&[Some(&newer)], version.clone());
+        check(&[clang, None, Some(&newer)], version.clone());
+        check(&[Some(&older), Some(&newer), Some(&newer)], version);
+    }
+}

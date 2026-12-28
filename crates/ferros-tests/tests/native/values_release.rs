@@ -13,7 +13,7 @@ use std::path::Path;
 
 use ferros_core::SymbolCache;
 use ferros_core::symbols::ImageDescriptor;
-use ferros_core::test_util::{OLDEST_SUPPORTED, RustRelease, older_release_note};
+use ferros_core::test_util::{NEWEST_VERIFIED, OLDEST_SUPPORTED, RustRelease, older_release_note};
 use ferros_macos::MachOFormat;
 use ferros_tests::fixture::fixture_rustc;
 use ferros_tests::{fixture, harness, transcript};
@@ -139,4 +139,20 @@ fn justfile_window_matches_the_oldest_supported_release()
     );
     let middle = variable("fixture_middle");
     assert!(middle.is_supported(), "fixture_middle {middle} is below the window");
+}
+
+/// Issue #1403: a final release that the value areas run with is a verified one, so
+/// `just test-values stable`, here and in CI, fails when `NEWEST_VERIFIED` was not raised to
+/// it. A beta or nightly may be newer: passing with one does not verify the final release.
+/// This test launches nothing: it compares two versions.
+#[test]
+fn the_newest_verified_release_is_current()
+{
+    let built_with = fixture_rustc();
+    let release = RustRelease::parse(built_with).expect("a fixture release");
+    assert!(
+        built_with.contains('-') || !release.is_unverified(),
+        "the value fixtures were built with Rust {release}, and ferros says it was verified up to {NEWEST_VERIFIED}: when \
+         every other value test passes, raise NEWEST_VERIFIED in crates/ferros-core/src/values/release.rs"
+    );
 }

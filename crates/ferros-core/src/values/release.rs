@@ -9,6 +9,10 @@
 //! its raw fields and a note instead (see [`older_release_note`]): a layout probe may
 //! match an old layout and still read it wrong, as `Once` state did before Rust 1.90.
 //!
+//! [`NEWEST_VERIFIED`] is the newest release the printers were tested with. A program from a
+//! newer one still prints, since most releases change no layout, and
+//! [`Session::take_unverified_compiler`](crate::Session::take_unverified_compiler) says so.
+//!
 //! rustc names its release in each unit's `DW_AT_producer`, such as
 //! `clang LLVM (rustc version 1.92.0 (ded5c06cf 2025-12-08))`. A unit with no producer, or
 //! one that names no rustc release (C code), is not limited.
@@ -32,6 +36,13 @@ pub struct RustRelease
 /// forward with the fixture toolchains in `JustFile`; see "Debuggee toolchains" in
 /// `crates/ferros-tests/README.md`.
 pub const OLDEST_SUPPORTED: RustRelease = RustRelease::new(1, 92, 0);
+
+/// The newest release whose standard library layouts the pretty-printers were verified
+/// with: the final release `just test-values stable` last passed with. Raise it only after
+/// that passes with a newer one ("Debuggee toolchains" in `crates/ferros-tests/README.md`);
+/// `values_release::the_newest_verified_release_is_current` fails until then. Point releases
+/// count as the same release.
+pub const NEWEST_VERIFIED: RustRelease = RustRelease::new(1, 101, 0);
 
 impl RustRelease
 {
@@ -90,9 +101,7 @@ impl RustRelease
     #[must_use]
     pub fn from_producer(producer: &str) -> Option<Self>
     {
-        let (_, rest) = producer.split_once("rustc version ")?;
-        let version = rest.split([' ', ')']).next()?;
-        Self::parse(version)
+        Self::parse(rustc_version(producer)?)
     }
 
     /// Whether the pretty-printers know this release's standard library layouts.
@@ -101,6 +110,37 @@ impl RustRelease
     {
         self >= OLDEST_SUPPORTED
     }
+
+    /// Whether this release is newer than [`NEWEST_VERIFIED`]. A point release is not: it
+    /// fixes bugs and keeps layouts. A beta or nightly counts as the release it becomes.
+    ///
+    /// ```
+    /// use ferros_core::test_util::{NEWEST_VERIFIED, RustRelease};
+    ///
+    /// let RustRelease { major, minor, .. } = NEWEST_VERIFIED;
+    /// assert!(!RustRelease::new(major, minor, 1).is_unverified());
+    /// assert!(RustRelease::new(major, minor + 1, 0).is_unverified());
+    /// ```
+    #[must_use]
+    pub fn is_unverified(self) -> bool
+    {
+        (self.major, self.minor) > (NEWEST_VERIFIED.major, NEWEST_VERIFIED.minor)
+    }
+}
+
+/// The version rustc gave itself in a `DW_AT_producer` string, with any suffix:
+/// `1.102.0-beta.3`.
+fn rustc_version(producer: &str) -> Option<&str>
+{
+    let (_, rest) = producer.split_once("rustc version ")?;
+    rest.split([' ', ')']).next()
+}
+
+/// The version of the compiler `producer` names, when its release
+/// [is unverified](RustRelease::is_unverified).
+pub(crate) fn unverified_version(producer: &str) -> Option<&str>
+{
+    rustc_version(producer).filter(|version| RustRelease::parse(version).is_some_and(RustRelease::is_unverified))
 }
 
 impl fmt::Display for RustRelease
@@ -131,7 +171,7 @@ pub fn older_release_note(release: RustRelease) -> String
 #[cfg(test)]
 mod tests
 {
-    use super::{OLDEST_SUPPORTED, RustRelease};
+    use super::{NEWEST_VERIFIED, OLDEST_SUPPORTED, RustRelease, unverified_version};
 
     #[test]
     fn releases_order_numerically()
@@ -142,6 +182,28 @@ mod tests
         assert!(parse("1.102.0-nightly") > parse("1.100.1"));
         assert!(!parse("1.91.1").is_supported());
         assert!(OLDEST_SUPPORTED.is_supported());
+    }
+
+    #[test]
+    fn only_a_later_minor_release_is_unverified()
+    {
+        let RustRelease { major, minor, .. } = NEWEST_VERIFIED;
+        let version = |minor: u32, rest: &str| {
+            let version = format!("{major}.{minor}.{rest}");
+            let producer = format!("clang LLVM (rustc version {version} (0123456789 2026-01-01))");
+            let found = unverified_version(&producer).map(str::to_owned);
+            assert!(found.is_none() || found == Some(version), "{found:?}");
+            found.is_some()
+        };
+        for rest in ["0", "1", "0-beta.7", "0-nightly", "0-dev"] {
+            assert!(!version(minor, rest), "{rest}");
+            assert!(!version(minor - 1, rest), "{rest}");
+            assert!(version(minor + 1, rest), "{rest}");
+        }
+        for other in ["Apple clang version 17.0.0", "my rustc 9.9.0", "rustc version later"] {
+            assert_eq!(unverified_version(other), None);
+        }
+        const { assert!(NEWEST_VERIFIED.minor > OLDEST_SUPPORTED.minor) };
     }
 
     #[test]

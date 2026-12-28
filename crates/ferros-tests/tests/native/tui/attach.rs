@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use ferros_tests::newer_compiler::{Newer, NewerCompiler};
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
 use ferros_tests::{fixture, harness};
 
@@ -67,5 +68,27 @@ fn attach_breaks_while_running_and_q_detaches_leaving_the_program_running()
             harness::process_state(pid).is_empty(),
             "the attached program outlived the test's kill"
         );
+    });
+}
+
+/// Issue #1403: after an attach the Console says that the program comes from a Rust release
+/// newer than the last verified one.
+#[test]
+fn attach_notes_an_unverified_compiler_in_the_console()
+{
+    run(|t| {
+        let built = NewerCompiler::build(t, Newer::Both);
+        let target = t.spawn(&built.fixture, &["wait"]);
+        let tag = t.tag();
+        let mut tui = TuiScreen::attach(&tag, target.pid().raw());
+        tui.wait_for(r"■ STOPPED  attached", TIMEOUT);
+        tui.send_keys(b"7");
+        tui.wait_for(r"note: ", TIMEOUT);
+        tui.wait_for(r"Rust 1\.999", TIMEOUT);
+        tui.send_keys(b"q");
+        tui.wait_for(r"detach and leave it running\?", TIMEOUT);
+        tui.send_keys(b"y");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+        drop(target);
     });
 }

@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
+use ferros_tests::newer_compiler::{Newer, NewerCompiler};
 use ferros_tests::stale_source::StaleSource;
 use ferros_tests::transcript::{self, COMMAND_TIMEOUT};
 use ferros_tests::variable_info::VariableInfo;
@@ -672,5 +673,30 @@ fn an_mcp_client_sees_why_the_program_crashed()
             assert_eq!(stop["stopped"]["signal_name"], "SIGABRT", "{stop}");
             client.call_ok("quit", &json!({}));
         }
+    });
+}
+
+/// Issue #1403: the `unverified_compiler` notice reaches an MCP client with the first stop.
+#[test]
+fn an_mcp_client_sees_that_the_compiler_is_unverified()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|t| {
+        let built = NewerCompiler::build(t, Newer::Both);
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        client.call_ok("launch", &json!({"program": built.fixture.path()}));
+        client.call_ok("break", &json!({"location": built.location("main.rs", "before_load")}));
+        let stop = client.call_ok("continue", &json!({"view": "agent"}));
+        let notice = &stop["stopped"]["notices"][0];
+        assert_eq!(notice["code"], "unverified_compiler", "{stop}");
+        let message = notice["message"].as_str().unwrap_or_default();
+        assert!(message.starts_with(&built.notice_start("app")), "{stop}");
+        client.call_ok("quit", &json!({}));
     });
 }

@@ -133,7 +133,7 @@ pub mod test_util
     pub use crate::symbols::unwind::StackUnwinder;
     pub use crate::values::format::{ValueFormatter, ValueView};
     pub use crate::values::pretty::PrettyPrinter;
-    pub use crate::values::release::{OLDEST_SUPPORTED, RustRelease, older_release_note};
+    pub use crate::values::release::{NEWEST_VERIFIED, OLDEST_SUPPORTED, RustRelease, older_release_note};
     pub use crate::values::tree::Children;
     pub use crate::values::types::{
         ArrayType, BaseEncoding, Composite, DieOffset, Discriminant, DiscriminantRange, Enumeration, Enumerator,
@@ -177,7 +177,7 @@ pub use session::{
     DisassembledInstruction, FrameKey, FrameScopeId, HitCondition, LogCollect, LogRun, LogSample, LogSeries,
     LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS,
     MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY, NoVariableInfo, ProcessOwnership, ResolvedLocation, SIGKILL, Session,
-    SessionState, SourcePosition, ThreadStopReason, Watchpoint, WatchpointHit, WatchpointId,
+    SessionState, SourcePosition, ThreadStopReason, UnverifiedCompiler, Watchpoint, WatchpointHit, WatchpointId,
 };
 pub use symbols::{FunctionSymbol, SourceFile, SymbolCache, SymbolFrame, Symbolication};
 pub use types::{

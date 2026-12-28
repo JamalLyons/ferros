@@ -23,6 +23,8 @@ mod isolation;
 #[cfg(target_os = "macos")]
 pub mod line_tables;
 #[cfg(target_os = "macos")]
+pub mod newer_compiler;
+#[cfg(target_os = "macos")]
 pub mod relative_paths;
 pub mod scratch;
 #[cfg(target_os = "macos")]

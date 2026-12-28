@@ -985,8 +985,18 @@ pub enum ReadRequest
         /// The frame, as [`Session::stack_trace_for`] numbers it.
         index: usize,
     },
-    /// The warnings about the variables of frame `index` of `thread`. Answered with
-    /// [`Response::Notices`].
+    /// The warnings that explain why a name is no variable of frame `index` of `thread`, for
+    /// the error that says so. Answered with [`Response::Notices`].
+    LookupNotices
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// The warnings for the message that lists the variables of frame `index` of `thread`.
+    /// A warning about the session ([`NoticeCode::UnverifiedCompiler`](super::NoticeCode))
+    /// is in one answer only. Answered with [`Response::Notices`].
     FrameNotices
     {
         /// The thread.

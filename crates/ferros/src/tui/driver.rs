@@ -496,7 +496,7 @@ impl Serve
                         Ok(read) => match read.value {
                             NodeEvaluation::Value(node) => Ok(node),
                             NodeEvaluation::NotFound => {
-                                let notices = controller.frame_notices(thread, self.frame).unwrap_or_default();
+                                let notices = controller.lookup_notices(thread, self.frame).unwrap_or_default();
                                 Err(format!("no variable '{expr}' in this frame{}", why_not_found(&notices)))
                             }
                             NodeEvaluation::Invalid(error) => Err(error.to_string()),

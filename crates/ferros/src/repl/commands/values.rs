@@ -176,7 +176,7 @@ fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
             return Err(CommandError::invalid(format!(
                 "no variable or static named '{}' in the selected frame{}",
                 path.root(),
-                notices::why_not_found(&ctx.debugger.frame_notices(&status))
+                notices::why_not_found(&ctx.debugger.lookup_notices(&status))
             )));
         }
         Evaluation::Invalid(error) => return Err(CommandError::invalid(format!("cannot evaluate '{path}': {error}"))),

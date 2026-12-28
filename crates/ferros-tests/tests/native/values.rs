@@ -6,6 +6,7 @@ use std::time::Duration;
 use ferros_core::values::{Unavailable, ValueLocation, Variable};
 use ferros_core::{BreakpointLocation, FrameKind, NoVariableInfo, StackFrame, StopEvent};
 use ferros_tests::harness::TestContext;
+use ferros_tests::newer_compiler::{Newer, NewerCompiler};
 use ferros_tests::relative_paths::rustc;
 use ferros_tests::transcript::Interactive;
 use ferros_tests::variable_info::{self, VariableInfo};
@@ -521,6 +522,56 @@ fn a_program_without_debug_information_names_the_setting()
             let text = missing.map(|missing| missing.to_string());
             assert_eq!(text, Some(variable_info::image_notice(program.as_ref())), "{name}: {stop:?}");
             d.kill().expect("kill");
+        }
+    });
+}
+
+/// Issue #1403: the REPL says once that the program comes from a Rust release newer than the
+/// last verified one, with the first stop, and again with the message of a relaunch.
+#[test]
+fn unverified_compiler_is_announced()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        for newer in [Newer::Both, Newer::Library, Newer::Neither] {
+            let built = NewerCompiler::build(t, newer);
+            let tag = t.tag();
+            let mut repl = Interactive::launch(&tag, &built.fixture, &[]);
+            let note = |image: &str| format!("note: {}", built.notice_start(image));
+            assert!(!repl.banner().contains("note:"), "nothing is read at the start");
+            let set = repl.send(&format!("break {}", built.location("main.rs", "before_load")));
+            assert!(!set.contains("note:"), "{set}");
+            repl.send(&format!("break {}", built.location("plugin.rs", "in_plugin")));
+
+            let first = repl.send("continue");
+            assert!(first.contains("before_load"), "{first}");
+            assert_eq!(first.matches("note:").count(), usize::from(newer == Newer::Both), "{first}");
+            let locals = repl.send("locals");
+            assert!(locals.contains("before") && !locals.contains("note:"), "{locals}");
+
+            // The library has the same compiler; only the first image found is named.
+            let second = repl.send("continue");
+            assert!(second.contains("plugin_add"), "{second}");
+            assert_eq!(
+                second.matches("note:").count(),
+                usize::from(newer == Newer::Library),
+                "{second}"
+            );
+            let said = if newer == Newer::Both { &first } else { &second };
+            let image = if newer == Newer::Both { "app" } else { "libplugin.dylib" };
+            assert_eq!(said.contains(&note(image)), newer != Newer::Neither, "{said}");
+            let locals = repl.send("locals");
+            assert!(!locals.contains("note:"), "{locals}");
+            let end = repl.send("continue");
+            assert!(end.contains("process exited") && !end.contains("note:"), "{end}");
+
+            // The breakpoint is resolved as the program starts, so the start says it.
+            let again = repl.send("run");
+            assert_eq!(again.contains(&note("app")), newer == Newer::Both, "{again}");
+            let stop = repl.send("continue");
+            assert!(stop.contains("before_load") && !stop.contains("note:"), "{stop}");
+            let (status, _) = repl.finish();
+            assert!(status.success(), "status {status}");
         }
     });
 }

@@ -3,7 +3,9 @@
 
 use std::fmt::Write as _;
 
-use ferros_controller::{Notice, NoticeCode, Status};
+use ferros_controller::{Notice, NoticeCode, Requester, Status};
+use ferros_core::DebuggerError;
+use ferros_core::types::ThreadId;
 use ferros_utils::warn;
 
 use crate::repl::Debugger;
@@ -31,15 +33,29 @@ impl Debugger
     /// cannot be read.
     pub(crate) fn frame_notices(&self, status: &Status) -> Vec<Notice>
     {
+        self.notices_of_frame(status, Requester::frame_notices)
+    }
+
+    /// The notices that explain why a name is no variable of the frame `status` has selected;
+    /// none when they cannot be read.
+    pub(crate) fn lookup_notices(&self, status: &Status) -> Vec<Notice>
+    {
+        self.notices_of_frame(status, Requester::lookup_notices)
+    }
+
+    fn notices_of_frame(
+        &self,
+        status: &Status,
+        read: fn(&Requester, ThreadId, usize) -> Result<Vec<Notice>, DebuggerError>,
+    ) -> Vec<Notice>
+    {
         let Some(thread) = status.selected_thread else {
             return Vec::new();
         };
-        self.controller
-            .frame_notices(thread, status.selected_frame)
-            .unwrap_or_else(|error| {
-                warn!("cannot read the notices about the frame's variables: {error}");
-                Vec::new()
-            })
+        read(&self.controller, thread, status.selected_frame).unwrap_or_else(|error| {
+            warn!("cannot read the notices about the frame's variables: {error}");
+            Vec::new()
+        })
     }
 }
 

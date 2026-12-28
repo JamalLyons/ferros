@@ -1395,7 +1395,8 @@ impl Requester
 
     /// The warnings about the variables of frame `index` of `thread`
     /// ([`ReadRequest::FrameNotices`]), for the message that lists them. Empty when there is
-    /// nothing to say.
+    /// nothing to say. Show what it returns: a warning about the session is in one answer
+    /// only. An error about one name uses [`lookup_notices`](Self::lookup_notices).
     ///
     /// # Errors
     ///
@@ -1403,6 +1404,18 @@ impl Requester
     pub fn frame_notices(&self, thread: ThreadId, index: usize) -> Result<Vec<Notice>>
     {
         self.frame_notices_stamped(thread, index).map(Stamped::into_value)
+    }
+
+    /// The warnings that explain why a name is no variable of frame `index` of `thread`
+    /// ([`ReadRequest::LookupNotices`]), for the error that says so.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn lookup_notices(&self, thread: ThreadId, index: usize) -> Result<Vec<Notice>>
+    {
+        self.stamped(ReadRequest::LookupNotices { thread, index }, notices)
+            .map(Stamped::into_value)
     }
 
     /// [`frame_notices`](Self::frame_notices), with the stop it was served in.

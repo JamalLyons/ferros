@@ -32,7 +32,7 @@ use ferros_core::session::{
 use ferros_core::values::FormatOptions;
 
 use super::events::EventSender;
-use super::notices::{self, Notices};
+use super::notices::{self, Compiler, Notices};
 use super::observe::Observer;
 use super::stdio::{OutputStream, Readers};
 use super::{
@@ -122,6 +122,8 @@ pub(super) struct Worker
     observer: Observer,
     /// The warnings that go with the messages this worker answers.
     notices: Notices,
+    /// The warning about the program's compiler, once per process.
+    compiler: Compiler,
     /// Test-only seam: force spawning the reader thread for this stream to fail.
     #[cfg(any(test, feature = "test-util"))]
     fail_reader_spawn: Option<OutputStream>,
@@ -176,6 +178,7 @@ impl Worker
             input: None,
             observer: Observer::new(),
             notices: Notices::default(),
+            compiler: Compiler::default(),
             #[cfg(any(test, feature = "test-util"))]
             fail_reader_spawn,
         }
@@ -518,6 +521,7 @@ impl Worker
             details
                 .notices
                 .extend(code.and_then(|code| notices::source_stale(&self.session, &details.position, code)));
+            details.notices.extend(self.compiler.at_stop(&mut self.session));
         }
         details
     }
@@ -637,7 +641,11 @@ impl Worker
             Request::Pins => Ok(Response::Pins(self.observer.pins())),
             Request::EvaluatePins => Ok(Response::PinnedValues(self.observer.evaluate_pins(&mut self.session, format))),
             Request::StopDetails(event) => Ok(Response::StopDetails(self.stop_details(&event))),
-            Request::ProcessNotices => Ok(Response::Notices(self.notices.process.clone())),
+            Request::ProcessNotices => {
+                let mut notices = self.notices.process.clone();
+                notices.extend(self.compiler.at_start(&mut self.session));
+                Ok(Response::Notices(notices))
+            }
             read @ (Request::StackTrace { .. }
             | Request::ThreadRegisters(_)
             | Request::FrameRegisters { .. }
@@ -747,6 +755,12 @@ impl Worker
                 inspect::frame_nodes(&mut self.session, thread, index, format).map(Response::ValueNodes)
             }
             ReadRequest::FrameNotices { thread, index } => {
+                let mut notices = self.notices.frame.clone();
+                notices.extend(notices::no_variable_info(&mut self.session, thread, index));
+                notices.extend(self.compiler.with_variables(&mut self.session));
+                Ok(Response::Notices(notices))
+            }
+            ReadRequest::LookupNotices { thread, index } => {
                 let mut notices = self.notices.frame.clone();
                 notices.extend(notices::no_variable_info(&mut self.session, thread, index));
                 Ok(Response::Notices(notices))
@@ -908,6 +922,7 @@ impl Worker
         self.running = false;
         self.clear_run();
         self.observer.on_start();
+        self.compiler = Compiler::default();
         Ok(Response::Started(pid))
     }
 

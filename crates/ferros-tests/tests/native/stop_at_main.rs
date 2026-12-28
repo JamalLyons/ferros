@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use ferros_tests::cargo_program::CargoProgram;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::transcript::{self, Interactive, JsonSession};
@@ -176,5 +177,31 @@ fn stop_at_main_in_json_and_rpc()
         let reply: Value = serde_json::from_str(&rpc.next_line()).expect("breakpoints reply");
         assert_eq!(reply["result"]["data"]["breakpoints"], serde_json::json!([]), "{reply}");
         let _ = rpc.finish();
+    });
+}
+
+/// Issue #1400: `--stop-at-main` and `start` find the one `main` of a program that Cargo built
+/// with line tables only.
+#[test]
+fn a_program_with_line_tables_only_stops_at_main()
+{
+    run(|t| {
+        let built = CargoProgram::build(t, &[], &["profile.dev.debug=\"line-tables-only\""]);
+        let tag = t.tag();
+        let run = transcript::launch_batch_with(&tag, &built.fixture, &["--stop-at-main"], &[], &["continue"], None);
+        let (at_main, _) = run.stdout.split_once("(ferros) continue").expect("the command");
+        assert!(
+            at_main.contains("stopped: breakpoint 1 at ") && at_main.contains(" app::main at "),
+            "{run:?}"
+        );
+        assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
+
+        let mut ferros = Interactive::launch(&tag, &built.fixture, &[]);
+        let reply = ferros.send("start");
+        assert!(
+            reply.starts_with("stopped: breakpoint 1 at ") && reply.contains(" app::main at "),
+            "{reply:?}"
+        );
+        let _ = ferros.finish();
     });
 }

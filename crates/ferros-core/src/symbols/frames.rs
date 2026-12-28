@@ -1,5 +1,17 @@
 //! Resolve the compilation unit and its logical frames together. Function and inline
 //! indexes are built only for units and subprograms reached by a lookup.
+//!
+//! # Map of this file
+//!
+//! - `---- AddressIndex ----`: nested ranges by address.
+//! - `---- FrameIndex ----`: `MissingLines`, `FrameUnit`, `lookup`, `read_function`, and names:
+//!   `symbol`, `full_name`, `inlined_full_name`, `function_name`, `linkage_name`.
+//! - `---- Reading entries ----`: `read_aranges`, `unit_ranges`, `safe_unit`, `checked_die_ranges`,
+//!   `die_ranges`, `walk_dies`, `find_variables`, `die_error`.
+//! - `---- DwarfFrames ----`: `Functions`, `FunctionFrame`, `FunctionFrames`, `DwarfFrames`: one
+//!   function's frames.
+//! - `---- FrameUnit ----`: `CallSite`, `FrameLines`, `UnitLabel`, and one unit's functions, lines and
+//!   label.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -9,14 +21,17 @@ use once_cell::sync::OnceCell;
 
 use super::cache::SymbolFrame;
 use super::demangle::make_symbol_name;
-use super::functions::unit_without_lines;
+use super::full_names::{FullName, complete, lacks_paths};
+use super::functions::{function_code, reference, referred, unit_without_lines};
 use super::lines::{LineSequence, read_sequences, render_file};
 use super::{OwnedDwarf, OwnedReader};
+use crate::objfile::LinkerNames;
 use crate::types::{FrameKind, SourceLocation, SymbolName, SymbolSource};
 
 type Unit<'a> = gimli::UnitRef<'a, OwnedReader>;
 type Die<'a, 'b> = gimli::DebuggingInformationEntry<'a, 'b, OwnedReader>;
 
+// ---- AddressIndex ----
 /// Store nested and overlapping ranges, ordered by end address. The suffix
 /// minimum lets a lookup stop as soon as no later range can contain the PC.
 struct AddressIndex<T>(Vec<(Range, T, u64)>);
@@ -49,6 +64,7 @@ impl<T> AddressIndex<T>
     }
 }
 
+// ---- FrameIndex ----
 pub(crate) struct FrameIndex
 {
     units: Vec<FrameUnit>,
@@ -79,6 +95,10 @@ struct FrameUnit
     lines: OnceCell<FrameLines>,
     /// Whether an entry shows that the unit was built with variable information.
     variables: OnceCell<bool>,
+    /// Whether the unit names functions without their paths.
+    lacks_paths: OnceCell<bool>,
+    /// The functions with code, by the `.debug_info` offset of the entry they refer to.
+    copies: OnceCell<HashMap<usize, Vec<UnitOffset<usize>>>>,
 }
 
 impl FrameIndex
@@ -115,6 +135,8 @@ impl FrameIndex
                 functions: OnceCell::new(),
                 lines: OnceCell::new(),
                 variables: OnceCell::new(),
+                lacks_paths: OnceCell::new(),
+                copies: OnceCell::new(),
             };
             if has_code {
                 let (ranges, bounds) = unit_ranges(Unit::new(dwarf, &record.unit)).unwrap_or_else(|error| {
@@ -157,13 +179,20 @@ impl FrameIndex
         toolchain_only.then_some(MissingLines::Program)
     }
 
-    pub(crate) fn lookup<'a>(&'a self, dwarf: &'a OwnedDwarf, pc: u64) -> Result<Option<DwarfFrames<'a>>, String>
+    /// The frames of the function whose code holds `pc`. `symbols` names the functions that
+    /// the debug info names without a path (see `full_names`).
+    pub(crate) fn lookup<'a>(
+        &'a self,
+        dwarf: &'a OwnedDwarf,
+        symbols: Option<&dyn LinkerNames>,
+        pc: u64,
+    ) -> Result<Option<DwarfFrames<'a>>, String>
     {
         let mut first_error = None;
         for &index in self.primary.covering(pc).chain(self.bounds.covering(pc)) {
             let record = &self.units[index];
             let unit = Unit::new(dwarf, &record.unit);
-            let functions = match record.functions.get_or_init(|| Functions::read(unit)) {
+            let functions = match record.functions(dwarf) {
                 Ok(functions) => functions,
                 Err(error) => {
                     first_error.get_or_insert(error);
@@ -174,7 +203,7 @@ impl FrameIndex
                 continue;
             };
             let (owner, frames) = &functions.entries[function];
-            match frames.get_or_init(|| self.read_function(unit, *owner)) {
+            match frames.get_or_init(|| self.read_function(unit, *owner, symbols)) {
                 Ok(frames) => {
                     return Ok(Some(DwarfFrames {
                         unit,
@@ -192,7 +221,12 @@ impl FrameIndex
         first_error.map_or(Ok(None), |error| Err(error.clone()))
     }
 
-    fn read_function(&self, unit: Unit<'_>, owner: UnitOffset<usize>) -> Result<FunctionFrames, String>
+    fn read_function(
+        &self,
+        unit: Unit<'_>,
+        owner: UnitOffset<usize>,
+        symbols: Option<&dyn LinkerNames>,
+    ) -> Result<FunctionFrames, String>
     {
         let mut frames = Vec::new();
         let mut children: Vec<Vec<_>> = Vec::new();
@@ -224,9 +258,7 @@ impl FrameIndex
                 };
                 frames.push(FunctionFrame {
                     offset,
-                    symbol: self
-                        .function_name(unit, &die)?
-                        .map(|name| make_symbol_name(name, SymbolSource::DebugInfo)),
+                    symbol: self.symbol(unit, &die, symbols)?,
                     call_site,
                 });
                 children.push(Vec::new());
@@ -240,13 +272,71 @@ impl FrameIndex
         })
     }
 
-    fn function_name(&self, unit: Unit<'_>, entry: &Die<'_, '_>) -> Result<Option<String>, String>
+    /// The name of the function or inlined call `die`.
+    fn symbol(
+        &self,
+        unit: Unit<'_>,
+        die: &Die<'_, '_>,
+        symbols: Option<&dyn LinkerNames>,
+    ) -> Result<Option<SymbolName>, String>
+    {
+        let (name, linkage) = self.function_name(unit, die)?;
+        let full = match symbols {
+            Some(symbols) if !linkage && die.tag() == gimli::DW_TAG_inlined_subroutine => {
+                self.inlined_full_name(unit, die, symbols)
+            }
+            Some(symbols) if !linkage => self.full_name(unit, die, symbols),
+            _ => None,
+        };
+        Ok(full.or_else(|| name.map(|name| make_symbol_name(name, SymbolSource::DebugInfo))))
+    }
+
+    /// The name with its path of the function `die`, which has code, when the debug info has it
+    /// without and the symbol at its entry is certain.
+    fn full_name(&self, unit: Unit<'_>, die: &Die<'_, '_>, symbols: &dyn LinkerNames) -> Option<SymbolName>
+    {
+        if !self.unit_at(unit.header.offset().as_debug_info_offset()?)?.lacks_paths() {
+            return None;
+        }
+        let (Some(short), false) = self.function_name(unit, die).ok()? else {
+            return None;
+        };
+        let entry = function_code(unit.dwarf, unit.unit, die).ok()??.entry;
+        match complete(&short, &symbols.names_at(entry))? {
+            FullName::Known(name) => Some(name),
+            FullName::OneOf(_) => None,
+        }
+    }
+
+    /// [`Self::full_name`] of the function that the inlined call `die` is a copy of: what the
+    /// functions with code of the same origin, in the origin's unit, agree on.
+    fn inlined_full_name(&self, unit: Unit<'_>, die: &Die<'_, '_>, symbols: &dyn LinkerNames) -> Option<SymbolName>
+    {
+        let base = unit.header.offset().as_debug_info_offset()?.0;
+        let origin = reference(die, gimli::DW_AT_abstract_origin, base).ok()??;
+        let record = self.unit_at(DebugInfoOffset(origin))?;
+        if !record.lacks_paths() {
+            return None;
+        }
+        let unit = Unit::new(unit.dwarf, &record.unit);
+        let mut names = record
+            .copies(unit.dwarf)
+            .get(&origin)?
+            .iter()
+            .filter_map(|&offset| self.full_name(unit, &unit.entry(offset).ok()?, symbols));
+        let name = names.next()?;
+        names.all(|other| other.display_name() == name.display_name()).then_some(name)
+    }
+
+    /// The function's name, and whether it is the linkage name.
+    fn function_name(&self, unit: Unit<'_>, entry: &Die<'_, '_>) -> Result<(Option<String>, bool), String>
     {
         let mut source_name = None;
         match self.linkage_name(unit, entry, &mut source_name, 16) {
-            Ok(linkage) => Ok(linkage.or(source_name)),
+            Ok(Some(linkage)) => Ok((Some(linkage), true)),
             // A readable source name is still usable if inheritance is corrupt.
-            Err(_) if source_name.is_some() => Ok(source_name),
+            Ok(None) => Ok((source_name, false)),
+            Err(_) if source_name.is_some() => Ok((source_name, false)),
             Err(error) => Err(error),
         }
     }
@@ -344,6 +434,7 @@ impl FrameIndex
     }
 }
 
+// ---- Reading entries ----
 fn read_aranges(dwarf: &OwnedDwarf) -> HashMap<DebugInfoOffset<usize>, Vec<Range>>
 {
     let mut by_unit = HashMap::<_, Vec<_>>::new();
@@ -644,6 +735,7 @@ pub(crate) fn die_error(unit: Unit<'_>, offset: UnitOffset<usize>, error: impl s
     format!("unit at .debug_info+{base:#x}, DIE at unit offset {:#x}: {error}", offset.0)
 }
 
+// ---- DwarfFrames ----
 type FunctionEntry = (UnitOffset<usize>, OnceCell<Result<FunctionFrames, String>>);
 
 struct Functions
@@ -773,6 +865,7 @@ impl DwarfFrames<'_>
     }
 }
 
+// ---- FrameUnit ----
 struct CallSite
 {
     file: u64,
@@ -831,6 +924,30 @@ pub(crate) enum UnitLabel
 
 impl FrameUnit
 {
+    fn functions(&self, dwarf: &OwnedDwarf) -> &Result<Functions, String>
+    {
+        self.functions.get_or_init(|| Functions::read(Unit::new(dwarf, &self.unit)))
+    }
+
+    fn lacks_paths(&self) -> bool
+    {
+        *self.lacks_paths.get_or_init(|| lacks_paths(&self.unit))
+    }
+
+    fn copies(&self, dwarf: &OwnedDwarf) -> &HashMap<usize, Vec<UnitOffset<usize>>>
+    {
+        self.copies.get_or_init(|| {
+            let mut copies = HashMap::<_, Vec<_>>::new();
+            for &(offset, _) in self.functions(dwarf).iter().flat_map(|functions| &functions.entries) {
+                let origin = self.unit.entry(offset).and_then(|entry| referred(&entry, self.offset.0));
+                if let Ok(Some(origin)) = origin {
+                    copies.entry(origin).or_default().push(offset);
+                }
+            }
+            copies
+        })
+    }
+
     /// The root source file of the crate a rustc unit is part of, and the crate's name when
     /// the unit's name has it. rustc names a unit `<root file>/@/<crate>.<hash>-cgu.<n>`, and
     /// `<root file>/@/<hash>` in an incremental build, Cargo's default for the crates of a

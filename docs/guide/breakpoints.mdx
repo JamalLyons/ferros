@@ -42,7 +42,7 @@ Name a dependency's file with a longer path, such as `hashbrown-0.17.1/src/lib.r
 (ferros) break Counter::bump
 ```
 
-The name is a Rust function path. The breakpoint goes after the function's prologue, so arguments are already in place when it stops. A short name can match functions in other crates. A fully qualified path such as `my_crate::main` picks one.
+The name is a Rust function path. The breakpoint goes after the function's prologue, so arguments are already in place when it stops. A short name can match functions in other crates. A fully qualified path such as `my_crate::main` picks one, also [in a build with line tables only](/docs/object-files/#function-names-with-line-tables-only).
 
 ### Address
 

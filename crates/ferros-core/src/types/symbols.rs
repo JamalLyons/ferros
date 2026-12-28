@@ -71,7 +71,8 @@ impl fmt::Display for SymbolLanguage
 pub enum SymbolSource
 {
     /// Debug information (DWARF): the name of the function or inlined call, usually with
-    /// a source location.
+    /// a source location. Where it has the name without its path, the path is from the
+    /// symbol at the function's entry.
     DebugInfo,
     /// Only the image's symbol table (read by the session's object format), for code
     /// without DWARF: the

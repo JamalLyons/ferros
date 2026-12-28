@@ -1131,8 +1131,9 @@ pub(crate) mod synthetic
         Address, AttributeValue, DwarfUnit, EndianVec, LineProgram, LineString, Range, RangeList, Sections, UnitEntryId,
     };
     use gimli::{
-        DW_AT_comp_dir, DW_AT_entry_pc, DW_AT_linkage_name, DW_AT_name, DW_AT_ranges, DW_TAG_subprogram, DwAt, Encoding,
-        EndianArcSlice, Format, LineEncoding, LittleEndian, RunTimeEndian, SectionId,
+        DW_AT_comp_dir, DW_AT_entry_pc, DW_AT_language, DW_AT_linkage_name, DW_AT_name, DW_AT_ranges, DW_LANG_Rust,
+        DW_TAG_namespace, DW_TAG_subprogram, DwAt, Encoding, EndianArcSlice, Format, LineEncoding, LittleEndian,
+        RunTimeEndian, SectionId,
     };
 
     use super::OwnedDwarf;
@@ -1143,6 +1144,18 @@ pub(crate) mod synthetic
         version: 4,
         address_size: 8,
     };
+
+    /// How the subprograms of a unit are named, besides `DW_AT_name`.
+    pub(crate) enum Naming
+    {
+        /// By a `DW_AT_linkage_name`, the same as `DW_AT_name`.
+        Linkage,
+        /// By this namespace around them, in a Rust unit, as full debug info names a
+        /// `#[no_mangle]` function.
+        Namespace(&'static str),
+        /// By nothing else, in a Rust unit: line tables only.
+        Bare,
+    }
 
     /// One compilation unit to write.
     pub(crate) struct TestUnit
@@ -1160,13 +1173,14 @@ pub(crate) mod synthetic
         pub(crate) non_statements: Vec<u64>,
         /// Subprograms of the unit.
         pub(crate) functions: Vec<TestFunction>,
+        pub(crate) naming: Naming,
         /// Extra attributes `(function name, attribute, value)` set on a subprogram after
         /// its usual ones (replacing an attribute it already has).
         pub(crate) attributes: Vec<(&'static str, DwAt, AttributeValue)>,
     }
 
     /// One subprogram: `(name, [start, end) ranges in listed order, DW_AT_entry_pc)`. The
-    /// name is written as both `DW_AT_name` and `DW_AT_linkage_name`.
+    /// name is written as `DW_AT_name`, and more as [`TestUnit::naming`] says.
     pub(crate) type TestFunction = (&'static str, Vec<(u64, u64)>, Option<u64>);
 
     impl TestUnit
@@ -1181,6 +1195,7 @@ pub(crate) mod synthetic
                 more_sequences: Vec::new(),
                 non_statements: Vec::new(),
                 functions: Vec::new(),
+                naming: Naming::Linkage,
                 attributes: Vec::new(),
             }
         }
@@ -1229,6 +1244,17 @@ pub(crate) mod synthetic
             let entry = unit.unit.get_mut(root);
             entry.set(DW_AT_name, AttributeValue::String(spec.file.into()));
             entry.set(DW_AT_comp_dir, AttributeValue::String(spec.comp_dir.into()));
+            if !matches!(spec.naming, Naming::Linkage) {
+                entry.set(DW_AT_language, AttributeValue::Language(DW_LANG_Rust));
+            }
+            let parent = if let Naming::Namespace(name) = spec.naming {
+                let namespace = unit.unit.add(root, DW_TAG_namespace);
+                let entry = unit.unit.get_mut(namespace);
+                entry.set(DW_AT_name, AttributeValue::String(name.into()));
+                namespace
+            } else {
+                root
+            };
             for (name, ranges, entry_pc) in &spec.functions {
                 let list = RangeList(
                     ranges
@@ -1240,12 +1266,12 @@ pub(crate) mod synthetic
                         .collect(),
                 );
                 let list = unit.unit.ranges.add(list);
-                let id: UnitEntryId = unit.unit.add(root, DW_TAG_subprogram);
+                let id: UnitEntryId = unit.unit.add(parent, DW_TAG_subprogram);
                 let die = unit.unit.get_mut(id);
                 die.set(DW_AT_name, AttributeValue::String((*name).into()));
-                // Every rustc subprogram has a linkage name; the index resolves names
-                // through it.
-                die.set(DW_AT_linkage_name, AttributeValue::String((*name).into()));
+                if matches!(spec.naming, Naming::Linkage) {
+                    die.set(DW_AT_linkage_name, AttributeValue::String((*name).into()));
+                }
                 die.set(DW_AT_ranges, AttributeValue::RangeListRef(list));
                 if let Some(entry_pc) = entry_pc {
                     die.set(DW_AT_entry_pc, AttributeValue::Address(Address::Constant(*entry_pc)));
@@ -1697,7 +1723,7 @@ mod tests
         unit.non_statements = vec![0x1004, 0x100c];
         unit.functions = vec![("f", vec![(0x1000, 0x1014)], None)];
         let dwarf = write(&[unit]).load();
-        let functions = FunctionIndex::build(&dwarf);
+        let functions = FunctionIndex::build(&dwarf, None);
         let index = LineIndex::build(&dwarf, functions.fragments());
         let (sequence, at) = index.row_at(0x1000).expect("row");
         assert!(!sequence.rows[1].is_stmt, "the writer emits non-statement rows");
@@ -1726,7 +1752,7 @@ mod tests
         unit.non_statements = vec![0x200c];
         unit.functions = vec![("f", vec![(0x2000, 0x2008)], None), ("g", vec![(0x2008, 0x2014)], None)];
         let dwarf = write(&[unit]).load();
-        let functions = FunctionIndex::build(&dwarf);
+        let functions = FunctionIndex::build(&dwarf, None);
         let index = LineIndex::build(&dwarf, functions.fragments());
         let (sequence, at) = index.row_at(0x200c).expect("row");
         assert_eq!(index.statement_at(sequence, at).map(|(key, _)| key.1), Some(9));
@@ -1811,7 +1837,7 @@ mod tests
             ("h", vec![(0x1024, 0x1030), (0x1038, 0x1040)], None),
         ];
         let dwarf = write(&[unit]).load();
-        let functions = FunctionIndex::build(&dwarf);
+        let functions = FunctionIndex::build(&dwarf, None);
         let index = LineIndex::build(&dwarf, functions.fragments());
         let mut seen = 0;
         for address in 0x1000..0x1040 {
@@ -1893,7 +1919,7 @@ mod tests
             ("h", vec![(0x1020, 0x1030)], None),
         ];
         let dwarf = write(&[unit]).load();
-        let functions = FunctionIndex::build(&dwarf);
+        let functions = FunctionIndex::build(&dwarf, None);
         assert!(functions.skipped().is_empty(), "{:?}", functions.skipped());
         LineIndex::build(&dwarf, functions.fragments())
     }
@@ -2011,7 +2037,7 @@ mod tests
             })
             .expect("collect");
         let dwarf = synthetic::TestDwarf { sections: bytes }.load();
-        let functions = super::super::functions::FunctionIndex::build(&dwarf);
+        let functions = super::super::functions::FunctionIndex::build(&dwarf, None);
         let index = LineIndex::build(&dwarf, functions.fragments());
         assert!(index.skipped().is_empty(), "{:?}", index.skipped());
 

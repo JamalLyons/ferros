@@ -493,7 +493,13 @@ fn image_debug_info(
 ) -> (Result<DebugSections>, Option<DebugInfoRetry>)
 {
     let search = match debuginfo::CompanionSearch::for_executable(path, file, options) {
-        Ok(None) => return (debug_sections(file), None),
+        Ok(None) => {
+            let debug = debug_sections(file).map(|sections| DebugSections {
+                linker_names: debuginfo::embedded_linker_names(path, file),
+                ..sections
+            });
+            return (debug, None);
+        }
         Ok(Some(search)) => search,
         Err(error) => return (Err(error), None),
     };
@@ -526,6 +532,7 @@ fn companion_sections(
     Ok(DebugSections {
         incomplete: companion.incomplete,
         own_code: search.has_own_objects(),
+        linker_names: search.linker_names(companion.path),
         ..debug_sections(&file)?
     })
 }
@@ -545,6 +552,7 @@ pub(crate) fn debug_sections(debug_file: &object::File<'_>) -> Result<DebugSecti
         debug_frame: section_data(debug_file, &[".debug_frame", "__debug_frame"])?,
         incomplete: None,
         own_code: false,
+        linker_names: None,
     })
 }
 

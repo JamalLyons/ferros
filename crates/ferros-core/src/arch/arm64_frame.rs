@@ -88,18 +88,18 @@ pub(crate) enum FrameOp
     Branch(i64),
 }
 
-fn bits(insn: u32, low: u32, count: u32) -> u32
+pub(super) fn bits(insn: u32, low: u32, count: u32) -> u32
 {
     (insn >> low) & ((1 << count) - 1)
 }
 
-fn register(insn: u32, low: u32) -> u8
+pub(super) fn register(insn: u32, low: u32) -> u8
 {
     // A five-bit field always fits.
     u8::try_from(bits(insn, low, 5)).unwrap_or(SP)
 }
 
-fn sign_extend(value: u32, width: u32) -> i64
+pub(super) fn sign_extend(value: u32, width: u32) -> i64
 {
     let shift = 64 - width;
     (i64::from(value) << shift) >> shift

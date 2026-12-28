@@ -3,6 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 
 use gimli::AArch64;
 
@@ -74,6 +75,20 @@ struct PhysicalFrame
     /// Exclusive end of the logical frames produced for this physical frame.
     logical_end: usize,
     registers: FrameRegisters,
+    caller: CallerProof,
+}
+
+/// Why the frame after a physical frame is believed to be its caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallerProof
+{
+    /// The frame's unwind information or instructions say so.
+    Certain,
+    /// Only the frame-pointer chain says so, which is right if the function had a frame record
+    /// when it made the call. The session checks that when it needs to know.
+    Chain,
+    /// Nothing does, or there is no caller.
+    None,
 }
 
 impl StackTrace
@@ -100,12 +115,26 @@ impl StackTrace
         self.lookups.get(index).copied()
     }
 
-    pub(crate) fn record_physical_frame(&mut self, lookup: Address, registers: FrameRegisters)
+    /// Each physical frame's logical frames, lookup address and proof of its caller, innermost
+    /// first.
+    pub(crate) fn caller_proofs(&self) -> impl Iterator<Item = (Range<usize>, Address, CallerProof)> + '_
+    {
+        let mut start = 0;
+        self.physical_frames.iter().map_while(move |physical| {
+            let frames = start..physical.logical_end;
+            let lookup = *self.lookups.get(start)?;
+            start = physical.logical_end;
+            Some((frames, lookup, physical.caller))
+        })
+    }
+
+    pub(crate) fn record_physical_frame(&mut self, lookup: Address, registers: FrameRegisters, caller: CallerProof)
     {
         self.lookups.resize(self.frames.len(), lookup);
         self.physical_frames.push(PhysicalFrame {
             logical_end: self.frames.len(),
             registers,
+            caller,
         });
     }
 

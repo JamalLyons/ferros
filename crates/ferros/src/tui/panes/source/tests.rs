@@ -156,6 +156,7 @@ fn draw(app: &AppState, theme: Theme, glyphs: &'static Glyphs, width: u16, heigh
         theme,
         glyphs,
         focused: app.focus == PaneId::Source,
+        signals: crate::tui::statusbar::no_signal_names,
     };
     let source = app.panes.get(PaneId::Source);
     let detail = source.detail(&view);

@@ -11,7 +11,7 @@
 //! [`NAME_WIDTH`]; the column is left out when no thread has a name), the top frame's
 //! function, and, when the top frame has no source line, `‹` and the first frame that has
 //! one. Every thread that stopped on its own carries its stop's mark (`● bp 4`, `panic`,
-//! `signal 30`): with two workers at one breakpoint, both do, the one whose stop is still
+//! `signal SIGUSR1`): with two workers at one breakpoint, both do, the one whose stop is still
 //! queued included. `▶` marks the selected thread.
 //!
 //! Frames are read only for the rows on screen: after each draw the pane asks the driver for
@@ -600,7 +600,13 @@ fn stop_mark(view: &View<'_>, event: &StopEvent, breakpoint: Option<LogicalBreak
         StopEvent::Panic { .. } => "panic".to_owned(),
         StopEvent::SingleStep { .. } => "step".to_owned(),
         StopEvent::Watchpoint { .. } => "watchpoint".to_owned(),
-        StopEvent::Signal { signal, .. } => format!("signal {signal}"),
+        StopEvent::Signal { signal, .. } => match (view.signals)(*signal) {
+            Some(name) => format!("signal {name}"),
+            None => format!("signal {signal}"),
+        },
+        StopEvent::Fault {
+            stack_overflow: true, ..
+        } => "stack overflow".to_owned(),
         StopEvent::Fault { .. } => "fault".to_owned(),
         StopEvent::Interrupted { .. } => "interrupted".to_owned(),
         StopEvent::Exec { .. } => "exec".to_owned(),

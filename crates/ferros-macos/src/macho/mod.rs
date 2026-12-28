@@ -386,6 +386,11 @@ impl SymbolIndex for MachOIndex
             .map(|strx| SymbolKey(u64::from(strx)))
     }
 
+    fn function_range(&self, address: Address) -> Option<(Address, Option<Address>)>
+    {
+        self.table.function_range(&self.layout, address)
+    }
+
     fn symbols(&self) -> Box<dyn Iterator<Item = (Address, SymbolKey)> + '_>
     {
         Box::new(

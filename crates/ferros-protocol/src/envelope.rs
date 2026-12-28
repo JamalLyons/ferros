@@ -19,7 +19,7 @@ use crate::payloads::{
     PinsList, Print, QueryResult, Quit, RegisterSet, Signals, Started, Status, StepFilter, ThreadSelected, ThreadsList,
     ValueChildrenPage,
 };
-use crate::stop::Stop;
+use crate::stop::{SignalNames, Stop};
 use crate::watchpoint::{Watchpoint, WatchpointDeleted, WatchpointsList};
 use crate::{PROTOCOL_VERSION, open};
 
@@ -416,6 +416,17 @@ impl EventData
                 breakpoint: crate::breakpoint::Breakpoint::from(breakpoint.as_ref()),
             })),
             _ => None,
+        }
+    }
+
+    /// Name the signal of a `stopped` or `exited` event with `names`; other events have none.
+    #[must_use]
+    pub fn with_signal_name(self, names: SignalNames) -> Self
+    {
+        match self {
+            Self::Stopped(stop) => Self::Stopped(stop.with_signal_name(names)),
+            Self::Exited(exited) => Self::Exited(exited.with_signal_name(names)),
+            other => other,
         }
     }
 }

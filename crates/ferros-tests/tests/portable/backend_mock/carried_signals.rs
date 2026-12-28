@@ -69,6 +69,9 @@ fn forwarding_continue_after_a_fault_passes_only_the_peers_signal()
         thread: THREAD,
         kind: FaultKind::MemoryAccess,
         detail: "scripted".into(),
+        address: None,
+        cause: None,
+        stack_overflow: false,
     };
     assert_eq!(fault.deliverable_signal(), None);
     mock.script(MockStop::new(held.clone()).expect_resume(ResumeRequest::continue_all()));

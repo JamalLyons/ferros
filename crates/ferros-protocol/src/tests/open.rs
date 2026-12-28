@@ -21,7 +21,7 @@ use crate::payloads::{
     BreakpointEventReason, BuildIdInfo, DeltaFallback, ExitReason, HiddenFrames, ImageRole, OutputStream, Ownership,
     QueryAnswer, QuitAction, SignalAction, State, StepFilterLevel,
 };
-use crate::stop::{FaultKind, Stop, StopReason};
+use crate::stop::{FaultCause, FaultKind, Stop, StopReason};
 use crate::variable::VariableScope;
 
 const DESIGN: &str = include_str!("../../../../docs/design/interface-layer.md");
@@ -161,11 +161,13 @@ fn unknown_values_inside_a_stop_keep_the_rest()
     let mut stop = v1_stop();
     stop["reason"] = json!("fault");
     stop["fault_kind"] = json!("bus_error");
+    stop["fault_cause"] = json!("wrong_tag");
     stop["locals"][0]["scope"] = json!("upvalue");
     stop["delta_fallback"] = json!("evicted");
     stop["notices"][0]["code"] = json!("added_later");
     let back: Stop = read(&stop).unwrap();
     assert_eq!(back.fault_kind, Some(FaultKind::Unrecognized("bus_error".into())));
+    assert_eq!(back.fault_cause, Some(FaultCause::Unrecognized("wrong_tag".into())));
     assert_eq!(
         back.notices,
         [Notice::new(NoticeCode::Unrecognized("added_later".into()), "m")]
@@ -257,6 +259,7 @@ fn every_open_list_keeps_an_unknown_name()
     let text = || String::from("added_later");
     open_name(&StopReason::Unrecognized(text()));
     open_name(&FaultKind::Unrecognized(text()));
+    open_name(&FaultCause::Unrecognized(text()));
     open_name(&ErrorCode::Unrecognized(text()));
     open_name(&FrameKind::Unrecognized(text()));
     open_name(&SymbolSource::Unrecognized(text()));

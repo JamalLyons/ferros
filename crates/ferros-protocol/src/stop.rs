@@ -78,6 +78,65 @@ impl StopReason
     }
 }
 
+/// The host's name for a signal number (`SIGSEGV` for 11); `None` for one it does not know.
+///
+/// Numbers differ between operating systems, so the front end supplies the table.
+pub type SignalNames = fn(i32) -> Option<&'static str>;
+
+/// A signal in words: `signal 11 (SIGSEGV)`, or `signal 11` without a name.
+#[must_use]
+pub fn describe_signal(signal: i32, name: Option<&str>) -> String
+{
+    match name {
+        Some(name) => format!("signal {signal} ({name})"),
+        None => format!("signal {signal}"),
+    }
+}
+
+/// The fault of `stop` in words, without the address of the code unless that is what the
+/// program could not access: `stack overflow: ...`, `memory access fault: cannot access address
+/// 0x8, where there is no memory`, or the name of its kind when no address is known.
+#[must_use]
+pub fn describe_fault(stop: &Stop) -> String
+{
+    let cause = stop.fault_cause.as_ref();
+    if stop.stack_overflow {
+        return match stop.fault_address {
+            Some(address) => {
+                format!("stack overflow: the thread used all of its stack and cannot access address {address} past its end")
+            }
+            None => "stack overflow: the thread used all of its stack".to_owned(),
+        };
+    }
+    let name = match stop.fault_kind {
+        Some(FaultKind::MemoryAccess) => "memory access fault",
+        Some(FaultKind::IllegalInstruction) => "illegal instruction",
+        Some(FaultKind::Arithmetic) => "arithmetic fault",
+        Some(FaultKind::Other | FaultKind::Unrecognized(_)) | None => "fault",
+    };
+    let Some(address) = stop.fault_address else {
+        return name.to_owned();
+    };
+    if stop.ran_outside_code() {
+        let why = match cause {
+            Some(FaultCause::Unmapped) => ", where there is no memory",
+            Some(FaultCause::NotPermitted) => ", in memory that does not allow it",
+            _ => "",
+        };
+        return format!("{name}: the program tried to run code at address {address}{why}");
+    }
+    match cause {
+        Some(FaultCause::Unmapped) => format!("{name}: cannot access address {address}, where there is no memory"),
+        Some(FaultCause::NotPermitted) => {
+            format!("{name}: the memory at address {address} does not allow this access")
+        }
+        Some(FaultCause::Misaligned) => {
+            format!("{name}: address {address} is not aligned as this instruction needs")
+        }
+        Some(FaultCause::Unrecognized(_)) | None => format!("{name}: the access to address {address} failed"),
+    }
+}
+
 /// The kind of a fault stop (`fault_kind`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,6 +164,37 @@ impl From<ferros_core::FaultKind> for FaultKind
             ferros_core::FaultKind::IllegalInstruction => Self::IllegalInstruction,
             ferros_core::FaultKind::Arithmetic => Self::Arithmetic,
             _ => Self::Other,
+        }
+    }
+}
+
+/// Why a bad memory access failed (`fault_cause`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaultCause
+{
+    /// There is no memory at the address.
+    Unmapped,
+    /// The memory does not allow this kind of access.
+    NotPermitted,
+    /// The address is not aligned as the instruction needs.
+    Misaligned,
+    /// A value this build does not know, as received ([`open`](crate::open)).
+    #[serde(untagged)]
+    Unrecognized(String),
+}
+
+impl FaultCause
+{
+    /// The contract's name for `cause`; `None` for one the contract does not name yet.
+    #[must_use]
+    pub fn from_core(cause: ferros_core::FaultCause) -> Option<Self>
+    {
+        match cause {
+            ferros_core::FaultCause::Unmapped => Some(Self::Unmapped),
+            ferros_core::FaultCause::NotPermitted => Some(Self::NotPermitted),
+            ferros_core::FaultCause::Misaligned => Some(Self::Misaligned),
+            _ => None,
         }
     }
 }
@@ -179,7 +269,8 @@ pub struct Stop
     /// that is why it stopped. For `exec`: the new program's path, when known. For
     /// `killed`: why, when ferros knows more than the signal.
     pub detail: Option<String>,
-    /// The function and source line of the pc, when known.
+    /// The function and source line of the pc, when known. For `panic`, `interrupted` and
+    /// `fault`: of the innermost frame in the program's own code, when the pc is not in it.
     pub location: Option<SourcePosition>,
     /// The source line's text, trailing whitespace trimmed, when readable.
     pub source_line: Option<String>,
@@ -192,6 +283,19 @@ pub struct Stop
     /// Warnings about this stop and the variables it brings along; empty when there is
     /// nothing to say (added after v1 shipped; readers of v1 ignore it).
     pub notices: Vec<Notice>,
+    /// The name of `signal` on the debugged machine (`SIGSEGV`); absent when unknown (added
+    /// after v1 shipped; readers of v1 ignore it).
+    pub signal_name: Option<String>,
+    /// For `fault`: the address the program tried to use, when the hardware reported one.
+    /// `pc` is the address of the code that did it (added after v1 shipped; readers of v1
+    /// ignore it).
+    pub fault_address: Option<HexAddress>,
+    /// For `fault`: what was wrong with the access to `fault_address`, when the operating
+    /// system said (added after v1 shipped; readers of v1 ignore it).
+    pub fault_cause: Option<FaultCause>,
+    /// For `fault`: the thread ran out of stack. Absent, meaning no or not known, unless
+    /// `true` (added after v1 shipped; readers of v1 ignore it).
+    pub stack_overflow: bool,
     /// What a resume's `show` added: its fields sit at the top level of the `stop`
     /// object, each absent when not asked for (added after v1 shipped; readers of v1
     /// ignore them).
@@ -271,6 +375,14 @@ struct StopV1
     pub stop: Option<u64>,
     #[serde(default, with = "crate::notice", skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<Notice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_address: Option<HexAddress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_cause: Option<FaultCause>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stack_overflow: bool,
     #[serde(flatten, deserialize_with = "read_bundle", skip_serializing_if = "Option::is_none")]
     pub bundle: Option<Box<StopBundle>>,
     #[serde(skip)]
@@ -352,6 +464,10 @@ impl Stop
             watchpoint: None,
             stop: None,
             notices: Vec::new(),
+            signal_name: None,
+            fault_address: None,
+            fault_cause: None,
+            stack_overflow: false,
             bundle: None,
             agent: None,
         }
@@ -414,6 +530,22 @@ impl Stop
         self
     }
 
+    /// Whether the address a fault could not access is the thread's own pc: the program went to
+    /// an address that holds no code it may run.
+    #[must_use]
+    pub fn ran_outside_code(&self) -> bool
+    {
+        self.fault_address.is_some() && self.fault_address == self.pc && !self.stack_overflow
+    }
+
+    /// Name `signal` with `names`.
+    #[must_use]
+    pub fn with_signal_name(mut self, names: SignalNames) -> Self
+    {
+        self.signal_name = self.signal.and_then(names).map(str::to_owned);
+        self
+    }
+
     /// Set the source line's text, trailing whitespace trimmed.
     #[must_use]
     pub fn with_source_line(mut self, text: Option<&str>) -> Self
@@ -443,9 +575,19 @@ impl From<&StopEvent> for Stop
                 signal: Some(*signal),
                 ..Self::new(StopReason::Signal)
             },
-            StopEvent::Fault { kind, detail, .. } => Self {
+            StopEvent::Fault {
+                kind,
+                detail,
+                address,
+                cause,
+                stack_overflow,
+                ..
+            } => Self {
                 fault_kind: Some(FaultKind::from(*kind)),
                 detail: Some(detail.clone()),
+                fault_address: address.map(HexAddress::from),
+                fault_cause: cause.and_then(FaultCause::from_core),
+                stack_overflow: *stack_overflow,
                 ..Self::new(StopReason::Fault)
             },
             StopEvent::Interrupted { .. } => Self::new(StopReason::Interrupted),

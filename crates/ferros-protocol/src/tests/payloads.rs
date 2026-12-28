@@ -63,6 +63,7 @@ fn exited()
 {
     golden(
         &Exited {
+            signal_name: None,
             reason: ExitReason::Exited,
             exit_code: Some(0),
             signal: None,
@@ -72,6 +73,7 @@ fn exited()
     );
     golden(
         &Exited {
+            signal_name: None,
             reason: ExitReason::Killed,
             exit_code: None,
             signal: Some(9),
@@ -81,6 +83,7 @@ fn exited()
     );
     golden(
         &Exited {
+            signal_name: None,
             reason: ExitReason::Killed,
             exit_code: None,
             signal: Some(5),
@@ -226,6 +229,7 @@ fn threads()
                     selected: false,
                     name: Some("worker".into()),
                     stop_reason: Some(ThreadStop {
+                        signal_name: None,
                         reason: StopReason::Breakpoint,
                         pc: Some(HexAddress(0x1000)),
                         breakpoint_id: Some(1),

@@ -157,7 +157,7 @@ use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
-use ferros_core::backend::{BackendError, BackendResult, FaultKind, StopEvent};
+use ferros_core::backend::{BackendError, BackendResult, FaultCause, FaultKind, StopEvent};
 use ferros_core::types::{Address, Architecture, ProcessId, ThreadId};
 use libc::{c_int, mach_port_t, thread_act_t};
 #[cfg(target_os = "macos")]

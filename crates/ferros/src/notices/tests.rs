@@ -125,7 +125,9 @@ fn the_repl_prints_a_note_after_each_message()
     assert_eq!(without, plain);
 
     let answers: Vec<&str> = text.split("(ferros) ").skip(1).collect();
-    let stopped = format!("stopped: signal 30 (thread 7)\n{STOP}\n");
+    // Signal 30 has another name on Linux.
+    let signal = ferros_protocol::stop::describe_signal(30, crate::platform::signal_name(30));
+    let stopped = format!("stopped: {signal} (thread 7)\n{STOP}\n");
     assert_eq!(answers[0], format!("continue\n{stopped}"));
     assert_eq!(answers[1], format!("status\nstatus: stopped (pid 42, thread 7)\n  {stopped}"));
     assert_eq!(answers[2], format!("locals\nx: u8 = 7\n{FRAME}\n"));

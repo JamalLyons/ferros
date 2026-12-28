@@ -508,7 +508,7 @@ fn a_breakpoint_stop_is_reported_and_terminate_kills()
     let stopped = events(&messages, "stopped");
     assert_eq!(
         stopped[0]["body"],
-        json!({"reason": "exception", "threadId": 7, "allThreadsStopped": true, "text": "signal 11"})
+        json!({"reason": "exception", "threadId": 7, "allThreadsStopped": true, "text": "signal 11 (SIGSEGV)"})
     );
     assert_eq!(response(&messages, "terminate")["success"], true);
     assert!(mock.calls().iter().any(|call| matches!(call, MockCall::Kill)));

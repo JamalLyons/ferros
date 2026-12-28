@@ -33,6 +33,7 @@ fn draw(console: &ConsolePane, width: u16, height: u16) -> Buffer
         theme: Theme::color(),
         glyphs: &UNICODE,
         focused: true,
+        signals: crate::tui::statusbar::no_signal_names,
     };
     let block = pane::frame(PaneId::Console, None, true, Theme::color(), &UNICODE);
     pane::draw(console, &view, block, area, &mut buf);

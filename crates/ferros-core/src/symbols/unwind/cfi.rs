@@ -206,6 +206,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             next,
             known,
             status: FrameStatus::Complete,
+            certain: true,
         })
     }
 

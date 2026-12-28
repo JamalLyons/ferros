@@ -4,6 +4,8 @@
 
 pub mod arm64;
 #[cfg(target_os = "macos")]
+pub mod bad_call;
+#[cfg(target_os = "macos")]
 pub mod cargo_program;
 pub mod control;
 #[cfg(target_os = "macos")]
@@ -20,6 +22,8 @@ pub mod host_policy;
 mod isolation;
 #[cfg(target_os = "macos")]
 pub mod line_tables;
+#[cfg(target_os = "macos")]
+pub mod missed_caller;
 #[cfg(target_os = "macos")]
 pub mod newer_compiler;
 #[cfg(target_os = "macos")]

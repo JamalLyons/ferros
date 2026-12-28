@@ -5,11 +5,15 @@ use std::io::Write as _;
 use std::process::Stdio;
 
 use ferros_protocol::payloads::OutputStream;
-use ferros_protocol::{ErrorCode, EventData, Message, Notice, NoticeCode, ResponseData, Stop, StopReason};
+use ferros_protocol::{
+    ErrorCode, EventData, FaultKind, Frame, HexAddress, Message, Notice, NoticeCode, ResponseData, Stop, StopReason,
+};
+use ferros_tests::bad_call::BadCall;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::missed_caller::MissedCaller;
 use ferros_tests::stale_source::StaleSource;
 use ferros_tests::variable_info::VariableInfo;
-use ferros_tests::{fixture, golden, transcript};
+use ferros_tests::{Fixture, fixture, golden, transcript};
 
 /// Runs `body` under [`harness::run`] after `ferros` is built and signed.
 fn run<F>(body: F)
@@ -613,7 +617,13 @@ fn batch_relaunches_after_exit_and_runs_later_commands()
 /// The stops of a `--json` batch that ran `commands` on `built`.
 fn stops(t: &TestContext, built: &StaleSource, commands: &[&str]) -> Vec<Stop>
 {
-    let out = transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], commands, None);
+    fixture_stops(t, &built.fixture, &[], commands)
+}
+
+/// The stops of a `--json` batch that ran `commands` on `fixture` with `args`.
+fn fixture_stops(t: &TestContext, fixture: &Fixture, args: &[&str], commands: &[&str]) -> Vec<Stop>
+{
+    let out = transcript::launch_batch_with(&t.tag(), fixture, &["--json"], args, commands, None);
     assert!(out.status.success(), "status {}: {out:?}", out.status);
     parse_messages(&out.stdout)
         .into_iter()
@@ -656,6 +666,81 @@ fn edited_source_is_marked_stale()
         );
         let agent = stops(t, &built, &[breakpoint.as_str(), "continue --view agent"]);
         assert_eq!(agent[0].notices, [stale]);
+    });
+}
+
+/// Issue #1401: a crash stop has the source line of the program's own code, so it carries the
+/// `source_stale` notice too when that source changed after the build.
+#[test]
+fn a_crash_in_an_edited_source_is_marked_stale()
+{
+    run(|t| {
+        let built = StaleSource::build(t);
+        let place = built.location("main.rs", "crash");
+        let crash = |commands| fixture_stops(t, &built.fixture, &["crash"], commands).remove(0);
+        let fresh = crash(&["continue"]);
+        assert_eq!(
+            (&fresh.reason, fresh.fault_address),
+            (&StopReason::Fault, Some(HexAddress(8)))
+        );
+        assert_eq!(fresh.notices, [], "an unchanged source");
+        // The store is in `write_volatile`; the line is the caller's.
+        let location = fresh.location.as_ref().expect("a source position");
+        let at = format!("{}:{}", location.file.as_deref().unwrap_or("?"), location.line.unwrap_or(0));
+        assert_eq!(at, place, "{fresh:#?}");
+        assert!(
+            fresh
+                .source_line
+                .as_deref()
+                .is_some_and(|text| text.contains("write_volatile")),
+            "{fresh:#?}"
+        );
+
+        built.edit("main.rs", "app");
+        let stale = Notice::new(NoticeCode::SourceStale, built.notice("main.rs", "app"));
+        assert_eq!(crash(&["continue"]).notices, std::slice::from_ref(&stale));
+        assert_eq!(crash(&["continue --view agent"]).notices, [stale]);
+    });
+}
+
+/// Issue #1401: JSON names signals and says which address a crash could not access, in new
+/// fields; the fields a client of the first release reads are as they were.
+#[test]
+fn a_crash_names_its_signal_address_and_stack_overflow()
+{
+    run(|t| {
+        let abort = fixture_stops(t, &fixture!("crashes"), &["--abort"], &["continue", "status", "continue"]);
+        assert_eq!(
+            (&abort[0].reason, abort[0].signal),
+            (&StopReason::Signal, Some(6)),
+            "{abort:#?}"
+        );
+        assert_eq!(abort[0].signal_name.as_deref(), Some("SIGABRT"), "{abort:#?}");
+        assert_eq!(
+            (&abort[1].reason, abort[1].signal),
+            (&StopReason::Killed, Some(6)),
+            "{abort:#?}"
+        );
+        assert_eq!(abort[1].signal_name.as_deref(), Some("SIGABRT"), "{abort:#?}");
+
+        for view in ["continue", "continue --view agent"] {
+            let stops = fixture_stops(t, &fixture!("soft_faults"), &["--write-low"], &[view]);
+            let low = &stops[0];
+            assert_eq!(low.fault_kind, Some(FaultKind::MemoryAccess), "{low:#?}");
+            assert_eq!(
+                (low.fault_address, low.stack_overflow),
+                (Some(HexAddress(8)), false),
+                "{low:#?}"
+            );
+            assert_eq!((low.signal, &low.signal_name), (None, &None), "{low:#?}");
+
+            let stops = fixture_stops(t, &fixture!("crashes"), &["--overflow"], &[view]);
+            let overflow = &stops[0];
+            assert_eq!(overflow.reason, StopReason::Fault, "{overflow:#?}");
+            assert_eq!(overflow.fault_kind, Some(FaultKind::MemoryAccess), "{overflow:#?}");
+            assert!(overflow.stack_overflow && overflow.fault_address.is_some(), "{overflow:#?}");
+            assert_ne!(overflow.fault_address, overflow.pc, "{overflow:#?}");
+        }
     });
 }
 
@@ -718,6 +803,352 @@ fn missing_variable_information_is_a_notice()
             };
             assert_eq!(locals.variables, [], "debug = {level}");
             assert_eq!(locals.notices, notices, "debug = {level}");
+        }
+    });
+}
+
+/// The stop of `built` run with `args`, and its backtrace.
+fn stop_and_backtrace(t: &TestContext, built: &BadCall, args: &[&str]) -> (Stop, Vec<Frame>)
+{
+    let commands = ["continue", "backtrace"];
+    stop_and_frames(&transcript::launch_batch_with(
+        &t.tag(),
+        &built.fixture,
+        &["--json"],
+        args,
+        &commands,
+        None,
+    ))
+}
+
+/// The stop and the backtrace that a batch of `continue` and `backtrace` printed.
+fn stop_and_frames(out: &transcript::Transcript) -> (Stop, Vec<Frame>)
+{
+    let (mut stop, mut frames) = (None, None);
+    for message in parse_messages(&out.stdout) {
+        if let Message::Response(response) = message {
+            match response.data {
+                ResponseData::Stop(data) => stop = Some(data),
+                ResponseData::Backtrace(data) => frames = Some(data.frames),
+                _ => {}
+            }
+        }
+    }
+    (stop.expect("a stop"), frames.expect("a backtrace"))
+}
+
+/// `stop` and `frames`, one line each, for a failed assertion.
+fn describe(stop: &Stop, frames: &[Frame]) -> String
+{
+    let mut text = format!("{stop:?}\n");
+    for frame in frames {
+        let place = place(
+            frame.function.as_deref(),
+            frame.location.as_ref().and_then(|location| location.line),
+        );
+        std::fmt::Write::write_fmt(&mut text, format_args!("{} {place:?}\n", frame.pc)).expect("write to a string");
+    }
+    text
+}
+
+/// Addresses that hold no code: unmapped, null, and three kinds of data. A constant (`data`) is
+/// next to the code, in memory that may be run; its bytes are no instruction.
+const NOT_CODE: &[&str] = &["21474836480", "0", "heap", "data", "writable"];
+
+/// Where a tail call of a bad pointer is reported, by optimization level: function and marker.
+const TAIL_CALLS: &[(&str, &str, &str)] = &[("0", "app::tail_start", "tail"), ("3", "app::load", "load_tail")];
+
+/// `app::call_start` and its line, from a stop's or a frame's names.
+fn place(function: Option<&str>, line: Option<u32>) -> (String, u32)
+{
+    (function.unwrap_or("?").to_owned(), line.unwrap_or(0))
+}
+
+/// Issue #1401: a call through a bad function pointer is reported at the function that made
+/// it, in the stop, the backtrace and the selected frame. Its frame is not on the frame-pointer
+/// chain, which names its caller instead.
+#[test]
+fn a_call_through_a_bad_pointer_is_reported_where_it_was_made()
+{
+    run(|t| {
+        for opt_level in ["0", "3"] {
+            let built = BadCall::build(t, opt_level);
+            for &address in NOT_CODE {
+                let args = ["call", address];
+                let (stop, frames) = stop_and_backtrace(t, &built, &args);
+                let context = describe(&stop, &frames);
+                assert_eq!(stop.reason, StopReason::Fault, "{context}");
+                let expected = if address == "data" { None } else { stop.pc };
+                assert_eq!(stop.fault_address, expected, "{context}");
+                let location = stop.location.as_ref().expect(&context);
+                let made = ("app::call_start".to_owned(), built.line("call"));
+                assert_eq!(place(location.function.as_deref(), location.line), made, "{context}");
+
+                assert_eq!((Some(frames[0].pc), &frames[0].function), (stop.pc, &None), "{context}");
+                let shown: Vec<_> = frames[1..]
+                    .iter()
+                    .map(|frame| {
+                        let line = frame.location.as_ref().and_then(|location| location.line);
+                        place(frame.function.as_deref(), line)
+                    })
+                    .collect();
+                assert_eq!(shown[0], made, "{context}");
+                assert_eq!(shown[1], ("app::load".to_owned(), built.line("load_call")), "{context}");
+                assert_eq!(shown[2].0, "app::main", "{context}");
+                assert!(frames[1].selected, "{context}");
+            }
+        }
+    });
+}
+
+/// Issue #1401: a tail call leaves no frame, so the stop is where the function that made it
+/// was called; a jump that is no call has no known origin, and the stop names no place rather
+/// than a wrong one.
+#[test]
+fn a_jump_to_a_bad_address_names_no_wrong_place()
+{
+    run(|t| {
+        for (opt_level, function, marker) in TAIL_CALLS {
+            let built = BadCall::build(t, opt_level);
+            for address in ["21474836480", "0"] {
+                let (stop, frames) = stop_and_backtrace(t, &built, &["tail", address]);
+                let context = describe(&stop, &frames);
+                let location = stop.location.as_ref().expect(&context);
+                assert_eq!(
+                    place(location.function.as_deref(), location.line),
+                    ((*function).to_owned(), built.line(marker)),
+                    "{context}"
+                );
+                assert_eq!(frames[1].function.as_deref(), Some(*function), "{context}");
+            }
+            for address in ["21474836480", "0", "data"] {
+                let (stop, frames) = stop_and_backtrace(t, &built, &["jump", address]);
+                let context = describe(&stop, &frames);
+                assert_eq!(stop.location, None, "{context}");
+                assert!(frames[0].selected, "{context}");
+            }
+        }
+    });
+}
+
+/// The places of the program's own frames among `frames`.
+fn own_places(frames: &[Frame]) -> Vec<(String, u32)>
+{
+    frames
+        .iter()
+        .filter(|frame| frame.function.as_deref().is_some_and(|name| name.starts_with("app::")))
+        .map(|frame| {
+            let line = frame.location.as_ref().and_then(|location| location.line);
+            place(frame.function.as_deref(), line)
+        })
+        .collect()
+}
+
+/// What the program passes a bad pointer to, which is the marker of its line, and the sizes.
+const LIBRARY_CALLS: &[(&str, &[&str])] = &[
+    ("copy_to", &["8", "100", "1000"]),
+    ("copy_from", &["8", "100", "1000"]),
+    ("fill", &["8", "100", "1000"]),
+    ("zero", &["8", "100", "1000"]),
+    ("memcmp_first", &["8", "1000"]),
+    ("memcmp_second", &["8", "1000"]),
+    ("strcmp_first", &["8"]),
+    ("strcmp_second", &["8"]),
+    ("strlen", &["8"]),
+    ("snprintf", &["100"]),
+];
+
+/// Issue #1401: a crash inside a library function is reported at the line of the program that
+/// called it. Functions such as `memcpy` have no frame and branch before they touch memory, so
+/// the frame-pointer chain leaves their caller out.
+#[test]
+fn a_bad_pointer_in_a_library_call_is_reported_at_the_call()
+{
+    run(|t| {
+        for opt_level in ["0", "3"] {
+            let built = BadCall::build_memory(t, opt_level);
+            for (what, sizes) in LIBRARY_CALLS {
+                for size in *sizes {
+                    let (stop, frames) = stop_and_backtrace(t, &built, &[what, size]);
+                    let context = describe(&stop, &frames);
+                    let location = stop.location.as_ref().expect(&context);
+                    let call = ("app::work".to_owned(), built.line(what));
+                    assert_eq!(place(location.function.as_deref(), location.line), call, "{context}");
+                    let own = own_places(&frames);
+                    let main = ("app::main".to_owned(), built.line("call_work"));
+                    assert_eq!((&own[0], &own[1..]), (&call, std::slice::from_ref(&main)), "{context}");
+                    let selected = frames.iter().find(|frame| frame.selected).expect(&context);
+                    assert_eq!(selected.function.as_deref(), Some("app::work"), "{context}");
+                }
+            }
+            let (stop, frames) = stop_and_backtrace(t, &built, &["in_main", "100"]);
+            let context = describe(&stop, &frames);
+            assert_eq!(
+                own_places(&frames),
+                [("app::main".to_owned(), built.line("in_main"))],
+                "{context}"
+            );
+            assert_eq!(
+                stop.location.and_then(|location| location.line),
+                Some(built.line("in_main")),
+                "{context}"
+            );
+        }
+    });
+}
+
+/// The program's frames in a crash in its leaf: function and marker.
+const LEAF_CRASH: &[(&str, &str)] = &[("app::sum", "sum"), ("app::work", "call_sum"), ("app::main", "call_work")];
+
+/// Issue #1401: a crash in a leaf of the program keeps its callers; one in generated code,
+/// where nothing says who called, names no place rather than a wrong one.
+#[test]
+fn a_crash_states_no_place_that_is_not_certain()
+{
+    run(|t| {
+        for opt_level in ["0", "3"] {
+            let built = BadCall::build_memory(t, opt_level);
+            let (stop, frames) = stop_and_backtrace(t, &built, &["sum", "100"]);
+            let context = describe(&stop, &frames);
+            let expected: Vec<_> = LEAF_CRASH
+                .iter()
+                .map(|(function, marker)| ((*function).to_owned(), built.line(marker)))
+                .collect();
+            assert_eq!(own_places(&frames), expected, "{context}");
+            assert_eq!(
+                stop.location.and_then(|location| location.line),
+                Some(built.line("sum")),
+                "{context}"
+            );
+
+            let (stop, frames) = stop_and_backtrace(t, &built, &["generated", "8"]);
+            let context = describe(&stop, &frames);
+            assert_eq!(stop.fault_address, Some(HexAddress(0x1000)), "{context}");
+            assert_eq!(stop.location, None, "{context}");
+            assert!(frames[0].selected && frames.len() > 1, "{context}");
+        }
+    });
+}
+
+/// Issue #1401: a call to a weak function that no library has goes through a stub and is
+/// reported at the call. A jump out of a function that still has its frame is no tail call:
+/// the frame is listed once, and the stop names no place.
+#[test]
+fn a_stub_is_seen_through_and_a_jump_is_no_call()
+{
+    run(|t| {
+        let fixture = fixture!("soft_faults");
+        let crash = |mode: &str| {
+            let commands = ["continue", "backtrace"];
+            stop_and_frames(&transcript::launch_batch_with(
+                &t.tag(),
+                &fixture,
+                &["--json"],
+                &[mode],
+                &commands,
+                None,
+            ))
+        };
+        let (stop, frames) = crash("--missing-function");
+        let line = fixture.marker_line("call_missing");
+        assert_eq!(stop.location.and_then(|location| location.line), Some(line), "{frames:?}");
+        assert_eq!(frames[1].function.as_deref(), Some("crash"), "{frames:?}");
+
+        let (stop, frames) = crash("--bad-goto");
+        assert_eq!(stop.location, None, "{frames:?}");
+        let functions: Vec<_> = frames[..3].iter().map(|frame| frame.function.as_deref()).collect();
+        assert_eq!(functions, [None, Some("crash"), Some("main")], "{frames:?}");
+    });
+}
+
+/// Issue #1401: `__dynamic_cast` makes calls without a frame record, so the caller of the function
+/// with the bad cast is the next frame that is found. The stop does not name it.
+#[test]
+fn a_bad_dynamic_cast_names_no_wrong_caller()
+{
+    run(|t| {
+        let built = MissedCaller::dynamic_cast(t);
+        let out =
+            transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], &["continue", "backtrace"], None);
+        let (stop, frames) = stop_and_frames(&out);
+        assert_eq!(stop.fault_address, Some(HexAddress(0x1000)), "{stop:?}");
+        assert!(
+            frames.iter().any(|frame| frame.location.is_some()),
+            "{}",
+            describe(&stop, &frames)
+        );
+        let line = stop.location.as_ref().and_then(|location| location.line);
+        assert!(
+            line.is_none() || line == Some(built.call_line()),
+            "{}",
+            describe(&stop, &frames)
+        );
+    });
+}
+
+/// Issue #1401: in a stripped library one unwind entry can stand for several functions without
+/// names. The function that crashed is told from the one before it by the function starts.
+#[test]
+fn a_crash_in_a_stripped_static_function_names_its_caller()
+{
+    run(|t| {
+        for opt_level in ["1", "2", "s"] {
+            let built = MissedCaller::stripped_library(t, opt_level);
+            let out =
+                transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], &["continue", "backtrace"], None);
+            let (stop, frames) = stop_and_frames(&out);
+            let context = describe(&stop, &frames);
+            let location = stop.location.as_ref().expect(&context);
+            let place = place(location.function.as_deref(), location.line);
+            assert_eq!(place, ("user_call".to_owned(), built.call_line()), "-O{opt_level}: {context}");
+        }
+    });
+}
+
+/// Issue #1401: a panic is placed like a crash: when a frame before the program's own may be
+/// missing, the stop names no place.
+#[test]
+fn a_panic_below_a_missed_caller_names_no_place()
+{
+    run(|t| {
+        let built = MissedCaller::panic(t);
+        let commands = ["catch panic", "continue", "backtrace"];
+        let out = transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], &commands, None);
+        let (stop, frames) = stop_and_frames(&out);
+        let context = describe(&stop, &frames);
+        assert_eq!(stop.reason, StopReason::Panic, "{context}");
+        assert_eq!(stop.location, None, "{context}");
+        // `main` is on the stack, but it did not call the code that panicked.
+        assert!(
+            frames.iter().any(|frame| frame.function.as_deref() == Some("app::main")),
+            "{context}"
+        );
+    });
+}
+
+/// Issue #1401: a function that keeps another address in `x30` does not make the stop name the
+/// function at that address, neither with an unwind entry that calls it a leaf, nor when it is
+/// entered with the frame of the function before it.
+#[test]
+fn a_changed_link_register_names_no_uncalled_function()
+{
+    run(|t| {
+        let (built, scratch, parts) = MissedCaller::link_register(t);
+        for (function, library) in [("scratch", &scratch), ("outer_part", &parts)] {
+            let out = transcript::launch_batch_with(
+                &t.tag(),
+                &built.fixture,
+                &["--json"],
+                &[function, library.as_str()],
+                &["continue", "backtrace"],
+                None,
+            );
+            let (stop, frames) = stop_and_frames(&out);
+            let context = describe(&stop, &frames);
+            assert_eq!(stop.fault_address, Some(HexAddress(0x1000)), "{context}");
+            let named = stop.location.as_ref().and_then(|location| location.function.as_deref());
+            // The function that crashed, `caller` or none would all be right.
+            assert_ne!(named, Some("never_called"), "{function}: {context}");
         }
     });
 }

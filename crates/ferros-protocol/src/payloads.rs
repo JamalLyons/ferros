@@ -39,7 +39,7 @@ use crate::frame::{Frame, FrameOrigin};
 use crate::hex::HexAddress;
 use crate::notice::Notice;
 use crate::open;
-use crate::stop::Stop;
+use crate::stop::{SignalNames, Stop};
 use crate::variable::Variable;
 
 // ---- Process lifecycle and events ----
@@ -138,10 +138,22 @@ pub struct Exited
     /// readers of v1 ignore it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The name of `signal` on the debugged machine (`SIGKILL`); absent when unknown (added
+    /// after v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal_name: Option<String>,
 }
 
 impl Exited
 {
+    /// Name `signal` with `names`.
+    #[must_use]
+    pub fn with_signal_name(mut self, names: SignalNames) -> Self
+    {
+        self.signal_name = self.signal.and_then(names).map(str::to_owned);
+        self
+    }
+
     /// The exit `event` describes, or `None` when it is not terminal.
     #[must_use]
     pub fn from_stop(event: &StopEvent) -> Option<Self>
@@ -152,12 +164,14 @@ impl Exited
                 exit_code: Some(*code),
                 signal: None,
                 detail: None,
+                signal_name: None,
             }),
             StopEvent::Killed { signal, detail } => Some(Self {
                 reason: ExitReason::Killed,
                 exit_code: None,
                 signal: Some(*signal),
                 detail: detail.clone(),
+                signal_name: None,
             }),
             _ => None,
         }
@@ -836,6 +850,10 @@ pub struct ThreadStop
     /// The signal number of a signal stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<i32>,
+    /// The name of `signal` on the debugged machine; absent when unknown (added after v1
+    /// shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal_name: Option<String>,
     /// The stop is still queued: a later stop reports it without the program running,
     /// and its breakpoint conditions are not judged yet.
     pub queued: bool,
@@ -851,6 +869,7 @@ impl From<&ferros_core::ThreadStopReason> for ThreadStop
             pc: stop.pc,
             breakpoint_id: reason.breakpoint.map(LogicalBreakpointId::raw),
             signal: stop.signal,
+            signal_name: None,
             queued: reason.queued,
         }
     }
@@ -894,6 +913,16 @@ impl ThreadsList
                 })
                 .collect(),
         }
+    }
+
+    /// Name the signals of the stop reasons with `names`.
+    #[must_use]
+    pub fn with_signal_names(mut self, names: SignalNames) -> Self
+    {
+        for reason in self.threads.iter_mut().filter_map(|thread| thread.stop_reason.as_mut()) {
+            reason.signal_name = reason.signal.and_then(names).map(str::to_owned);
+        }
+        self
     }
 
     /// `threads` with their names and stop reasons in the backend's order, with

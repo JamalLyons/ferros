@@ -130,7 +130,9 @@ fn capabilities_state_every_flag()
 fn stopped_bodies_follow_the_design_mapping()
 {
     let thread = ThreadId::new(259);
-    let body = |event: StopEvent| StoppedEventBody::from_stop(&event).expect("a stopped body");
+    let names = |signal| (signal == 11).then_some("SIGSEGV");
+    let body =
+        |event: StopEvent| StoppedEventBody::from_stop(&event, names, Some(Address::new(0x1000))).expect("a stopped body");
 
     golden(
         &body(StopEvent::Breakpoint {
@@ -166,15 +168,39 @@ fn stopped_bodies_follow_the_design_mapping()
     assert_eq!(body(StopEvent::SingleStep { thread }).reason, StoppedReason::Step);
     golden(
         &body(StopEvent::Signal { thread, signal: 11 }),
-        r#"{"reason":"exception","threadId":259,"allThreadsStopped":true,"text":"signal 11"}"#,
+        r#"{"reason":"exception","threadId":259,"allThreadsStopped":true,"text":"signal 11 (SIGSEGV)"}"#,
     );
-    let fault = body(StopEvent::Fault {
-        thread,
-        kind: FaultKind::MemoryAccess,
-        detail: "address 0x0".into(),
-    });
-    assert_eq!(fault.reason, StoppedReason::Exception);
-    assert_eq!(fault.text.as_deref(), Some("memory access fault: address 0x0"));
+    assert_eq!(
+        body(StopEvent::Signal { thread, signal: 40 }).text.as_deref(),
+        Some("signal 40")
+    );
+    let fault = |kind, address, stack_overflow| {
+        let fault = body(StopEvent::Fault {
+            thread,
+            kind,
+            detail: "native reason".into(),
+            address,
+            cause: None,
+            stack_overflow,
+        });
+        assert_eq!(fault.reason, StoppedReason::Exception);
+        fault.text.expect("a text")
+    };
+    let address = Some(Address::new(0x8));
+    assert_eq!(
+        fault(FaultKind::MemoryAccess, address, false),
+        "memory access fault: the access to address 0x8 failed"
+    );
+    assert_eq!(
+        fault(FaultKind::MemoryAccess, address, true),
+        "stack overflow: the thread used all of its stack and cannot access address 0x8 past its end"
+    );
+    assert_eq!(
+        fault(FaultKind::MemoryAccess, Some(Address::new(0x1000)), false),
+        "memory access fault: the program tried to run code at address 0x1000"
+    );
+    assert_eq!(fault(FaultKind::IllegalInstruction, None, false), "illegal instruction");
+    assert_eq!(fault(FaultKind::Other, None, false), "fault: native reason");
     golden(
         &body(StopEvent::Interrupted { thread: None }),
         r#"{"reason":"pause","allThreadsStopped":true}"#,
@@ -192,8 +218,8 @@ fn stopped_bodies_follow_the_design_mapping()
     });
     assert_eq!((other.reason, other.text.as_deref()), (StoppedReason::Pause, Some("odd")));
 
-    assert_eq!(StoppedEventBody::from_stop(&StopEvent::Exited { code: 0 }), None);
-    assert_eq!(StoppedEventBody::from_stop(&StopEvent::killed(9)), None);
+    assert_eq!(StoppedEventBody::from_stop(&StopEvent::Exited { code: 0 }, names, None), None);
+    assert_eq!(StoppedEventBody::from_stop(&StopEvent::killed(9), names, None), None);
     golden(
         &StoppedEventBody::entry(Some(thread)),
         r#"{"reason":"entry","threadId":259,"allThreadsStopped":true}"#,

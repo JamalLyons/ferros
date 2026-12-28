@@ -139,6 +139,10 @@ pub fn ferros_core::error::DebuggerError::from(ferros_core::BackendError) -> Sel
 pub enum ferros_core::backend::DetachMode
 pub ferros_core::backend::DetachMode::LeaveSuspended
 pub ferros_core::backend::DetachMode::Resume
+#[non_exhaustive] pub enum ferros_core::backend::FaultCause
+pub ferros_core::backend::FaultCause::Misaligned
+pub ferros_core::backend::FaultCause::NotPermitted
+pub ferros_core::backend::FaultCause::Unmapped
 #[non_exhaustive] pub enum ferros_core::backend::FaultKind
 pub ferros_core::backend::FaultKind::Arithmetic
 pub ferros_core::backend::FaultKind::IllegalInstruction
@@ -172,8 +176,11 @@ pub ferros_core::backend::StopEvent::Exec::thread: ferros_core::ThreadId
 pub ferros_core::backend::StopEvent::Exited
 pub ferros_core::backend::StopEvent::Exited::code: i32
 pub ferros_core::backend::StopEvent::Fault
+pub ferros_core::backend::StopEvent::Fault::address: core::option::Option<ferros_core::Address>
+pub ferros_core::backend::StopEvent::Fault::cause: core::option::Option<ferros_core::FaultCause>
 pub ferros_core::backend::StopEvent::Fault::detail: alloc::string::String
 pub ferros_core::backend::StopEvent::Fault::kind: ferros_core::FaultKind
+pub ferros_core::backend::StopEvent::Fault::stack_overflow: bool
 pub ferros_core::backend::StopEvent::Fault::thread: ferros_core::ThreadId
 pub ferros_core::backend::StopEvent::Interrupted
 pub ferros_core::backend::StopEvent::Interrupted::thread: core::option::Option<ferros_core::ThreadId>
@@ -505,6 +512,7 @@ pub fn ferros_core::objfile::ObjectFormat::open_image_with_debug_retry(&self, &s
 pub fn ferros_core::objfile::ObjectFormat::probe_unlisted_image(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::Address) -> ferros_core::objfile::ImageProbe
 pub fn ferros_core::objfile::ObjectFormat::unlisted_image_alignment(&self) -> core::option::Option<u64>
 pub trait ferros_core::objfile::SymbolIndex: core::marker::Send + core::marker::Sync
+pub fn ferros_core::objfile::SymbolIndex::function_range(&self, ferros_core::Address) -> core::option::Option<(ferros_core::Address, core::option::Option<ferros_core::Address>)>
 pub fn ferros_core::objfile::SymbolIndex::lookup(&self, ferros_core::Address) -> core::option::Option<ferros_core::objfile::SymbolKey>
 pub fn ferros_core::objfile::SymbolIndex::lookup_entry(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::Address) -> core::option::Option<ferros_core::objfile::SymbolKey>
 pub fn ferros_core::objfile::SymbolIndex::matching_symbols(&self, &mut dyn ferros_core::objfile::TargetMemory, &mut dyn core::ops::function::FnMut(&str) -> bool) -> core::result::Result<alloc::vec::Vec<ferros_core::Address>, alloc::string::String>
@@ -833,6 +841,14 @@ pub fn ferros_core::session::Session::set_breakpoint(&mut self, ferros_core::Bre
 pub fn ferros_core::session::Session::set_breakpoint_hit_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_with_condition(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::certain_frames(&mut self, ferros_core::ThreadId, usize, impl core::ops::function::Fn(&ferros_core::StackFrame) -> bool) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
+pub fn ferros_core::session::Session::frame_registers(&mut self, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
+pub fn ferros_core::session::Session::frame_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
+pub fn ferros_core::session::Session::stack_trace(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
+pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
+pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
+pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::delete_watchpoint(&mut self, ferros_core::WatchpointId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_watchpoint(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::WatchAccess) -> ferros_core::error::Result<ferros_core::WatchpointId>
 pub fn ferros_core::session::Session::watchpoint_hit(&mut self, ferros_core::FormatOptions) -> core::option::Option<ferros_core::WatchpointHit>
@@ -862,13 +878,6 @@ pub fn ferros_core::session::Session::no_variable_info(&mut self, ferros_core::T
 pub fn ferros_core::session::Session::selected_frame_key(&mut self) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::source_line_operands(&mut self, ferros_core::ThreadId, usize, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::SourceOperand>>
-impl ferros_core::session::Session
-pub fn ferros_core::session::Session::frame_registers(&mut self, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
-pub fn ferros_core::session::Session::frame_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
-pub fn ferros_core::session::Session::stack_trace(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
-pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
-pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
-pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::functions(&mut self, core::option::Option<&str>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::FunctionSymbol>)>
 pub fn ferros_core::session::Session::images_with_debug_info(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Address>>
@@ -1046,6 +1055,7 @@ pub trait ferros_core::spi::StreamProbe: core::marker::Send + core::marker::Sync
 pub fn ferros_core::spi::StreamProbe::unread(&self) -> core::io::error::Result<usize>
 pub fn ferros_core::spi::StreamProbe::wait_readable(&self) -> core::io::error::Result<()>
 pub trait ferros_core::spi::SymbolIndex: core::marker::Send + core::marker::Sync
+pub fn ferros_core::spi::SymbolIndex::function_range(&self, ferros_core::Address) -> core::option::Option<(ferros_core::Address, core::option::Option<ferros_core::Address>)>
 pub fn ferros_core::spi::SymbolIndex::lookup(&self, ferros_core::Address) -> core::option::Option<ferros_core::objfile::SymbolKey>
 pub fn ferros_core::spi::SymbolIndex::lookup_entry(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::Address) -> core::option::Option<ferros_core::objfile::SymbolKey>
 pub fn ferros_core::spi::SymbolIndex::matching_symbols(&self, &mut dyn ferros_core::objfile::TargetMemory, &mut dyn core::ops::function::FnMut(&str) -> bool) -> core::result::Result<alloc::vec::Vec<ferros_core::Address>, alloc::string::String>
@@ -1749,6 +1759,10 @@ pub fn ferros_core::error::DebuggerError::from(ferros_core::BackendError) -> Sel
 pub enum ferros_core::DetachMode
 pub ferros_core::DetachMode::LeaveSuspended
 pub ferros_core::DetachMode::Resume
+#[non_exhaustive] pub enum ferros_core::FaultCause
+pub ferros_core::FaultCause::Misaligned
+pub ferros_core::FaultCause::NotPermitted
+pub ferros_core::FaultCause::Unmapped
 #[non_exhaustive] pub enum ferros_core::FaultKind
 pub ferros_core::FaultKind::Arithmetic
 pub ferros_core::FaultKind::IllegalInstruction
@@ -1859,8 +1873,11 @@ pub ferros_core::StopEvent::Exec::thread: ferros_core::ThreadId
 pub ferros_core::StopEvent::Exited
 pub ferros_core::StopEvent::Exited::code: i32
 pub ferros_core::StopEvent::Fault
+pub ferros_core::StopEvent::Fault::address: core::option::Option<ferros_core::Address>
+pub ferros_core::StopEvent::Fault::cause: core::option::Option<ferros_core::FaultCause>
 pub ferros_core::StopEvent::Fault::detail: alloc::string::String
 pub ferros_core::StopEvent::Fault::kind: ferros_core::FaultKind
+pub ferros_core::StopEvent::Fault::stack_overflow: bool
 pub ferros_core::StopEvent::Fault::thread: ferros_core::ThreadId
 pub ferros_core::StopEvent::Interrupted
 pub ferros_core::StopEvent::Interrupted::thread: core::option::Option<ferros_core::ThreadId>
@@ -2363,6 +2380,14 @@ pub fn ferros_core::session::Session::set_breakpoint(&mut self, ferros_core::Bre
 pub fn ferros_core::session::Session::set_breakpoint_hit_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_with_condition(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::certain_frames(&mut self, ferros_core::ThreadId, usize, impl core::ops::function::Fn(&ferros_core::StackFrame) -> bool) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
+pub fn ferros_core::session::Session::frame_registers(&mut self, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
+pub fn ferros_core::session::Session::frame_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
+pub fn ferros_core::session::Session::stack_trace(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
+pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
+pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
+pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::delete_watchpoint(&mut self, ferros_core::WatchpointId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_watchpoint(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::WatchAccess) -> ferros_core::error::Result<ferros_core::WatchpointId>
 pub fn ferros_core::session::Session::watchpoint_hit(&mut self, ferros_core::FormatOptions) -> core::option::Option<ferros_core::WatchpointHit>
@@ -2392,13 +2417,6 @@ pub fn ferros_core::session::Session::no_variable_info(&mut self, ferros_core::T
 pub fn ferros_core::session::Session::selected_frame_key(&mut self) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameKey>>
 pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::source_line_operands(&mut self, ferros_core::ThreadId, usize, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::SourceOperand>>
-impl ferros_core::session::Session
-pub fn ferros_core::session::Session::frame_registers(&mut self, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
-pub fn ferros_core::session::Session::frame_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
-pub fn ferros_core::session::Session::stack_trace(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
-pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::StackFrame>>
-pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
-pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::functions(&mut self, core::option::Option<&str>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::FunctionSymbol>)>
 pub fn ferros_core::session::Session::images_with_debug_info(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Address>>

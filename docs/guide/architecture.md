@@ -210,7 +210,7 @@ A stop is synchronous. `Session::wait` returns a [`StopEvent`](https://github.co
 | `Breakpoint` | A thread hit a trap. |
 | `SingleStep` | A hardware single-step completed. |
 | `Signal` | A signal is about to be delivered. The backend holds it; the engine decides whether the program sees it, and passes `SIGCHLD`, `SIGURG` and `SIGWINCH` on without reporting a stop. |
-| `Fault` | A thread raised a synchronous fault, such as a bad memory access. |
+| `Fault` | A thread raised a synchronous fault, such as a bad memory access. Carries the address it could not access and whether the thread ran out of stack. |
 | `Interrupted` | The debugger asked the process to stop. |
 | `Exec` | The process replaced its program (`exec`) and is stopped before the new one runs, or about 20 ms into it when `SIGTRAP` was blocked. The session has forgotten the old program and set the source breakpoints again. |
 | `Exited` | The process exited with a status. |

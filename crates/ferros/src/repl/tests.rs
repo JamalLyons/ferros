@@ -512,7 +512,7 @@ fn run_after_start_is_an_error()
         signal: 11,
     }));
     let t = batch(&mock, &["continue", "run"]);
-    assert!(t.out.contains("stopped: signal 11 (thread 7)\n"), "{}", t.out);
+    assert!(t.out.contains("stopped: signal 11 (SIGSEGV) (thread 7)\n"), "{}", t.out);
     assert_eq!(t.err, "error: the program has already started (use 'continue')\n");
 }
 
@@ -609,11 +609,14 @@ fn continue_after_a_fault_prints_its_kind_and_passes_no_signal()
         thread: THREAD,
         kind: FaultKind::MemoryAccess,
         detail: "native reason".into(),
+        address: None,
+        cause: None,
+        stack_overflow: false,
     }));
     mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
     let t = batch(&mock, &["c", "c"]);
     assert!(t.ok, "{}", t.err);
-    assert!(t.out.contains("stopped: memory access fault at 0x"), "{}", t.out);
+    assert!(t.out.contains("stopped: memory access fault in the code at 0x"), "{}", t.out);
     assert!(t.out.contains("(thread 7)\n"), "{}", t.out);
     assert!(!t.out.contains("native reason"), "{}", t.out);
     assert!(!t.out.contains("signal"), "{}", t.out);

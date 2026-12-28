@@ -63,7 +63,7 @@ use self::commands::CommandError;
 pub use self::defaults::SessionDefaults;
 use self::jobs::JobControl;
 use self::output::{AsyncRenderContext, Text};
-use crate::termination;
+use crate::{platform, termination};
 
 /// How the command loop formats its output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -378,6 +378,7 @@ impl Debugger
         };
         Ok(Stop::from(event)
             .with_details(&details)
+            .with_signal_name(platform::signal_name)
             .with_suppressed(suppressed)
             .with_source_line(output::source_text(&details.position).as_deref()))
     }

@@ -938,7 +938,8 @@ fn notices_reach_the_console_once_and_every_command_line_that_asks()
     assert!(driver.send(Cmd::RunCommand("continue".to_owned())));
     assert_eq!(console(&rx), "", "the resume prints nothing");
     assert_eq!(until_stop(&rx), ["running", "stopped"]);
-    assert_eq!(console(&rx), format!("stopped: signal 30 (thread 7)\n{stop}"));
+    let signal = ferros_protocol::stop::describe_signal(30, crate::platform::signal_name(30));
+    assert_eq!(console(&rx), format!("stopped: {signal} (thread 7)\n{stop}"));
     assert!(driver.send(Cmd::Relaunch));
     assert_eq!(until_stop(&rx), ["exited", "stopped"]);
     driver.quit().expect("release");

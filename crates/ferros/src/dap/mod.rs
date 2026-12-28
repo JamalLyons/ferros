@@ -67,11 +67,12 @@ use ferros_protocol::dap::{
     ContinuedEventBody, Event, ExitedEventBody, OutputCategory, OutputEventBody, ProtocolMessage, Request, Response,
     StoppedEventBody,
 };
+use ferros_protocol::stop::describe_signal;
 use ferros_utils::{debug, info, warn};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::notices;
+use crate::{notices, platform};
 
 /// Makes the engine for one `launch` or `attach`: a fresh [`Session`] and, where the
 /// platform supports it, the capture of a launched program's stdout and stderr.
@@ -464,6 +465,7 @@ impl Server
         }
         let mut hit = None;
         let mut description = None;
+        let mut pc = None;
         let mut notices = String::new();
         if let Some(debuggee) = &self.debuggee {
             if let Ok((threads, selected)) = debuggee.controller.named_threads() {
@@ -478,6 +480,7 @@ impl Server
                 && let Ok(details) = debuggee.controller.stop_details(stop.clone())
             {
                 hit = details.breakpoint.and_then(|hit| self.breakpoints.dap_id(hit.id));
+                pc = details.pc;
                 let position = ferros_protocol::stop::SourcePosition::from(&details.position);
                 notices = self.notices.new_lines(&details.notices);
                 description = Some(crate::repl::output::describe_position(&position)).filter(|text| !text.is_empty());
@@ -489,7 +492,7 @@ impl Server
         if !notices.is_empty() {
             self.console(&notices)?;
         }
-        match StoppedEventBody::from_stop(stop) {
+        match StoppedEventBody::from_stop(stop, platform::signal_name, pc) {
             Some(mut body) => {
                 body.thread_id = body.thread_id.or_else(|| self.focus_thread.map(thread_id));
                 body.hit_breakpoint_ids = hit.map(|id| vec![id]);
@@ -510,7 +513,8 @@ impl Server
             detail: Some(why),
         } = stop
         {
-            self.console(&format!("ferros: the program was killed by signal {signal}: {why}\n"))?;
+            let signal = describe_signal(*signal, platform::signal_name(*signal));
+            self.console(&format!("ferros: the program was killed by {signal}: {why}\n"))?;
         }
         if let StopEvent::Exited { code } = stop {
             self.send_event(

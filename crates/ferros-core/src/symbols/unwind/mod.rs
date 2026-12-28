@@ -82,7 +82,7 @@
 //! Code in no loaded image (a system library the loader maps from a shared region) has
 //! no hints and no call frame information. When the innermost frame (or a frame a signal
 //! interrupted) is there and the session found its function's start in a mapped symbol
-//! table ([`with_function_starts`](StackUnwinder::with_function_starts)), the
+//! table ([`with_functions`](StackUnwinder::with_functions)), the
 //! instructions are analysed as in *Prologues and epilogues*; on the first instruction
 //! the caller is the link register. A system call stub stopped after its `svc` (a
 //! signal the thread raised at itself) has not built its frame yet, so the caller is
@@ -95,6 +95,42 @@
 //! The link register only holds a return address for the innermost frame (its value is
 //! known only there); a caller frame never uses it. There is no stack-scan heuristic: a
 //! frame is either derived from unwind information or not produced.
+//!
+//! ## A pc outside code
+//!
+//! An innermost frame at an address that is not executable, or that is in an image but in no
+//! function known there (constants can share the executable part of an image with its code),
+//! may have got there by a call to a bad address, with nothing run since. When the
+//! instructions prove it (`bad_call`), the caller is the link register, with `sp` and `fp`
+//! unchanged; the frame-pointer chain would skip it. Without the proof, the other rules.
+//!
+//! ## Certainty
+//!
+//! The bare frame-pointer chain leaves out the caller of a function that has no frame record.
+//! So each step is recorded as certain or not, and [`Session::certain_frames`] gives the
+//! frames up to the first step that is not. A step is certain when:
+//!
+//! - a call frame information row covers the address;
+//! - an unwind hint covers it: a frame record in a caller, which has built it to make its
+//!   call, or a leaf without a stack allocation, which never changes the link register;
+//! - it is a function's first instruction, or the straight line of instructions from there to
+//!   the pc or from the pc to the `ret` was followed (*Prologues and epilogues*);
+//! - the kernel saved the registers (*Signal handler frames*);
+//! - the instructions show the call to an address without code (*A pc outside code*); or
+//! - every path through the function to the address agrees (`proof`): it has no frame, so the
+//!   caller is the link register (`memcpy`, which branches before it copies), or its frame
+//!   record is built, so the chain is right.
+//!
+//! This trusts two things that hand-written assembly can break: that code describes itself
+//! correctly, and that it keeps to the procedure call standard, with one frame layout for each
+//! instruction (`arch/arm64_flow.rs`). `bad_call` has one more limit.
+//!
+//! What starts at a function's first instruction needs that instruction to be known from debug
+//! information or the image's list of function starts. A symbol or an entry of an unwind table
+//! can stand for several functions. For a caller with only the chain, the session looks for
+//! the proof when a front end needs it, not for every backtrace.
+//!
+//! [`Session::certain_frames`]: crate::Session::certain_frames
 //!
 //! ## Registers in caller frames
 //!
@@ -162,7 +198,9 @@
 //! - [DWARF 5, section 6.4 Call Frame Information](https://dwarfstd.org/doc/DWARF5.pdf)
 //! - [gimli crate documentation](https://docs.rs/gimli/latest/gimli/)
 
+mod bad_call;
 mod cfi;
+mod proof;
 mod walk;
 
 use std::collections::HashMap;
@@ -178,7 +216,8 @@ use crate::runtime::SignalContext;
 use crate::runtime::{MemoryAccess, NoRuntime, TargetRuntime};
 use crate::symbols::{BinaryImage, SymbolCache, SymbolFrame, Symbolication};
 use crate::types::{
-    Address, Architecture, FrameId, FrameKind, FrameRegisters, FrameStatus, Registers, StackFrame, StackTrace, ThreadId,
+    Address, Architecture, CallerProof, FrameId, FrameKind, FrameRegisters, FrameStatus, Registers, StackFrame, StackTrace,
+    ThreadId,
 };
 
 // ---- StackUnwinder ----
@@ -189,8 +228,8 @@ pub struct StackUnwinder<'a, M>
     symbols: &'a SymbolCache,
     memory: &'a M,
     runtime: &'a dyn TargetRuntime,
-    /// Function starts from symbol tables for pcs in no loaded image, by pc.
-    function_starts: Option<&'a HashMap<Address, Address>>,
+    /// Functions of pcs without debug information, by pc.
+    functions: Option<&'a FunctionRanges>,
 }
 
 impl<M> std::fmt::Debug for StackUnwinder<'_, M>
@@ -198,7 +237,7 @@ impl<M> std::fmt::Debug for StackUnwinder<'_, M>
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
     {
         f.debug_struct("StackUnwinder")
-            .field("function_starts", &self.function_starts.map(HashMap::len))
+            .field("functions", &self.functions.map(HashMap::len))
             .finish_non_exhaustive()
     }
 }
@@ -230,7 +269,30 @@ struct UnwindStep
     next: Registers,
     known: u32,
     status: FrameStatus,
+    /// Whether the callee's own unwind information or instructions say so. The bare
+    /// frame-pointer chain does not: a callee without a frame record leaves its caller out.
+    certain: bool,
 }
+
+/// The function containing an address.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FunctionRange
+{
+    pub(crate) start: Address,
+    /// The start of the next function, or the end of this one, if known.
+    pub(crate) end: Option<Address>,
+    /// The function start before it in the image's list of function starts.
+    pub(crate) before: Option<Address>,
+    /// `start` is a symbol that the list does not have, after the function start `before`: a
+    /// label inside a function, or a function whose list entry stands for data before it.
+    pub(crate) label: bool,
+    /// Whether debug information or the image's list of function starts gives `start`. A name
+    /// alone does not: the function that contains the address may have none.
+    pub(crate) confirmed: bool,
+}
+
+/// The functions of some pcs, from symbol tables.
+pub(crate) type FunctionRanges = HashMap<Address, FunctionRange>;
 
 /// What an image's unwind hints say about the function containing an address.
 enum Hinted
@@ -265,7 +327,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             symbols,
             memory,
             runtime: &NO_RUNTIME,
-            function_starts: None,
+            functions: None,
         }
     }
 
@@ -278,13 +340,13 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         self
     }
 
-    /// This unwinder knowing where the functions of some pcs start, for code in no loaded
-    /// image (see "Code outside loaded images" in the module documentation). Keyed by
-    /// the pc of an innermost or signal-interrupted frame.
+    /// This unwinder knowing where the functions of some pcs start and end, for code without
+    /// debug information (see "Code outside loaded images" in the module documentation).
+    /// Keyed by the pc of an innermost or signal-interrupted frame.
     #[must_use]
-    pub(crate) fn with_function_starts(mut self, starts: &'a HashMap<Address, Address>) -> Self
+    pub(crate) fn with_functions(mut self, functions: &'a FunctionRanges) -> Self
     {
-        self.function_starts = Some(starts);
+        self.functions = Some(functions);
         self
     }
 
@@ -322,7 +384,9 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         // into frames already walked, so it is not taken.
         let mut moved_down = false;
 
-        while trace.frames.len() < max_frames && cursor.regs.pc != Address::ZERO {
+        // A thread can be stopped at address 0 (a call through a null pointer); as a return
+        // address it ends the walk, in `accept`.
+        while trace.frames.len() < max_frames {
             let lookup = self.lookup_address(&cursor);
             let symbolication = self.symbols.symbolicate(lookup);
             let signal = self
@@ -347,7 +411,12 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
                 status,
                 return_address,
             );
-            trace.record_physical_frame(lookup, self.frame_registers(&cursor, cfa));
+            let caller = match &next {
+                Some(step) if step.certain => CallerProof::Certain,
+                Some(_) if cursor.is_caller => CallerProof::Chain,
+                _ => CallerProof::None,
+            };
+            trace.record_physical_frame(lookup, self.frame_registers(&cursor, cfa), caller);
 
             let Some(step) = next else {
                 break;
@@ -394,10 +463,32 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     fn step(&self, cursor: &Cursor, lookup: Address, cfa: &mut Option<Address>) -> Option<UnwindStep>
     {
         let step = match self.symbols.image_for_address(lookup) {
-            Some(image) => self.image_step(&image, cursor, lookup, cfa),
+            // Constants can share the executable part of an image with its code.
+            Some(image) => match self.symbols.symbolicate(lookup) {
+                None if !cursor.is_caller => self.bad_call_step(cursor),
+                _ => None,
+            }
+            .or_else(|| self.image_step(&image, cursor, lookup, cfa)),
+            None if self.is_outside_code(cursor) => self.bad_call_step(cursor).or_else(|| self.frame_pointer_step(cursor)),
             None => self.symbol_table_step(cursor).or_else(|| self.frame_pointer_step(cursor)),
-        }?;
-        self.accept(cursor, step)
+        };
+        // The bare chain is right only when the function has built its frame record. When
+        // what is proven leads nowhere (a damaged link register), the chain may still list
+        // something useful, as frames that are not certain.
+        match step {
+            Some(step) if step.certain || cursor.is_caller => self.accept(cursor, step),
+            unproven => {
+                let proven = self.proven_step(cursor).and_then(|step| self.accept(cursor, step));
+                match (unproven, proven) {
+                    // The proof only confirms what was found.
+                    (Some(step), Some(proof)) if step.next.pc == proof.next.pc && step.next.sp == proof.next.sp => {
+                        self.accept(cursor, UnwindStep { certain: true, ..step })
+                    }
+                    (_, Some(proof)) => Some(proof),
+                    (unproven, None) => self.accept(cursor, unproven?),
+                }
+            }
+        }
     }
 
     /// Steps 1-4 of the module documentation for a pc inside a loaded image.

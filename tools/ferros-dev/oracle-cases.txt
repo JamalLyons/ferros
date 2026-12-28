@@ -97,6 +97,9 @@ async_stepping finish_outer_after -- finish
 async_stepping cancel_before -- cancel
 async_stepping cancel_await -- cancel
 
+# Stopped on the first call, long before the stack is used up.
+crashes recurse -- --overflow
+
 caught_panic after_catch
 caught_panic call_inner
 caught_panic in_burst
@@ -219,6 +222,9 @@ soft_faults after_exception exception=EXC_SOFTWARE -- --software-exception
 soft_faults in_handler pass=SIGUSR1 -- --handler-once
 # A store through null: the breakpoint is on that line, before the fault.
 soft_faults null_store -- --null-store
+soft_faults write_low -- --write-low
+soft_faults call_missing -- --missing-function
+soft_faults call_goto -- --bad-goto
 # Never called: its page is unmapped (--unmap-code) so a breakpoint there cannot be inserted.
 soft_faults unmapped_code skip: the function never runs; no debugger can stop at its line
 

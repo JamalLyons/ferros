@@ -161,9 +161,9 @@ pub mod spi
 
 pub use async_rt::{AsyncRuntime, AsyncTask, AsyncTaskState, AsyncTasks, TaskFuture};
 pub use backend::{
-    BackendError, BackendResult, CaptureEndpoints, CapturedInput, CapturedStream, DetachMode, Environment, FaultKind,
-    HardwareWatchpoint, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec,
-    StopEvent, ThreadAction, WatchAccess,
+    BackendError, BackendResult, CaptureEndpoints, CapturedInput, CapturedStream, DetachMode, Environment, FaultCause,
+    FaultKind, HardwareWatchpoint, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest,
+    StdioSpec, StopEvent, ThreadAction, WatchAccess,
 };
 pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointState};
 // Re-export commonly used types

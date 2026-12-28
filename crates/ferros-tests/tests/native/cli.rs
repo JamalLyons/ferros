@@ -1383,7 +1383,9 @@ fn a_replaced_program_is_reported_once_in_text_and_json()
             return;
         }
         assert!(
-            text.contains("process killed by signal 5: it replaced itself with /usr/bin/true (exec), which macOS protects"),
+            text.contains(
+                "process killed by signal 5 (SIGTRAP): it replaced itself with /usr/bin/true (exec), which macOS protects"
+            ),
             "{text}"
         );
     });
@@ -1595,5 +1597,55 @@ fn a_stop_in_an_edited_source_says_so()
         assert!(edited.contains(&note), "{edited}");
         let (status, _) = repl.finish();
         assert!(status.success(), "status {status}");
+    });
+}
+
+/// Issue #1401: a crash says in words what went wrong. The bad address and the address of the
+/// code are told apart, the source line is the program's own, and the signal has its name.
+#[test]
+fn a_crash_is_described_in_words()
+{
+    run(|t| {
+        let crash = |fixture: &Fixture, mode: &str| {
+            transcript::launch_batch(&t.tag(), fixture, &[mode], &["continue", "kill"]).stdout
+        };
+        let soft_faults = fixture!("soft_faults");
+        let text = crash(&soft_faults, "--write-low");
+        let line = soft_faults.marker_line("write_low");
+        assert!(
+            text.contains(
+                "stopped: memory access fault: cannot access address 0x8, where there is no memory, from the code at 0x"
+            ),
+            "{text}"
+        );
+        assert!(text.contains(&format!("soft_faults.c:{line}\n")), "{text}");
+        assert!(text.contains("usually stops here again\n"), "{text}");
+        assert!(text.contains("process killed by signal 9 (SIGKILL)\n"), "{text}");
+
+        let text = crash(&soft_faults, "--jump-null");
+        let jump = "the program tried to run code at address 0x0, where there is no memory (thread ";
+        assert!(text.contains(jump), "{text}");
+        let text = crash(&soft_faults, "--write-read-only");
+        assert!(text.contains(" does not allow this access, from the code at 0x"), "{text}");
+        let text = crash(&soft_faults, "--misaligned");
+        assert!(
+            text.contains(" is not aligned as this instruction needs, from the code at 0x"),
+            "{text}"
+        );
+        let text = crash(&soft_faults, "--undefined-instruction");
+        assert!(text.contains("stopped: illegal instruction in the code at 0x"), "{text}");
+
+        let crashes = fixture!("crashes");
+        for mode in ["--overflow", "--overflow-thread"] {
+            let text = crash(&crashes, mode);
+            assert!(
+                text.contains("stopped: stack overflow: the thread used all of its stack"),
+                "{text}"
+            );
+            assert!(text.contains("\n  ferros_fixture_crashes::recurse at "), "{text}");
+            assert!(!text.contains("memory access fault"), "{text}");
+        }
+        let text = crash(&crashes, "--abort");
+        assert!(text.contains("stopped: signal 6 (SIGABRT) (thread "), "{text}");
     });
 }

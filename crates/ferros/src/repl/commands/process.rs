@@ -207,8 +207,10 @@ impl ReplCommand for Continue
         "continue [--show <items>] [--delta] [--base <n>] [--view agent] [--full] (alias: c)\n\nResume every thread and wait for the next \
          stop, which is printed as one of:\n  \
          stopped: breakpoint <id> at <address> (thread <tid>), then '<function> at <file>:<line>' and the \
-         source line when known\n  stopped: signal <number> (thread <tid>)\n  \
-         stopped: interrupted\n  process exited with status <code>\n  process killed by signal <number>\nA \
+         source line when known\n  stopped: signal <number> (<name>) (thread <tid>)\n  \
+         stopped: memory access fault: cannot access address <address>, from the code at <address> (thread <tid>)\n  \
+         stopped: stack overflow: the thread used all of its stack ... (thread <tid>)\n  \
+         stopped: interrupted\n  process exited with status <code>\n  process killed by signal <number> (<name>)\nA \
          signal the program stopped for is passed on to it, except SIGINT and SIGTSTP ('help handle': signals that \
          do not stop). Ctrl-C while the program \
          runs interrupts it and returns to the prompt; Ctrl-Z interrupts it, then suspends ferros.\n\n--show \

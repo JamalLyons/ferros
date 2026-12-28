@@ -511,6 +511,7 @@ mod tests
             theme,
             glyphs,
             focused: true,
+            signals: crate::tui::statusbar::no_signal_names,
         };
         let block = pane::frame(PaneId::Output, None, true, theme, glyphs);
         pane::draw(pane, &view, block, area, &mut buf);
@@ -913,6 +914,7 @@ mod tests
             theme: Theme::color(),
             glyphs: &UNICODE,
             focused: true,
+            signals: crate::tui::statusbar::no_signal_names,
         };
         assert_eq!(pane.footer(&view).as_deref(), Some(INPUT_LABEL));
 

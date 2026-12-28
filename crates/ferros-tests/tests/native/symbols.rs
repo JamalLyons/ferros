@@ -34,6 +34,7 @@ fn all_fixtures() -> Vec<Fixture>
     vec![
         fixture!("caught_panic"),
         fixture!("child_processes"),
+        fixture!("crashes"),
         fixture!("dyld_aliases"),
         fixture!("exec_program"),
         fixture!("exit_code"),

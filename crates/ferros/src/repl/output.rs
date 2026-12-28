@@ -14,7 +14,7 @@
 //! - `---- Renderer ----`: `AsyncRenderContext`, `Text`.
 //! - `---- Process and breakpoints ----`: `line`, `released`, `started`, `relaunched`, `requested`,
 //!   `condition_updated`, `conditions_suffix`, `added`, `breakpoints`, `format_log_report`,
-//!   `site_line`, `describe_position`, `describe_stop`, `watchpoints`, `fault_name`,
+//!   `site_line`, `describe_position`, `describe_stop`, `watchpoints`, `signal_text`, `fault_head`,
 //!   `with_position`, `source_text`.
 //! - `---- Registers, memory and disassembly ----`: `format_registers`, `hexdump_memory`,
 //!   `disassembly`, `hexdump`.
@@ -33,6 +33,7 @@ use ferros_protocol::payloads::{
     QueryAnswer, QueryResult, Quit, QuitAction, RegisterSet, SignalAction, Signals, Started, State, Status, StepFilter,
     StepFilterLevel, ThreadSelected, ThreadsList,
 };
+use ferros_protocol::stop::{describe_fault, describe_signal};
 use ferros_protocol::{
     AsyncBacktrace, AsyncFrame, AsyncTaskChains, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation,
     BreakpointSite, CoroutineState, Disassembly, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
@@ -586,14 +587,8 @@ pub fn describe_stop(stop: &Stop) -> String
             };
             with_position(head, stop)
         }
-        StopReason::Signal => on_thread(format!("stopped: signal {}", stop.signal.unwrap_or(0))),
-        StopReason::Fault => {
-            let kind = fault_name(stop.fault_kind.as_ref());
-            match stop.pc {
-                Some(pc) => on_thread(format!("stopped: {kind} at {pc}")),
-                None => on_thread(format!("stopped: {kind}")),
-            }
-        }
+        StopReason::Signal => on_thread(format!("stopped: {}", signal_text(stop))),
+        StopReason::Fault => with_retry_hint(with_position(on_thread(fault_head(stop)), stop), stop),
         StopReason::Interrupted => match stop.pc {
             Some(pc) => with_position(on_thread(format!("stopped: interrupted at {pc}")), stop),
             None => with_position(on_thread("stopped: interrupted".to_owned()), stop),
@@ -604,7 +599,7 @@ pub fn describe_stop(stop: &Stop) -> String
         }),
         StopReason::Exited => format!("process exited with status {}", stop.exit_code.unwrap_or(0)),
         StopReason::Killed => {
-            let head = format!("process killed by signal {}", stop.signal.unwrap_or(0));
+            let head = format!("process killed by {}", signal_text(stop));
             match stop.detail.as_deref() {
                 Some(why) => format!("{head}: {why}"),
                 None => head,
@@ -628,16 +623,34 @@ fn watchpoints(text: &mut String, watchpoints: &[Watchpoint])
     }
 }
 
-/// A fault kind as `ferros_core::FaultKind` displays it.
-fn fault_name(kind: Option<&ferros_protocol::FaultKind>) -> &'static str
+/// `signal 11 (SIGSEGV)` for the signal of `stop`.
+fn signal_text(stop: &Stop) -> String
 {
-    use ferros_protocol::FaultKind;
-    match kind {
-        Some(FaultKind::MemoryAccess) => "memory access fault",
-        Some(FaultKind::IllegalInstruction) => "illegal instruction",
-        Some(FaultKind::Arithmetic) => "arithmetic fault",
-        Some(FaultKind::Other | FaultKind::Unrecognized(_)) | None => "fault",
+    describe_signal(stop.signal.unwrap_or(0), stop.signal_name.as_deref())
+}
+
+/// The first line of a fault: what went wrong, with the address the program tried to use, if
+/// known, told apart from the address of the code that used it.
+fn fault_head(stop: &Stop) -> String
+{
+    let fault = describe_fault(stop);
+    match (stop.pc, stop.fault_address) {
+        _ if stop.ran_outside_code() => format!("stopped: {fault}"),
+        (Some(pc), None) => format!("stopped: {fault} in the code at {pc}"),
+        (Some(pc), Some(_)) => format!("stopped: {fault}, from the code at {pc}"),
+        (None, _) => format!("stopped: {fault}"),
     }
+}
+
+/// `text`, then what to do about the fault of `stop`: resuming repeats it, which fails
+/// again unless another thread changed the memory.
+fn with_retry_hint(mut text: String, stop: &Stop) -> String
+{
+    if stop.stack_overflow {
+        text.push_str("\n  the usual cause is a function that keeps calling itself; 'bt 20' shows the latest calls");
+    }
+    text.push_str("\n  'continue' tries the same instruction again and usually stops here again");
+    text
 }
 
 /// `head`, then the stop's position and its source line on their own lines when known.
@@ -1395,6 +1408,90 @@ mod tests
         assert!(
             rendered.starts_with("stopped: signal 22 (thread 7)\n  the program used the terminal"),
             "{rendered}"
+        );
+    }
+
+    /// A crash says which address it could not access and why, apart from where the code is,
+    /// and what resuming does.
+    #[test]
+    fn faults_tell_the_bad_address_from_the_code_address()
+    {
+        use ferros_protocol::{FaultCause, FaultKind};
+        const HINT: &str = "'continue' tries the same instruction again and usually stops here again";
+        type Case = (Option<u64>, Option<u64>, Option<FaultCause>, &'static str);
+        const CASES: &[Case] = &[
+            (
+                Some(0x10),
+                Some(0x8),
+                Some(FaultCause::Unmapped),
+                "cannot access address 0x8, where there is no memory, from the code at 0x10",
+            ),
+            (
+                Some(0x10),
+                Some(0x8),
+                Some(FaultCause::NotPermitted),
+                "the memory at address 0x8 does not allow this access, from the code at 0x10",
+            ),
+            (
+                Some(0x10),
+                Some(0x9),
+                Some(FaultCause::Misaligned),
+                "address 0x9 is not aligned as this instruction needs, from the code at 0x10",
+            ),
+            (
+                Some(0x10),
+                Some(0x8),
+                None,
+                "the access to address 0x8 failed, from the code at 0x10",
+            ),
+            (None, Some(0x8), None, "the access to address 0x8 failed"),
+            (
+                Some(0),
+                Some(0),
+                Some(FaultCause::Unmapped),
+                "the program tried to run code at address 0x0, where there is no memory",
+            ),
+            (
+                Some(0x8),
+                Some(0x8),
+                Some(FaultCause::NotPermitted),
+                "the program tried to run code at address 0x8, in memory that does not allow it",
+            ),
+            (Some(0x8), Some(0x8), None, "the program tried to run code at address 0x8"),
+        ];
+        let stop = |kind, pc: Option<u64>, address: Option<u64>, cause: Option<&FaultCause>| {
+            let mut stop = Stop::new(StopReason::Fault);
+            stop.thread_id = Some(7);
+            stop.fault_kind = Some(kind);
+            stop.pc = pc.map(HexAddress);
+            stop.fault_address = address.map(HexAddress);
+            stop.fault_cause = cause.cloned();
+            stop
+        };
+        for (pc, address, cause, expected) in CASES {
+            assert_eq!(
+                describe_stop(&stop(FaultKind::MemoryAccess, *pc, *address, cause.as_ref())),
+                format!("stopped: memory access fault: {expected} (thread 7)\n  {HINT}")
+            );
+        }
+        assert_eq!(
+            describe_stop(&stop(FaultKind::IllegalInstruction, Some(0x10), None, None)),
+            format!("stopped: illegal instruction in the code at 0x10 (thread 7)\n  {HINT}")
+        );
+        let mut overflow = stop(
+            FaultKind::MemoryAccess,
+            Some(0x10),
+            Some(0x4000),
+            Some(&FaultCause::NotPermitted),
+        );
+        overflow.stack_overflow = true;
+        assert_eq!(
+            describe_stop(&overflow),
+            format!(
+                "stopped: stack overflow: the thread used all of its stack and cannot access address 0x4000 past its end, \
+                 from the code at 0x10 (thread 7)\n  the usual cause is a function that keeps calling itself; 'bt 20' \
+                 shows the latest calls\n  {HINT}"
+            )
         );
     }
 

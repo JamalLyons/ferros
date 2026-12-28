@@ -20,6 +20,7 @@
 //! - `protect.rs`: [`MemoryProtectionGuard`], `change_protection`, `aligned_range`.
 //! - `regions.rs`: [`get_memory_regions`], the region checks (`ensure_readable_span`,
 //!   `ensure_range*`, `region_for_address`) and region names.
+//! - `stack.rs`: `is_stack_overflow`, whether a bad access is a thread running out of stack.
 //! - `tests.rs`: unit tests.
 //!
 //! ## Map of this file
@@ -57,6 +58,7 @@ use crate::{constants, ffi};
 mod cache;
 mod protect;
 mod regions;
+mod stack;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
 
@@ -65,6 +67,7 @@ pub use protect::MemoryProtectionGuard;
 use protect::change_protection;
 pub use regions::get_memory_regions;
 use regions::{RegionInfo, ensure_range, ensure_readable_span, range_end};
+pub(crate) use stack::is_stack_overflow;
 
 static SYSTEM_PAGE_SIZE: Lazy<usize> = Lazy::new(|| {
     // SAFETY: `sysconf(_SC_PAGESIZE)` has no pointer arguments and is thread-safe.

@@ -26,7 +26,7 @@ use std::time::Duration;
 pub use self::replay::{CallSummary, ReplayBackend, ReplayDivergence, ReplayError, ReplayHandle, Trace};
 pub use self::schema::{
     BackendCall, BackendOutcome, TRACE_FORMAT_VERSION, TraceArch, TraceArchitecture, TraceBackendError, TraceBuildIdentity,
-    TraceDetachMode, TraceDuration, TraceEnvironment, TraceFaultKind, TraceFloatingPointState, TraceHeader,
+    TraceDetachMode, TraceDuration, TraceEnvironment, TraceFaultCause, TraceFaultKind, TraceFloatingPointState, TraceHeader,
     TraceImageLoadNotifier, TraceImageRole, TraceLaunchSpec, TraceLine, TraceLoadedImage, TraceMemoryRegion,
     TraceProcessGroup, TraceRecord, TraceRegisters, TraceResult, TraceResumeRequest, TraceStdioSpec, TraceStopEvent,
     TraceThreadAction, TraceUndefinedReturnAddress, TraceWatchAccess, TraceWatchpoint, decode_hex, encode_hex,
@@ -729,6 +729,17 @@ mod tests
                 thread: ThreadId::new(5),
                 kind: FaultKind::MemoryAccess,
                 detail: "bad access".into(),
+                address: None,
+                cause: None,
+                stack_overflow: false,
+            },
+            StopEvent::Fault {
+                thread: ThreadId::new(5),
+                kind: FaultKind::MemoryAccess,
+                detail: "bad access".into(),
+                address: Some(Address::new(0x4000)),
+                cause: Some(crate::backend::FaultCause::NotPermitted),
+                stack_overflow: true,
             },
             StopEvent::Interrupted {
                 thread: Some(ThreadId::new(6)),

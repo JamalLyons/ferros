@@ -21,6 +21,7 @@ pub use build_id::{BuildId, BuildIdentity};
 pub use origin::{FrameOrigin, StepFilter};
 pub use process::{Architecture, MemoryPermissions, MemoryRegion, MemoryRegionId, ProcessId, ThreadId};
 pub use registers::{Arm64Register, FloatingPointState, RegisterId, Registers, VectorRegisterValue, X86_64Register};
+pub(crate) use stack::CallerProof;
 pub use stack::{FrameId, FrameKind, FrameRegisters, FrameStatus, StackFrame, StackTrace};
 pub use symbols::{FunctionParameter, SourceLocation, SymbolLanguage, SymbolName, SymbolSource};
 

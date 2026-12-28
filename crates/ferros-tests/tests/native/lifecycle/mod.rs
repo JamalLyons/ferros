@@ -4,6 +4,7 @@
 mod attached_drop;
 mod detach;
 mod exec;
+mod faults;
 mod holder;
 mod launch_exit;
 mod passed_signals;
@@ -36,6 +37,14 @@ pub(crate) fn signal(pid: u32, name: &str)
 fn exec_keeps_the_program_alive()
 {
     exec::with_every_kind_of_old_site();
+}
+
+/// A crash names the address the program could not access apart from the code that tried
+/// (issue #1401).
+#[test]
+fn fault_reports_the_accessed_address()
+{
+    faults::each_bad_access_names_its_address();
 }
 
 pub(crate) fn assert_reaped(pid: u32)

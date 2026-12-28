@@ -22,6 +22,7 @@ use super::msg::{Cmd, Update};
 use super::search::Searchable;
 use super::state::Model;
 use super::theme::{Role, Theme};
+use crate::tui::statusbar::SignalNames;
 
 /// One of the ten panes, numbered as the `1`-`9` and `0` keys select them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -191,6 +192,8 @@ pub struct View<'a>
     pub glyphs: &'static Glyphs,
     /// Whether this pane has focus.
     pub focused: bool,
+    /// Signal number to name.
+    pub signals: SignalNames,
 }
 
 impl View<'_>

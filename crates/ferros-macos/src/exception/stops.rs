@@ -235,8 +235,8 @@ pub(super) fn suspend_newborn(
 
 /// Turn a decoded request into a held exception and its stop event.
 ///
-/// Reads the pc of the faulting thread for a breakpoint (the thread is blocked in the
-/// kernel until the reply), then releases the task right the message carried. The thread
+/// Reads the pc of the faulting thread for a breakpoint and looks at its stack for a bad
+/// memory access (the thread is blocked in the kernel until the reply), then releases the task right the message carried. The thread
 /// right is kept until the logical stop record is released.
 #[cfg(target_os = "macos")]
 ///
@@ -265,9 +265,16 @@ pub(super) fn hold_exception(
     } else {
         None
     };
+    let event = stop_event_from_exception(exception_type, ThreadId::from(u64::from(thread_port)), pc, codes, |address| {
+        match crate::task::read_registers_for_port(architecture, thread_port) {
+            Ok(registers) => crate::memory::is_stack_overflow(request.task.name, address, &registers),
+            Err(err) => {
+                error!("Failed to read the registers of a fault: {err}");
+                false
+            }
+        }
+    });
     deallocate_right(request.task.name);
-
-    let event = stop_event_from_exception(exception_type, ThreadId::from(u64::from(thread_port)), pc, codes);
     (
         HeldException {
             header: Some(request.Head),
@@ -505,6 +512,9 @@ mod tests
                 thread: ThreadId::from(u64::from(thread)),
                 kind: FaultKind::MemoryAccess,
                 detail: "EXC_BAD_ACCESS".into(),
+                address: None,
+                cause: None,
+                stack_overflow: false,
             },
             &mut state,
             std::process::id() as libc::pid_t,

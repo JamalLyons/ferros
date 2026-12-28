@@ -49,6 +49,11 @@ path = "exit_code.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-crashes"
+path = "crashes.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-loop_counter"
 path = "loop_counter.rs"
 test = false

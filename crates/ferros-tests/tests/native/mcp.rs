@@ -627,6 +627,55 @@ fn an_mcp_client_sees_that_the_build_has_no_variable_information()
     });
 }
 
+/// Issue #1401: an MCP client gets the address a crash could not access and is told of a
+/// stack overflow, in both views.
+#[test]
+fn an_mcp_client_sees_why_the_program_crashed()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|_t| {
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ferros-tests", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        for view in ["v1", "agent"] {
+            client.call_ok(
+                "launch",
+                &json!({"program": fixture!("soft_faults").path(), "args": ["--write-low"]}),
+            );
+            let stop = client.call_ok("continue", &json!({"view": view}));
+            assert_eq!(stop["stopped"]["fault_address"], "0x8", "{stop}");
+            assert_eq!(stop["stopped"]["fault_cause"], "unmapped", "{stop}");
+            assert!(stop["stopped"].get("stack_overflow").is_none(), "{stop}");
+            client.call_ok("quit", &json!({}));
+
+            // Both views have the two addresses to compare after a call through a bad pointer.
+            let faults = fixture!("soft_faults");
+            client.call_ok("launch", &json!({"program": faults.path(), "args": ["--jump-null"]}));
+            let stop = client.call_ok("continue", &json!({"view": view}));
+            assert_eq!(stop["stopped"]["fault_address"], "0x0", "{stop}");
+            assert_eq!(stop["stopped"]["pc"], "0x0", "{stop}");
+            client.call_ok("quit", &json!({}));
+
+            client.call_ok(
+                "launch",
+                &json!({"program": fixture!("crashes").path(), "args": ["--overflow"]}),
+            );
+            let stop = client.call_ok("continue", &json!({"view": view}));
+            assert_eq!(stop["stopped"]["stack_overflow"], true, "{stop}");
+            client.call_ok("quit", &json!({}));
+
+            client.call_ok("launch", &json!({"program": fixture!("crashes").path(), "args": ["--abort"]}));
+            let stop = client.call_ok("continue", &json!({"view": view}));
+            assert_eq!(stop["stopped"]["signal_name"], "SIGABRT", "{stop}");
+            client.call_ok("quit", &json!({}));
+        }
+    });
+}
+
 /// Issue #1403: the `unverified_compiler` notice reaches an MCP client with the first stop.
 #[test]
 fn an_mcp_client_sees_that_the_compiler_is_unverified()

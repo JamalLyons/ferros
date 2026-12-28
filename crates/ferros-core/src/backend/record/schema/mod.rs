@@ -28,7 +28,7 @@ pub use self::process::{
     TraceLoadedImage, TraceMemoryRegion, TraceProcessGroup, TraceResumeRequest, TraceStdioSpec, TraceThreadAction,
     TraceWatchAccess, TraceWatchpoint,
 };
-pub use self::stop::{TraceBackendError, TraceFaultKind, TraceStopEvent};
+pub use self::stop::{TraceBackendError, TraceFaultCause, TraceFaultKind, TraceStopEvent};
 use crate::types::ProcessId;
 
 /// Current version of the JSONL backend trace format.

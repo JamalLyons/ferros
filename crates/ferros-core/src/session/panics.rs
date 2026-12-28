@@ -394,15 +394,18 @@ impl Session
     ///
     /// Returns `(frame_index, position)` where `frame_index` is the 0-based index into
     /// [`stack_trace_for`](Self::stack_trace_for), or `None` when no user frame with
-    /// source location is found.
+    /// source location is found, or a frame before it may be missing.
     ///
     /// # Errors
     ///
     /// As for [`stack_trace_for`](Self::stack_trace_for).
     pub fn panic_origin(&mut self, thread: ThreadId) -> Result<Option<(usize, SourcePosition)>>
     {
-        let frames = self.stack_trace_for(thread, MAX_PANIC_FRAMES)?;
-        Ok(first_user_frame(&frames, self.runtime.as_ref()))
+        // After a gap, a frame is not known to be the one that panicked.
+        let runtime = Arc::clone(&self.runtime);
+        let origin = |frame: &StackFrame| first_user_frame(std::slice::from_ref(frame), runtime.as_ref());
+        let frames = self.certain_frames(thread, MAX_PANIC_FRAMES, |frame| origin(frame).is_some())?;
+        Ok(frames.last().and_then(origin))
     }
 
     /// Best-effort decode of the panic message from the stopped `thread`'s registers at

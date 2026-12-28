@@ -602,7 +602,8 @@ fn an_unverified_compiler_is_noted_once_on_the_debug_console()
             assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
             let launch = dap.request("launch", json!({"program": built.fixture.path()}));
             assert_eq!(launch["success"], true, "{launch}");
-            for (file, marker) in [("main.rs", "before_load"), ("plugin.rs", "in_plugin")] {
+            for file in ["main.rs", "plugin.rs"] {
+                let marker = if file == "main.rs" { "before_load" } else { "in_plugin" };
                 let location = built.location(file, marker);
                 let (_, line) = location.rsplit_once(':').expect("file:line");
                 let line: u32 = line.parse().expect("a line");

@@ -9,8 +9,8 @@
 //! they agree.
 //!
 //! The walk assumes what the procedure call standard says: a function starts with the return
-//! address in `x30`, one it calls leaves `sp`, `x19`-`x29` as they were, and it reloads `x29`
-//! and `x30` from the stack only to restore them. An instruction that is not known to leave
+//! address in `x30`, and one it calls leaves `sp`, `x19`-`x29` as they were. A reload of `x29` or
+//! `x30` gives the caller's value back only from the slot it was saved to. An instruction that is not known to leave
 //! these registers alone makes them unknown, never the other way round. A branch out of the
 //! function is a tail call and ends its path.
 
@@ -51,6 +51,10 @@ pub(crate) struct State
     pub(crate) fp: FramePointer,
     /// `x30` still holds, or holds again, the return address.
     pub(crate) lr: bool,
+    /// Where the caller's `x29` is saved, as [`sp`](Self::sp) counts.
+    saved_fp: Option<i64>,
+    /// Where the return address is saved.
+    saved_lr: Option<i64>,
 }
 
 impl State
@@ -60,7 +64,45 @@ impl State
         sp: Some(0),
         fp: FramePointer::Caller,
         lr: true,
+        saved_fp: None,
+        saved_lr: None,
     };
+
+    /// Whether `x29` points to a frame record: the caller's `x29` and the return address, saved
+    /// next to each other.
+    pub(crate) fn has_frame_record(self) -> bool
+    {
+        match self.fp {
+            FramePointer::Record(at) => self.saved_fp == Some(at) && self.saved_lr == at.checked_add(8),
+            FramePointer::Caller | FramePointer::Unknown => false,
+        }
+    }
+
+    /// The registers as a load or store of `register` at `slot` leaves them.
+    fn transfer(&mut self, load: bool, register: u8, slot: Option<i64>)
+    {
+        match (register, load) {
+            (FP, true) => {
+                let restored = slot.is_some() && slot == self.saved_fp;
+                self.fp = if restored {
+                    FramePointer::Caller
+                } else {
+                    FramePointer::Unknown
+                };
+            }
+            (LR, true) => self.lr = slot.is_some() && slot == self.saved_lr,
+            (FP, false) if self.fp == FramePointer::Caller => self.saved_fp = slot,
+            (LR, false) if self.lr => self.saved_lr = slot,
+            _ => {}
+        }
+    }
+
+    /// Forget the slots that `sp` has moved past: what is below it is no longer the function's.
+    fn drop_released_slots(&mut self)
+    {
+        let kept = |slot: &i64| self.sp.is_some_and(|sp| *slot >= sp);
+        (self.saved_fp, self.saved_lr) = (self.saved_fp.filter(kept), self.saved_lr.filter(kept));
+    }
 
     /// Whether everything is as it was on entry: before the frame is built, or after it was
     /// given up.
@@ -77,6 +119,9 @@ pub(crate) struct Flow
     states: HashMap<u64, Vec<State>>,
     /// Every `br xN` reached: its address and register.
     pub(crate) jumps: Vec<(u64, u8)>,
+    /// Where control leaves the function with its frame still there: by running past its end or
+    /// by a branch. After a call at its end it does not, as that call does not return.
+    pub(crate) runs_into: Vec<u64>,
     /// Bit `n` set: some instruction may have changed `x<n>`.
     pub(crate) written: u32,
 }
@@ -101,21 +146,33 @@ enum Next
 }
 
 /// Walk the function from `start` to `end`, the start of the next function if known. `None`
-/// when it is too large or too varied, memory cannot be read, or it jumps through a register
-/// while it has a frame and its end is not known.
+/// when it is too large or too varied, memory cannot be read, it gives up stack that it did not
+/// take (`start` is then no function's start, but code that others jump to with their frame),
+/// or it has a jump through a register whose targets are not certain.
 ///
-/// Such a jump goes through a table to some place in the function. A compiler gives each
-/// instruction one frame layout, so the places not reached otherwise are taken to be reached
-/// in the state of the jump; all others are known already.
+/// A jump through a register is a tail call when the function has no frame. With one it goes
+/// through a table to some place in the function, so the places not reached otherwise are
+/// reached in the state of the jump: when the function's end is known and all its jumps are
+/// made in one state.
 pub(crate) fn explore(start: u64, end: Option<u64>, read_code: impl Fn(u64) -> Option<u32>) -> Option<Flow>
 {
     let inside = |address: u64| address >= start && end.is_none_or(|end| address < end);
     let mut flow = Flow::default();
     let mut pending = vec![(start, State::ENTRY)];
-    let mut tables = 0;
     loop {
         while let Some((at, state)) = pending.pop() {
-            if !inside(at) || flow.at(at).contains(&state) {
+            if !inside(at) {
+                let after_call = end == Some(at)
+                    && at
+                        .checked_sub(4)
+                        .and_then(&read_code)
+                        .is_some_and(|insn| matches!(branch(insn), Some(Branch::Call(_) | Branch::CallRegister(_))));
+                if !state.has_no_frame() && !after_call {
+                    flow.runs_into.push(at);
+                }
+                continue;
+            }
+            if flow.at(at).contains(&state) {
                 continue;
             }
             let states = flow.states.entry(at).or_default();
@@ -127,6 +184,9 @@ pub(crate) fn explore(start: u64, end: Option<u64>, read_code: impl Fn(u64) -> O
                 return None;
             }
             let (state, next) = execute(read_code(at)?, state, &mut flow.written);
+            if state.sp.is_some_and(|sp| sp > 0) {
+                return None;
+            }
             let mut go = |target: Option<u64>| pending.extend(target.map(|target| (target, state)));
             match next {
                 Next::Following => go(at.checked_add(4)),
@@ -143,18 +203,24 @@ pub(crate) fn explore(start: u64, end: Option<u64>, read_code: impl Fn(u64) -> O
                 Next::End => {}
             }
         }
-        let Some(&(jump, _)) = flow.jumps.get(tables) else {
+        let mut states = flow.jumps.iter().flat_map(|&(at, _)| flow.at(at));
+        let Some(&state) = states.next() else {
             return Some(flow);
         };
-        tables += 1;
-        // Without a frame it is a tail call.
-        for state in flow.at(jump).iter().filter(|state| !state.has_no_frame()) {
-            let end = end?;
-            if (end - start) / 4 > INSTRUCTION_LIMIT as u64 {
-                return None;
-            }
-            let unreached = (start..end).step_by(4).filter(|&target| flow.at(target).is_empty());
-            pending.extend(unreached.map(|target| (target, *state)));
+        if states.any(|&other| other != state) {
+            return None;
+        }
+        if state.has_no_frame() {
+            return Some(flow);
+        }
+        let end = end?;
+        if (end - start) / 4 > INSTRUCTION_LIMIT as u64 {
+            return None;
+        }
+        let unreached = (start..end).step_by(4).filter(|&target| flow.at(target).is_empty());
+        pending.extend(unreached.map(|target| (target, state)));
+        if pending.is_empty() {
+            return Some(flow);
         }
     }
 }
@@ -200,21 +266,30 @@ fn execute(insn: u32, state: State, written: &mut u32) -> (State, Next)
         Some(FrameOp::SpAccess {
             load,
             registers,
+            count,
+            size,
             offset,
             indexing,
-            ..
         }) => {
-            if load {
-                for register in registers.into_iter().flatten() {
-                    match register {
-                        FP => state.fp = FramePointer::Caller,
-                        LR => state.lr = true,
-                        register => *written |= 1 << register,
+            let moved = state.sp.and_then(|sp| sp.checked_add(offset));
+            let at = if indexing == Indexing::PostIndex { state.sp } else { moved };
+            for (index, register) in (0i64..).zip(registers).take(usize::from(count)) {
+                let slot = at.and_then(|at| at.checked_add(index * i64::from(size)));
+                if !load {
+                    // A store over a saved value loses it.
+                    let kept = |saved: &i64| slot.is_some_and(|slot| slot + i64::from(size) <= *saved || *saved + 8 <= slot);
+                    state.saved_fp = state.saved_fp.filter(kept);
+                    state.saved_lr = state.saved_lr.filter(kept);
+                }
+                if let Some(register) = register {
+                    state.transfer(load, register, slot);
+                    if load && register < FP {
+                        *written |= 1 << register;
                     }
                 }
             }
             if indexing != Indexing::Offset {
-                state.sp = state.sp.and_then(|sp| sp.checked_add(offset));
+                state.sp = moved;
             }
         }
         Some(FrameOp::Neutral { writes }) => {
@@ -225,6 +300,7 @@ fn execute(insn: u32, state: State, written: &mut u32) -> (State, Next)
         Some(FrameOp::Return | FrameOp::Branch(_)) => {}
         None => change(&may_write(insn), &mut state, written),
     }
+    state.drop_released_slots();
     (state, Next::Following)
 }
 
@@ -247,9 +323,15 @@ fn control(insn: u32) -> Option<Next>
     if insn & 0xfeff_f000 == 0xd65f_0000 {
         return Some(Next::End);
     }
-    // `brk`, `hlt` and the like, but not `svc`; `udf`.
-    if (bits(insn, 24, 8) == 0b1101_0100 && insn & 0xffe0_001f != 0xd400_0001) || insn >> 16 == 0 {
+    // `brk`, `hlt` and the like, but not `svc`.
+    if bits(insn, 24, 8) == 0b1101_0100 && insn & 0xffe0_001f != 0xd400_0001 {
         return Some(Next::End);
+    }
+    // `udf`, and encodings that are no instruction, such as constants next to the code.
+    match bits(insn, 25, 4) {
+        0b0000 if bits(insn, 31, 1) == 0 => return Some(Next::End),
+        0b0001 | 0b0011 => return Some(Next::End),
+        _ => {}
     }
     None
 }
@@ -304,6 +386,13 @@ fn keeps_base(insn: u32) -> bool
     }
 }
 
+/// Whether control never runs on from `insn` to the instruction after it: a branch, a return or
+/// a trap. A call counts, as a function can end in one that does not return.
+pub(crate) fn ends_flow(insn: u32) -> bool
+{
+    matches!(control(insn), Some(Next::Jump(_) | Next::End)) || branch(insn).is_some()
+}
+
 /// The registers a function leaves alone for its caller, as far as `written` shows.
 pub(crate) fn preserved(written: u32) -> u32
 {
@@ -356,6 +445,7 @@ mod tests
         assert!(!states(&code, 1)[0].has_no_frame());
         let built = states(&code, 3);
         assert_eq!((built.len(), built[0].fp, built[0].lr), (1, FramePointer::Record(-16), false));
+        assert!(built[0].has_frame_record());
         assert_eq!(states(&code, 5), [State::ENTRY], "given up before the tail call");
         assert_eq!(run(&code).unwrap().jumps, [(START + 20, 2)]);
     }
@@ -372,8 +462,31 @@ mod tests
     {
         let code = [STP_PUSH, MOV_FP_SP, BR_X2, LOAD, LDP_POP, RET];
         assert_eq!(states(&code, 3)[0].fp, FramePointer::Record(-16));
+        // The same after `br x3` without a frame: which jump goes there is not known.
+        let mixed = [0xb400_0042, 0xd61f_0060, STP_PUSH, MOV_FP_SP, BR_X2, LOAD, LDP_POP, RET];
+        assert!(run(&mixed).is_none());
         let unknown_end = explore(START, None, |at| code.get(usize::try_from(at - START).ok()? / 4).copied());
         assert!(unknown_end.is_none());
+    }
+
+    #[test]
+    fn only_the_saved_values_restore_the_caller()
+    {
+        // stp x29, x30, [sp, #-32]! / ldr x30, [sp, #16] or [sp, #8]
+        let from = |load| states(&[0xa9be_7bfd, load, RET], 2)[0].lr;
+        assert!(!from(0xf940_0bfe));
+        assert!(from(0xf940_07fe));
+        // The same slot after `str x0, [sp, #8]`.
+        assert!(!states(&[0xa9be_7bfd, 0xf900_07e0, 0xf940_07fe, RET], 3)[0].lr);
+        // A frame that is saved but not pointed to (no `mov x29, sp`), and one without x30.
+        assert!(!states(&[STP_PUSH, BLR_X8, RET], 1)[0].has_frame_record());
+        assert!(!states(&[0xf81f_0ffd, MOV_FP_SP, RET], 2)[0].has_frame_record()); // str x29, [sp, #-16]!
+    }
+
+    #[test]
+    fn code_that_gives_up_a_frame_it_did_not_build_is_no_function()
+    {
+        assert!(run(&[LOAD, LDP_POP, RET]).is_none());
     }
 
     #[test]

@@ -414,6 +414,13 @@ impl FunctionIndex
         self.by_address[..below].iter().rev().find(|function| address < function.end)
     }
 
+    /// The range (file virtual addresses) from the entry of the function that contains
+    /// `address` in the same part. `None` in a cold part, which has no entry.
+    pub(crate) fn entry_range(&self, address: u64) -> Option<Range<u64>>
+    {
+        self.containing(address).map(|function| function.entry..function.end)
+    }
+
     fn name_at_entry(&self, address: u64) -> Option<&str>
     {
         if self.ambiguous_entries.contains(&address) {

@@ -86,7 +86,7 @@ stopped: memory access fault: cannot access address 0x8, where there is no memor
   'continue' tries the same instruction again and usually stops here again
 ```
 
-The two addresses are different things. The first is the memory the program tried to read or write: an address near `0x0`, as here, usually means a null pointer. The second is where the code that did it is. The function and line below are the innermost ones in your own code, so a crash inside a library call, such as `memcpy` with a bad pointer, shows the line that made the call.
+The two addresses are different things. The first is the memory the program tried to read or write: an address near `0x0`, as here, usually means a null pointer. The second is where the code that did it is. The function and line below are the innermost ones in your own code, so a crash inside a library call, such as `memcpy` with a bad pointer, usually shows the line that made the call.
 
 What Ferros says about the address depends on what was wrong:
 
@@ -97,7 +97,7 @@ What Ferros says about the address depends on what was wrong:
 | `address 0x… is not aligned as this instruction needs` | The memory may be fine, but an atomic or similar instruction needs an address that is a multiple of its size. |
 | `the program tried to run code at address 0x…` | A bad function pointer was called. The line below is the call. |
 
-Ferros shows a function and line only when it is certain of every step from the crash to there. When it is not, as after the program's stack was overwritten or in code generated while it runs, it shows neither. `bt` still lists the frames it can find, but one may be missing.
+Ferros shows a line of your code only when unwind information or the instructions themselves prove every call from there to the crash. Sometimes that is not possible: after the program's stack was overwritten, in code generated while the program runs, or in a few system functions, such as the one behind a C++ `dynamic_cast`. The stop then has no line, and at most the name of the function that crashed. `bt` still lists the frames it can find, but one may be missing between them.
 
 A thread that runs out of stack gets a message of its own:
 

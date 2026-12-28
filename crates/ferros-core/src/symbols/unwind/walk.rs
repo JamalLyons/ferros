@@ -35,7 +35,8 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             next,
             known: cursor.known & unchanged,
             status: FrameStatus::CfiFallback,
-            certain: true,
+            // Before the allocation, on a path that code_step cannot follow, `sp` is wrong.
+            certain: stack_size == 0,
         })
     }
 
@@ -66,12 +67,16 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         if cursor.is_caller {
             return None;
         }
-        let (start, _) = *self.functions?.get(&cursor.regs.pc)?;
-        if start == cursor.regs.pc {
+        let function = *self.functions?.get(&cursor.regs.pc)?;
+        let step = if function.start == cursor.regs.pc {
             self.entry_step(cursor)
         } else {
-            self.code_step(cursor, start)
-        }
+            self.code_step(cursor, function.start)
+        }?;
+        Some(UnwindStep {
+            certain: function.confirmed && !function.label,
+            ..step
+        })
     }
 
     /// [`entry_step`](Self::entry_step) when the image has no hint: the entry is

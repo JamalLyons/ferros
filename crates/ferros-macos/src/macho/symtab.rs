@@ -460,6 +460,18 @@ impl SymbolTable
         Some(strx)
     }
 
+    /// The function start at or before `address` in its executable section, and the next one or
+    /// the section's end.
+    pub(crate) fn function_range(&self, layout: &SymtabLayout, address: Address) -> Option<(Address, Option<Address>)>
+    {
+        let &(_, section_start, section_end) = layout.section_of(address.value())?;
+        let starts = self.function_starts.as_ref()?;
+        let after = starts.partition_point(|&start| start <= address.value());
+        let &start = starts[..after].last().filter(|&&start| start >= section_start)?;
+        let end = starts.get(after).map_or(section_end, |&next| next.min(section_end));
+        Some((Address::new(start), Some(Address::new(end))))
+    }
+
     /// The string table index of the symbol at a function's entry. An FDE start
     /// confirms an entry, and an address within its range is an interior label.
     /// Outside FDE coverage, `compact` (called only for a symbol's address) gives the
@@ -685,6 +697,14 @@ mod tests
         assert_eq!(at(0x1_0000_1110), None, "inside an unnamed function");
         assert_eq!(at(0x1_0000_1014), Some(2), "containing lookup still uses the interior symbol");
 
+        // A function's range comes from the list alone; the last one ends with its section.
+        let range = |address| table.function_range(&layout, Address::new(address));
+        let expected = |start, end| Some((Address::new(start), Some(Address::new(end))));
+        let &(_, _, section_end) = layout.section_of(0x1_0000_1000).expect("a section");
+        assert_eq!(range(0x1_0000_1014), expected(0x1_0000_1000, 0x1_0000_1100));
+        assert_eq!(range(0x1_0000_1110), expected(0x1_0000_1100, section_end));
+        assert_eq!(range(section_end), None, "outside the code");
+
         let entry = |address| table.entry(Address::new(address), &[], |_| Boundary::Uncovered);
         assert_eq!(entry(0x1_0000_1000), Some(1));
         assert_eq!(entry(0x1_0000_1010), None, "inside foo");
@@ -694,6 +714,7 @@ mod tests
         // Without function starts the nearest symbol is the fallback, and a symbol's own
         // address is an entry.
         let table = layout.parse_symbols(&nlist(1, N_SECT.0 | 1, 1, 0x1_0000_1000));
+        assert_eq!(table.function_range(&layout, Address::new(0x1_0000_1010)), None);
         assert_eq!(table.lookup(&layout, Address::new(0x1_0000_1110)), Some(1));
         assert_eq!(
             table.entry(Address::new(0x1_0000_1000), &[], |_| Boundary::Uncovered),

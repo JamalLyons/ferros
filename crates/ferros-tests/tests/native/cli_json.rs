@@ -10,6 +10,7 @@ use ferros_protocol::{
 };
 use ferros_tests::bad_call::BadCall;
 use ferros_tests::harness::{self, TestContext};
+use ferros_tests::missed_caller::MissedCaller;
 use ferros_tests::stale_source::StaleSource;
 use ferros_tests::variable_info::VariableInfo;
 use ferros_tests::{Fixture, fixture, golden, transcript};
@@ -1057,5 +1058,70 @@ fn a_stub_is_seen_through_and_a_jump_is_no_call()
         assert_eq!(stop.location, None, "{frames:?}");
         let functions: Vec<_> = frames[..3].iter().map(|frame| frame.function.as_deref()).collect();
         assert_eq!(functions, [None, Some("crash"), Some("main")], "{frames:?}");
+    });
+}
+
+/// Issue #1401: `__dynamic_cast` makes calls without a frame record, so the caller of the function
+/// with the bad cast is the next frame that is found. The stop does not name it.
+#[test]
+fn a_bad_dynamic_cast_names_no_wrong_caller()
+{
+    run(|t| {
+        let built = MissedCaller::dynamic_cast(t);
+        let out =
+            transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], &["continue", "backtrace"], None);
+        let (stop, frames) = stop_and_frames(&out);
+        assert_eq!(stop.fault_address, Some(HexAddress(0x1000)), "{stop:?}");
+        assert!(
+            frames.iter().any(|frame| frame.location.is_some()),
+            "{}",
+            describe(&stop, &frames)
+        );
+        let line = stop.location.as_ref().and_then(|location| location.line);
+        assert!(
+            line.is_none() || line == Some(built.call_line()),
+            "{}",
+            describe(&stop, &frames)
+        );
+    });
+}
+
+/// Issue #1401: in a stripped library one unwind entry can stand for several functions without
+/// names. The function that crashed is told from the one before it by the function starts.
+#[test]
+fn a_crash_in_a_stripped_static_function_names_its_caller()
+{
+    run(|t| {
+        for opt_level in ["1", "2", "s"] {
+            let built = MissedCaller::stripped_library(t, opt_level);
+            let out =
+                transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], &["continue", "backtrace"], None);
+            let (stop, frames) = stop_and_frames(&out);
+            let context = describe(&stop, &frames);
+            let location = stop.location.as_ref().expect(&context);
+            let place = place(location.function.as_deref(), location.line);
+            assert_eq!(place, ("user_call".to_owned(), built.call_line()), "-O{opt_level}: {context}");
+        }
+    });
+}
+
+/// Issue #1401: a panic is placed like a crash: when a frame before the program's own may be
+/// missing, the stop names no place.
+#[test]
+fn a_panic_below_a_missed_caller_names_no_place()
+{
+    run(|t| {
+        let built = MissedCaller::panic(t);
+        let commands = ["catch panic", "continue", "backtrace"];
+        let out = transcript::launch_batch_with(&t.tag(), &built.fixture, &["--json"], &[], &commands, None);
+        let (stop, frames) = stop_and_frames(&out);
+        let context = describe(&stop, &frames);
+        assert_eq!(stop.reason, StopReason::Panic, "{context}");
+        assert_eq!(stop.location, None, "{context}");
+        // `main` is on the stack, but it did not call the code that panicked.
+        assert!(
+            frames.iter().any(|frame| frame.function.as_deref() == Some("app::main")),
+            "{context}"
+        );
     });
 }

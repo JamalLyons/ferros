@@ -9,12 +9,14 @@ use super::breakpoints::{TrapOriginals, overlay_traps};
 use super::images::SessionSymtab;
 use crate::backend::Backend;
 use crate::error::{DebuggerError, Result};
-use crate::objfile::{ImageProbe, MappedSymbols, ObjectFormat, TargetMemory};
+use crate::objfile::{ImageProbe, MappedSymbols, ObjectFormat, SymbolIndex, TargetMemory};
 use crate::runtime::MemoryAccess;
 use crate::symbols::Symbolication;
 use crate::symbols::demangle::make_symbol_name;
-use crate::symbols::unwind::{FunctionRanges, StackUnwinder};
-use crate::types::{Address, FrameRegisters, MemoryRegion, StackFrame, StackTrace, SymbolName, SymbolSource, ThreadId};
+use crate::symbols::unwind::{FunctionRange, FunctionRanges, StackUnwinder};
+use crate::types::{
+    Address, CallerProof, FrameRegisters, MemoryRegion, StackFrame, StackTrace, SymbolName, SymbolSource, ThreadId,
+};
 
 /// Cached stack trace for one thread within a single stop.
 pub(super) struct CachedStack
@@ -309,16 +311,101 @@ impl Session
         }
     }
 
-    /// The start and end of the function containing `pc` from a listed image's mapped symbol
-    /// table, when no debug information the symbol cache loaded describes it.
-    fn undescribed_function(&mut self, pc: Address) -> Option<(Address, Option<Address>)>
+    /// The function containing `pc` from a listed image's mapped symbol table and function
+    /// starts, when no debug information the symbol cache loaded describes it.
+    fn undescribed_function(&mut self, pc: Address) -> Option<FunctionRange>
     {
         if self.symbols.image_for_address(pc).is_some() && self.symbols.symbolicate(pc).is_some() {
             return None;
         }
         // Reads the table and the index, as naming the frame will.
-        self.listed_symbol_table_name(pc, SymbolMatch::Containing).0??;
-        self.listed_function(pc)
+        let named = matches!(self.listed_symbol_table_name(pc, SymbolMatch::Containing).0, Some(Some(_)));
+        let index = self.listed_index(pc)?;
+        let symbol = self.listed_function(pc).filter(|_| named);
+        let Some((start, end)) = index.function_range(pc) else {
+            let (start, end) = symbol?;
+            return Some(FunctionRange {
+                start,
+                end,
+                before: None,
+                label: false,
+                confirmed: false,
+            });
+        };
+        if let Some((label, _)) = symbol.filter(|&(label, _)| label > start) {
+            return Some(FunctionRange {
+                start: label,
+                end,
+                before: Some(start),
+                label: true,
+                confirmed: true,
+            });
+        }
+        let last = start.value().checked_sub(1).map(Address::new);
+        Some(FunctionRange {
+            start,
+            end,
+            before: last.and_then(|last| index.function_range(last)).map(|(start, _)| start),
+            label: false,
+            confirmed: true,
+        })
+    }
+
+    /// The frames of [`stack_trace_for`](Self::stack_trace_for) that are certain to follow each
+    /// other without a gap, innermost first, up to the first one that `wanted` accepts.
+    ///
+    /// An unwinder can miss a function that has no frame record, and then a later frame is not
+    /// the one that made the call. This ends before the first frame reached by a step that
+    /// neither unwind information nor the instructions prove, so a front end can say where a
+    /// program stopped without naming a wrong place.
+    ///
+    /// # Errors
+    ///
+    /// The same errors as [`stack_trace_for`](Self::stack_trace_for).
+    pub fn certain_frames(
+        &mut self,
+        thread: ThreadId,
+        max_frames: usize,
+        wanted: impl Fn(&StackFrame) -> bool,
+    ) -> Result<Vec<StackFrame>>
+    {
+        let mut trace = self.stack_trace_with_registers_for(thread, max_frames)?;
+        let proofs: Vec<_> = trace.caller_proofs().collect();
+        let mut end = 0;
+        for (frames, call, proof) in proofs {
+            if let Some(index) = trace.frames[frames.clone()].iter().position(&wanted) {
+                end = frames.start + index + 1;
+                break;
+            }
+            end = frames.end;
+            let certain = match proof {
+                CallerProof::Certain => true,
+                CallerProof::Chain => self.has_frame_record_at(call)?,
+                CallerProof::None => false,
+            };
+            if !certain {
+                break;
+            }
+        }
+        trace.frames.truncate(end);
+        Ok(trace.frames)
+    }
+
+    /// Whether the function that contains the call instruction `call` had built its frame
+    /// record by then.
+    fn has_frame_record_at(&mut self, call: Address) -> Result<bool>
+    {
+        let functions: FunctionRanges = self
+            .undescribed_function(call)
+            .map(|function| (call, function))
+            .into_iter()
+            .collect();
+        let arch = self.arch()?;
+        let traps = self.trap_originals();
+        let memory = BackendMemory::new(self.backend.as_mut(), traps);
+        Ok(StackUnwinder::new(&*arch, &self.symbols, &memory)
+            .with_functions(&functions)
+            .has_frame_record_at(call))
     }
 
     /// The symbol-table name of the function containing `pc` in a listed image, and the
@@ -329,16 +416,22 @@ impl Session
         Some((name, self.listed_function(pc)?.0))
     }
 
+    /// The symbols of the listed image whose code contains `pc`, if a lookup read them already.
+    fn listed_index(&self, pc: Address) -> Option<&dyn SymbolIndex>
+    {
+        self.loaded_images
+            .iter()
+            .filter_map(|image| image.symtab.as_ref())
+            .find(|entry| entry.symbols.contains(pc))?
+            .index
+            .as_deref()
+    }
+
     /// The start of the symbol-table function containing `pc` and of the next function, from
     /// the listed image whose table and index a lookup already read.
     fn listed_function(&self, pc: Address) -> Option<(Address, Option<Address>)>
     {
-        let entry = self
-            .loaded_images
-            .iter()
-            .filter_map(|image| image.symtab.as_ref())
-            .find(|entry| entry.symbols.contains(pc))?;
-        let index = entry.index.as_ref()?;
+        let index = self.listed_index(pc)?;
         let key = index.lookup(pc)?;
         let start = index
             .symbols()

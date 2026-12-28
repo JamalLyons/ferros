@@ -236,6 +236,16 @@ pub trait SymbolIndex: Send + Sync
     /// [`lookup`](Self::lookup). The format may read additional entry data from `memory`.
     fn lookup_entry(&self, memory: &mut dyn TargetMemory, address: Address) -> Option<SymbolKey>;
 
+    /// The start of the function containing `address`, whether or not a symbol names it, and
+    /// the start of the next one or the end of the code there, from the image's own list of function starts. `None` (the
+    /// default) when the image has no such list: the nearest symbol can belong to an earlier
+    /// function.
+    fn function_range(&self, address: Address) -> Option<(Address, Option<Address>)>
+    {
+        let _ = address;
+        None
+    }
+
     /// Every code symbol, `(runtime address, key)`, sorted by address.
     fn symbols(&self) -> Box<dyn Iterator<Item = (Address, SymbolKey)> + '_>;
 

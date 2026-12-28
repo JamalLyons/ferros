@@ -106,12 +106,27 @@
 //!
 //! ## Certainty
 //!
-//! The bare frame-pointer chain leaves out the caller of a function that has no frame record,
-//! or none yet. For an innermost frame it is replaced, if possible, by what every path through
-//! the function to the pc agrees on (`proof`): the function has no frame, so the caller is the
-//! link register (`memcpy`, which branches before it copies), or it has built its record, so
-//! the chain is right. [`StackTrace::certain_frames`] counts the frames up to the first step
-//! that nothing confirmed.
+//! The bare frame-pointer chain leaves out the caller of a function that has no frame record.
+//! So each step is recorded as certain or not, and [`Session::certain_frames`] gives the
+//! frames up to the first step that is not. A step is certain when:
+//!
+//! - a call frame information row covers the address;
+//! - an unwind hint covers it: a frame record in a caller, which has built it to make its
+//!   call, or a leaf without a stack allocation, which never changes the link register;
+//! - it is a function's first instruction, or the straight line of instructions from there to
+//!   the pc or from the pc to the `ret` was followed (*Prologues and epilogues*);
+//! - the kernel saved the registers (*Signal handler frames*);
+//! - the instructions show the call to an address without code (*A pc outside code*); or
+//! - every path through the function to the address agrees (`proof`): it has no frame, so the
+//!   caller is the link register (`memcpy`, which branches before it copies), or its frame
+//!   record is built, so the chain is right.
+//!
+//! What starts at a function's first instruction needs that instruction to be known from debug
+//! information or the image's list of function starts. A symbol or an entry of an unwind table
+//! can stand for several functions. For a caller with only the chain, the session looks for
+//! the proof when a front end needs it, not for every backtrace.
+//!
+//! [`Session::certain_frames`]: crate::Session::certain_frames
 //!
 //! ## Registers in caller frames
 //!
@@ -255,8 +270,25 @@ struct UnwindStep
     certain: bool,
 }
 
-/// Where the functions of some pcs start and end, from symbol tables.
-pub(crate) type FunctionRanges = HashMap<Address, (Address, Option<Address>)>;
+/// The function containing an address.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FunctionRange
+{
+    pub(crate) start: Address,
+    /// The start of the next function, or the end of this one, if known.
+    pub(crate) end: Option<Address>,
+    /// The function start before it in the image's list of function starts.
+    pub(crate) before: Option<Address>,
+    /// `start` is a symbol that the list does not have, after the function start `before`: a
+    /// label inside a function, or a function whose list entry stands for data before it.
+    pub(crate) label: bool,
+    /// Whether debug information or the image's list of function starts gives `start`. A name
+    /// alone does not: the function that contains the address may have none.
+    pub(crate) confirmed: bool,
+}
+
+/// The functions of some pcs, from symbol tables.
+pub(crate) type FunctionRanges = HashMap<Address, FunctionRange>;
 
 /// What an image's unwind hints say about the function containing an address.
 enum Hinted
@@ -375,11 +407,9 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
                 status,
                 return_address,
             );
-            // A system library function that made a call has its frame record: the platform
-            // requires one, so there the chain is enough. The session knows those by name.
             let caller = match &next {
                 Some(step) if step.certain => CallerProof::Certain,
-                Some(_) if cursor.is_caller && self.symbols.image_for_address(lookup).is_none() => CallerProof::IfNamed,
+                Some(_) if cursor.is_caller => CallerProof::Chain,
                 _ => CallerProof::None,
             };
             trace.record_physical_frame(lookup, self.frame_registers(&cursor, cfa), caller);
@@ -443,10 +473,17 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         // something useful, as frames that are not certain.
         match step {
             Some(step) if step.certain || cursor.is_caller => self.accept(cursor, step),
-            unproven => self
-                .proven_step(cursor)
-                .and_then(|step| self.accept(cursor, step))
-                .or_else(|| self.accept(cursor, unproven?)),
+            unproven => {
+                let proven = self.proven_step(cursor).and_then(|step| self.accept(cursor, step));
+                match (unproven, proven) {
+                    // The proof only confirms what was found.
+                    (Some(step), Some(proof)) if step.next.pc == proof.next.pc && step.next.sp == proof.next.sp => {
+                        self.accept(cursor, UnwindStep { certain: true, ..step })
+                    }
+                    (_, Some(proof)) => Some(proof),
+                    (unproven, None) => self.accept(cursor, unproven?),
+                }
+            }
         }
     }
 

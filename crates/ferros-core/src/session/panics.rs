@@ -401,10 +401,11 @@ impl Session
     /// As for [`stack_trace_for`](Self::stack_trace_for).
     pub fn panic_origin(&mut self, thread: ThreadId) -> Result<Option<(usize, SourcePosition)>>
     {
-        let trace = self.stack_trace_with_registers_for(thread, MAX_PANIC_FRAMES)?;
         // After a gap, a frame is not known to be the one that panicked.
-        let frames = &trace.frames()[..trace.certain_frames()];
-        Ok(first_user_frame(frames, self.runtime.as_ref()))
+        let runtime = Arc::clone(&self.runtime);
+        let origin = |frame: &StackFrame| first_user_frame(std::slice::from_ref(frame), runtime.as_ref());
+        let frames = self.certain_frames(thread, MAX_PANIC_FRAMES, |frame| origin(frame).is_some())?;
+        Ok(frames.last().and_then(origin))
     }
 
     /// Best-effort decode of the panic message from the stopped `thread`'s registers at

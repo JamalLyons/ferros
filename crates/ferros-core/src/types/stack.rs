@@ -3,6 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 
 use gimli::AArch64;
 
@@ -83,10 +84,10 @@ pub(crate) enum CallerProof
 {
     /// The frame's unwind information or instructions say so.
     Certain,
-    /// The frame-pointer chain says so, which is enough if the frame has a name: then it is
-    /// in a system library, whose functions keep frame records.
-    IfNamed,
-    /// Nothing but the frame-pointer chain, or there is no caller.
+    /// Only the frame-pointer chain says so, which is right if the function had a frame record
+    /// when it made the call. The session checks that when it needs to know.
+    Chain,
+    /// Nothing does, or there is no caller.
     None,
 }
 
@@ -114,29 +115,17 @@ impl StackTrace
         self.lookups.get(index).copied()
     }
 
-    /// How many frames, innermost first, are certain to be a gapless part of the stack. After
-    /// them the trace rests on a frame-pointer chain that nothing confirmed, so a function
-    /// can be missing and a later frame is not known to be the one that made the call.
-    pub fn certain_frames(&self) -> usize
+    /// Each physical frame's logical frames, lookup address and proof of its caller, innermost
+    /// first.
+    pub(crate) fn caller_proofs(&self) -> impl Iterator<Item = (Range<usize>, Address, CallerProof)> + '_
     {
         let mut start = 0;
-        for physical in &self.physical_frames {
-            let named = || {
-                self.frames
-                    .get(start..physical.logical_end)
-                    .is_some_and(|frames| frames.iter().any(|frame| frame.symbol.is_some()))
-            };
-            let certain = match physical.caller {
-                CallerProof::Certain => true,
-                CallerProof::IfNamed => named(),
-                CallerProof::None => false,
-            };
-            if !certain {
-                return physical.logical_end;
-            }
+        self.physical_frames.iter().map_while(move |physical| {
+            let frames = start..physical.logical_end;
+            let lookup = *self.lookups.get(start)?;
             start = physical.logical_end;
-        }
-        self.frames.len()
+            Some((frames, lookup, physical.caller))
+        })
     }
 
     pub(crate) fn record_physical_frame(&mut self, lookup: Address, registers: FrameRegisters, caller: CallerProof)

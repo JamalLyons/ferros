@@ -626,10 +626,10 @@ fn user_position(session: &mut Session, thread: ThreadId, pc: Option<Address>) -
         return (None, position.clone());
     }
 
-    if let Ok(trace) = session.stack_trace_with_registers_for(thread, MAX_INTERRUPT_FRAMES) {
-        // A frame after a gap is not the one that made the call, and its line would be wrong.
-        let frames = &trace.frames()[..trace.certain_frames()];
-        if let Some(frame) = frames.iter().find(|frame| frame.origin() == FrameOrigin::User) {
+    // A frame after a gap is not the one that made the call, and its line would be wrong.
+    let own = |frame: &StackFrame| frame.origin() == FrameOrigin::User;
+    if let Ok(frames) = session.certain_frames(thread, MAX_INTERRUPT_FRAMES, own) {
+        if let Some(frame) = frames.iter().find(|frame| own(frame)) {
             return (Some(frame.index), frame_position(frame));
         }
         if let Some(position) = pc_position {

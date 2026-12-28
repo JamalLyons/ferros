@@ -82,6 +82,7 @@ fn attach_notes_an_unverified_compiler_in_the_console()
         let tag = t.tag();
         let mut tui = TuiScreen::attach(&tag, target.pid().raw());
         tui.wait_for(r"■ STOPPED  attached", TIMEOUT);
+        tui.send_keys(b"7");
         tui.wait_for(r"note: ", TIMEOUT);
         tui.wait_for(r"Rust 1\.999", TIMEOUT);
         tui.send_keys(b"q");

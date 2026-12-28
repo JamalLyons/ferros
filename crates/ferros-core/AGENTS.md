@@ -30,6 +30,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `stack.rs`: `Session::stack_trace_with_registers`.
 - `frames.rs`: selected frame (`Session::select_frame`, `Session::select_frame_at`).
 - `variables.rs`: `Session::frame_variables` and `Session::selected_frame_variables`; `Session::no_variable_info` (why a frame has none to list).
+- `unverified_compiler.rs`: `Session::take_unverified_compiler`: a loaded image built by a Rust release newer than `NEWEST_VERIFIED`.
 - `statics.rs`: `Session::statics` and `Session::static_variable`.
 - `images.rs`: `Backend::images` into the symbol cache (`types::same_build`).
 - `image_loads.rs`: dynamic loader image-load hook and pending breakpoint re-resolution.
@@ -74,7 +75,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `condition.rs`: breakpoint value conditions (`ValueCondition`, `CompareOp`) and logpoint templates (`LogMessage`).
 - `path/parse.rs`: path grammar and parser.
 - `path/eval.rs`: path evaluation against a stopped program.
-- `release.rs`: rustc release window for std layouts (`OLDEST_SUPPORTED`).
+- `release.rs`: rustc release window for std layouts (`OLDEST_SUPPORTED`, `NEWEST_VERIFIED`).
 - `pretty/mod.rs`: `PrettyPrinter` and `PRINTERS`.
 - `pretty/enums.rs`: enum printers.
 - `pretty/strings.rs`: string printers.

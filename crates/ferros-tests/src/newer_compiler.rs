@@ -16,10 +16,16 @@ unsafe extern "C" {
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
+#[inline(never)]
+fn show(values: &[u8])
+{
+    println!("{values:?}");
+}
+
 fn main()
 {
     let before = vec![1u8, 2];
-    println!("before {before:?}"); // BREAK: before_load
+    show(&before); // BREAK: before_load
     let path = CString::new(env!("PLUGIN")).unwrap();
     let plugin_add: extern "C" fn(u32) -> u32 = unsafe {
         let handle = dlopen(path.as_ptr(), 2);
@@ -83,7 +89,7 @@ impl NewerCompiler
         let library = directory.join("libplugin.dylib");
         write(
             &directory.join("main.rs"),
-            &MAIN.replace("env!(\"PLUGIN\")", &format!("{library:?}")),
+            &MAIN.replace("env!(\"PLUGIN\")", &format!("\"{}\"", library.display())),
         );
         write(&directory.join("plugin.rs"), PLUGIN);
         let packed = "-Csplit-debuginfo=packed";

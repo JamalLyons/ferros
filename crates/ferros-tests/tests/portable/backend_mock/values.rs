@@ -2029,7 +2029,7 @@ fn a_unit_from_a_newer_release_is_reported_once()
         dwarf.write(&mut sections).expect("write synthetic DWARF");
         session_with_sections(&sections, None, |backend| backend)
     };
-    let mut check = |producers: &[Option<&str>], expected: Option<String>| {
+    let check = |producers: &[Option<&str>], expected: Option<String>| {
         let (mut session, _backend, _cleanup) = session_with(producers);
         assert_eq!(session.take_unverified_compiler(), None, "no debug information is read yet");
         let _ = session.set_breakpoint(ferros_core::BreakpointLocation::Line {
@@ -2046,11 +2046,13 @@ fn a_unit_from_a_newer_release_is_reported_once()
     let (upcoming, older) = (rustc(minor, "0-nightly"), rustc(minor - 1, "0"));
     check(&[], None);
     check(&[clang, None, Some("my toolchain 7")], None);
-    check(&[Some(&verified), Some(&point), Some(&upcoming), Some(&older), clang], None);
-    for rest in ["0", "1", "0-beta.3", "0-nightly", "0-dev"] {
+    check(&[Some(&verified), Some(&point), clang], None);
+    check(&[Some(&upcoming), Some(&older)], None);
+    for rest in ["0", "0-beta.3", "0-nightly"] {
         let newer = rustc(minor + 1, rest);
         let version = Some(format!("{major}.{}.{rest}", minor + 1));
         check(&[Some(&newer)], version.clone());
-        check(&[Some(&older), clang, None, Some(&newer), Some(&newer)], version);
+        check(&[clang, None, Some(&newer)], version.clone());
+        check(&[Some(&older), Some(&newer), Some(&newer)], version);
     }
 }

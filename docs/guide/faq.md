@@ -21,7 +21,7 @@ Not to run Ferros. macOS lets a process debug another only if it is signed with 
 
 ## Which Rust versions does it support?
 
-Standard library values print as Rust for releases from about one year back to the newest stable. Code from an older compiler shows its raw fields and a note naming the release, rather than a pretty form that might be wrong.
+Standard library values print as Rust for releases from about one year back to the newest stable. Code from an older compiler shows its raw fields and a note naming the release, rather than a pretty form that might be wrong. For a release newer than the last one Ferros was verified with, a note says so once.
 
 ## Can it evaluate expressions?
 

@@ -92,6 +92,7 @@ cargo run --config 'target.aarch64-apple-darwin.runner=["ferros","launch"]' -- -
 | `--log-level <FILTER>` | Set the log level (error, warn, info, debug, trace) or `RUST_LOG`-style directives (`info,ferros_core=trace`); overrides `RUST_LOG` and config `log.level`. Logs go to a file under ~/.ferros (see `ferros find-logs`), never to the terminal |
 | `--log-file <PATH>` | Write the log to this file instead of ~/.ferros; overrides `FERROS_LOG_FILE` and config `log.file` |
 | `--log-format <FORMAT>` | Set the log format of the log file (pretty, json); overrides `FERROS_LOG_FORMAT` and config `log.format` |
+| `--source-map <FROM=DIR>` | Look for source files whose recorded path starts with FROM in DIR (repeatable), for a program built with replaced paths, such as Cargo's `trim-paths`; `.` is the start of every relative path. Goes over the map Cargo writes beside the program (`<program>.trim-paths.json`), which goes over config `[source.map]` |
 <!-- END GENERATED: cli-global-options -->
 
 Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary directory when `HOME` is unset), never to the terminal. When a process id is reused on the same UTC day, Ferros appends `-1`, `-2`, ... instead of appending to the earlier session's log. Each running session's log stays at or under 16 MiB (compacting in place to keep the newest half when full), and starting a new session prunes the oldest unused dated logs past 64 files or 128 MiB total. Logs of sessions that are still running are never removed.

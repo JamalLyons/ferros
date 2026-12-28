@@ -40,7 +40,7 @@ Ferros checks the file at start and prints each problem on stderr before any UI 
 ```text
 error: config /Users/me/.config/ferros/config.toml: a section with an error uses its defaults:
   tui.keys.step_over: expected a key or a list of keys, found integer
-  colours: unknown key; the top-level keys are default_ui, tui, log, repl, launch, session, values
+  colours: unknown key; the top-level keys are default_ui, tui, log, repl, launch, session, values, source
 ```
 
 An unknown table, an unknown key and a bad value are all errors. An error affects only its own table: that table uses its defaults, and the other tables still apply. A file that is not valid TOML is not used at all. In the TUI, the first `[tui]` error also stays on the message line.
@@ -89,6 +89,9 @@ SIGWINCH = "pass"
 [values]
 max_depth = 8
 max_elements = 16
+
+[source.map]
+"/build/app" = "~/work/app"   # not a default: the map is empty
 ```
 
 A path is absolute or starts with `~/`, which is read under `HOME`.
@@ -260,7 +263,17 @@ The starting values of settings that session commands change.
 | `values.max_depth` | whole number, 1 or more | `8` | none | How many levels of a value `print`, `locals`, `globals` and the value views show, the root included. |
 | `values.max_elements` | whole number, 1 or more | `16` | none | How many children of an aggregate those show. |
 
-The last two tables, `[session]` and `[values]`, apply to every session except an editor's: `ferros dap` takes its settings from the editor's launch configuration.
+`[session]` and `[values]` apply to every session except an editor's: `ferros dap` takes its settings from the editor's launch configuration.
+
+### `[source]`
+
+Read by every command that debugs a program, `ferros dap` included.
+
+| Key | Type | Default | Overridden by | What it does |
+| --- | --- | --- | --- | --- |
+| `source.map` | table: start of a path = directory | empty | `--source-map`, the map Cargo writes beside the program | Where the source files are of a program built with replaced paths, such as Cargo's `trim-paths`. `"."` is the start of every relative path. |
+
+The table is for every program you debug, so the map that Cargo writes beside a program goes over it: that one is about the program itself. An entry applies only to a source file that exists in its directory. See [Source files of a `trim-paths` build](/docs/object-files/#source-files-of-a-trim-paths-build).
 
 ## Not in the file
 

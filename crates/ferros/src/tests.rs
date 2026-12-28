@@ -408,7 +408,10 @@ fn resign_is_a_launch_option_and_off_by_default()
 
     let mut cli = Cli::try_parse_from(vec!["ferros", "launch", "/bin/echo"]).expect("parse");
     let mut notices = Notices::new(true);
-    assert_eq!(prepare_launch_options(&mut cli.command, &mut notices), Ok(false));
+    assert_eq!(
+        prepare_launch_options(&mut cli.command, &mut notices, &mut SourceMaps::default()),
+        Ok(false)
+    );
     assert!(notices.take().is_empty(), "no --resign, no note");
     assert!(matches!(&cli.command, Commands::Launch { line, .. } if line.program == Path::new("/bin/echo")));
 }

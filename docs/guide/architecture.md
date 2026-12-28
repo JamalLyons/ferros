@@ -237,6 +237,8 @@ A hardware breakpoint is a logical breakpoint with `hardware` set. The step-over
 
 The `symbols` module ([`crates/ferros-core/src/symbols/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/symbols)) reads debug information. It consumes DWARF with `gimli`, demangles names with `rustc-demangle`, and caches each image as a `BinaryImage` in `SymbolCache`.
 
+A build can replace the start of the source paths it records, as Cargo's `trim-paths` does. `SymbolCache` asks a `SourceMapFinder` for each image's `SourceMap` (`symbols/source_map.rs`) and applies it where a path leaves the debug info, so every front end gets the path of the local file. The finder is the CLI's (`crates/ferros/src/source_map.rs`): `--source-map`, then the `.trim-paths.json` file beside the image, then config `[source.map]`.
+
 `symbols` never depends on `values`. Instead, each `BinaryImage` holds an opaque extension slot, where `values` stores its lazy `TypeTable` and static index.
 
 See [Object files and DWARF](/docs/object-files/) and [Unwinding](/docs/unwinding/) for full details.

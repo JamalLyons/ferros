@@ -9,6 +9,7 @@
 //! [`Requester::frame_notices`]: crate::Requester::frame_notices
 //! [`StopDetails::notices`]: crate::StopDetails::notices
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
@@ -60,6 +61,8 @@ pub enum NoticeCode
     NoVariableInfo,
     /// The program comes from a compiler newer than the last one ferros was verified with.
     UnverifiedCompiler,
+    /// The build recorded the source file without its directory, and no file was found for it.
+    SourceNotFound,
     /// A code this build does not know, as a protocol client received it. This crate never
     /// makes one.
     Unrecognized(String),
@@ -68,7 +71,12 @@ pub enum NoticeCode
 impl NoticeCode
 {
     /// Every code this build knows, in contract order.
-    pub const ALL: [Self; 3] = [Self::SourceStale, Self::NoVariableInfo, Self::UnverifiedCompiler];
+    pub const ALL: [Self; 4] = [
+        Self::SourceStale,
+        Self::NoVariableInfo,
+        Self::UnverifiedCompiler,
+        Self::SourceNotFound,
+    ];
 
     /// The code's stable name (`source_stale`), or an unrecognized one's text.
     #[must_use]
@@ -78,6 +86,7 @@ impl NoticeCode
             Self::SourceStale => "source_stale",
             Self::NoVariableInfo => "no_variable_info",
             Self::UnverifiedCompiler => "unverified_compiler",
+            Self::SourceNotFound => "source_not_found",
             Self::Unrecognized(name) => name,
         }
     }
@@ -141,6 +150,33 @@ pub(crate) fn source_stale(session: &Session, position: &SourcePosition, code: A
             ),
         )
     })
+}
+
+/// The [`NoticeCode::SourceNotFound`] notices: one for each file, with the first stop in it.
+#[derive(Debug, Default)]
+pub(crate) struct MissingSources
+{
+    /// By file: the generation of the stop that has its notice, which `status` reads again.
+    said: HashMap<String, u64>,
+}
+
+impl MissingSources
+{
+    /// The notice for the current stop, at `position` whose code is at `code`.
+    pub(crate) fn at_stop(&mut self, session: &Session, position: &SourcePosition, code: Address) -> Option<Notice>
+    {
+        let missing = session.missing_source(code, position)?;
+        let stop = session.stop_generation();
+        if *self.said.entry(missing.recorded.clone()).or_insert(stop) != stop {
+            return None;
+        }
+        // `.` is the start of every relative path.
+        let from = if missing.recorded.starts_with('/') { "FROM" } else { "." };
+        Some(Notice::new(
+            NoticeCode::SourceNotFound,
+            format!("{missing}; name the directory it is in with --source-map {from}=DIR"),
+        ))
+    }
 }
 
 /// The [`NoticeCode::NoVariableInfo`] notice for frame `index` of `thread`: its function
@@ -227,7 +263,7 @@ impl Compiler
 
 /// The notices tests attach to the messages the worker answers with
 /// ([`Requester::add_notice`](crate::Requester::add_notice)). The real ones are found when a
-/// message needs them: [`source_stale`], [`no_variable_info`] and [`Compiler`].
+/// message needs them: [`source_stale`], [`MissingSources`], [`no_variable_info`] and [`Compiler`].
 #[derive(Debug, Default)]
 pub(crate) struct Notices
 {

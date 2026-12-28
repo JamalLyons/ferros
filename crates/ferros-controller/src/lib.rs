@@ -207,6 +207,8 @@
 //! - Disassembly ([`Request::Disassemble`]): `DisassembledInstruction`, and
 //!   `MAX_DISASSEMBLY` (the most instructions one request decodes).
 //! - Stepping: `StepFilter` ([`Request::SetStepFilter`]).
+//! - Source paths ([`ControllerOptions::source_maps`]): `SourceMap`, `SourcePrefix`,
+//!   `SourceMapFinder`.
 //! - Symbols ([`Request::Symbolicate`]): `Symbolication`, `SymbolFrame`; source files and
 //!   functions ([`Request::SourceFiles`], [`Request::Functions`]): `SourceFile`,
 //!   `FunctionSymbol`.
@@ -278,9 +280,9 @@ pub use ferros_core::{
     LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS, MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY, MAX_PAGE,
     MemoryPermissions, MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, Path, PathError, ProcessGroup, ProcessId,
     ProcessOwnership, REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation, Result, Session,
-    SessionState, SourceFile, SourceLocation, SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent,
-    SymbolFrame, Symbolication, SystemInfo, TargetInfo, TaskFuture, ThreadId, ToolsInfo, ValueChildren, ValueCondition,
-    ValueHandle, ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
+    SessionState, SourceFile, SourceLocation, SourceMap, SourceMapFinder, SourcePosition, SourcePrefix, StackFrame,
+    StackTrace, StdioSpec, StepFilter, StopEvent, SymbolFrame, Symbolication, SystemInfo, TargetInfo, TaskFuture, ThreadId,
+    ToolsInfo, ValueChildren, ValueCondition, ValueHandle, ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

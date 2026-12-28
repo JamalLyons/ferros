@@ -1066,6 +1066,7 @@ fn start_with_sets_the_configured_step_filter_and_break_on_panic()
         catch_panic: true,
         signals: vec![(20, true), (16, true), (16, false)],
         format: ferros_controller::FormatOptions::default(),
+        ..SessionDefaults::default()
     };
     let (debugger, _) = Debugger::start_with(session(&mock), target, TEST_TERMINAL_SIGNALS, None, defaults).expect("start");
     assert_eq!(

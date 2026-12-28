@@ -150,6 +150,14 @@ pub(crate) fn is_dependency_source(path: &str) -> bool
         || parts.windows(3).any(|triple| triple == ["rustlib", "src", "rust"])
 }
 
+/// Whether a normalized source path is one a build recorded without its directory, as Cargo's
+/// `trim-paths` does: a relative path, or one under `/cargo/`. The standard library's
+/// `/rustc/<hash>/` is not: every build has it.
+pub(crate) fn is_removed_directory(path: &str) -> bool
+{
+    !path.starts_with('/') || path.starts_with("/cargo/")
+}
+
 /// Whether a demangled function name is in Rust's standard library, including a
 /// `<std::...>` or `<core::...>` impl.
 pub(crate) fn is_std_symbol(name: &str) -> bool
@@ -168,6 +176,7 @@ pub(crate) fn is_std_source_path(path: &str) -> bool
         || path.starts_with("library/alloc/")
         || path.starts_with("library/panic_unwind/")
         || path.starts_with("library/panic_abort/")
+        || path.contains("/rustlib/src/rust/library/")
         || path.contains("/library/std/src/")
         || path.contains("/library/core/src/")
         || path.contains("/library/alloc/src/")
@@ -204,10 +213,17 @@ mod tests
             FrameOrigin::classify(Some("<core::option::Option<i32>>::unwrap"), Some("/w/src/main.rs")),
             FrameOrigin::Std
         );
-        assert_eq!(
-            FrameOrigin::classify(Some("app::f"), Some("/rustc/abc/library/std/src/rt.rs")),
-            FrameOrigin::Std
-        );
+        // The same file, where Cargo's map of a `trim-paths` build leads.
+        for root in ["/rustc/abc", "/Users/me/.rustup/toolchains/stable/lib/rustlib/src/rust"] {
+            for file in [
+                "std/src/rt.rs",
+                "panic_unwind/src/lib.rs",
+                "stdarch/crates/core_arch/src/lib.rs",
+            ] {
+                let path = format!("{root}/library/{file}");
+                assert_eq!(FrameOrigin::classify(Some("app::f"), Some(&path)), FrameOrigin::Std, "{path}");
+            }
+        }
         assert_eq!(
             FrameOrigin::classify(
                 Some("x"),

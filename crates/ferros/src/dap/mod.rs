@@ -72,6 +72,7 @@ use ferros_utils::{debug, info, warn};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::source_map::SourceMaps;
 use crate::{notices, platform};
 
 /// Makes the engine for one `launch` or `attach`: a fresh [`Session`] and, where the
@@ -90,17 +91,17 @@ fn platform_engine() -> Engine
 
 /// Run `ferros dap` to the end of the client's session: over stdin and stdout, or over
 /// the first TCP connection to `127.0.0.1:<port>` (the address is printed on stderr;
-/// port 0 picks a free one).
+/// port 0 picks a free one). `source_maps` says where source files with replaced paths are.
 ///
 /// # Errors
 ///
 /// A transport error (an unreadable frame, a closed output), or the listener's error.
-pub fn run(port: Option<u16>) -> io::Result<()>
+pub fn run(port: Option<u16>, source_maps: SourceMaps) -> io::Result<()>
 {
     let _termination = crate::termination::Watch::start();
     match port {
         None => {
-            let server = Server::new(Box::new(io::stdout()), platform_engine());
+            let server = Server::new(Box::new(io::stdout()), platform_engine()).with_source_maps(source_maps);
             server.serve(BufReader::new(io::stdin()))
         }
         Some(port) => {
@@ -109,7 +110,9 @@ pub fn run(port: Option<u16>) -> io::Result<()>
             let (stream, peer) = listener.accept()?;
             info!("dap client connected from {peer}");
             let reader = BufReader::new(stream.try_clone()?);
-            Server::new(Box::new(stream), platform_engine()).serve(reader)
+            Server::new(Box::new(stream), platform_engine())
+                .with_source_maps(source_maps)
+                .serve(reader)
         }
     }
 }
@@ -165,6 +168,8 @@ pub struct Server
 {
     writer: Box<dyn Write>,
     engine: Engine,
+    /// Where source files with replaced paths are.
+    source_maps: SourceMaps,
     /// The `seq` of the next message written.
     seq: i64,
     debuggee: Option<Debuggee>,
@@ -210,6 +215,7 @@ impl Server
         Self {
             writer,
             engine,
+            source_maps: SourceMaps::default(),
             seq: 1,
             debuggee: None,
             configuration_done: false,
@@ -228,6 +234,14 @@ impl Server
             #[cfg(test)]
             after_start: None,
         }
+    }
+
+    /// This server with `source_maps` for every program it debugs.
+    #[must_use]
+    fn with_source_maps(mut self, source_maps: SourceMaps) -> Self
+    {
+        self.source_maps = source_maps;
+        self
     }
 
     /// Serve requests read from `reader` until the client disconnects or closes the

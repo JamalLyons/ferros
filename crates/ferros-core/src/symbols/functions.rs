@@ -1225,7 +1225,7 @@ mod tests
         assert_eq!((found[0].entry, found[0].end), (0x1000, 0x1010));
         assert_eq!(index.lookup("in_good_lines").expect("in_good_lines")[0].entry, 0x2000);
 
-        let lines = LineIndex::build(&dwarf, index.fragments());
+        let lines = LineIndex::build(&dwarf, index.fragments(), &Default::default());
         assert_eq!(lines.skipped().len(), 1, "{:?}", lines.skipped());
         assert_eq!(lines.skipped()[0].unit_offset, Some(0));
         assert!(lines.skipped()[0].reason.starts_with("unit: "), "{:?}", lines.skipped());
@@ -1401,7 +1401,7 @@ mod tests
             index.lookup("in_second"),
             Err(SourceLookupError::UnknownFunction { .. })
         ));
-        let lines = LineIndex::build(&dwarf, index.fragments());
+        let lines = LineIndex::build(&dwarf, index.fragments(), &Default::default());
         for skipped in [index.skipped(), lines.skipped()] {
             assert_eq!(skipped.len(), 1, "{skipped:?}");
             assert_eq!(skipped[0].unit_offset, None);

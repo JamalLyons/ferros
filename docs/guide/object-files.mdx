@@ -54,6 +54,34 @@ A name stays short when no symbol settles it:
 
 With `debug = 1` or more, the debug information has every full name and Ferros does not read the symbols for them.
 
+### Source files of a `trim-paths` build
+
+Cargo's [`trim-paths`](https://doc.rust-lang.org/cargo/reference/profiles.html#trim-paths) profile setting (Rust 1.101 and later) removes the directories of your machine from the paths in the program: `src/main.rs` instead of `/work/app/src/main.rs`. Cargo writes the way back into a file beside the program, `my-app.trim-paths.json` for `my-app`. Ferros reads it, so stops, breakpoints and backtraces have the full local paths, as in any other build. A library that the program loads has a file of its own. Nothing needs to be set.
+
+For a program without that file, because it was copied or built with `rustc --remap-path-prefix`, say where the source is:
+
+```sh
+ferros launch --source-map .=/work/app ./my-app
+```
+
+`--source-map FROM=DIR` stands for the start of a recorded path: `FROM` is matched in whole directories, and `.` is the start of every relative path. Give it more than once for more than one prefix, such as `--source-map /cargo/deps/parser-0.1.0=/work/parser`. It works with every command that debugs a program, `ferros dap` and `ferros rpc` included. The table [`[source.map]`](/docs/configuration/#source) of the config file does the same for every program.
+
+Ferros tries, in this order:
+
+1. `--source-map`.
+2. The file Cargo wrote beside the program or library.
+3. `[source.map]` in the config file.
+
+In each, the longest matching prefix goes first. A directory counts only when the source file exists in it, so a map that is out of date does no harm: the next one is tried, and with none left the path stays as recorded. The first stop in such a file then says which paths were tried:
+
+```text
+stopped: breakpoint 1 at 0x10030cc08 (thread 3843)
+  app::main at src/main.rs:3
+note: no source for src/main.rs: tried /moved/away/src/main.rs; name the directory it is in with --source-map .=DIR
+```
+
+The file also leads to the standard library's source, when the toolchain that built the program has it (`rustup component add rust-src`). A stop in the standard library then shows its line.
+
 ## What Ferros loads, and when
 
 The list of loaded images (the executable and every shared library) comes from the dynamic loader's (dyld's) image list in the stopped program. At the very first stop of a launch, dyld has not filled in that list yet, so Ferros finds the main executable on its own. That is what lets you set breakpoints before any of the program's code runs.

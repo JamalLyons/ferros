@@ -17,6 +17,9 @@
 //! they are: resolving them without the file system is unsound when a directory is a
 //! symbolic link.
 //!
+//! A path whose prefix the image's source map replaces is the local file's
+//! (`crate::symbols::source_map`).
+//!
 //! # Unreadable debug info
 //!
 //! A compilation unit whose header, root entry or line-program header cannot be parsed is
@@ -56,6 +59,7 @@ use std::ops::Range;
 use gimli::{AttributeValue, ColumnType, FileEntry, LineProgramHeader, Reader as _, Unit, UnitHeader};
 
 use super::image::BinaryImage;
+use super::source_map::SourcePaths;
 use super::{OwnedDwarf, OwnedReader};
 use crate::error::source_lookup::SourceLookupError;
 use crate::types::Address;
@@ -191,8 +195,8 @@ impl LineIndex
 {
     /// Index every compilation unit's line program that can be parsed, skipping the others
     /// (see the module documentation). `fragments` are the non-empty ranges of the image's
-    /// concrete functions.
-    pub(crate) fn build(dwarf: &OwnedDwarf, fragments: &[Range<u64>]) -> Self
+    /// concrete functions. The files are named as `sources` finds them.
+    pub(crate) fn build(dwarf: &OwnedDwarf, fragments: &[Range<u64>], sources: &SourcePaths) -> Self
     {
         let mut index = Self::with_fragments(fragments);
         let mut paths = HashMap::<String, u32>::new();
@@ -220,6 +224,7 @@ impl LineIndex
             };
             index.add_unit(
                 dwarf,
+                sources,
                 &unit,
                 offset,
                 &mut paths,
@@ -277,6 +282,7 @@ impl LineIndex
     fn add_unit(
         &mut self,
         dwarf: &OwnedDwarf,
+        sources: &SourcePaths,
         unit: &Unit<OwnedReader>,
         offset: Option<u64>,
         paths: &mut HashMap<String, u32>,
@@ -288,7 +294,7 @@ impl LineIndex
         // DWARF file index -> index into files, for this unit.
         let mut unit_files = HashMap::<u64, u32>::new();
         let (header, result) = read_sequences(unit, &mut self.sequences, |header, file_index| {
-            resolve_unit_file(dwarf, unit, header, file_index, &mut unit_files, paths)
+            resolve_unit_file(dwarf, sources, unit, header, file_index, &mut unit_files, paths)
         });
         if let Err(error) = result {
             self.skipped.push(SkippedDebugInfo::new(offset, "line program", error));
@@ -296,6 +302,7 @@ impl LineIndex
         if let Some(header) = header
             && let Err(error) = read_inlined_calls(
                 dwarf,
+                sources,
                 unit,
                 &header,
                 &mut unit_files,
@@ -494,6 +501,9 @@ pub(crate) enum AbsoluteMatch
 {
     /// `path` is relative and `query` ends in its components, of which there are this many.
     Relative(usize),
+    /// `path` is another name of the file `query`, which a source map led to
+    /// ([`SourcePaths::same_file`]).
+    SameFile,
     /// `path` is `query`.
     Exact,
 }
@@ -515,6 +525,7 @@ pub(crate) fn absolute_match(query: &str, path: &str) -> Option<AbsoluteMatch>
 /// Resolve a unit's DWARF file index to an index in `paths`, caching per unit.
 fn resolve_unit_file(
     dwarf: &OwnedDwarf,
+    sources: &SourcePaths,
     unit: &Unit<OwnedReader>,
     header: &LineProgramHeader<OwnedReader>,
     file_index: u64,
@@ -529,7 +540,7 @@ fn resolve_unit_file(
         .file(file_index)
         .map(|entry| render_file(dwarf, unit, entry, header))
         .transpose()?
-        .map(|path| normalize_path(&path))
+        .map(|path| sources.local(normalize_path(&path)))
         .unwrap_or_default();
     let next = u32::try_from(paths.len()).unwrap_or(u32::MAX);
     let file = *paths.entry(path).or_insert(next);
@@ -569,6 +580,7 @@ fn fragment_of(boundaries: &[u64], address: u64) -> u64
 #[expect(clippy::too_many_arguments, reason = "one accumulator per kind of scope the build collects")]
 fn read_inlined_calls(
     dwarf: &OwnedDwarf,
+    sources: &SourcePaths,
     unit: &Unit<OwnedReader>,
     header: &LineProgramHeader<OwnedReader>,
     unit_files: &mut HashMap<u64, u32>,
@@ -638,7 +650,7 @@ fn read_inlined_calls(
                         .unwrap_or_else(|| ranges[0].clone()),
                     None => ranges[0].clone(),
                 };
-                let file = resolve_unit_file(dwarf, unit, header, file_index, unit_files, paths)?;
+                let file = resolve_unit_file(dwarf, sources, unit, header, file_index, unit_files, paths)?;
                 out.push(InlinedCall {
                     file,
                     line: call_line,
@@ -891,7 +903,7 @@ impl BinaryImage
                 let dwarf = self
                     .dwarf()
                     .map_err(|error| SourceLookupError::DebugInfo(error.to_string()))?;
-                let index = LineIndex::build(dwarf, self.function_index()?.fragments());
+                let index = LineIndex::build(dwarf, self.function_index()?.fragments(), self.sources());
                 warn_skipped(self, "line", index.skipped());
                 Ok(index)
             })
@@ -921,7 +933,9 @@ impl BinaryImage
     /// `fixtures/symbols.rs` and `src/main.rs` match any path ending in those components,
     /// and `os.rs` does not match `macos.rs`. An absolute `file` matches the equal path, or
     /// else the longest relative path it ends in (`/w/src/main.rs` matches `src/main.rs`,
-    /// as a build with remapped paths records it); it never matches another absolute path.
+    /// as a build with remapped paths records it); it never matches another absolute path. A
+    /// file that the image's source map leads to is absolute here, so a file of the same name
+    /// in another project does not match it, and a symbolic link to it does.
     /// When a suffix matches both the program's own files and dependency sources (Cargo
     /// registry and git checkouts, the standard library), only the program's own count. If
     /// more than one distinct path is left, the lookup fails with
@@ -954,7 +968,8 @@ impl BinaryImage
             return Err(SourceLookupError::InvalidLine { line });
         }
         let index = self.line_index()?;
-        let id = index.resolve_file(file)?;
+        let same = file.starts_with('/').then(|| self.sources().same_file(file)).flatten();
+        let id = index.resolve_file(same.as_deref().unwrap_or(file))?;
         let path = &index.files[id as usize];
         let lines = &index.lines[id as usize];
         let last_line = lines.keys().next_back().copied().unwrap_or(0);
@@ -1435,7 +1450,7 @@ mod tests
     fn a_corrupt_unit_does_not_hide_the_good_one()
     {
         let (dwarf, bad_offset) = super::synthetic::corrupt_then_good();
-        let lines = LineIndex::build(&dwarf, &[]);
+        let lines = LineIndex::build(&dwarf, &[], &SourcePaths::default());
         let file = lines.resolve_file("good.rs").expect("good.rs");
         assert_eq!(lines.files[file as usize], "/w/src/good.rs");
         assert_eq!(lines.lines[file as usize].get(&8), Some(&vec![0x2008]));
@@ -1465,7 +1480,7 @@ mod tests
         let length = u32::from_le_bytes(line[start..start + 4].try_into().expect("4 bytes")) - 1;
         line[start..start + 4].copy_from_slice(&length.to_le_bytes());
         let dwarf = written.load();
-        let lines = LineIndex::build(&dwarf, &[]);
+        let lines = LineIndex::build(&dwarf, &[], &SourcePaths::default());
         assert_eq!(
             lines
                 .sequences
@@ -1524,7 +1539,7 @@ mod tests
         second.rows = vec![(0x2000, 5)];
         second.end = 0x2004;
         let dwarf = write(&[first, second]).load();
-        let lines = LineIndex::build(&dwarf, &[]);
+        let lines = LineIndex::build(&dwarf, &[], &SourcePaths::default());
         for query in ["/w/src/lib.rs", "/w/./src/lib.rs", "src/lib.rs", "lib.rs"] {
             let file = lines.resolve_file(query).unwrap_or_else(|error| panic!("{query}: {error}"));
             assert_eq!(lines.files[file as usize], "/w/src/lib.rs", "{query}");
@@ -1724,7 +1739,7 @@ mod tests
         unit.functions = vec![("f", vec![(0x1000, 0x1014)], None)];
         let dwarf = write(&[unit]).load();
         let functions = FunctionIndex::build(&dwarf, None);
-        let index = LineIndex::build(&dwarf, functions.fragments());
+        let index = LineIndex::build(&dwarf, functions.fragments(), &SourcePaths::default());
         let (sequence, at) = index.row_at(0x1000).expect("row");
         assert!(!sequence.rows[1].is_stmt, "the writer emits non-statement rows");
 
@@ -1753,7 +1768,7 @@ mod tests
         unit.functions = vec![("f", vec![(0x2000, 0x2008)], None), ("g", vec![(0x2008, 0x2014)], None)];
         let dwarf = write(&[unit]).load();
         let functions = FunctionIndex::build(&dwarf, None);
-        let index = LineIndex::build(&dwarf, functions.fragments());
+        let index = LineIndex::build(&dwarf, functions.fragments(), &SourcePaths::default());
         let (sequence, at) = index.row_at(0x200c).expect("row");
         assert_eq!(index.statement_at(sequence, at).map(|(key, _)| key.1), Some(9));
     }
@@ -1838,7 +1853,7 @@ mod tests
         ];
         let dwarf = write(&[unit]).load();
         let functions = FunctionIndex::build(&dwarf, None);
-        let index = LineIndex::build(&dwarf, functions.fragments());
+        let index = LineIndex::build(&dwarf, functions.fragments(), &SourcePaths::default());
         let mut seen = 0;
         for address in 0x1000..0x1040 {
             let (sequence, at) = index.row_at(address).expect("row");
@@ -1873,7 +1888,7 @@ mod tests
             (vec![(0x0f00, 6)], 0x0f10),
         ];
         let dwarf = write(&[unit]).load();
-        let index = LineIndex::build(&dwarf, &[]);
+        let index = LineIndex::build(&dwarf, &[], &SourcePaths::default());
         assert_eq!(index.sequences.len(), 5);
         for address in 0x0e00..0x1500 {
             let want = index
@@ -1921,7 +1936,7 @@ mod tests
         let dwarf = write(&[unit]).load();
         let functions = FunctionIndex::build(&dwarf, None);
         assert!(functions.skipped().is_empty(), "{:?}", functions.skipped());
-        LineIndex::build(&dwarf, functions.fragments())
+        LineIndex::build(&dwarf, functions.fragments(), &SourcePaths::default())
     }
 
     /// AC1 (issue #92): adjacent cold fragments that share a file and line each get an
@@ -2038,7 +2053,7 @@ mod tests
             .expect("collect");
         let dwarf = synthetic::TestDwarf { sections: bytes }.load();
         let functions = super::super::functions::FunctionIndex::build(&dwarf, None);
-        let index = LineIndex::build(&dwarf, functions.fragments());
+        let index = LineIndex::build(&dwarf, functions.fragments(), &SourcePaths::default());
         assert!(index.skipped().is_empty(), "{:?}", index.skipped());
 
         let main_id = index.resolve_file("main.rs").expect("main.rs");

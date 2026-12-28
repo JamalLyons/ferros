@@ -47,6 +47,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::image::{BinaryImage, ImageDescriptor, ImageId};
+use super::source_map::SourceMapFinder;
 use crate::error::{DebuggerError, Result};
 use crate::objfile::{ImageSlice, LoadInputs, ObjectFormat};
 use crate::types::{Address, BuildIdentity, FunctionParameter, SourceLocation, SymbolName, same_build};
@@ -103,6 +104,8 @@ pub struct SymbolCache
     /// id the loader reports later can be checked against the file that was opened.
     file_builds: HashMap<ImageId, BuildIdentity>,
     format: Arc<dyn ObjectFormat>,
+    /// Finds the source map of each image read from now on.
+    source_maps: Option<Arc<SourceMapFinder>>,
 }
 
 impl std::fmt::Debug for SymbolCache
@@ -159,6 +162,17 @@ impl SymbolCache
             missing_debug: HashMap::new(),
             file_builds: HashMap::new(),
             format,
+            source_maps: None,
+        }
+    }
+
+    /// An empty cache with the format and the source map finder of this one, each replaced
+    /// when given.
+    pub(crate) fn renewed(&self, format: Option<Arc<dyn ObjectFormat>>, source_maps: Option<Arc<SourceMapFinder>>) -> Self
+    {
+        Self {
+            source_maps: source_maps.or_else(|| self.source_maps.clone()),
+            ..Self::new(format.unwrap_or_else(|| self.format.clone()))
         }
     }
 
@@ -382,7 +396,14 @@ impl SymbolCache
                 .open_image_with_debug_retry(&descriptor.path, descriptor.load_address, slice)?;
         let build_id = contents.build_id;
         Ok((
-            Arc::new(BinaryImage::from_contents(descriptor, slice, modified, contents, retry_debug)),
+            Arc::new(BinaryImage::from_contents(
+                descriptor,
+                slice,
+                modified,
+                contents,
+                retry_debug,
+                self.source_maps.clone(),
+            )),
             build_id,
         ))
     }

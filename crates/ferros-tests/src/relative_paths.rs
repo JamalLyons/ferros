@@ -74,23 +74,31 @@ impl RelativePaths
         let directory = directory.canonicalize().expect("resolve the scratch directory");
         write(&directory.join("src/main.rs"), MAIN);
         write(&directory.join("member/src/main.rs"), MEMBER);
-        // The flag Cargo passes for `trim-paths`.
+        // The flags Cargo passes for `trim-paths`.
         let remap = format!("--remap-path-prefix={}=.", directory.display());
+        let (source, commit) = toolchain_source();
+        let std = format!("--remap-path-prefix={source}={commit}");
         let library = "member/src/main.rs";
         match member {
-            Member::Relative => rustc(&directory, "member", library, "rlib", &[&remap]),
+            Member::Relative => rustc(&directory, "member", library, "rlib", &[&remap, &std]),
             Member::Absolute => rustc(&directory, "member", library, "rlib", &[]),
             Member::SharedLibrary => {
                 let install_name = directory.join("libmember.dylib");
                 let install_name = format!("-Clink-arg=-Wl,-install_name,{}", install_name.display());
-                rustc(&directory, "member", library, "cdylib", &[&remap, &install_name]);
+                rustc(&directory, "member", library, "cdylib", &[&remap, &std, &install_name]);
             }
         }
         let link: &[&str] = match member {
             Member::Relative | Member::Absolute => &["--extern=member=libmember.rlib"],
             Member::SharedLibrary => &["--cfg=shared", "-L."],
         };
-        rustc(&directory, "app", "src/main.rs", "bin", &[&[remap.as_str()], link].concat());
+        rustc(
+            &directory,
+            "app",
+            "src/main.rs",
+            "bin",
+            &[&[remap.as_str(), &std], link].concat(),
+        );
         let program = directory.join("app");
         let fixture = Fixture::from_built(
             "relative_paths",
@@ -143,4 +151,80 @@ pub fn rustc(directory: &Path, name: &str, source: &str, kind: &str, flags: &[&s
         "rustc {name}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+// ---- Cargo's map of the replaced paths ----
+impl RelativePaths
+{
+    /// Write the map Cargo writes for `trim-paths` beside `image` (`app`, `libmember.dylib`),
+    /// which leads to `to` and to `rust_source`, the directory of the standard library's
+    /// `library`. The format is that of cargo 1.101.0-beta.6:
+    /// <https://doc.rust-lang.org/cargo/reference/profiles.html#unremap-files>.
+    ///
+    /// # Panics
+    /// Panics if the file cannot be written.
+    pub fn write_map(&self, image: &str, to: &Path, rust_source: &Path)
+    {
+        let to = to.display();
+        let map = format!(
+            r#"{{"v":1,"rust_version":"1.101.0-beta.6","workspace_root":"{to}","remaps":[{{"from":".","to":"{to}"}},{{"from":"/cargo/build-dir","to":"{to}/target"}},{{"from":"{}","to":"{}"}}]}}"#,
+            toolchain_source().1,
+            rust_source.display(),
+        );
+        self.write_map_text(image, &map);
+    }
+
+    /// Write `text` where the map of `image` belongs.
+    ///
+    /// # Panics
+    /// Panics if the file cannot be written.
+    pub fn write_map_text(&self, image: &str, text: &str)
+    {
+        write(&self.map_path(image), text);
+    }
+
+    /// Where the map of `image` belongs.
+    #[must_use]
+    pub fn map_path(&self, image: &str) -> PathBuf
+    {
+        self.directory.join(format!("{image}.trim-paths.json"))
+    }
+
+    /// The program copied to a directory of its own, without its map.
+    ///
+    /// # Panics
+    /// Panics if it cannot be copied.
+    #[must_use]
+    pub fn copied(&self) -> Fixture
+    {
+        let copy = self.directory.join("copied/app");
+        fs::create_dir_all(copy.parent().expect("a parent")).expect("create a directory for the copy");
+        fs::copy(self.fixture.path(), &copy).expect("copy the program");
+        let copy = copy.to_str().expect("UTF-8 path").to_owned();
+        Fixture::from_built("relative_paths", Box::leak(copy.into_boxed_str()))
+    }
+}
+
+/// Where the toolchain keeps the standard library's source, installed or not, and what Cargo
+/// replaces it with for `trim-paths`: `/rustc/<commit>`.
+///
+/// # Panics
+/// Panics if `rustc` cannot be asked.
+#[must_use]
+pub fn toolchain_source() -> (String, String)
+{
+    let rustc = |flag: &str, argument: &str| {
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
+        let output = Command::new(rustc).args([flag, argument]).output().expect("run rustc");
+        String::from_utf8(output.stdout).expect("UTF-8 from rustc")
+    };
+    let version = rustc("--version", "--verbose");
+    let commit = version
+        .lines()
+        .find_map(|line| line.strip_prefix("commit-hash: "))
+        .expect("a commit in rustc's version");
+    (
+        format!("{}/lib/rustlib/src/rust", rustc("--print", "sysroot").trim()),
+        format!("/rustc/{commit}"),
+    )
 }

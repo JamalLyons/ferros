@@ -178,9 +178,11 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool, signals: &[(i
         return Err("this debug session already has a process".to_owned());
     }
     let (session, capture) = (server.engine)().map_err(|error| format!("cannot start the debugger: {error}"))?;
+    let source_maps = server.source_maps.clone();
     let options = ControllerOptions::new()
         .suppress_on_continue(crate::platform::terminal_signals().suppress_on_continue.to_vec())
         .event_wake_opt(server.event_wake.clone())
+        .source_maps(move |image| source_maps.of_image(image))
         // This thread serves one request at a time and must still answer `pause` and
         // `disconnect` while a step runs, so an edit then is refused, not held.
         .step_edits(StepEditPolicy::Reject);

@@ -697,3 +697,52 @@ fn absolute_path_matches_a_relative_debug_info_path()
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }
+
+/// Issue #1406: with the map Cargo writes for `trim-paths`, or with `--source-map`, an
+/// editor's absolute path sets the breakpoint and `stackTrace` names the file to open.
+/// Without either, `stackTrace` has the recorded path and the debug console says why, once.
+#[test]
+fn trimmed_paths_reach_the_editor()
+{
+    run(|t| {
+        let tag = t.tag();
+        let built = RelativePaths::build(t, Member::Relative);
+        let (main, line) = built.location("src/main.rs", "in_main");
+        // The path in the top frame of the stop in `main`, and the console's notes.
+        let top_frame = |options: &[&str]| {
+            let mut dap = DapClient::start_with_args(options);
+            initialize(&mut dap);
+            launch(&mut dap, &built.fixture, &[tag.as_str()]);
+            let set = dap.request(
+                "setBreakpoints",
+                json!({"source": {"path": main}, "breakpoints": [{"line": line}]}),
+            );
+            assert_eq!(set["body"]["breakpoints"][0]["verified"], true, "{set}");
+            assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+            let thread = thread_of(&stopped(&mut dap));
+            let stack = dap.request("stackTrace", json!({"threadId": thread, "levels": 1}));
+            let path = stack["body"]["stackFrames"][0]["source"]["path"].clone();
+            assert_eq!(dap.request("next", json!({"threadId": thread}))["success"], true);
+            stopped(&mut dap);
+            let notes: Vec<String> = dap
+                .received()
+                .iter()
+                .filter(|message| message["event"] == "output" && message["body"]["category"] == "console")
+                .filter_map(|message| message["body"]["output"].as_str().map(str::to_owned))
+                .collect();
+            assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+            (path.as_str().unwrap_or_default().to_owned(), notes)
+        };
+        let (path, notes) = top_frame(&[]);
+        assert_eq!(path, "./src/main.rs");
+        let [note] = &notes[..] else {
+            panic!("expected one note: {notes:?}");
+        };
+        assert!(note.starts_with("note: no source for src/main.rs: "), "{note}");
+
+        let given = format!(".={}", built.directory.display());
+        assert_eq!(top_frame(&["--source-map", &given]), (main.clone(), Vec::new()));
+        built.write_map("app", &built.directory, std::path::Path::new("/no/rust-src"));
+        assert_eq!(top_frame(&[]), (main.clone(), Vec::new()));
+    });
+}

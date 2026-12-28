@@ -212,7 +212,8 @@ impl Debugger
             .suppress_on_continue(terminal_signals.suppress_on_continue.to_vec())
             .step_edits(StepEditPolicy::Reject)
             .step_filter(defaults.step_filter)
-            .format(defaults.format);
+            .format(defaults.format)
+            .source_maps(move |image| defaults.source_maps.of_image(image));
         let controller = match capture {
             Some(capture) => Controller::spawn_capturing(session, options, capture)?,
             None => Controller::spawn(session, options)?,

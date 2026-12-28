@@ -27,6 +27,8 @@
 //! step_filter = "std"
 //! [values]
 //! max_depth = 8
+//! [source.map]
+//! "." = "~/work/app"
 //! ```
 //!
 //! Checking is strict: an unknown table, an unknown key and a bad value are each an error
@@ -46,7 +48,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use ferros_controller::{FormatOptions, StepFilter};
+use ferros_controller::{FormatOptions, SourcePrefix, StepFilter};
 use ferros_utils::{LogFilter, LogFormat};
 use toml::{Table, Value};
 
@@ -59,7 +61,7 @@ pub mod cli;
 const FILE: &str = "ferros/config.toml";
 
 /// The top-level keys: `default_ui` and one table per feature.
-const TOP_LEVEL: &[&str] = &["default_ui", "tui", "log", "repl", "launch", "session", "values"];
+const TOP_LEVEL: &[&str] = &["default_ui", "tui", "log", "repl", "launch", "session", "values", "source"];
 /// The keys of `[log]`.
 const LOG_KEYS: &[&str] = &["level", "format", "file"];
 /// The keys of `[repl]`.
@@ -70,6 +72,8 @@ const LAUNCH_KEYS: &[&str] = &["capture_output", "terminal"];
 const SESSION_KEYS: &[&str] = &["step_filter", "catch_panic", "signals"];
 /// The keys of `[values]`.
 const VALUES_KEYS: &[&str] = &["max_depth", "max_elements"];
+/// The keys of `[source]`.
+const SOURCE_KEYS: &[&str] = &["map"];
 
 /// Which interface `ferros launch` and `ferros attach` start without `--tui` or `--no-tui`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +152,15 @@ impl Values
     }
 }
 
+/// `[source]`: where source files are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Source
+{
+    /// `[source.map]`, as `--source-map FROM=DIR`: the start of recorded paths and the
+    /// directory it stands for.
+    pub map: Vec<SourcePrefix>,
+}
+
 /// What the file sets, section by section. A section with an error is its default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Config
@@ -166,6 +179,8 @@ pub struct Config
     pub session: Session,
     /// `[values]`.
     pub values: Values,
+    /// `[source]`.
+    pub source: Source,
 }
 
 /// The file read at start: where it is, what it sets and what was wrong with it.
@@ -240,13 +255,14 @@ fn in_section(error: &str, section: &str) -> bool
 pub fn keys() -> Vec<String>
 {
     let mut keys = vec!["default_ui".to_owned()];
-    let sections: [(&str, &[&str]); 6] = [
+    let sections: [(&str, &[&str]); 7] = [
         ("tui", tui::config::KEYS),
         ("log", LOG_KEYS),
         ("repl", REPL_KEYS),
         ("launch", LAUNCH_KEYS),
         ("session", SESSION_KEYS),
         ("values", VALUES_KEYS),
+        ("source", SOURCE_KEYS),
     ];
     for (section, names) in sections {
         keys.extend(names.iter().map(|name| format!("{section}.{name}")));
@@ -353,6 +369,7 @@ pub fn parse(text: &str, home: Option<&Path>) -> (Config, Vec<String>)
             "launch" => config.launch = section(key, value, &mut errors, launch),
             "session" => config.session = section(key, value, &mut errors, session),
             "values" => config.values = section(key, value, &mut errors, values),
+            "source" => config.source = section(key, value, &mut errors, |table, errors| source(table, home, errors)),
             other => unknown(other, "the top-level keys are", TOP_LEVEL, &mut errors),
         }
     }
@@ -487,6 +504,33 @@ fn values(table: &Table, errors: &mut Vec<String>) -> Values
     values
 }
 
+/// `[source]`. `[source.map]` is prefix = directory.
+fn source(table: &Table, home: Option<&Path>, errors: &mut Vec<String>) -> Source
+{
+    let mut source = Source::default();
+    for (key, value) in table {
+        match key.as_str() {
+            "map" => {
+                for (from, value) in self::table("source.map", value, errors).into_iter().flatten() {
+                    let path = format!("source.map.\"{from}\"");
+                    if from.is_empty() {
+                        errors.push(format!(
+                            "{path}: the start of a path cannot be empty; \".\" is every relative path"
+                        ));
+                    } else if let Some(to) = file(&path, value, home, errors) {
+                        match crate::source_map::prefix(from, &to) {
+                            Ok(prefix) => source.map.push(prefix),
+                            Err(error) => errors.push(format!("{path}: {error}")),
+                        }
+                    }
+                }
+            }
+            other => unknown(&format!("source.{other}"), "the keys of [source] are", SOURCE_KEYS, errors),
+        }
+    }
+    source
+}
+
 // ---- value readers, shared with the `[tui]` reader ----
 
 /// Record that `path` is not a key: `<path>: unknown key; <which> <expected>`.
@@ -570,20 +614,29 @@ fn file(path: &str, value: &Value, home: Option<&Path>, errors: &mut Vec<String>
     }
 }
 
+/// `~` or `~/...` read under `home`; `None` for any other path.
+pub(crate) fn expand_home(text: &str, home: Option<&Path>) -> Result<Option<PathBuf>, String>
+{
+    let rest = if text == "~" { Some("") } else { text.strip_prefix("~/") };
+    let Some(rest) = rest else {
+        return Ok(None);
+    };
+    let home = home.ok_or_else(|| format!("'{text}' starts with ~ but HOME is not set"))?;
+    Ok(Some(if rest.is_empty() {
+        home.to_path_buf()
+    } else {
+        home.join(rest)
+    }))
+}
+
 /// `text` as an absolute path: `~` or `~/...` is read under `home`.
 fn expand(text: &str, home: Option<&Path>) -> Result<PathBuf, String>
 {
     if text.is_empty() {
         return Err("the path is empty".to_owned());
     }
-    let rest = if text == "~" { Some("") } else { text.strip_prefix("~/") };
-    if let Some(rest) = rest {
-        let home = home.ok_or_else(|| format!("'{text}' starts with ~ but HOME is not set"))?;
-        return Ok(if rest.is_empty() {
-            home.to_path_buf()
-        } else {
-            home.join(rest)
-        });
+    if let Some(path) = expand_home(text, home)? {
+        return Ok(path);
     }
     let file = PathBuf::from(text);
     if file.is_absolute() {

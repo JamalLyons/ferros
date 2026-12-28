@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::Session;
+use super::location::SourcePosition;
 use super::stack::BackendTarget;
 use crate::backend::{BackendError, ImageRole, LoadedImage};
 use crate::error::{DebuggerError, Result};
 use crate::objfile::{ImageMapping, ImageSlice, MappedImage, MappedSymbols, ObjectFormat, SymbolIndex, SymbolKey};
 use crate::symbols::cache::ImageLoadInputs;
-use crate::symbols::{ImageDescriptor, ImageId, SymbolCache};
+use crate::symbols::{ImageDescriptor, ImageId, MissingSource, SourceMapFinder};
 use crate::types::{Address, BuildIdentity, same_build};
 
 /// The image's file, or only its source debug information, could not be loaded (see
@@ -199,14 +200,41 @@ impl Session
     #[must_use]
     pub fn with_object_format(mut self, format: Arc<dyn ObjectFormat>) -> Self
     {
-        self.symbols = SymbolCache::new(format.clone());
+        self.symbols = self.symbols.renewed(Some(format.clone()), None);
         self.format = format;
+        self.forget_symbols();
+        self
+    }
+
+    /// Ask `finder` for the [`SourceMap`](crate::symbols::SourceMap) of each image from now on,
+    /// clearing any previous symbol-loading results: the way from the source paths a build
+    /// recorded to the files on this machine. Without one, the paths are as recorded and
+    /// [`missing_source`](Self::missing_source) answers nothing. Persists across launches.
+    pub fn set_source_maps(&mut self, finder: Arc<SourceMapFinder>)
+    {
+        self.symbols = self.symbols.renewed(None, Some(finder));
+        self.forget_symbols();
+    }
+
+    /// Why the source of `position`, whose code is at `code`, cannot be shown: the build
+    /// replaced its directory, and no source map leads to a file that exists. `None` when the
+    /// file is there, and for the path of an ordinary build, which names the file it means.
+    /// Never asks the backend, and reads no image.
+    #[must_use]
+    pub fn missing_source(&self, code: Address, position: &SourcePosition) -> Option<MissingSource>
+    {
+        let file = position.line.and(position.file.as_deref())?;
+        self.symbols.image_for_address(code)?.sources().missing(file)
+    }
+
+    /// Drop what was read through the symbol cache that has just been replaced.
+    fn forget_symbols(&mut self)
+    {
         self.loaded_images.clear();
         self.exit_images.clear();
         self.panic_hooks.clear_cache();
         self.entry_names.clear();
         self.invalidate_stack_cache();
-        self
     }
 
     /// The main executable and loaded libraries with their loader-reported addresses.

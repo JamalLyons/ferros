@@ -73,6 +73,7 @@ pub use self::model::{
 use super::ImageValues;
 use super::release::RustRelease;
 use crate::symbols::lines::SkippedDebugInfo;
+use crate::symbols::source_map::SourcePaths;
 use crate::symbols::{BinaryImage, OwnedDwarf, OwnedReader, SourceLookupError};
 
 type Unit = gimli::Unit<OwnedReader>;
@@ -107,6 +108,8 @@ pub struct TypeTable
 {
     dwarf: OwnedDwarf,
     endian: RunTimeEndian,
+    /// The local files of the source paths in `dwarf`.
+    sources: Arc<SourcePaths>,
     /// Sorted by `start`.
     units: Vec<IndexedUnit>,
     /// Qualified name of every named type entry, by `.debug_info` offset.
@@ -169,7 +172,8 @@ impl BinaryImage
         self.extension::<ImageValues>()
             .types
             .get_or_init(|| {
-                let table = TypeTable::build(self.load_dwarf()?, self.endian());
+                let mut table = TypeTable::build(self.load_dwarf()?, self.endian());
+                table.sources = Arc::clone(self.sources());
                 crate::symbols::lines::warn_skipped(self, "type", table.skipped());
                 Ok(Arc::new(table))
             })

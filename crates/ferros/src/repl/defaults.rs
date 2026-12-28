@@ -2,6 +2,8 @@
 
 use ferros_controller::{FormatOptions, StepFilter};
 
+use crate::source_map::SourceMaps;
+
 /// A session's starting settings, which `step-filter`, `catch` and `handle` change later.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionDefaults
@@ -15,4 +17,6 @@ pub struct SessionDefaults
     pub signals: Vec<(i32, bool)>,
     /// The depth and width limits of rendered values.
     pub format: FormatOptions,
+    /// Where source files are whose paths the build replaced.
+    pub source_maps: SourceMaps,
 }

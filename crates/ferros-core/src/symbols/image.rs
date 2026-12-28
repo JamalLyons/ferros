@@ -50,6 +50,7 @@ use super::cache::Symbolication;
 use super::frames::{DwarfFrames, FrameIndex, MissingLines};
 use super::functions::FunctionIndex;
 use super::lines::LineIndex;
+use super::source_map::{SourceMapFinder, SourcePaths};
 use super::{OwnedDwarf, OwnedReader, SourceLookupError};
 use crate::error::{DebuggerError, Result};
 use crate::objfile::{
@@ -260,23 +261,28 @@ struct ExecutableImage
     eh_frame_hdr: Option<SectionData>,
     /// The format's own per-function unwind table, consulted before the CFI.
     unwind_hints: Option<Box<dyn UnwindHints>>,
+    /// The local files of the source paths in the debug information.
+    sources: Arc<SourcePaths>,
 }
 
 impl BinaryImage
 {
     /// The image `desc` names, from what its format read of its file. `slice` is the
     /// mapped slice the contents were read for, part of the image's id. `modified` is when
-    /// the file was last modified, read before its contents.
+    /// the file was last modified, read before its contents. `source_maps` finds the way from
+    /// the source paths in its debug information to local files.
     pub(crate) fn from_contents(
         desc: ImageDescriptor,
         slice: Option<&ImageSlice>,
         modified: Option<SystemTime>,
         contents: ImageContents,
         retry_debug: Option<DebugInfoRetry>,
+        source_maps: Option<Arc<SourceMapFinder>>,
     ) -> Self
     {
         let executable = Arc::new(ExecutableImage {
             id: ImageId::with_slice(&desc.path, desc.load_address, slice),
+            sources: Arc::new(SourcePaths::new(&desc.path, source_maps)),
             path: desc.path,
             modified,
             architecture: contents.architecture,
@@ -315,6 +321,12 @@ impl BinaryImage
         self.retry_debug
             .as_ref()
             .map_or_else(LoadInputs::default, |retry| retry.inputs.clone())
+    }
+
+    /// The local files of the source paths in the image's debug information.
+    pub(crate) fn sources(&self) -> &Arc<SourcePaths>
+    {
+        &self.executable.sources
     }
 
     pub(crate) fn runtime_range(&self) -> (u64, u64)
@@ -705,7 +717,7 @@ impl BinaryImage
             }
         };
 
-        let frames = match self.dwarf_frames(file_addr) {
+        let mut frames = match self.dwarf_frames(file_addr) {
             Ok(Some(frames)) => frames.symbols(file_addr),
             Ok(None) => return None,
             Err(error) => {
@@ -713,6 +725,9 @@ impl BinaryImage
                 return None;
             }
         };
+        for location in frames.iter_mut().filter_map(|frame| frame.location.as_mut()) {
+            location.file = self.sources().local(std::mem::take(&mut location.file));
+        }
         (!frames.is_empty()).then_some(Symbolication {
             image_id: self.executable.id,
             frames,

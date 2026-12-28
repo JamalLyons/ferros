@@ -179,7 +179,10 @@ pub use session::{
     MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY, NoVariableInfo, ProcessOwnership, ResolvedLocation, SIGKILL, Session,
     SessionState, SourcePosition, ThreadStopReason, UnverifiedCompiler, Watchpoint, WatchpointHit, WatchpointId,
 };
-pub use symbols::{FunctionSymbol, SourceFile, SymbolCache, SymbolFrame, Symbolication};
+pub use symbols::{
+    FunctionSymbol, MissingSource, SourceFile, SourceMap, SourceMapFinder, SourcePrefix, SymbolCache, SymbolFrame,
+    Symbolication,
+};
 pub use types::{
     Address, Architecture, BuildId, BuildIdentity, FloatingPointState, FrameId, FrameKind, FrameOrigin, FrameRegisters,
     FrameStatus, MemoryPermissions, MemoryRegion, MemoryRegionId, ProcessId, RegisterId, Registers, SourceLocation,

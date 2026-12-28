@@ -29,6 +29,7 @@ mod report;
 mod rpc;
 mod setup;
 mod slow_start;
+mod source_map;
 mod termination;
 mod tui;
 
@@ -38,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use ferros_controller::SourceMap;
 use ferros_core::backend::{ProcessGroup, StdioSpec};
 use ferros_core::{LaunchSpec, ProcessId};
 use ferros_protocol::{ErrorCode, ErrorObject};
@@ -48,6 +50,7 @@ use crate::platform::create_session;
 use crate::repl::jobs::JobControl;
 use crate::repl::{Debugger, Input, OutputFormat, SessionDefaults, Target};
 use crate::rpc::wire::Framing;
+use crate::source_map::SourceMaps;
 
 // ---- CLI arguments ----
 
@@ -82,6 +85,13 @@ struct Cli
     /// config `log.format`.
     #[arg(long, value_name = "FORMAT", global = true)]
     log_format: Option<String>,
+
+    /// Look for source files whose recorded path starts with FROM in DIR (repeatable), for a
+    /// program built with replaced paths, such as Cargo's `trim-paths`; `.` is the start of
+    /// every relative path. Goes over the map Cargo writes beside the program
+    /// (`<program>.trim-paths.json`), which goes over config `[source.map]`.
+    #[arg(long, value_name = "FROM=DIR", global = true, value_parser = source_map::parse_prefix)]
+    source_map: Vec<ferros_controller::SourcePrefix>,
 
     #[command(subcommand)]
     command: Commands,
@@ -690,7 +700,8 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
         }
     };
 
-    let prepared = prepare_launch_options(&mut cli.command, &mut notices);
+    let mut defaults = session_defaults(&loaded.config, std::mem::take(&mut cli.source_map));
+    let prepared = prepare_launch_options(&mut cli.command, &mut notices, &mut defaults.source_maps);
     let Ok(stop_at_main) = prepared.inspect_err(|error| report_error(wire, ErrorCode::IoError, error)) else {
         return ExitCode::FAILURE;
     };
@@ -699,11 +710,11 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     let pass_stdin = matches!(&cli.command, Commands::Launch { streams, .. } if streams.pass_stdin);
     let (script, mut target, mut stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
-        Commands::Tui(options) => return run_tui_command(logging, &logs, terminals, &loaded, options, notices),
+        Commands::Tui(options) => return run_tui_command(logging, &logs, terminals, &loaded, options, &defaults, notices),
         Commands::Dap { port } => {
             // Before any client `launch` or `attach`, and on stderr so DAP stdout stays a protocol stream.
             platform::warn_if_missing_debugger_entitlement();
-            return run_dap(logging, &logs, port);
+            return run_dap(logging, &logs, port, defaults.source_maps);
         }
         command => session_parts(command, json, stdin_is_terminal, loaded.config.launch),
     };
@@ -774,7 +785,6 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
         }
     };
 
-    let defaults = session_defaults(&loaded.config);
     let start = Start {
         history,
         defaults,
@@ -824,14 +834,19 @@ fn open_capture(enabled: bool, terminal: bool) -> Result<Option<Box<dyn ferros_c
     }
 }
 
-/// Starting session defaults from the loaded config file.
-fn session_defaults(config: &config::Config) -> SessionDefaults
+/// Starting session defaults from the loaded config file, with the `--source-map` prefixes.
+fn session_defaults(config: &config::Config, source_map: Vec<ferros_controller::SourcePrefix>) -> SessionDefaults
 {
     SessionDefaults {
         step_filter: config.session.step_filter.unwrap_or_default(),
         catch_panic: config.session.catch_panic.unwrap_or(false),
         signals: config.session.signals.clone(),
         format: config.values.format(),
+        source_maps: SourceMaps {
+            flag: SourceMap::new(source_map),
+            config: SourceMap::new(config.source.map.iter().cloned()),
+            resigned: None,
+        },
     }
 }
 
@@ -973,8 +988,12 @@ fn resigned_copy_notice(original: &std::path::Path, copy: &std::path::Path) -> S
 }
 
 /// Apply a launch's `--resign` (replacing the program with a re-signed copy) and return its
-/// `--stop-at-main`; `false` for any other command.
-fn prepare_launch_options(command: &mut Commands, notices: &mut Notices) -> Result<bool, String>
+/// `--stop-at-main`; `false` for any other command. The copy's source map is the program's.
+fn prepare_launch_options(
+    command: &mut Commands,
+    notices: &mut Notices,
+    source_maps: &mut SourceMaps,
+) -> Result<bool, String>
 {
     match command {
         Commands::Launch { line, launch, .. }
@@ -983,6 +1002,7 @@ fn prepare_launch_options(command: &mut Commands, notices: &mut Notices) -> Resu
         } => {
             if let Some((original, copy)) = launch.resign_program(&mut line.program)? {
                 notices.push(resigned_copy_notice(&original, &copy));
+                source_maps.resigned = Some((copy, original));
             }
             Ok(launch.stop_at_main)
         }
@@ -1096,6 +1116,7 @@ fn run_tui_command(
     terminals: bool,
     loaded: &config::Loaded,
     options: TuiOptions,
+    defaults: &SessionDefaults,
     mut notices: Notices,
 ) -> ExitCode
 {
@@ -1105,13 +1126,18 @@ fn run_tui_command(
         return ExitCode::FAILURE;
     }
     *logging = logs.start(Some(&mut notices));
-    run_tui_launcher(loaded, options, notices)
+    run_tui_launcher(loaded, options, defaults, notices)
 }
 
 /// Run `ferros tui`: open the launch dialog / attach process picker, then hand off the
 /// started session and terminal directly to the debugging TUI, which logs `notices` in its
 /// Console. Closing the launcher without a session prints them on stderr instead.
-fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: Notices) -> ExitCode
+fn run_tui_launcher(
+    loaded: &config::Loaded,
+    options: TuiOptions,
+    defaults: &SessionDefaults,
+    mut notices: Notices,
+) -> ExitCode
 {
     let history = config::history(
         std::env::var_os("FERROS_HISTORY"),
@@ -1133,7 +1159,6 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: N
         program_input: false,
         notices: Vec::new(),
     };
-    let defaults = session_defaults(&loaded.config);
     let recent_path = loaded
         .path
         .as_ref()
@@ -1180,7 +1205,7 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: N
 }
 
 /// Start a target chosen in `ferros tui`'s launcher dialog.
-fn start_launcher_choice(choice: tui::launcher::Choice, defaults: SessionDefaults) -> tui::launcher::StartResult
+fn start_launcher_choice(choice: tui::launcher::Choice, mut defaults: SessionDefaults) -> tui::launcher::StartResult
 {
     let mut notices = Vec::new();
     let (target, capture) = match choice {
@@ -1190,6 +1215,7 @@ fn start_launcher_choice(choice: tui::launcher::Choice, defaults: SessionDefault
                 let copy = platform::resigned_copy(&original)
                     .map_err(|error| format!("re-signed copy of {}: {error}", req.program.display()))?;
                 notices.push(resigned_copy_notice(&original, &copy));
+                defaults.source_maps.resigned = Some((copy.clone(), original));
                 copy
             } else {
                 original
@@ -1227,10 +1253,15 @@ fn start_launcher_choice(choice: tui::launcher::Choice, defaults: SessionDefault
 }
 
 /// Run `ferros dap` with file logging (stdout carries only DAP messages).
-fn run_dap(logging: &mut Option<ferros_utils::LoggingSession>, logs: &LogSetup, port: Option<u16>) -> ExitCode
+fn run_dap(
+    logging: &mut Option<ferros_utils::LoggingSession>,
+    logs: &LogSetup,
+    port: Option<u16>,
+    maps: SourceMaps,
+) -> ExitCode
 {
     *logging = logs.start(Some(&mut Notices::new(false)));
-    match dap::run(port) {
+    match dap::run(port, maps) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: ferros dap: {error}");

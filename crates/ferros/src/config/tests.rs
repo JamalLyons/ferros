@@ -139,7 +139,7 @@ fn errors_name_the_full_key_path()
 {
     assert_eq!(
         errors("[colours]\nerror = 'red'\n"),
-        ["colours: unknown key; the top-level keys are default_ui, tui, log, repl, launch, session, values"]
+        ["colours: unknown key; the top-level keys are default_ui, tui, log, repl, launch, session, values, source"]
     );
     let tui = errors("[tui]\nlayuot = 'wide'\n");
     assert_eq!(tui.len(), 1);
@@ -480,6 +480,36 @@ fn the_reference_page_example_is_a_valid_file_that_sets_every_key()
     }
 }
 
+/// `[source.map]` takes the start of a path and a directory, absolute or under `~`; a wrong
+/// one is named in full and resets only `[source]`.
+#[test]
+#[cfg(not(windows))]
+fn source_map_reads_prefixes_and_directories()
+{
+    let config = parse_ok("[source.map]\n\".\" = \"~/app\"\n\"/build/dep\" = \"/src/dep\"\n");
+    let map: Vec<_> = config
+        .source
+        .map
+        .iter()
+        .map(|prefix| (&*prefix.from, prefix.to.clone()))
+        .collect();
+    assert_eq!(map, [(".", format!("{HOME}/app")), ("/build/dep", "/src/dep".to_owned())]);
+
+    let (config, errors) = parse(
+        "[source.map]\n\".\" = \"app\"\n\"\" = \"/x\"\n\"/a\" = 1\n[values]\nmax_depth = 2\n",
+        Some(Path::new(HOME)),
+    );
+    assert_eq!((config.source, config.values.max_depth), (Source::default(), Some(2)));
+    assert_eq!(
+        errors,
+        [
+            "source.map.\".\": 'app' is relative: use an absolute path or one that starts with ~/",
+            "source.map.\"\": the start of a path cannot be empty; \".\" is every relative path",
+            "source.map.\"/a\": expected a path (a string), found integer",
+        ]
+    );
+}
+
 /// `[session.signals]` takes names and numbers; a wrong name or action is named in full and
 /// resets only `[session]`.
 #[test]
@@ -559,7 +589,7 @@ fn config_template_sets_nothing_and_names_every_key()
     for key in keys() {
         let name = key.rsplit('.').next().expect("key name");
         let header = key.rsplit_once('.').map(|(table, _)| format!("[{table}]"));
-        let named = matches!(name, "keys" | "theme" | "signals") && cli::TEMPLATE.contains(&format!("[{key}]"))
+        let named = matches!(name, "keys" | "theme" | "signals" | "map") && cli::TEMPLATE.contains(&format!("[{key}]"))
             || cli::TEMPLATE.contains(&format!("# {name} = "));
         assert!(named, "template is missing `{key}`");
         if let Some(header) = header {
@@ -637,7 +667,7 @@ fn config_check_reports_each_key_error_and_fails()
         err,
         format!(
             "error: config {}:\n  colours: unknown key; the top-level keys are default_ui, tui, log, repl, launch, \
-             session, values\n  values.max_depth: 0 is out of range: use 1 or more\n",
+             session, values, source\n  values.max_depth: 0 is out of range: use 1 or more\n",
             file.display()
         )
     );

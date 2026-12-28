@@ -32,7 +32,8 @@ use ferros_core::types::{
 };
 use ferros_core::values::{FormatOptions, LogMessage, Path, Query, QueryOutput, ValueCondition, ValueHandle, ValueNode};
 use ferros_core::{
-    AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication,
+    AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, FunctionSymbol, SourceFile, SourceMap,
+    SourceMapFinder, Symbolication,
 };
 
 #[cfg(any(test, feature = "test-util"))]
@@ -111,6 +112,12 @@ pub struct ControllerOptions
     /// ([`Session::set_step_filter`]); [`Request::SetStepFilter`] changes it later.
     /// Default [`StepFilter::Std`].
     pub step_filter: StepFilter,
+    /// Finds, for each image the program loads, the way from the source paths its build
+    /// recorded to the files on this machine, set on the session when the controller spawns
+    /// ([`Session::set_source_maps`]). With one, a stop whose source is still not found has a
+    /// [`NoticeCode::SourceNotFound`](crate::NoticeCode::SourceNotFound). Default none: every
+    /// path is as the build recorded it.
+    pub source_maps: Option<Arc<SourceMapFinder>>,
 }
 
 /// What a [`Controller`] does with a breakpoint edit (set, delete, enable, disable, a
@@ -147,6 +154,7 @@ impl fmt::Debug for ControllerOptions
             .field("step_edits", &self.step_edits)
             .field("format", &self.format)
             .field("step_filter", &self.step_filter)
+            .field("source_maps", &self.source_maps.as_ref().map(|_| ".."))
             .finish()
     }
 }
@@ -164,6 +172,7 @@ impl Default for ControllerOptions
             step_edits: StepEditPolicy::Hold,
             format: FormatOptions::default(),
             step_filter: StepFilter::Std,
+            source_maps: None,
         }
     }
 }
@@ -246,6 +255,14 @@ impl ControllerOptions
     pub fn step_filter(mut self, filter: StepFilter) -> Self
     {
         self.step_filter = filter;
+        self
+    }
+
+    /// Set [`source_maps`](Self::source_maps) to `finder`.
+    #[must_use]
+    pub fn source_maps(mut self, finder: impl Fn(&std::path::Path) -> SourceMap + Send + Sync + 'static) -> Self
+    {
+        self.source_maps = Some(Arc::new(finder));
         self
     }
 }

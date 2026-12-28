@@ -21,6 +21,7 @@
 use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-util"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,7 @@ use ferros_core::session::{
 use ferros_core::values::FormatOptions;
 
 use super::events::EventSender;
-use super::notices::{self, Compiler, Notices};
+use super::notices::{self, Compiler, MissingSources, Notices};
 use super::observe::Observer;
 use super::stdio::{OutputStream, Readers};
 use super::{
@@ -124,6 +125,8 @@ pub(super) struct Worker
     notices: Notices,
     /// The warning about the program's compiler, once per process.
     compiler: Compiler,
+    /// The source files not found, each said once per process.
+    missing_sources: MissingSources,
     /// Test-only seam: force spawning the reader thread for this stream to fail.
     #[cfg(any(test, feature = "test-util"))]
     fail_reader_spawn: Option<OutputStream>,
@@ -150,6 +153,9 @@ impl Worker
     {
         let mut session = session;
         session.set_step_filter(options.step_filter);
+        if let Some(finder) = &options.source_maps {
+            session.set_source_maps(Arc::clone(finder));
+        }
         Self {
             session,
             options,
@@ -179,6 +185,7 @@ impl Worker
             observer: Observer::new(),
             notices: Notices::default(),
             compiler: Compiler::default(),
+            missing_sources: MissingSources::default(),
             #[cfg(any(test, feature = "test-util"))]
             fail_reader_spawn,
         }
@@ -518,9 +525,11 @@ impl Worker
         }
         if !event.is_terminal() {
             details.notices.clone_from(&self.notices.stop);
-            details
-                .notices
-                .extend(code.and_then(|code| notices::source_stale(&self.session, &details.position, code)));
+            if let Some(code) = code {
+                let stale = notices::source_stale(&self.session, &details.position, code);
+                let missing = self.missing_sources.at_stop(&self.session, &details.position, code);
+                details.notices.extend(stale.into_iter().chain(missing));
+            }
             details.notices.extend(self.compiler.at_stop(&mut self.session));
         }
         details
@@ -923,6 +932,7 @@ impl Worker
         self.clear_run();
         self.observer.on_start();
         self.compiler = Compiler::default();
+        self.missing_sources = MissingSources::default();
         Ok(Response::Started(pid))
     }
 

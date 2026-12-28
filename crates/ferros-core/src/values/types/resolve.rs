@@ -88,6 +88,7 @@ impl TypeTable
         Self {
             dwarf,
             endian,
+            sources: Arc::default(),
             units,
             names,
             by_name,
@@ -558,6 +559,9 @@ impl TypeTable
                             // A malformed declaration file loses the location, not the enum.
                             if source.is_none() {
                                 source = decl_location(&self.dwarf, &unit.unit, field).ok().flatten();
+                                if let Some(location) = &mut source {
+                                    location.file = self.sources.local(std::mem::take(&mut location.file));
+                                }
                             }
                         }
                     }

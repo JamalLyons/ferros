@@ -69,7 +69,7 @@ use std::sync::Arc;
 use super::Session;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::functions::normalized_path;
-use crate::symbols::lines::absolute_match;
+use crate::symbols::lines::{AbsoluteMatch, absolute_match};
 use crate::symbols::{BinaryImage, LineAddresses, SourceLookupError, SymbolFrame};
 use crate::types::Address;
 use crate::types::origin::{is_dependency_source, normalize_path};
@@ -508,7 +508,9 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
     }
     // Issue #1451: across images too, an absolute path takes its closest match.
     if file.starts_with('/') {
-        let closest = paths.iter().max_by_key(|path| absolute_match(file, path)).cloned();
+        // An image matches a path that does not match by its text through its source map.
+        let closeness = |path: &&String| absolute_match(file, path).unwrap_or(AbsoluteMatch::SameFile);
+        let closest = paths.iter().max_by_key(closeness).cloned();
         paths.retain(|path| Some(path) == closest.as_ref());
     }
     // Issue #772: across images too, the program's own files win over dependency sources.

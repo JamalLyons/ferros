@@ -75,6 +75,14 @@ pub const TEMPLATE: &str = r#"# Ferros config file. Every key is optional; a key
 # max_depth = 8
 # Children of an aggregate shown (1 or more).
 # max_elements = 16
+
+[source]
+
+[source.map]
+# Where the source files are of a program built with replaced paths (Cargo's trim-paths) that
+# has no .trim-paths.json beside it: the start of the recorded paths = a directory, as
+# --source-map does. "." is the start of every relative path. Applies to every program.
+# "/build/app" = "~/work/app"
 "#;
 
 /// The message when neither `XDG_CONFIG_HOME` nor `HOME` names a directory.

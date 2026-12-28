@@ -50,7 +50,7 @@
 //!
 //! - `---- Types ----`: `TAB_WIDTH`, `HELP`, `Place`, `SourcePane`.
 //! - `---- Pane ----`: `SourcePane`'s drawing, keys and clicks, and its `Pane` impl.
-//! - `---- Paths ----`: `roots`, `display_path`, `frame_image_modified`, `image_at`, `newer_than`.
+//! - `---- Paths ----`: `roots`, `program_roots`, `display_path`, `frame_image_modified`, `image_at`, `newer_than`.
 //! - `---- Gutter ----`: `gutter_marks`, `mark_rank`, `same_file`, `digits`, `is_rust`.
 //! - `---- Text ----`: `cell_width`, `fit`, `paint`, `push_piece`, `push_shown`, `spans`.
 //! - `---- Search ----`: `tests`, then `SourcePane`'s `Searchable` impl.
@@ -722,15 +722,21 @@ impl Pane for SourcePane
 /// attached program's path is the main executable in the image list.
 pub fn roots(model: &Model) -> Vec<PathBuf>
 {
+    program_roots(model.status.as_ref().and_then(|status| status.target.as_ref()), &model.images)
+}
+
+/// [`roots`] of the program `target`, whose loaded images are `images`.
+pub fn program_roots(target: Option<&Target>, images: &[LoadedImage]) -> Vec<PathBuf>
+{
     let mut roots = Vec::new();
-    let program = match model.status.as_ref().and_then(|status| status.target.as_ref()) {
+    let program = match target {
         Some(Target::Launch(spec)) => {
             if let Some(cwd) = &spec.cwd {
                 roots.push(cwd.clone());
             }
             spec.program.as_path()
         }
-        Some(Target::Attach(_)) => match model.images.iter().find(|image| image.role == ImageRole::MainExecutable) {
+        Some(Target::Attach(_)) => match images.iter().find(|image| image.role == ImageRole::MainExecutable) {
             Some(image) => image.path.as_path(),
             None => return roots,
         },

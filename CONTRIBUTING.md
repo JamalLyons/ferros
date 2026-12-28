@@ -33,7 +33,7 @@ You need a Mac with Apple Silicon to debug real programs. Most of the engine als
 
 Install:
 
-- **Rust** through [rustup](https://www.rust-lang.org/tools/install). The repository pins Rust 1.100.0 with `clippy` and `rust-analyzer` in [`rust-toolchain.toml`](./rust-toolchain.toml), so rustup selects it for you. Formatting also needs a nightly toolchain with `rustfmt` (`just install-nightly` installs it).
+- **Rust** through [rustup](https://www.rust-lang.org/tools/install). The repository pins Rust 1.100.0 with `clippy` and `rust-analyzer` in [`rust-toolchain.toml`](./rust-toolchain.toml), so rustup selects it for you. The `just` recipes also select it when Homebrew's `cargo` comes first in `PATH` (see [Which Rust the recipes use](#which-rust-the-recipes-use)). Formatting also needs a nightly toolchain with `rustfmt` (`just install-nightly` installs it).
 - **[Git](https://git-scm.com/)** and the **Xcode command-line tools**.
 - **[`just`](https://github.com/casey/just)**, the task runner: `brew install just`.
 - **[`cargo-nextest`](https://nexte.st)**, the test runner: `brew install cargo-nextest`.
@@ -403,6 +403,16 @@ Contributors and agents often work in several git worktrees at once. [Worktrunk]
 - **Keeping the clone source warm (optional):** After updating `trunk` in the primary checkout and before creating new worktrees, run `just warm-seed` in the primary checkout. It pre-builds the unit test targets, `ferros-tests` (with `--no-run`), the signed `ferros` binary, and the rustdoc JSON a `ferros-lints` test reads (45 CPU-s when cold) at `nice -n 10`. On macOS it then runs every test once to record a map for `just test-affected`, if the code changed since the last one (1.5 to 3 minutes; `FERROS_WARM_SEED_MAP=0` leaves it out). New worktrees cloned from a warm primary `target/` reuse the compiled registry dependencies, avoiding a cold dependency build (over 120 CPU-s saved vs an empty `target/`; workspace crates and `build.rs` scripts still rebuild with the new worktree's paths, which is expected).
 - `wt merge` rebases, then runs the pre-PR checks as its `pre-merge` hook. `wt hook pre-merge` runs them on their own.
 - `wt remove` kills the worktree's leaked fixtures (`pre-remove`) before deleting it.
+
+### Which Rust the recipes use
+
+Homebrew's `cargo` and `rustc` ignore `rust-toolchain.toml`, so with `/opt/homebrew/bin` first in `PATH` a bare `cargo test` uses Homebrew's Rust, not the pinned one. The `just` recipes that build or test do not: they read the version from `rust-toolchain.toml`, ask rustup for that toolchain's `bin` folder, put it first in `PATH` and export `RUSTUP_TOOLCHAIN`. Everything a recipe starts then gets the same compiler: Cargo, nextest, and the `cargo` or `rustc` that tests run by name.
+
+- A recipe prints one line naming the toolchain when it is not the pinned one: rustup is missing, the pinned version is not installed (`rustup toolchain install <version> --profile minimal`; nothing is installed for you), or you chose another on purpose.
+- To use another toolchain on purpose, set `FERROS_TOOLCHAIN` to a rustup toolchain name: `FERROS_TOOLCHAIN=beta just test`. It must be installed. `just test-values`, `just corpus`, `just generated-check --toolchain` and the fuzz recipe take their own toolchain and are unaffected.
+- CI is unchanged.
+- Outside `just`, use `cargo +<version>` or run in a shell where rustup's `cargo` comes first. Nothing here changes or removes Homebrew's Rust or your shell setup.
+- Tests that run `cargo` or `rustc` (`crates/ferros-tests`) take the choice from `PATH` and `RUSTUP_TOOLCHAIN`; a helper that builds in a temporary folder has no `rust-toolchain.toml` there, so it depends on `RUSTUP_TOOLCHAIN`. Do not hard-code a version in a test.
 
 <a id="compile-permits"></a>
 ### Compile permits

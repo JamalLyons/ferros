@@ -120,8 +120,9 @@ fn shared_trait_objects_print()
 
 /// Two versions of a crate have types of one name and size, and only the debug info of one
 /// describes them (issue #1505): the other's values never print as this one's. The same goes
-/// for two types of one function (`old_local`). The program has functions that mention both
-/// versions, and the crate can have a name of the standard library's.
+/// for two types of one function (`old_local`). The program has a function
+/// that mentions the other crate, next to a type parameter that is this one's type, and the
+/// crate can have a name of the standard library's.
 #[test]
 fn a_type_of_another_crate_version_is_not_taken()
 {
@@ -162,6 +163,7 @@ fn a_type_of_another_crate_version_is_not_taken()
     let _ = transcript::ferros_bin();
     harness::run(|t| {
         for &(krate, level) in BUILDS {
+            let which = format!("{krate} at debuginfo={level}");
             let built = TwoVersions::build_named(t, krate, level);
             let break_at = format!("break {}", built.location("main.rs", "made"));
             let prints: Vec<_> = OLD.iter().chain(NEW).map(|(name, _)| format!("print {name}")).collect();
@@ -187,13 +189,12 @@ fn a_type_of_another_crate_version_is_not_taken()
                     // The counts are known, the type is not.
                     let counts = expected.find(") ").map_or("", |end| &expected[..end + 2]);
                     let start = format!("{counts}dyn {{ data: 0x");
-                    let printed = format!("{krate}, debuginfo={level}: {name} = {value}");
-                    assert!(value.starts_with(&start), "{printed}");
+                    assert!(value.starts_with(&start), "{name} in {which}: {value}");
                 }
             }
             for &(name, expected) in NEW {
                 let expected = format!("{expected} (type inferred from vtable methods)");
-                assert_eq!(printed(name), expected, "{krate}, debuginfo={level}: {name}");
+                assert_eq!(printed(name), expected, "{name} in {which}");
             }
         }
     });

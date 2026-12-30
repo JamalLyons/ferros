@@ -125,6 +125,15 @@ fn shared_trait_objects_print()
 #[test]
 fn a_type_of_another_crate_version_is_not_taken()
 {
+    /// The name of the crate, and how much debug information `old` has.
+    const BUILDS: &[(&str, &str)] = &[
+        ("quiet", "1"),
+        ("quiet", "line-tables-only"),
+        ("quiet", "2"),
+        ("alloc", "1"),
+        ("core", "line-tables-only"),
+        ("std", "1"),
+    ];
     const OLD: &[(&str, &str)] = &[
         ("old_ref", "Q { int: 41 }"),
         ("old_box", "Q { int: 41 }"),
@@ -152,14 +161,7 @@ fn a_type_of_another_crate_version_is_not_taken()
     ];
     let _ = transcript::ferros_bin();
     harness::run(|t| {
-        for (krate, level) in [
-            ("quiet", "1"),
-            ("quiet", "line-tables-only"),
-            ("quiet", "2"),
-            ("alloc", "1"),
-            ("core", "line-tables-only"),
-            ("std", "1"),
-        ] {
+        for &(krate, level) in BUILDS {
             let built = TwoVersions::build_named(t, krate, level);
             let break_at = format!("break {}", built.location("main.rs", "made"));
             let prints: Vec<_> = OLD.iter().chain(NEW).map(|(name, _)| format!("print {name}")).collect();
@@ -185,7 +187,8 @@ fn a_type_of_another_crate_version_is_not_taken()
                     // The counts are known, the type is not.
                     let counts = expected.find(") ").map_or("", |end| &expected[..end + 2]);
                     let start = format!("{counts}dyn {{ data: 0x");
-                    assert!(value.starts_with(&start), "{krate}, debuginfo={level}: {name} = {value}");
+                    let printed = format!("{krate}, debuginfo={level}: {name} = {value}");
+                    assert!(value.starts_with(&start), "{printed}");
                 }
             }
             for &(name, expected) in NEW {

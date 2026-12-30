@@ -292,7 +292,7 @@ impl SourcePaths
 }
 
 #[cfg(test)]
-mod tests
+pub(super) mod tests
 {
     use super::*;
 
@@ -380,22 +380,35 @@ mod tests
     }
 
     /// A new directory under the system's temporary one, removed when dropped.
-    struct Scratch(PathBuf);
+    pub(crate) struct Scratch(PathBuf);
 
     impl Scratch
     {
-        fn new(name: &str) -> Self
+        pub(crate) fn new(name: &str) -> Self
         {
             let path = std::env::temp_dir().join(format!("ferros-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&path).expect("create a scratch directory");
             Self(path.canonicalize().expect("resolve it"))
         }
 
-        fn directory(&self, name: &str) -> String
+        pub(crate) fn path(&self, name: &str) -> String
         {
-            let path = self.0.join(name);
-            std::fs::create_dir_all(&path).expect("create a directory");
-            path.to_str().expect("UTF-8 path").to_owned()
+            self.0.join(name).to_str().expect("UTF-8 path").to_owned()
+        }
+
+        /// Create the directory `name`, and an empty file `file` in it.
+        pub(crate) fn file(&self, name: &str, file: &str)
+        {
+            let directory = self.0.join(name);
+            std::fs::create_dir_all(&directory).expect("create a directory");
+            std::fs::write(directory.join(file), "").expect("create a file");
+        }
+
+        /// Make `link` a symbolic link to `target`.
+        #[expect(deprecated, reason = "the crate names no operating system's own function")]
+        pub(crate) fn link(&self, target: &str, link: &str)
+        {
+            std::fs::soft_link(self.0.join(target), self.0.join(link)).expect("create a link");
         }
     }
 
@@ -413,8 +426,9 @@ mod tests
     fn parent_components_are_resolved_where_their_directories_exist()
     {
         let scratch = Scratch::new("parents");
-        let (root, _) = (scratch.directory(""), scratch.directory("app/src/deep"));
-        let root = root.trim_end_matches('/');
+        scratch.file("app/src/deep", "x.rs");
+        let root = scratch.path("app");
+        let root = root.strip_suffix("/app").expect("the scratch directory");
         let paths = SourcePaths::default();
         let resolved = |path: &str| paths.resolved(path.to_owned());
         for (recorded, expected) in [
@@ -439,5 +453,39 @@ mod tests
             assert_eq!(resolved(path), path);
         }
         assert_eq!(resolved("/../x.rs"), "/x.rs");
+    }
+
+    /// Issue #1545: `..` after a symbolic link leaves the directory the link leads to, not the
+    /// one that holds the link. A link that `..` does not leave stays in the path. What a path
+    /// led to first is what it means for the rest of the session.
+    #[test]
+    fn a_parent_component_after_a_symbolic_link_follows_it()
+    {
+        let scratch = Scratch::new("parent-links");
+        scratch.file("app", "x.rs");
+        scratch.file("deep/directory", "y.rs");
+        scratch.file("deep", "x.rs");
+        scratch.link("deep/directory", "app/link");
+        scratch.link("app", "alias");
+        let paths = SourcePaths::default();
+        let resolved = |path: &str| paths.resolved(scratch.path(path));
+        assert_eq!(resolved("app/link/../x.rs"), scratch.path("deep/x.rs"));
+        assert_eq!(resolved("app/link/../../app/x.rs"), scratch.path("app/x.rs"));
+        assert_eq!(resolved("app/link/../directory/../x.rs"), scratch.path("deep/x.rs"));
+        assert_eq!(
+            resolved("alias/new/../x.rs"),
+            scratch.path("alias/new/../x.rs"),
+            "no such directory"
+        );
+        std::fs::create_dir(scratch.path("app/new")).expect("create a directory");
+        assert_eq!(resolved("alias/new/../x.rs"), scratch.path("alias/new/../x.rs"), "asked once");
+        assert_eq!(
+            resolved("alias/./new/deep/../../x.rs"),
+            scratch.path("alias/./new/deep/../../x.rs")
+        );
+        assert_eq!(
+            SourcePaths::default().resolved(scratch.path("alias/new/../x.rs")),
+            scratch.path("alias/x.rs")
+        );
     }
 }

@@ -29,6 +29,8 @@ pub mod missed_caller;
 #[cfg(target_os = "macos")]
 pub mod newer_compiler;
 #[cfg(target_os = "macos")]
+pub mod parent_paths;
+#[cfg(target_os = "macos")]
 pub mod relative_paths;
 pub mod scratch;
 #[cfg(target_os = "macos")]

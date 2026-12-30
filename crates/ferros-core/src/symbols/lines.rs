@@ -1521,6 +1521,7 @@ pub(crate) mod synthetic
 #[cfg(test)]
 mod tests
 {
+    use super::super::source_map::tests::Scratch;
     use super::synthetic::{TestUnit, write};
     use super::*;
 
@@ -1749,6 +1750,37 @@ mod tests
         );
         assert_eq!(lines.unresolved_like(plain), Some(recorded));
         assert_eq!(lines.unresolved_like("/no/such/directory/lib.rs"), None);
+    }
+
+    /// Issue #1545: an absolute path finds a file recorded under another name of it, before a
+    /// shorter relative path that also fits. A file recorded under two such names is ambiguous,
+    /// not half found; each recorded name is exact. Another file with the same name is not it.
+    #[test]
+    fn an_absolute_path_finds_the_same_file_under_another_name()
+    {
+        let scratch = Scratch::new("same-file");
+        scratch.file("real", "x.rs");
+        scratch.file("other", "x.rs");
+        for link in ["one", "two"] {
+            scratch.link("real", link);
+        }
+        let (real, one, two) = (scratch.path("real/x.rs"), scratch.path("one/x.rs"), scratch.path("two/x.rs"));
+        let sources = SourcePaths::default();
+        let files = index(&["real/x.rs", &scratch.path("other/x.rs"), &one]);
+        assert_eq!(files.resolve_file(&real, &sources), Ok(2));
+        assert_eq!(files.resolve_file(&two, &sources), Ok(2));
+        assert_eq!(files.resolve_file(&scratch.path("gone/real/x.rs"), &sources), Ok(0));
+
+        let files = index(&[&one, &two]);
+        assert_eq!(files.resolve_file(&one, &sources), Ok(0));
+        assert_eq!(files.resolve_file(&two, &sources), Ok(1));
+        assert_eq!(
+            files.resolve_file(&real, &sources),
+            Err(SourceLookupError::AmbiguousFile {
+                query: real,
+                candidates: vec![one, two],
+            })
+        );
     }
 
     /// Issue #1451: an absolute path matches the relative path a remapped build records.

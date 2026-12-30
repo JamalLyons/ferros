@@ -55,6 +55,7 @@ mod no_debug_info;
 mod non_ascii_input;
 mod non_local_exits;
 mod panics;
+mod parent_paths;
 mod process_group;
 mod process_list;
 mod recording;

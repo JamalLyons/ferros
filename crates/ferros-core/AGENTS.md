@@ -37,6 +37,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `exits.rs`: non-local exits for step-out (`TargetRuntime`).
 - `passed_signals.rs`: signals passed on without a stop (`Session::set_signal_pass`): taking the stop, delivering the signal, running on.
 - `stale_traps.rs`: late breakpoint stops of traps the session removed: dropping them in `backend_wait` and letting the interrupted run go on (issue #1498).
+- `arrivals.rs`: which threads at a breakpoint have hit it and are stepped over it, and which another stop left there before the trap ran, so that they still hit it (issue #1515).
 - `late_steps.rs`: late completions of instruction steps another stop ended: dropping them in `backend_wait` the same way (issue #1514).
 - `replaced_program.rs`: the process replaced its program (`StopEvent::Exec`): forgetting the old one without writing to the new one, also in the middle of a step.
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).

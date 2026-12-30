@@ -128,6 +128,12 @@ pub(super) struct Watches
 
 impl Watches
 {
+    /// Whether a thread is being stepped over a watched access.
+    pub(super) fn is_stepping(&self) -> bool
+    {
+        self.step.is_some()
+    }
+
     fn hardware(&self) -> Vec<HardwareWatchpoint>
     {
         self.entries

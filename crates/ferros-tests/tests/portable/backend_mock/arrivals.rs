@@ -18,6 +18,8 @@ use crate::backend_mock::stale_return_traps::PEER;
 /// The breakpoint: the second line, one instruction after `THREAD`'s start.
 const AT: Address = LINES[1];
 
+const ARRIVALS: &[&str] = &["interrupted continue", "interrupted next", "stepi", "signal"];
+
 const COMMANDS: &[&str] = &["continue", "next", "next over a call", "step", "stepi", "finish"];
 
 fn hit(thread: ThreadId) -> StopEvent
@@ -107,7 +109,7 @@ fn assert_runs_on(mock: &MockBackend, session: &mut Session, id: LogicalBreakpoi
 fn a_breakpoint_another_stop_beat_is_hit_once_by_the_next_command()
 {
     for hardware in [false, true] {
-        for how in ["interrupted continue", "interrupted next", "stepi", "signal"] {
+        for &how in ARRIVALS {
             for &command in COMMANDS {
                 let case = format!("{how}, then {command}, hardware: {hardware}");
                 let (mock, mut session, _files) = program();
@@ -147,7 +149,7 @@ fn a_reported_hit_is_never_reported_again()
         signal: 30,
     };
     for hardware in [false, true] {
-        for cut in [INTERRUPTED, peer_signal.clone()] {
+        for cut in [&INTERRUPTED, &peer_signal] {
             for &command in COMMANDS.iter().filter(|command| **command != "next over a call") {
                 let case = format!("{command} cut by {cut:?}, hardware: {hardware}");
                 let (mock, mut session, _files) = program();
@@ -193,9 +195,9 @@ fn a_reported_hit_whose_step_was_cut_short_runs_on()
             // Round again, and the interrupt is first this time.
             mock.script(MockStop::new(INTERRUPTED).set_pc(THREAD, AT).expect_resume(go()));
             mock.script(MockStop::new(hit(THREAD)).expect_resume(go()));
-            for expected in [INTERRUPTED, hit(THREAD)] {
+            for expected in [&INTERRUPTED, &hit(THREAD)] {
                 session.resume().expect("continue");
-                assert_eq!(session.wait(None).expect("wait"), Some(expected));
+                assert_eq!(session.wait(None).expect("wait").as_ref(), Some(expected));
             }
             assert_eq!(hits(&session, id), 3);
         }

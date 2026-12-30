@@ -201,10 +201,13 @@ impl Session
 {
     /// Whether a step in progress is a `step_instruction` of the caller's. The session's own
     /// steps are a source step's, those that follow a handler's exit, and those over a
-    /// breakpoint or a watched access, which are abandoned where their stop is judged.
+    /// watched access or, for a continue, over a breakpoint.
     pub(super) fn step_is_requested(&self) -> bool
     {
-        self.line_plan.is_none() && self.handler_exits.is_none()
+        self.line_plan.is_none()
+            && self.handler_exits.is_none()
+            && !self.watches.is_stepping()
+            && !self.steps_over_to_continue()
     }
 
     /// Whether `event`, just taken from the backend, is the completion of a step that is over,
@@ -249,7 +252,7 @@ impl Session
         if arch.pc(&self.backend.read_registers(thread)?) != start {
             return Ok(false);
         }
-        let instruction = self.backend.read_memory(start, arch.trap_instruction().len())?;
+        let instruction = self.backend.read_memory(start, arch.max_instruction_length())?;
         Ok(arch.decode_instruction(start, &instruction)?.branch_target != Some(start))
     }
 

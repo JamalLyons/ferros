@@ -88,6 +88,8 @@ stopped: step at <pc> (thread <tid>)
 
 or another stop, if one happened first.
 
+When a `stepi` ends on the address of a breakpoint, the breakpoint has not been hit yet: the next command stops there and counts the hit.
+
 `disassemble` (`dis`) lists the instructions from the selected frame's pc, `=>` on the next one to run, so you can see where each `stepi` goes; see [Disassembly](/docs/cli/#disassembly). In the [terminal UI](/docs/tui/keys/#disassembly), `i` steps one instruction, and a frame without source (or any frame after `D`) shows its instructions in the Source pane with `▶` on the pc.
 
 ## What other threads do while you step

@@ -112,6 +112,13 @@ impl Session
             .is_some_and(|plan| plan.current.thread == thread && plan.signal_return_sp.is_some())
     }
 
+    /// Whether a thread is being stepped over a breakpoint for a continue, not for a
+    /// `step_instruction`.
+    pub(super) fn steps_over_to_continue(&self) -> bool
+    {
+        self.step_plan.as_ref().is_some_and(|plan| plan.final_request.is_some())
+    }
+
     /// The breakpoint `thread` must be stepped over to go on from its pc. `None` when it is at
     /// none, or has yet to hit the one it is at (see `arrivals`).
     fn breakpoint_at_pc(&mut self, thread: ThreadId) -> Result<Option<StepSite>>

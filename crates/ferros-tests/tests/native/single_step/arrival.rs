@@ -12,12 +12,14 @@ use super::helpers::*;
 use super::late_step::interrupt_a_step;
 use super::late_trap::{Release, first_of_two_calls, interrupt, run_to, wait_until};
 
+const COMMANDS: &[&str] = &["continue", "next", "step", "stepi", "finish"];
+
 /// The step that brings the thread to the breakpoint is interrupted, with its completion held
 /// back, so the thread is at the trap and has not run it. Each case has a process of its own.
 fn next_command_reports_the_hit(hardware: bool)
 {
     harness::run(move |t| {
-        for command in ["continue", "next", "step", "stepi", "finish"] {
+        for &command in COMMANDS {
             let case = format!("{command}, hardware: {hardware}");
             let fixture = fixture!("hot_loop");
             let debugger = MacOSBackend::new().expect("backend");
@@ -113,7 +115,7 @@ struct Count
 /// so at every hit its count says how many hits there must have been.
 fn count_hits(hardware: bool, duration: Duration) -> Count
 {
-    let (send, receive) = std::sync::mpsc::channel();
+    let (sender, receiver) = std::sync::mpsc::channel();
     harness::run_with_timeout(duration + Duration::from_secs(30), move |t| {
         let fixture = fixture!("hot_loop");
         let mut d = t.launch_with_args(&fixture, &[&THREADS.to_string(), "--code-writes"]);
@@ -138,7 +140,7 @@ fn count_hits(hardware: bool, duration: Duration) -> Count
 
         let mut count = Count::default();
         // The first hit of each thread says where its count starts.
-        let mut expected = [None; THREADS];
+        let mut expected = vec![None; THREADS];
         let mut other = None;
         let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
         let deadline = Instant::now() + duration;
@@ -177,9 +179,9 @@ fn count_hits(hardware: bool, duration: Duration) -> Count
             }
         }
         assert!(expected.iter().all(Option::is_some), "a thread never hit: {expected:?}");
-        send.send(count).expect("the test waits");
+        sender.send(count).expect("the test waits");
     });
-    receive.recv().expect("a count")
+    receiver.recv().expect("a count")
 }
 
 #[test]

@@ -60,7 +60,9 @@
 //!    later of the hint's start and the nearest DWARF function start (a table may merge
 //!    entries). The caller's `sp` is `sp` plus what the code allocated, and `x29`, `x30`,
 //!    `x19`-`x28` come from where it stored them,
-//!    else they still hold the caller's values.
+//!    else they still hold the caller's values. A slot that something else may have been
+//!    stored to since, or that is no longer in the function's stack, does not count: the value
+//!    is then unknown if the function has also written the register.
 //! 3. If neither is understood (a branch or call on the way, an instruction that is not
 //!    decoded, an unreadable word), the hint's rule above applies unchanged.
 //!

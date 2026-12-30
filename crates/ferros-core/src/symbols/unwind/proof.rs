@@ -53,12 +53,10 @@ impl<M: MemoryAccess> StackUnwinder<'_, M>
         })
     }
 
-    /// Whether the instructions show that a function can reach `pc` with something else than the
-    /// return address in the link register. `false` when they cannot be followed.
-    pub(super) fn changes_link_register(&self, pc: Address) -> bool
+    /// The paths through the function that contains `pc`. `None` when they cannot be followed.
+    pub(super) fn flow_around(&self, pc: Address) -> Option<Flow>
     {
-        let flow = self.function_of(pc).and_then(|function| self.flow(&function));
-        flow.is_some_and(|flow| flow.at(pc.value()).iter().any(|state| !state.lr))
+        self.function_of(pc).and_then(|function| self.flow(&function))
     }
 
     fn flow(&self, function: &FunctionRange) -> Option<Flow>

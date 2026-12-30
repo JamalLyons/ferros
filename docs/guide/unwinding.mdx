@@ -32,7 +32,7 @@ Images whose files could not be loaded, such as system libraries mapped only fro
 A hint cannot describe a function before its frame record is built or after the epilogue tears it down. For the innermost frame in those windows, Ferros decodes the instructions around the pc:
 
 - **Epilogue.** From the pc forward to the `ret`, it executes the instructions that move `sp` or reload registers. The registers at the `ret` are the caller's.
-- **Prologue.** Otherwise, from the function's start up to the pc, it adds up what the code allocated and where it stored `x29`, `x30`, `x19` to `x28`, and the low halves of `v8` to `v15`.
+- **Prologue.** Otherwise, from the function's start up to the pc, it adds up what the code allocated and where it stored `x29`, `x30`, `x19` to `x28`, and the low halves of `v8` to `v15`. A place that the function may have reused for something else since, or stack that it gave back, does not count, and a register that was only saved there is then unknown.
 - If neither is understood (a branch on the way, an undecoded instruction), the hint's rule applies unchanged.
 
 It recognizes the instructions that build and tear down a frame:

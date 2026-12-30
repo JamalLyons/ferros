@@ -313,6 +313,7 @@ _slot_caller:
 	stp	x0, x0, [sp]
 	bl	_reused_slots
 	bl	_released_slots
+	bl	_kept_in_registers
 	add	sp, sp, #16
 	ldp	x29, x30, [sp, #32]
 	ldp	x20, x19, [sp, #16]
@@ -367,6 +368,22 @@ _released_slots:
 	add	sp, sp, #32
 	br	x16
 6:	ret
+	.cfi_endproc
+
+	// Keeps d8 and x19 in other registers, which its unwind entry (0x02000000) cannot say.
+	.globl	_kept_in_registers
+	.p2align	2
+_kept_in_registers:
+	.cfi_startproc
+	fmov	d16, d8
+	mov	x17, x19
+	fmov	d8, #-16.0
+	mov	x19, #0x5151
+	nop
+	cbz	x0, 7f
+7:	fmov	d8, d16
+	mov	x19, x17
+	ret
 	.cfi_endproc
 
 	.section	__DATA,__mod_init_func,mod_init_funcs

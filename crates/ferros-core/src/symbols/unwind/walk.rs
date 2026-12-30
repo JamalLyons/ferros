@@ -5,6 +5,7 @@ use gimli::Register;
 
 use super::{ALL_GENERAL, Cursor, FRAME_POINTER, Hinted, LINK_REGISTER, MemoryAccess, StackUnwinder, UnwindStep};
 use crate::arch::Arm64;
+use crate::arch::arm64_flow::{Flow, preserved};
 use crate::arch::arm64_frame::{self, FrameRegisters as CodeRegisters};
 use crate::objfile::SavedRegisterSlots;
 use crate::runtime::{SignalContext, TrampolineFrame};
@@ -30,15 +31,28 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         next.sp = Address::new(cursor.regs.sp.value().checked_add(stack_size)?);
         // The innermost PC may be between stack allocation and the spill instructions.
         // Preserve only registers the hint says the leaf leaves untouched.
-        let unchanged = FRAME_POINTER | (self.arch.callee_saved_register_mask() & !saved.mask);
+        let mut known = cursor.known & (FRAME_POINTER | (self.arch.callee_saved_register_mask() & !saved.mask));
+        let mut vectors = cursor.vectors.without(saved.vector_mask);
+        // A leaf without stack can keep one of them in another register, which a hint cannot
+        // say, so what its instructions write is not the caller's either.
+        let flow = if stack_size == 0 {
+            self.flow_around(cursor.regs.pc)
+        } else {
+            None
+        };
+        if let Some(flow) = &flow {
+            known &= FRAME_POINTER | preserved(flow.written);
+            vectors.forget(flow.written_vectors);
+        }
+        let changes_link = |flow: &Flow| flow.at(cursor.regs.pc.value()).iter().any(|state| !state.lr);
         Some(UnwindStep {
             next,
-            known: cursor.known & unchanged,
-            vectors: cursor.vectors.without(saved.vector_mask),
+            known,
+            vectors,
             status: FrameStatus::CfiFallback,
             // Before the allocation, on a path that code_step cannot follow, `sp` is wrong. And
             // the linker gives a `naked` function this hint whatever it does with `x30`.
-            certain: stack_size == 0 && !self.changes_link_register(cursor.regs.pc),
+            certain: stack_size == 0 && !flow.as_ref().is_some_and(changes_link),
         })
     }
 

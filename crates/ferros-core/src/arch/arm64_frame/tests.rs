@@ -513,7 +513,8 @@ fn prologue_drops_a_save_slot_that_was_overwritten_or_released()
     let live = [Some(0x88), Some(0x99), Some(0x1919), Some(0)];
     let [s8, s9, s19, s20] = slots;
     let [l8, l9, _, l20] = live;
-    let cases: &[(&str, &[u32], [Option<u64>; 4])] = &[
+    type Case<'a> = (&'a str, &'a [u32], [Option<u64>; 4]);
+    let cases: &[Case<'_>] = &[
         ("nothing else", &[NOP], slots),
         ("registers written", &[LDP_D9_D8_X0, MOV_X19_1], slots),
         (

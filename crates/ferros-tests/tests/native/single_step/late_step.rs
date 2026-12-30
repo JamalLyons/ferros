@@ -29,6 +29,9 @@ enum Arrival
     Running,
 }
 
+/// Every command that lets the program run.
+const COMMANDS: &[&str] = &["continue", "run to a location", "next", "step", "stepi"];
+
 const ARRIVALS: [Arrival; 3] = [Arrival::Queued, Arrival::Refused, Arrival::Running];
 
 /// Start `step`, one instruction of `thread`, and interrupt it before its completion is
@@ -95,7 +98,7 @@ fn successor(d: &mut Session, pc: Address) -> Address
 /// `source`: the interrupted step is one of `next`'s, not the user's own.
 fn every_command_after_an_interrupted_step(source: bool)
 {
-    for command in ["continue", "run to a location", "next", "step", "stepi"] {
+    for &command in COMMANDS {
         harness::run(move |t| {
             for arrival in ARRIVALS {
                 let case = format!("{command}, completion {arrival:?}");

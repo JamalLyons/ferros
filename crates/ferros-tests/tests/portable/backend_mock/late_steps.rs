@@ -69,6 +69,18 @@ fn program() -> (MockBackend, Session, RemoveOnDrop)
     (mock, session, files)
 }
 
+/// Every command that lets the program run.
+const COMMANDS: &[&str] = &[
+    "continue",
+    "run to a location",
+    "finish",
+    "next over a call",
+    "step into a call",
+    "next",
+    "step",
+    "stepi",
+];
+
 /// When the completion of a step that is over comes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Arrival
@@ -120,7 +132,7 @@ fn interrupt_a_step(mock: &MockBackend, session: &mut Session, command: &str, qu
 /// `arrival` says, and require the command's own stop at its own place.
 fn assert_runs_past_the_late_step(mock: &MockBackend, session: &mut Session, command: &str, arrival: Arrival, case: &str)
 {
-    let step = ResumeRequest::step(THREAD);
+    let one = ResumeRequest::step(THREAD);
     let run = ResumeRequest::continue_all();
     let trap = |pc| StopEvent::Breakpoint { thread: THREAD, pc };
     if command.ends_with("call") {
@@ -139,14 +151,14 @@ fn assert_runs_past_the_late_step(mock: &MockBackend, session: &mut Session, com
         }
         "finish" => (run, trap(RETURN), RETURN, STEPPED),
         "next over a call" => (run, trap(LINES[2]), LINES[2], STEPPED),
-        "step into a call" => (step, STEPPED, LINES[3], STEPPED),
-        "next" | "step" | "stepi" => (step, STEPPED, LINES[2], STEPPED),
+        "step into a call" => (one, STEPPED, LINES[3], STEPPED),
+        "next" | "step" | "stepi" => (one, STEPPED, LINES[2], STEPPED),
         other => panic!("unknown command {other}"),
     };
     let late = MockStop::new(STEPPED);
     match arrival {
         Arrival::Queued => assert_eq!(mock.pending_len(), 1, "{case}"),
-        Arrival::Refused => mock.stop_before_next_resume([late]),
+        Arrival::Refused => mock.stop_before_next_resume(vec![late]),
         Arrival::Running => mock.script(late.expect_resume(request.clone())),
     }
     let mut stop = MockStop::new(event).expect_resume(request);
@@ -182,19 +194,9 @@ fn assert_runs_past_the_late_step(mock: &MockBackend, session: &mut Session, com
 #[test]
 fn a_late_step_completion_ends_no_later_command()
 {
-    let commands = [
-        "continue",
-        "run to a location",
-        "finish",
-        "next over a call",
-        "step into a call",
-        "next",
-        "step",
-        "stepi",
-    ];
     for interrupted in ["next", "stepi", "continue"] {
         for arrival in [Arrival::Queued, Arrival::Refused, Arrival::Running] {
-            for command in commands {
+            for &command in COMMANDS {
                 let case = format!("{interrupted} interrupted, then {command}, completion {arrival:?}");
                 let (mock, mut session, _files) = program();
                 interrupt_a_step(&mock, &mut session, interrupted, arrival == Arrival::Queued);
@@ -220,8 +222,9 @@ fn late_completions_of_two_threads_end_no_later_command()
         if arrival == Arrival::Refused {
             mock.stop_before_next_resume(late);
         } else {
-            late.into_iter()
-                .for_each(|stop| mock.script(stop.expect_resume(ResumeRequest::continue_all())));
+            for stop in late {
+                mock.script(stop.expect_resume(ResumeRequest::continue_all()));
+            }
         }
         mock.script(MockStop::new(INTERRUPTED).expect_resume(ResumeRequest::continue_all()));
         session.resume().expect("continue");
@@ -236,7 +239,7 @@ fn late_completions_of_two_threads_end_no_later_command()
 fn a_stop_that_comes_with_a_late_completion_is_reported()
 {
     let breakpoint = |thread, pc| StopEvent::Breakpoint { thread, pc };
-    for (event, at) in [
+    let events = vec![
         (breakpoint(THREAD, LINES[1]), Some(LINES[1])),
         (breakpoint(PEER, LINES[3]), Some(LINES[3])),
         (
@@ -254,7 +257,8 @@ fn a_stop_that_comes_with_a_late_completion_is_reported()
             None,
         ),
         (StopEvent::Exited { code: 3 }, None),
-    ] {
+    ];
+    for (event, at) in events {
         for arrival in [Arrival::Queued, Arrival::Refused, Arrival::Running] {
             let case = format!("{event:?}, completion {arrival:?}");
             let (mock, mut session, _files) = program();
@@ -269,8 +273,10 @@ fn a_stop_that_comes_with_a_late_completion_is_reported()
             let late = MockStop::new(STEPPED);
             match arrival {
                 Arrival::Queued => mock.script(MockStop::new(event.clone()).expect_resume(request)),
-                Arrival::Refused => mock.stop_before_next_resume([late, MockStop::new(event.clone())]),
-                Arrival::Running => mock.script_simultaneous([late.expect_resume(request), MockStop::new(event.clone())]),
+                Arrival::Refused => mock.stop_before_next_resume(vec![late, MockStop::new(event.clone())]),
+                Arrival::Running => {
+                    mock.script_simultaneous(vec![late.expect_resume(request), MockStop::new(event.clone())]);
+                }
             }
             session.resume().expect("continue");
             assert_eq!(session.wait(None).expect("wait"), Some(event.clone()), "{case}");
@@ -337,7 +343,8 @@ fn a_step_of_a_branch_to_itself_is_reported_after_an_interrupted_step()
 #[test]
 fn a_completion_queued_with_the_stop_is_returned_for_a_requested_step_only()
 {
-    for (command, queued) in [("stepi", Some(STEPPED)), ("next", None), ("continue", None)] {
+    for command in ["stepi", "next", "continue"] {
+        let queued = (command == "stepi").then_some(STEPPED);
         let (mock, mut session, _files) = program();
         interrupt_a_step(&mock, &mut session, command, true);
         let listed: Vec<StopEvent> = session
@@ -362,7 +369,7 @@ fn a_step_completion_behind_a_consumed_stop_is_reported()
     session
         .set_breakpoint_with_condition(BreakpointLocation::Address(LINES[3]), Some(HitCondition::Equal(9)))
         .expect("conditional breakpoint");
-    mock.script_simultaneous([
+    mock.script_simultaneous(vec![
         MockStop::new(StopEvent::Breakpoint {
             thread: PEER,
             pc: LINES[3],

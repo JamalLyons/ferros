@@ -388,6 +388,11 @@ impl Session
     /// within this call, and the run it cut short goes on. It is still returned when another
     /// enabled breakpoint or a trap of the program's own is at the address.
     ///
+    /// The same goes for the completion of an instruction step that an interrupt or another
+    /// stop ended: it does not end a later command. One that is queued with that stop is
+    /// returned by a call made before the next command, if the caller asked for the step
+    /// ([`step_instruction`](Self::step_instruction)).
+    ///
     /// Internal breakpoint step completions are consumed within this call. The timeout
     /// covers the whole sequence; a timeout leaves it running for the next `wait`.
     /// Other stops restore the trap and abandon the sequence; terminal events discard

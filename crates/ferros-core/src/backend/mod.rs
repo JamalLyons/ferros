@@ -69,6 +69,10 @@
 //! is consumed. No `SingleStep` or `Interrupted` event belonging to an earlier resume is
 //! ever reported after a later `resume`; the engine asks again if it still wants one.
 //!
+//! One case is left to the engine: when the later `resume` steps the same thread again, a
+//! backend whose stops are published late may report the earlier step's completion as the
+//! new one's. The thread has not run, so its pc is still the one it was resumed at.
+//!
 //! ## Thread identity
 //!
 //! A [`ThreadId`] names the same thread for as long as that thread lives, across stops

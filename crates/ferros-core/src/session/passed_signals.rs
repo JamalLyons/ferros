@@ -42,8 +42,8 @@ pub(super) struct Passing
     pub(super) known_pc: Option<(ThreadId, Address)>,
     /// The thread `run` steps and its pc before the step, when it was known.
     stepping: Option<(ThreadId, Address)>,
-    /// A stop that was taken (a passed signal, a removed trap, a late step) cut `run` short, which must be
-    /// started again.
+    /// A stop that was taken (a passed signal, a removed trap, a late step) cut `run` short,
+    /// which must be started again.
     pub(super) rerun: bool,
 }
 

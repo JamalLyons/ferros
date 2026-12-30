@@ -75,8 +75,8 @@ const alsoFails = [
     <div class="wrap">
       <h2 id="async-h">Follow one task across threads</h2>
       <p>
-        Tokio resumes a task on whichever worker is free. Ferros reads each task, the worker running it and its
-        whole await chain. <a href="/docs/async/">Debug async code</a>
+        Tokio resumes a task on whichever worker is free. Ferros lists async tasks with their worker and
+        await chain, up to a <code>select!</code> or <code>join!</code>. <a href="/docs/async/">Debug async code</a>
       </p>
       <Tasks />
     </div>

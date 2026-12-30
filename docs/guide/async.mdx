@@ -5,12 +5,12 @@ description: Inspecting Rust futures, listing the tasks of Tokio 1.23 or newer, 
 
 import { Aside } from '@astrojs/starlight/components';
 
-Ferros lists the tasks of a Tokio program, walks the `.await` chain of any one of them, and steps over an `.await` even when the task wakes on another thread. It reads all of this from the stopped program's memory and debug information, and runs no code in it.
+Ferros lists the tasks of a Tokio program, walks a task's `.await` chain up to a `select!` or `join!`, and steps over an `.await` even when the task wakes on another thread. It reads all of this from the stopped program's memory and debug information, and runs no code in it.
 
 You can:
 
 - Pretty-print `async fn` and `async` block futures by their coroutine state and live fields.
-- List live Tokio tasks and walk any parked or running task's logical `.await` call chain.
+- List live Tokio tasks and walk a parked or running task's logical `.await` call chain.
 - Step across pending `.await` points with `next`, `step`, and `finish`, even across work-stealing OS threads.
 - Inspect async tasks from the REPL, the [terminal UI](/docs/tui/), [editors (`ferros dap`)](/docs/editors/), and scripts or agents (`--json` and `ferros rpc`).
 
@@ -44,7 +44,7 @@ You can drill into a future with `print` paths such as `print fut.__awaitee.coun
 
 | Command | What it does |
 | --- | --- |
-| `tasks` | List every live Tokio task with its id, state (`running`, `scheduled`, `idle`, `complete`), polling OS thread (when running), current function / `.await` location, and spawn location (`(spawned at <file>:<line>:<column>)`, when built with `--cfg tokio_unstable`). `*` marks the selected task. |
+| `tasks` | List the live Tokio tasks, except `spawn_blocking` work, each with its id, state (`running`, `scheduled`, `idle`, `complete`), polling OS thread (when running), current function / `.await` location, and spawn location (`(spawned at <file>:<line>:<column>)`, when built with `--cfg tokio_unstable`). `*` marks the selected task. |
 | `tasks --chains` | Group the tasks by identical state and await chain, one line per group: task ids, the innermost `.await` in your own code (`file:line`) and the root future. `bt --async <id>` prints a member's chain. |
 | `task <id>` | Select an async task by id (as listed by `tasks`). `bt`, `frame`, `up`, `down`, `locals`, and `print` then inspect that task's await chain and suspension-point locals. |
 | `task` | Show the currently selected async task and frame (or report that none is selected). |
@@ -105,7 +105,7 @@ In the [terminal UI](/docs/tui/):
 
 ## Editors (`ferros dap`)
 
-When debugging a Tokio program in [VS Code, Zed, or Neovim (`nvim-dap`)](/docs/editors/), `ferros dap` exposes every parked Tokio task as a separate DAP thread alongside the OS threads:
+When debugging a Tokio program in [VS Code, Zed, or Neovim (`nvim-dap`)](/docs/editors/), `ferros dap` exposes each parked Tokio task that `tasks` lists as a separate DAP thread alongside the OS threads:
 
 - Parked tasks appear with labels of the form `task #<id>: <function> [<state>]` (for example, `task #1: my_app::parked_outer [idle]`) and disjoint synthetic thread IDs that never collide with OS threads.
 - A task currently being polled on an OS thread is represented by that OS thread rather than duplicated as a parked task thread.

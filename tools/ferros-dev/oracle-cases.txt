@@ -114,6 +114,10 @@ hello hello_print
 # One thread spinning on one line.
 hot_loop spin_line -- one-line
 
+# One thread that calls a function without a result: the call returns to the next line's start.
+hot_loop after_void_call -- void-calls
+hot_loop void_call -- void-calls
+
 # Optimized (-Copt-level=1): `scaled` and black_box are inlined frames of `caller`.
 # Known diff: ferros slides these lines to another row instead of the inlined call sites (#705).
 inlined_calls after_call

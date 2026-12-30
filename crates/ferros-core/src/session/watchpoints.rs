@@ -503,4 +503,42 @@ mod tests
         );
         assert!(session.watches.step.is_none());
     }
+    /// Finding 4 of the review of PR #1539: a refused step leaves no pc behind for the next
+    /// one, here over a watched access after the caller moved the thread.
+    #[test]
+    fn a_refused_step_leaves_no_pc_for_a_watchpoint_step()
+    {
+        const THREAD: ThreadId = ThreadId::new(1);
+        const ACCESS: Address = Address::new(0x1000);
+        let mut registers = arm64_registers();
+        registers.pc = ACCESS;
+        let mock = MockBackend::new()
+            .with_thread(THREAD, registers.clone())
+            .with_region(ACCESS, "r-x", vec![0; 32]);
+        let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+        session.late_steps.abandon(THREAD);
+        let refused = StopEvent::Interrupted { thread: Some(THREAD) };
+        mock.stop_before_next_resume([MockStop::new(refused.clone())]);
+        session.step_instruction(THREAD).expect("refused step");
+        assert_eq!(session.wait(None).expect("wait"), Some(refused));
+        registers.pc = ACCESS + 4;
+        session.write_registers_for(THREAD, &registers).expect("move the thread");
+
+        let step = ResumeRequest::step(THREAD);
+        session.watches.step = Some(Step {
+            thread: THREAD,
+            id: WatchpointId(1),
+        });
+        let stepped = StopEvent::SingleStep { thread: THREAD };
+        mock.script(MockStop::new(stepped.clone()).expect_resume(step.clone()));
+        mock.script(
+            MockStop::new(stepped.clone())
+                .set_pc(THREAD, ACCESS + 8)
+                .expect_resume(step.clone()),
+        );
+        session.resume_backend(&step).expect("step over the access");
+        assert_eq!(session.wait(None).expect("wait"), Some(stepped));
+        assert_eq!(mock.script_len(), 0, "the late completion was taken for the step");
+    }
 }

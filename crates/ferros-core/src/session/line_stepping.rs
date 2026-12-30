@@ -935,8 +935,12 @@ impl Session
                     thread: event.thread().or(Some(plan.thread)),
                 }));
             }
-            self.advance_line(plan)?;
-            return Ok(None);
+            // The stop can beat the completion of an instruction the thread has executed.
+            // Where that left it is judged below; stepping on from there would pass it by.
+            if !self.cut_step_ran(plan.thread)? {
+                self.advance_line(plan)?;
+                return Ok(None);
+            }
         } else if event != (StopEvent::SingleStep { thread: plan.thread }) {
             return Ok(Some(event));
         }

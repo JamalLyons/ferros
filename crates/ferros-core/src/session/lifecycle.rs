@@ -457,11 +457,10 @@ impl Session
                 return Ok(None);
             };
             tracing::trace!(?event, "backend stop");
-            let requested_step = self.step_is_requested();
             let finished = self.finish_step(event);
             match self.or_replaced(finished) {
                 Ok(Some(event)) => {
-                    self.late_steps.command_ended(requested_step);
+                    self.late_steps.command_ended();
                     let event = self.handle_stop(event);
                     tracing::debug!(?event, "reporting stop");
                     return Ok(Some(event));
@@ -481,7 +480,7 @@ impl Session
                     }
                 }
                 Err(error) => {
-                    self.late_steps.command_ended(false);
+                    self.late_steps.command_ended();
                     self.interrupt_requested = false;
                     self.state = SessionState::Stopped;
                     self.sync_threads(None);

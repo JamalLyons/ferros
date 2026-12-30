@@ -70,7 +70,7 @@ impl Session
             return Ok(reasons);
         }
         let arch = self.arch()?;
-        let mut abandoned = self.late_steps.abandoned().to_vec();
+        let mut late_steps = self.late_steps.clone();
         for event in pending {
             // `backend_wait` passes it on without a stop.
             if self.passing.passes(&event) {
@@ -81,11 +81,8 @@ impl Session
                 continue;
             }
             let event = match event {
-                StopEvent::SingleStep { thread } if abandoned.contains(&thread) => {
-                    // `backend_wait` drops only the first one.
-                    abandoned.retain(|abandoned| *abandoned != thread);
-                    continue;
-                }
+                // `backend_wait` drops it.
+                StopEvent::SingleStep { thread } if late_steps.take(thread) => continue,
                 StopEvent::Breakpoint { thread, pc } => StopEvent::Breakpoint {
                     thread,
                     pc: arch.pc_after_trap(pc),

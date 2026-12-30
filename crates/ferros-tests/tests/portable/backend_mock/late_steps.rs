@@ -39,6 +39,11 @@ const STEPPED: StopEvent = StopEvent::SingleStep { thread: THREAD };
 
 const INTERRUPTED: StopEvent = StopEvent::Interrupted { thread: Some(THREAD) };
 
+const SIGNAL: StopEvent = StopEvent::Signal {
+    thread: THREAD,
+    signal: 30,
+};
+
 /// A launched program with `THREAD` on the first line and `PEER` elsewhere.
 fn program() -> (MockBackend, Session, RemoveOnDrop)
 {
@@ -320,22 +325,266 @@ fn a_step_after_one_that_never_ran_is_reported_once()
     assert_eq!(mock.script_len(), 0);
 }
 
-/// An instruction that branches to itself completes where it started, like a late step. It
-/// runs once more, and its step is reported.
+/// An instruction that branches to itself completes where it started, like a late step. Such
+/// a completion may be the new step's, so it is returned, also behind another stop.
 #[test]
 fn a_step_of_a_branch_to_itself_is_reported_after_an_interrupted_step()
 {
-    let (mock, mut session, _files) = program();
-    interrupt_a_step(&mock, &mut session, "next", false);
-    session
-        .write_memory(LINES[1], &BRANCH_TO_SELF.to_le_bytes())
-        .expect("a branch to itself");
-    for _ in 0..2 {
-        mock.script(MockStop::new(STEPPED).expect_resume(ResumeRequest::step(THREAD)));
+    for signal in [false, true] {
+        let (mock, mut session, _files) = program();
+        interrupt_a_step(&mock, &mut session, "next", false);
+        session
+            .write_memory(LINES[1], &BRANCH_TO_SELF.to_le_bytes())
+            .expect("a branch to itself");
+        let mut stops = vec![MockStop::new(STEPPED)];
+        if signal {
+            stops.insert(0, MockStop::new(SIGNAL));
+        }
+        mock.script_simultaneous(stops);
+        session.step_instruction(THREAD).expect("stepi");
+        if signal {
+            assert_eq!(session.wait(None).expect("wait"), Some(SIGNAL));
+        }
+        assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), Some(STEPPED), "{signal}");
     }
+}
+
+// Entries that are left over (review of PR #1539): the interrupt beat the instruction or the
+// backend never raised its completion, so nothing late ever comes, and the completion that
+// does come is real.
+
+/// `THREAD` on the second line after an interrupted `next` that owes a completion which never
+/// comes, with another command in between if `ran_on`.
+fn leftover(ran_on: bool) -> (MockBackend, Session, RemoveOnDrop)
+{
+    let (mock, mut session, files) = program();
+    interrupt_a_step(&mock, &mut session, "next", false);
+    if ran_on {
+        mock.script(MockStop::new(INTERRUPTED).expect_resume(ResumeRequest::continue_all()));
+        session.resume().expect("continue");
+        assert_eq!(session.wait(None).expect("wait"), Some(INTERRUPTED));
+    }
+    (mock, session, files)
+}
+
+/// The queued stops `thread_stop_reasons` lists.
+fn queued(session: &mut Session) -> Vec<StopEvent>
+{
+    let reasons = session.thread_stop_reasons().expect("reasons");
+    let queued = reasons.into_iter().filter(|reason| reason.queued);
+    queued.map(|reason| reason.event).collect()
+}
+
+/// Finding 1a: a `stepi` that ran, with its completion behind a signal.
+#[test]
+fn a_real_completion_behind_another_stop_is_returned()
+{
+    for ran_on in [false, true] {
+        for moved_back in [false, true] {
+            let case = format!("ran on: {ran_on}, registers written: {moved_back}");
+            let (mock, mut session, _files) = leftover(ran_on);
+            mock.script_simultaneous(vec![
+                MockStop::new(SIGNAL)
+                    .set_pc(THREAD, LINES[2])
+                    .expect_resume(ResumeRequest::step(THREAD)),
+                MockStop::new(STEPPED),
+            ]);
+            session.step_instruction(THREAD).expect("stepi");
+            assert_eq!(session.wait(None).expect("wait"), Some(SIGNAL), "{case}");
+            if moved_back {
+                // What the caller writes now says nothing about the step.
+                let mut registers = session.read_registers_for(THREAD).expect("registers");
+                registers.pc = LINES[1];
+                session.write_registers_for(THREAD, &registers).expect("move the thread");
+            }
+            assert_eq!(queued(&mut session), [STEPPED], "{case}");
+            assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), Some(STEPPED), "{case}");
+            assert_eq!(session.wait(Some(Duration::ZERO)).expect("drained"), None, "{case}");
+        }
+    }
+}
+
+/// The same stops with the thread still where the step found it: the completion is late.
+#[test]
+fn a_late_completion_behind_another_stop_is_dropped()
+{
+    let (mock, mut session, _files) = leftover(false);
+    mock.script_simultaneous(vec![
+        MockStop::new(SIGNAL).expect_resume(ResumeRequest::step(THREAD)),
+        MockStop::new(STEPPED),
+    ]);
+    session.step_instruction(THREAD).expect("stepi");
+    assert_eq!(session.wait(None).expect("wait"), Some(SIGNAL));
+    assert_eq!(queued(&mut session), []);
+    assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), None);
+}
+
+/// `PEER` at a breakpoint whose condition is not met, on the fourth line.
+fn unmet_breakpoint(session: &mut Session) -> MockStop
+{
+    session
+        .set_breakpoint_with_condition(BreakpointLocation::Address(LINES[3]), Some(HitCondition::Equal(9)))
+        .expect("conditional breakpoint");
+    MockStop::new(StopEvent::Breakpoint {
+        thread: PEER,
+        pc: LINES[3],
+    })
+    .set_pc(PEER, LINES[3])
+    .expect_resume(ResumeRequest::step(THREAD))
+}
+
+/// Finding 1b: a `stepi` that ran, with its completion behind a stop the session consumes.
+#[test]
+fn a_real_completion_behind_a_consumed_stop_is_reported()
+{
+    for ran_on in [false, true] {
+        let (mock, mut session, _files) = leftover(ran_on);
+        let consumed = unmet_breakpoint(&mut session);
+        mock.script_simultaneous(vec![consumed, MockStop::new(STEPPED).set_pc(THREAD, LINES[2])]);
+        let _ = mock.take_calls();
+        session.step_instruction(THREAD).expect("stepi");
+        assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), Some(STEPPED), "{ran_on}");
+        assert_eq!(resumes(&mock), [ResumeRequest::step(THREAD)], "{ran_on}");
+    }
+}
+
+/// Finding 1c: the same for `next`, whose instruction reached a user breakpoint.
+#[test]
+fn next_stops_at_a_breakpoint_its_step_reached_behind_a_consumed_stop()
+{
+    for left_over in [false, true] {
+        let (mock, mut session, _files) = if left_over {
+            leftover(false)
+        } else {
+            let (mock, mut session, files) = program();
+            let mut registers = session.read_registers_for(THREAD).expect("registers");
+            registers.pc = LINES[1];
+            session.write_registers_for(THREAD, &registers).expect("the second line");
+            (mock, session, files)
+        };
+        let id = session
+            .set_breakpoint(BreakpointLocation::Address(LINES[2]))
+            .expect("user breakpoint");
+        let consumed = unmet_breakpoint(&mut session);
+        mock.script_simultaneous(vec![consumed, MockStop::new(STEPPED).set_pc(THREAD, LINES[2])]);
+        // Never reached: `next` must not step on.
+        mock.script(MockStop::new(STEPPED).set_pc(THREAD, LINES[3]));
+        session.step_over().expect("next");
+        let hit = StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: LINES[2],
+        };
+        assert_eq!(session.wait(None).expect("wait"), Some(hit), "{left_over}");
+        assert_eq!(session.breakpoint(id).expect("listed").hit_count, 1, "{left_over}");
+        assert_eq!(session.wait(Some(Duration::ZERO)).expect("drained"), None, "{left_over}");
+    }
+}
+
+/// Finding 2: a new thread with the id of one that owed a completion. Its first step branches
+/// to itself, or comes behind another stop.
+#[test]
+fn a_reused_thread_id_owes_nothing()
+{
+    for signal in [false, true] {
+        let (mock, mut session, _files) = leftover(false);
+        let peer_interrupted = StopEvent::Interrupted { thread: Some(PEER) };
+        let mut fresh = session.read_registers_for(THREAD).expect("registers");
+        fresh.pc = LINES[2];
+        session
+            .write_memory(LINES[2], &BRANCH_TO_SELF.to_le_bytes())
+            .expect("a branch to itself");
+        mock.script(MockStop::new(peer_interrupted.clone()).remove_thread(THREAD));
+        mock.script(MockStop::new(peer_interrupted.clone()).add_thread(THREAD, fresh));
+        for _ in 0..2 {
+            session.resume().expect("continue");
+            assert_eq!(session.wait(None).expect("wait"), Some(peer_interrupted.clone()));
+        }
+        let mut stops = vec![MockStop::new(STEPPED)];
+        if signal {
+            stops.insert(0, MockStop::new(SIGNAL));
+        }
+        mock.script_simultaneous(stops);
+        let _ = mock.take_calls();
+        session.step_instruction(THREAD).expect("stepi");
+        let read = |call: &MockCall| matches!(call, MockCall::ReadRegisters(_));
+        assert_eq!(mock.take_calls().iter().filter(|call| read(call)).count(), 1);
+        if signal {
+            assert_eq!(session.wait(None).expect("wait"), Some(SIGNAL));
+        }
+        assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), Some(STEPPED), "{signal}");
+        assert_eq!(
+            mock.take_calls().iter().filter(|call| read(call)).count(),
+            0,
+            "nothing to look for"
+        );
+    }
+}
+
+/// Finding 3: a consumed stop beats the completion of an instruction of `next`, which comes
+/// while `next` runs over the call after it, on the same line.
+#[test]
+fn a_completion_late_within_next_does_not_end_it()
+{
+    let (path, mut code) = line_table_image("ferros-mock-steps", BASE, "steps.rs", &[(7, &LINES[..2]), (8, &LINES[2..3])]);
+    let _files = RemoveOnDrop(vec![path.clone()]);
+    code[0x1000..0x1004].copy_from_slice(&NOP.to_le_bytes());
+    // `bl` to `RETURN`
+    code[0x1004..0x1008].copy_from_slice(&0x9400_003F_u32.to_le_bytes());
+    let mut registers = arm64_registers();
+    registers.pc = LINES[0];
+    registers.sp = STACK;
+    let mut peer = arm64_registers();
+    peer.pc = RETURN + 0x40;
+    let mock = MockBackend::new()
+        .with_thread(THREAD, registers)
+        .with_thread(PEER, peer)
+        .with_region(BASE, "r-x", code)
+        .with_image(listed_image(&path, BASE, ImageRole::MainExecutable));
+    let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+    session.select_thread(THREAD).expect("select the stepping thread");
+
+    let consumed = unmet_breakpoint(&mut session);
+    mock.script(consumed.set_pc(THREAD, LINES[1]));
+    // `PEER` steps off its breakpoint first, then both run.
+    mock.script(
+        MockStop::new(StopEvent::SingleStep { thread: PEER })
+            .set_pc(PEER, LINES[3] + 4)
+            .expect_resume(ResumeRequest::step(PEER)),
+    );
+    mock.script(MockStop::new(STEPPED).expect_resume(ResumeRequest::continue_all()));
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: LINES[2],
+        })
+        .set_pc(THREAD, LINES[2])
+        .expect_resume(ResumeRequest::continue_all()),
+    );
+    session.step_over().expect("next");
+    assert_eq!(session.wait(None).expect("wait"), Some(STEPPED));
+    assert_eq!(session.read_registers_for(THREAD).expect("registers").pc, LINES[2]);
+    assert_eq!(mock.script_len(), 0);
+}
+
+/// The backend can answer a completion before it publishes it, so the thread may have run its
+/// next step by then and raised a second one. One step is reported once.
+#[test]
+fn two_completions_of_one_run_report_one_step()
+{
+    let (mock, mut session, _files) = leftover(false);
+    mock.script_simultaneous(vec![
+        MockStop::new(STEPPED)
+            .set_pc(THREAD, LINES[2])
+            .expect_resume(ResumeRequest::step(THREAD)),
+        MockStop::new(STEPPED),
+    ]);
     session.step_instruction(THREAD).expect("stepi");
     assert_eq!(session.wait(None).expect("wait"), Some(STEPPED));
-    assert_eq!(mock.script_len(), 0);
+    assert_eq!(queued(&mut session), []);
+    mock.script(MockStop::new(INTERRUPTED).expect_resume(ResumeRequest::continue_all()));
+    session.resume().expect("continue");
+    assert_eq!(session.wait(None).expect("wait"), Some(INTERRUPTED));
 }
 
 /// A new process owes nothing for the old one's steps.
@@ -361,18 +610,15 @@ fn a_new_process_has_no_late_completions()
 fn a_completion_queued_with_the_stop_is_returned_for_a_requested_step_only()
 {
     for command in ["stepi", "next", "continue"] {
-        let queued = (command == "stepi").then_some(STEPPED);
+        let expected = (command == "stepi").then_some(STEPPED);
         let (mock, mut session, _files) = program();
         interrupt_a_step(&mock, &mut session, command, true);
-        let listed: Vec<StopEvent> = session
-            .thread_stop_reasons()
-            .expect("reasons")
-            .into_iter()
-            .filter(|reason| reason.queued)
-            .map(|reason| reason.event)
-            .collect();
-        assert_eq!(listed, queued.clone().into_iter().collect::<Vec<_>>(), "{command}");
-        assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), queued, "{command}");
+        assert_eq!(
+            queued(&mut session),
+            expected.clone().into_iter().collect::<Vec<_>>(),
+            "{command}"
+        );
+        assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), expected, "{command}");
         assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), None, "{command}");
     }
 }

@@ -600,7 +600,7 @@ impl Session
                     return Ok(());
                 }
                 Err(error) => {
-                    self.late_steps.command_ended(false);
+                    self.late_steps.command_ended();
                     self.state = SessionState::Stopped;
                     self.sync_threads(None);
                     self.last_stop = None;

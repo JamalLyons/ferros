@@ -702,6 +702,7 @@ impl Session
     {
         self.carried_signals.retain(|(thread, _)| threads.contains(thread));
         self.passing.waiting.retain(|(thread, _)| threads.contains(thread));
+        self.late_steps.retain_threads(&threads);
         self.stack_cache.retain(|thread, _| threads.contains(thread));
         if let Some(StopEvent::Signal { thread, .. }) = self.last_stop
             && !threads.contains(&thread)
@@ -881,6 +882,7 @@ impl Session
         self.require_stopped()?;
         self.invalidate_stack_cache();
         self.value_handles.clear();
+        self.passing.known_pc = None;
         Ok(self.backend.write_registers(thread, registers)?)
     }
 

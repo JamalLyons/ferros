@@ -187,7 +187,12 @@ impl Session
     /// `backend_wait` returns `event`, the backend's or one it makes up: the run is over.
     fn end_run(&mut self, event: &StopEvent)
     {
-        self.late_steps.stop_returned(self.passing.run.as_ref(), event);
+        let stepped = self.passing.run.as_ref().and_then(stepped_thread).map(|thread| {
+            let start = self.passing.stepping.filter(|(stepping, _)| *stepping == thread);
+            (thread, start.map(|(_, pc)| pc))
+        });
+        let requested = self.step_is_requested();
+        self.late_steps.stop_returned(stepped, requested, event);
         self.passing.clear_run();
         self.removed_traps.stop_returned();
     }
@@ -218,22 +223,26 @@ impl Session
             .into_iter()
             .filter(|(thread, signal)| request.signal_for(*thread) != Some(*signal))
             .collect();
-        // A late completion of this thread is told from this step's by the pc.
-        if let Some(thread) = stepped_thread(&request)
-            && self.late_steps.abandoned().contains(&thread)
-            && self.passing.known_pc.is_none_or(|(known, _)| known != thread)
-        {
-            self.passing.known_pc = Some((thread, self.backend.read_registers(thread)?.pc));
-        }
-        let stepping = self
+        // Good for this resume only: after a refusal the caller may write the registers.
+        let mut stepping = self
             .passing
             .known_pc
+            .take()
             .filter(|(thread, _)| request.action_for(*thread) == ThreadAction::Step);
+        // A late completion of this thread is told from this step's by the pc.
+        if stepping.is_none()
+            && let Some(thread) = stepped_thread(&request).filter(|thread| self.late_steps.owes(*thread))
+        {
+            stepping = self
+                .backend
+                .read_registers(thread)
+                .ok()
+                .map(|registers| (thread, registers.pc));
+        }
         self.backend.resume(&request)?;
         self.passing.waiting = keep;
         self.passing.stepping = stepping;
-        self.passing.known_pc = None;
-        self.late_steps.resumed();
+        self.late_steps.run_started(&request, stepping.map(|(_, pc)| pc));
         request.signals.clear();
         request.raised.clear();
         self.passing.run = Some(request);
@@ -250,15 +259,6 @@ impl Session
             return Ok(None);
         };
         Ok((self.backend.read_registers(thread)?.pc != pc).then_some(thread))
-    }
-
-    /// Whether `run` steps `thread` and it is no longer where that step started.
-    pub(super) fn step_moved(&mut self, thread: ThreadId) -> Result<bool>
-    {
-        match self.passing.stepping {
-            Some((stepping, _)) if stepping == thread => Ok(self.finished_step()?.is_some()),
-            _ => Ok(false),
-        }
     }
 
     /// Start the run a passed signal cut short again; `false` when a stop came first (or

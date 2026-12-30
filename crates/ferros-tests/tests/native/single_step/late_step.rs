@@ -240,3 +240,38 @@ fn a_breakpoint_where_the_late_completion_is_raised_is_hit()
         }
     });
 }
+
+/// The macOS backend itself drops a late completion under `continue`, so the session still
+/// expects one. The next `stepi` really runs and is interrupted before its completion is
+/// published: that one is the user's, and `wait` returns it (review of PR #1539).
+#[test]
+fn a_real_completion_after_an_unanswered_one_is_returned()
+{
+    harness::run(|t| {
+        let fixture = fixture!("hot_loop");
+        let debugger = MacOSBackend::new().expect("backend");
+        let faults = debugger.reply_fault_injector();
+        let _release = Release(faults.clone());
+        let mut d = t.launch_with_backend(&fixture, &["one-line"], debugger);
+        let line = BreakpointLocation::Line {
+            file: "hot_loop.rs".into(),
+            line: fixture.marker_line("spin_line"),
+        };
+        let call = first_of_two_calls(&mut d, line);
+        let (thread, _) = run_to(&mut d, BreakpointLocation::Address(call - 4));
+        interrupt_a_step(&mut d, &faults, thread, Session::step_over);
+        start_with_a_late_completion(&mut d, &faults, Arrival::Running, Session::resume);
+        assert_eq!(d.wait(Some(Duration::from_millis(50))).expect("wait"), None);
+        interrupt(&mut d);
+
+        interrupt_a_step(&mut d, &faults, thread, |d| d.step_instruction(thread));
+        faults.release_stop_publication();
+        wait_until("the completion was never published", || faults.has_pending_stop());
+        assert_eq!(
+            d.wait(Some(STOP_TIMEOUT)).expect("wait"),
+            Some(StopEvent::SingleStep { thread }),
+            "the step the user asked for was lost"
+        );
+        assert_settled(&mut d, thread, "after the step");
+    });
+}

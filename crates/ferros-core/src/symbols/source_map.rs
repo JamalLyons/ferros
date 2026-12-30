@@ -20,6 +20,18 @@
 //! what each `..` is, here too where the path leaves the debug info ([`SourcePaths::resolved`]).
 //! Without the directories on this machine nobody can say, and the path stays as recorded. The
 //! file itself need not exist.
+//!
+//! # What is kept, and what is asked again
+//!
+//! A breakpoint never binds silently in another file than the one it names, also when a symbolic
+//! link changes during the session. So:
+//!
+//! - What a *recorded* path means is asked once per image and kept ([`SourcePaths::resolved`],
+//!   [`SourcePaths::identity`]). The program was built from the file the path led to then, and a
+//!   link that leads elsewhere now does not change that. A path that led nowhere is kept too: it
+//!   has no other name, and only its own text finds it.
+//! - What a *typed* path means is asked for every lookup and never kept
+//!   ([`resolve_parents`], and `crate::symbols::lines::SourceQuery`).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -151,9 +163,8 @@ pub(crate) struct SourcePaths
     /// By the start of a path up to its last `..`: the directory that is, without `..`. `None`
     /// when the file system cannot say. Asked once, as `found` is.
     parents: Mutex<HashMap<String, Option<String>>>,
-    /// By path: the file it names, for the paths that name one. Kept, so that a symbolic link
-    /// that changes during the session still means what it did.
-    canonical: Mutex<HashMap<String, PathBuf>>,
+    /// By recorded path, as [`local`](Self::local) returned it: the file it named, if any.
+    identities: Mutex<HashMap<String, Option<PathBuf>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T>
@@ -185,6 +196,32 @@ fn without_parents(path: &str) -> Option<String>
         }
     }
     Some(directory.trim_end_matches('/').to_owned())
+}
+
+/// The absolute path `path` without its `..` components, as the file system resolves them now;
+/// `path` itself when it has none, is relative, or leads through a directory that does not exist
+/// (see the module documentation).
+pub(crate) fn resolve_parents(path: String) -> String
+{
+    resolve_through(path, |start| without_parents(&start))
+}
+
+/// `path` with its start up to the last `..` replaced by what `directory` says it is.
+fn resolve_through(path: String, directory: impl FnOnce(String) -> Option<String>) -> String
+{
+    if !path.starts_with('/') || !path.contains("..") {
+        return path;
+    }
+    let normalized = normalize_path(&path);
+    let parts = components(&normalized);
+    let Some(last) = parts.iter().rposition(|part| *part == "..") else {
+        return path;
+    };
+    let (start, rest) = parts.split_at(last + 1);
+    match directory(format!("/{}", start.join("/"))) {
+        Some(directory) => normalize_path(&format!("{directory}/{}", rest.join("/"))),
+        None => path,
+    }
 }
 
 impl SourcePaths
@@ -229,41 +266,33 @@ impl SourcePaths
             .unwrap_or(recorded)
     }
 
-    /// The absolute path `path` without its `..` components, as the file system resolves them;
-    /// `path` itself when it has none, is relative, or leads through a directory that does not
-    /// exist (see the module documentation).
+    /// The recorded path `path` with its `..` [resolved](resolve_parents), as they were when
+    /// first asked about.
     pub(crate) fn resolved(&self, path: String) -> String
     {
-        if !path.starts_with('/') || !path.contains("..") {
-            return path;
-        }
-        let normalized = normalize_path(&path);
-        let parts = components(&normalized);
-        let Some(last) = parts.iter().rposition(|part| *part == "..") else {
-            return path;
-        };
-        let (start, rest) = parts.split_at(last + 1);
-        let directory = lock(&self.parents)
-            .entry(format!("/{}", start.join("/")))
-            .or_insert_with_key(|start| without_parents(start))
-            .clone();
-        directory.map_or(path, |directory| format!("{directory}/{}", rest.join("/")))
+        resolve_through(path, |start| {
+            lock(&self.parents)
+                .entry(start)
+                .or_insert_with_key(|start| without_parents(start))
+                .clone()
+        })
     }
 
-    /// The file `path` names, whatever the name: through a symbolic link, or in another letter
-    /// case where the file system ignores it. `None` when there is none, and for a relative
-    /// path: it is relative to the build, not to ferros.
-    pub(crate) fn canonical(&self, path: &str) -> Option<PathBuf>
+    /// The file that the recorded path `path`, as [`local`](Self::local) returned it, named when
+    /// first asked about, whatever its name: through a symbolic link, or in another letter case
+    /// where the file system ignores it. `None` when there was none, and for a relative path: it
+    /// is relative to the build, not to ferros.
+    pub(crate) fn identity(&self, path: &str) -> Option<PathBuf>
     {
         if !path.starts_with('/') {
             return None;
         }
-        if let Some(file) = lock(&self.canonical).get(path) {
-            return Some(file.clone());
+        if let Some(file) = lock(&self.identities).get(path) {
+            return file.clone();
         }
-        let file = std::fs::canonicalize(path).ok()?;
-        lock(&self.canonical).insert(path.to_owned(), file.clone());
-        Some(file)
+        let file = std::fs::canonicalize(path).ok();
+        lock(&self.identities).insert(path.to_owned(), file.clone());
+        file
     }
 
     /// Why `file`, as [`local`](Self::local) returned it, is not there. `None` when it is, and
@@ -404,10 +433,11 @@ pub(super) mod tests
             std::fs::write(directory.join(file), "").expect("create a file");
         }
 
-        /// Make `link` a symbolic link to `target`.
+        /// Make `link` a symbolic link to `target`, also when it already is one to another.
         #[expect(deprecated, reason = "the crate names no operating system's own function")]
         pub(crate) fn link(&self, target: &str, link: &str)
         {
+            let _ = std::fs::remove_file(self.0.join(link));
             std::fs::soft_link(self.0.join(target), self.0.join(link)).expect("create a link");
         }
     }
@@ -453,11 +483,13 @@ pub(super) mod tests
             assert_eq!(resolved(path), path);
         }
         assert_eq!(resolved("/../x.rs"), "/x.rs");
+        assert_eq!(resolved(&format!("{root}/app/src/..")), format!("{root}/app"));
+        assert_eq!(resolved("/.."), "/");
     }
 
     /// Issue #1545: `..` after a symbolic link leaves the directory the link leads to, not the
-    /// one that holds the link. A link that `..` does not leave stays in the path. What a path
-    /// led to first is what it means for the rest of the session.
+    /// one that holds the link. A link that `..` does not leave stays in the path. What a
+    /// recorded path led to first is what it means for the rest of the session.
     #[test]
     fn a_parent_component_after_a_symbolic_link_follows_it()
     {
@@ -486,6 +518,20 @@ pub(super) mod tests
         assert_eq!(
             SourcePaths::default().resolved(scratch.path("alias/new/../x.rs")),
             scratch.path("alias/x.rs")
+        );
+
+        let file = |path: &str| Some(PathBuf::from(scratch.path(path)));
+        assert_eq!(paths.identity(&scratch.path("alias/x.rs")), file("app/x.rs"));
+        assert_eq!(paths.identity(&scratch.path("alias/later.rs")), None);
+        scratch.file("app", "later.rs");
+        scratch.link("deep", "alias");
+        scratch.link("deep", "app/link");
+        assert_eq!(resolved("app/link/../x.rs"), scratch.path("deep/x.rs"), "kept");
+        assert_eq!(paths.identity(&scratch.path("alias/x.rs")), file("app/x.rs"), "kept");
+        assert_eq!(paths.identity(&scratch.path("alias/later.rs")), None, "kept");
+        assert_eq!(
+            resolve_parents(scratch.path("app/link/../app/x.rs")),
+            scratch.path("app/x.rs")
         );
     }
 }

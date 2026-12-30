@@ -9,7 +9,9 @@ use ferros_core::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, Re
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::parent_paths::{PLACES, ParentPaths};
+use ferros_tests::relative_paths::rustc;
 use ferros_tests::transcript::{self, JsonSession, Transcript};
+use ferros_tests::{Fixture, scratch};
 use serde_json::{Value, json};
 
 /// How long a test waits for one stop after resuming.
@@ -130,7 +132,14 @@ fn absolute_paths_find_files_recorded_through_a_parent_directory()
             .iter()
             .filter_map(|file| file.path.strip_prefix(&built.path("")))
             .collect();
-        let mut files: Vec<&str> = PLACES.iter().map(|place| place.0).chain(["main.rs"]).collect();
+        let others = [
+            "main.rs",
+            "alias/shared.rs",
+            "common/shared.rs",
+            "alias/twice.rs",
+            "common/twice.rs",
+        ];
+        let mut files: Vec<&str> = PLACES.iter().map(|place| place.0).chain(others).collect();
         files.sort_unstable();
         assert_eq!(own, files);
     });
@@ -234,6 +243,138 @@ fn a_file_recorded_through_a_missing_directory()
                 "{spelling}"
             );
         }
+    });
+}
+
+/// What a typed path means is asked for each breakpoint: after a symbolic link in it leads
+/// elsewhere, it finds the new file, which has code on the same line, and after the link is
+/// removed it finds none.
+#[test]
+fn a_repointed_link_leads_to_its_new_file()
+{
+    harness::run(|t| {
+        let built = ParentPaths::build(t, false);
+        let link = |target: &str, name: &str| {
+            let _ = std::fs::remove_file(built.path(name));
+            std::os::unix::fs::symlink(built.path(target), built.path(name)).expect("link to a directory");
+        };
+        let mut d = stopped_in_main(t, &built);
+        let (real, line) = built.location("deep/real.rs", "in_real");
+        let decoy = built.path("real.rs");
+        let typed = [built.path("current/real.rs"), built.path("inner/../real.rs")];
+        link("deep", "current");
+        link("deep/directory", "inner");
+        for path in &typed {
+            let site = (real.clone(), line, "app::real::real".to_owned());
+            assert_eq!(preview(&mut d, path, line), Ok(vec![site]), "{path}");
+        }
+        link("", "current");
+        link("app", "inner");
+        for path in &typed {
+            let site = (decoy.clone(), line, "app::decoy::decoy".to_owned());
+            assert_eq!(preview(&mut d, path, line), Ok(vec![site]), "{path}");
+        }
+        for name in ["current", "inner"] {
+            std::fs::remove_file(built.path(name)).expect("remove a link");
+        }
+        for path in &typed {
+            let reason = preview(&mut d, path, line).expect_err("the link is gone");
+            assert!(
+                reason.starts_with(&format!("no source file matching `{path}` has")),
+                "{reason}"
+            );
+        }
+    });
+}
+
+/// A file that the debug info names in two ways, one through a symbolic link, is one file: in
+/// one image its breakpoint has the sites of both names, and a library that has the file under
+/// the other name does not take the breakpoint from the main executable when it loads.
+#[test]
+fn a_file_with_two_names_is_one_file()
+{
+    harness::run(|t| {
+        let built = ParentPaths::build(t, false);
+        let (twice, in_twice) = built.location("common/twice.rs", "in_twice");
+        let (shared, in_shared) = built.location("common/shared.rs", "in_shared");
+        let names = [
+            "common/shared.rs",
+            "alias/shared.rs",
+            "app/../common/shared.rs",
+            "alias/../common/shared.rs",
+        ];
+        let in_main = Ok(vec![(
+            built.path("alias/shared.rs"),
+            in_shared,
+            "app::shared::shared".to_owned(),
+        )]);
+
+        let mut d = t.launch(&built.fixture);
+        for name in names {
+            assert_eq!(preview(&mut d, &built.path(name), in_shared), in_main, "{name} at entry");
+        }
+        let id = d.set_breakpoint(line_of(shared, in_shared)).expect("set a breakpoint");
+        let before = breakpoint(&d, id).sites.clone();
+        let main = d
+            .set_breakpoint(BreakpointLocation::Function("app::main".to_owned()))
+            .expect("a breakpoint in main");
+        assert_eq!(continue_to_hit(&mut d), main);
+        assert_eq!(breakpoint(&d, id).sites, before);
+        for name in names {
+            assert_eq!(preview(&mut d, &built.path(name), in_shared), in_main, "{name} in main");
+        }
+
+        for name in ["common/twice.rs", "alias/twice.rs"] {
+            let mut sites = preview(&mut d, &built.path(name), in_twice).expect("resolved");
+            sites.sort();
+            let site = |file: &str, function: &str| (built.path(file), in_twice, function.to_owned());
+            assert_eq!(
+                sites,
+                [
+                    site("alias/twice.rs", "app::once::twice"),
+                    site("common/twice.rs", "app::twice::twice")
+                ],
+                "{name}"
+            );
+        }
+        let id = d.set_breakpoint(line_of(twice, in_twice)).expect("set a breakpoint");
+        let hits: Vec<_> = (0..3).map(|_| continue_to_hit(&mut d)).collect();
+        assert_eq!(hits[1..], [id, id], "after `shared`");
+    });
+}
+
+/// In a build without its directory, a path with `..` can end in two recorded relative paths of
+/// the same length: as it is, and as the file system resolves it. They are two files, so the
+/// breakpoint is refused with both.
+#[test]
+fn two_relative_paths_that_fit_equally_are_ambiguous()
+{
+    harness::run(|t| {
+        let directory = scratch::create_dir("ferros-parent-ties");
+        t.remove_on_cleanup(directory.clone());
+        let directory = directory.canonicalize().expect("resolve the scratch directory");
+        let module = "#[inline(never)]\npub fn f() -> u32\n{\n    std::hint::black_box(1)\n}\n";
+        let main = "#[path = \"b/c/../x.rs\"]\nmod one;\n#[path = \"z/a/b/x.rs\"]\nmod two;\nfn main()\n{\n    \
+                    println!(\"{}\", one::f() + two::f());\n}\n";
+        for (path, text) in [("main.rs", main), ("b/x.rs", module), ("z/a/b/x.rs", module)] {
+            let path = directory.join(path);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("create a directory");
+            std::fs::write(path, text).expect("write a source");
+        }
+        for path in ["b/c", "z/a/b/c"] {
+            std::fs::create_dir_all(directory.join(path)).expect("create a directory");
+        }
+        let remap = format!("--remap-path-prefix={}=.", directory.display());
+        rustc(&directory, "app", "main.rs", "bin", &[&remap]);
+        let program = directory.join("app").to_str().expect("UTF-8 path").to_owned();
+        let fixture = Fixture::from_built("parent_ties", Box::leak(program.into_boxed_str()));
+        let mut d = t.launch(&fixture);
+        let typed = format!("{}/z/a/b/c/../x.rs", directory.display());
+        let error = d.preview_location(&line_of(typed.clone(), 4)).expect_err("two files");
+        assert_eq!(
+            error.to_string(),
+            format!("`{typed}` matches more than one source file:\n  b/c/../x.rs\n  z/a/b/x.rs\nuse one of these paths")
+        );
     });
 }
 

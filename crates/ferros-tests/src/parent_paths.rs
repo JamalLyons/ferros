@@ -10,7 +10,7 @@ use crate::{Fixture, find_marker, scratch};
 
 /// The sources, by their path in the workspace. The compiler runs in `app/`, as it does for a
 /// package there with `[[bin]] path = "../main.rs"`.
-static SOURCES: [(&str, &str); 8] = [
+static SOURCES: [(&str, &str); 10] = [
     // Recorded as `app/../main.rs`.
     (
         "main.rs",
@@ -24,6 +24,12 @@ mod real;
 mod decoy;
 #[path = "app/../top.rs"]
 mod top_again;
+#[path = "alias/shared.rs"]
+mod shared;
+#[path = "alias/twice.rs"]
+mod once;
+#[path = "common/twice.rs"]
+mod twice;
 
 #[link(name = "member")]
 unsafe extern "C" {
@@ -42,6 +48,7 @@ fn main()
     sum += top_again::top(sum);
     sum += c_helper(sum);
     sum += member_add(sum);
+    sum += shared::shared(sum) + once::twice(sum) + twice::twice(sum);
     println!("sum {sum}"); // BREAK: in_main
 }
 "#,
@@ -103,6 +110,27 @@ pub fn decoy(value: u32) -> u32
 }
 ",
     ),
+    // `alias/shared.rs` in the program and `common/shared.rs` in the library, where `alias`
+    // leads to `common`.
+    (
+        "common/shared.rs",
+        "#[inline(never)]
+pub fn shared(value: u32) -> u32
+{
+    std::hint::black_box(value) + 8 // BREAK: in_shared
+}
+",
+    ),
+    // `alias/twice.rs` and `common/twice.rs`, both in the program.
+    (
+        "common/twice.rs",
+        "#[inline(never)]
+pub fn twice(value: u32) -> u32
+{
+    std::hint::black_box(value) + 9 // BREAK: in_twice
+}
+",
+    ),
     // `app/../helper.c`, as `cc` in a build script records it.
     (
         "helper.c",
@@ -115,15 +143,19 @@ pub fn decoy(value: u32) -> u32
 ];
 
 /// The shared library's file, `app/../member.rs`.
-const MEMBER: &str = r#"#[no_mangle]
+const MEMBER: &str = r#"#[path = "common/shared.rs"]
+mod shared;
+
+#[no_mangle]
 #[inline(never)]
 pub extern "C" fn member_add(value: u32) -> u32
 {
     std::hint::black_box(value) + 7 // BREAK: in_member
+        + shared::shared(value)
 }
 "#;
 
-/// Each file of the program that `main` calls into, its marker, and the function the marker is
+/// Each file with one name that `main` calls into, its marker, and the function the marker is
 /// in, in the order they run.
 pub static PLACES: [(&str, &str, &str); 7] = [
     ("beside.rs", "in_beside", "app::beside::beside"),
@@ -163,7 +195,9 @@ impl ParentPaths
             write(&directory.join(file), text);
         }
         fs::create_dir_all(directory.join("deep/directory")).expect("create a directory");
-        os::unix::fs::symlink("deep/directory", directory.join("linked")).expect("link to it");
+        for (target, link) in [("deep/directory", "linked"), ("common", "alias")] {
+            os::unix::fs::symlink(target, directory.join(link)).expect("link to a directory");
+        }
 
         let app = directory.join("app");
         let remap = format!("--remap-path-prefix={}=.", directory.display());

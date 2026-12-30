@@ -69,10 +69,10 @@ use std::sync::Arc;
 use super::Session;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::functions::normalized_path;
-use crate::symbols::lines::{AbsoluteMatch, absolute_match};
+use crate::symbols::lines::{SourceQuery, only_one_file};
 use crate::symbols::{BinaryImage, LineAddresses, SourceLookupError, SymbolFrame};
 use crate::types::Address;
-use crate::types::origin::{is_dependency_source, normalize_path};
+use crate::types::origin::normalize_path;
 
 /// Where a user asked for a breakpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,13 +309,10 @@ impl Session
                 let missing = self
                     .main_image_path()
                     .and_then(|(load_address, _)| self.symbols.image_for_address(load_address))
-                    .and_then(|image| {
-                        image.missing_debug_info().or_else(|| match lookup {
-                            SourceLookupError::UnknownFile { query } => {
-                                image.unresolved_source_like(query).map(unresolved_source)
-                            }
-                            _ => None,
-                        })
+                    .and_then(|image| image.missing_debug_info())
+                    .or_else(|| match lookup {
+                        SourceLookupError::UnknownFile { query } => self.unresolved_source_like(query),
+                        _ => None,
                     });
                 Some(match missing {
                     Some(missing) => format!("{error} in the loaded images: {missing}{OR_LIBRARY}"),
@@ -326,6 +323,21 @@ impl Session
             DebuggerError::NoDebugInfo { .. } => Some(format!("{error}{OR_LIBRARY}")),
             _ => None,
         }
+    }
+
+    /// What a pending reason says of a file of a loaded image that may be `query`
+    /// ([`BinaryImage::unresolved_source_like`]).
+    fn unresolved_source_like(&self, query: &str) -> Option<String>
+    {
+        let images = self.main_image_path().into_iter().chain(self.library_images());
+        let path = images
+            .filter_map(|(load_address, _)| self.symbols.image_for_address(load_address))
+            .filter(|image| image.has_debug_info())
+            .find_map(|image| image.unresolved_source_like(query).map(str::to_owned))?;
+        Some(format!(
+            "`{path}` has, but a directory in it is unknown on this machine, so ferros cannot tell whether that is the \
+             same file; if it is, use that path"
+        ))
     }
 
     /// The images a file or function location is searched in: the main executable
@@ -466,33 +478,22 @@ impl Session
     }
 }
 
-/// What a pending reason says of `path`, which may be the file asked for.
-fn unresolved_source(path: &str) -> String
-{
-    format!(
-        "`{path}` has, but a directory in it is unknown on this machine, so ferros cannot tell whether that is the same \
-         file; if it is, use that path"
-    )
-}
-
 /// The function addresses one image search found: the address, the library holding it, and
 /// for an inlined copy (issue #923), the inlined function's name.
 type FoundFunction = (Address, Option<PathBuf>, Option<String>);
 
 /// The line addresses one image search found: the image's symbols, its library path
-/// (`None` for the main executable), and the matching line addresses.
+/// (`None` for the main executable), and the matching line addresses, of one name of the file.
 type FoundLine = (Arc<BinaryImage>, Option<PathBuf>, LineAddresses);
 
 /// Every statement address of `file:line` in `images` (the main executable first, if it is
 /// there), per image with its symbols and library path, as [`BinaryImage::line_addresses`]
 /// finds them in one.
 ///
-/// The images are one search: `file` must name one source path across them all; two
-/// different paths are [`SourceLookupError::AmbiguousFile`], like two in one image, except
-/// that an absolute `file` keeps only its closest match (the equal path, else another name of
-/// the same file, else the longest relative path), and that dependency sources drop out when one of the paths is the
-/// program's own. The path's sites are the main executable's when it has the path, else
-/// those of every library that has it. An image where `file` names no path is skipped, and so is a library whose debug info cannot
+/// The images are one search: `file` must name one source file across them all, by any of its
+/// names; two files are [`SourceLookupError::AmbiguousFile`], like two in one image
+/// ([`only_one_file`]). The file's sites are the main executable's when it has the file, under
+/// whatever name, else those of every library that has it. An image where `file` names no path is skipped, and so is a library whose debug info cannot
 /// be read. When no image has code for `line`, the first such image's
 /// [`SourceLookupError::NoCodeAtOrAfterLine`] or
 /// [`SourceLookupError::NoCodeInEnclosingFunction`] is returned.
@@ -502,54 +503,30 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
     if line == 0 {
         return Err(SourceLookupError::InvalidLine { line }.into());
     }
-    let mut found = Vec::new();
-    let mut paths = BTreeSet::new();
-    // The path of each image that has the file but no code for `line`, and its error.
-    let mut no_code = Vec::new();
+    let query = SourceQuery::new(file);
+    let mut searched = Vec::new();
     for image in images {
-        match image.symbols.line_addresses(file, line) {
-            Ok(addresses) => {
-                paths.insert(addresses.file.clone());
-                found.push((Arc::clone(&image.symbols), image.library.clone(), addresses));
-            }
-            Err(SourceLookupError::UnknownFile { .. }) => {}
-            Err(SourceLookupError::AmbiguousFile { candidates, .. }) => paths.extend(candidates),
-            Err(
-                ref error @ (SourceLookupError::NoCodeAtOrAfterLine { file: ref path, .. }
-                | SourceLookupError::NoCodeInEnclosingFunction { file: ref path, .. }),
-            ) => {
-                paths.insert(path.clone());
-                no_code.push((path.clone(), error.clone()));
-            }
+        match image.symbols.source_matches(&query) {
+            Ok(matches) => searched.push((image, matches)),
             Err(error) if image.library.is_none() => return Err(error.into()),
             Err(error) => skip_library(image, &error),
         }
     }
-    // Issue #1451: across images too, an absolute path takes its closest match.
-    if file.starts_with('/') {
-        // An image that matched a path of another text asked the file system.
-        let closeness = |path: &String| absolute_match(file, path).unwrap_or(AbsoluteMatch::SameFile);
-        let closest = paths.iter().map(closeness).max();
-        paths.retain(|path| Some(closeness(path)) == closest);
-    }
-    // Issue #772: across images too, the program's own files win over dependency sources.
-    if paths.iter().any(|path| !is_dependency_source(path)) {
-        paths.retain(|path| !is_dependency_source(path));
-    }
-    found.retain(|(_, _, addresses)| paths.contains(&addresses.file));
-    no_code.retain(|(path, _)| paths.contains(path));
-    if paths.len() > 1 {
-        return Err(SourceLookupError::AmbiguousFile {
-            query: file.to_owned(),
-            candidates: paths.into_iter().collect(),
+    only_one_file(&query, searched.iter_mut().map(|(_, matches)| matches))?;
+    let mut found = Vec::new();
+    let mut no_code = None;
+    for (image, matches) in searched.iter().filter(|(_, matches)| !matches.is_empty()) {
+        match image.symbols.addresses_in(matches, line) {
+            Ok(names) => found.extend(
+                names
+                    .into_iter()
+                    .map(|addresses| (Arc::clone(&image.symbols), image.library.clone(), addresses)),
+            ),
+            Err(error) => no_code = no_code.or(Some(error)),
         }
-        .into());
     }
     if found.is_empty() {
-        let error = no_code.into_iter().next().map_or_else(
-            || SourceLookupError::UnknownFile { query: file.to_owned() },
-            |(_, error)| error,
-        );
+        let error = no_code.unwrap_or_else(|| SourceLookupError::UnknownFile { query: file.to_owned() });
         return Err(error.into());
     }
     prefer_main_executable(&mut found, |(_, library, _)| library.is_none());

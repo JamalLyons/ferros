@@ -395,7 +395,8 @@ pub(crate) mod source_lookup
     const LISTED_CANDIDATES: usize = 5;
 
     /// The message of `SourceLookupError::AmbiguousFile` (issue #772): the first
-    /// [`LISTED_CANDIDATES`] paths, one per line, then a longer suffix to type instead.
+    /// [`LISTED_CANDIDATES`] paths, one per line, then what to type instead: a longer suffix, or
+    /// for a full path one of those listed.
     fn ambiguous_file_message(query: &str, candidates: &[String]) -> String
     {
         use std::fmt::Write as _;
@@ -406,6 +407,10 @@ pub(crate) mod source_lookup
         }
         if let Some(more) = candidates.len().checked_sub(LISTED_CANDIDATES).filter(|&more| more > 0) {
             let _ = write!(message, "\n  ... and {more} more");
+        }
+        if query.starts_with('/') {
+            message.push_str("\nuse one of these paths");
+            return message;
         }
         let longer = candidates.first().and_then(|path| longer_suffix(query, path));
         match longer {
@@ -573,6 +578,12 @@ pub(crate) mod source_lookup
                 candidates: vec!["a/b.rs".into(), "/x/a/b.rs".into()],
             };
             assert!(whole.to_string().ends_with("\nuse a longer path or the full path"), "{whole}");
+
+            let full = SourceLookupError::AmbiguousFile {
+                query: "/w/c/../b.rs".into(),
+                candidates: vec!["c/../b.rs".into(), "long/w/b.rs".into()],
+            };
+            assert!(full.to_string().ends_with("  long/w/b.rs\nuse one of these paths"), "{full}");
         }
     }
 }

@@ -1,7 +1,8 @@
 //! Emits `FERROS_FIXTURE_BIN_<name>` paths for every fixture binary, builds the dynamic
 //! library loaded by the `dyld_aliases` test, plus the standalone `rustc`-built fixtures
 //! (`values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`, `async_dylib`, and
-//! `async_tokio_unstable`), and the first generated program (`src/generated/`).
+//! `async_tokio_unstable`), the fixtures of an old Tokio (`fixtures/old_tokio/`), and the
+//! first generated program (`src/generated/`).
 //!
 //! The 46 Cargo-built fixture binaries live in the separate `ferros-fixtures` package at
 //! `crates/ferros-tests/fixtures/`; this script points `FERROS_FIXTURE_BIN_<name>` at
@@ -61,6 +62,15 @@ const DLOPEN_FIXTURES: &[&str] = &["dlopen_lib", "async_dylib"];
 const TOKIO_UNSTABLE_MAIN_SOURCE: &str = "fixtures/async_tokio_unstable/main.rs";
 /// The Tokio features the `async_tokio_unstable` fixture compiles, as in `fixtures/Cargo.toml`.
 const TOKIO_FEATURES: &[&str] = &["rt", "rt-multi-thread", "sync"];
+/// The fixtures built with an old Tokio (#1408): the program's short name, and the directory
+/// of the workspace, with its own lockfile, that builds it. `old_tokio`'s manifest is beside
+/// the source, so its debug info names the source without a `..`, which line breakpoints by
+/// path need.
+const OLD_TOKIO_FIXTURES: &[(&str, &str)] = &[
+    ("old_tokio", "fixtures/old_tokio"),
+    ("old_tokio_1_22", "fixtures/old_tokio/v1_22"),
+];
+const OLD_TOKIO_SOURCE: &str = "fixtures/old_tokio/main.rs";
 /// Flags for both halves of the `shared_lib` fixture: unoptimized, DWARF in a dSYM next to
 /// each file, so the session finds the library's debug info as it finds the program's.
 const SHARED_LIB_FLAGS: &[&str] = &["--edition", "2024", "-g", "-Copt-level=0", "-Csplit-debuginfo=packed"];
@@ -79,6 +89,11 @@ fn main()
     }
     println!("cargo::rerun-if-changed={TOKIO_UNSTABLE_MAIN_SOURCE}");
     println!("cargo::rerun-if-changed=src/generated/program.rs");
+    println!("cargo::rerun-if-changed={OLD_TOKIO_SOURCE}");
+    for (_, directory) in OLD_TOKIO_FIXTURES {
+        println!("cargo::rerun-if-changed={directory}/Cargo.toml");
+        println!("cargo::rerun-if-changed={directory}/Cargo.lock");
+    }
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
@@ -93,6 +108,7 @@ fn main()
             build_dlopen_fixture(&out_dir, name);
         }
         build_tokio_unstable_fixture(&out_dir);
+        build_old_tokio_fixtures(&out_dir);
         build_generated_program(&out_dir);
     }
     if os != "macos" || arch != "aarch64" {
@@ -402,6 +418,62 @@ fn build_tokio_unstable_fixture(out_dir: &Path)
         "cargo::rustc-env=FERROS_FIXTURE_BIN_async_tokio_unstable={}",
         binary.display()
     );
+}
+
+/// Build the fixtures of an old Tokio (#1408), each with `cargo build --locked` in its own
+/// workspace, since the workspace's lockfile cannot hold a second 1.x of Tokio. Each program
+/// and its dSYM are copied to `OUT_DIR`, beside the other fixtures built here.
+fn build_old_tokio_fixtures(out_dir: &Path)
+{
+    let cargo = env::var_os("CARGO").expect("CARGO is set by cargo");
+    let target = env::var_os("TARGET").expect("TARGET is set by cargo");
+    for (name, directory) in OLD_TOKIO_FIXTURES {
+        let target_dir = out_dir.join("old_tokio").join(name);
+        let manifest = format!("{directory}/Cargo.toml");
+        let status = Command::new(&cargo)
+            .args(["build", "--locked", "--manifest-path", &manifest, "--target"])
+            .arg(&target)
+            .arg("--target-dir")
+            .arg(&target_dir)
+            // The debuggee is built as its manifest says, not as this build is run: no
+            // lints (`just lint`), no coverage (`just test-affected-map`), no extra flags.
+            .env_remove("RUSTC_WORKSPACE_WRAPPER")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("RUSTFLAGS")
+            .status()
+            .unwrap_or_else(|err| panic!("run cargo to build {manifest}: {err}"));
+        assert!(status.success(), "cargo failed to build {manifest}: {status}");
+
+        let program = format!("ferros-fixture-{name}");
+        let built = target_dir.join(&target).join("debug").join(&program);
+        let binary = out_dir.join(&program);
+        copy_tree(&built.with_extension("dSYM"), &binary.with_extension("dSYM"));
+        fs::copy(&built, &binary).unwrap_or_else(|err| panic!("copy {}: {err}", built.display()));
+        println!("cargo::rustc-env=FERROS_FIXTURE_BIN_{name}={}", binary.display());
+    }
+}
+
+/// Replace `to` with a copy of the directory `from`, following symbolic links (Cargo's dSYM
+/// next to a program is one).
+fn copy_tree(from: &Path, to: &Path)
+{
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()>
+    {
+        if !fs::metadata(from)?.is_dir() {
+            return fs::copy(from, to).map(drop);
+        }
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    }
+    // A dSYM of an earlier build holds a DWARF file under another name.
+    if to.exists() {
+        fs::remove_dir_all(to).unwrap_or_else(|err| panic!("remove {}: {err}", to.display()));
+    }
+    copy(from, to).unwrap_or_else(|err| panic!("copy {} to {}: {err}", from.display(), to.display()));
 }
 
 /// Build the generated program of the integration tests at every optimization level, and once

@@ -2,5 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "Fixtures that exist to have an old Tokio",
+      "matchFileNames": ["crates/ferros-tests/fixtures/old_tokio/**"],
+      "enabled": false
+    }
   ]
 }

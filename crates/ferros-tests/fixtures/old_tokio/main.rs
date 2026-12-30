@@ -1,7 +1,7 @@
-//! Live tasks of a Tokio older than the workspace's (#1408): `v1_32/` builds this with the
-//! single task list Tokio had before 1.35, `v1_22/` with a task layout older than the oldest
-//! Ferros reads. Both are workspaces of their own, since one lockfile cannot hold two 1.x
-//! versions of a crate; `crates/ferros-tests/build.rs` builds them.
+//! Live tasks of a Tokio older than the workspace's (#1408): `Cargo.toml` here builds this
+//! with 1.32, which has the single task list Tokio had before 1.35, and `v1_22/` with a task
+//! layout older than the oldest Ferros reads. Both are workspaces of their own, since one
+//! lockfile cannot hold two 1.x versions of a crate; `crates/ferros-tests/build.rs` builds them.
 //!
 //! The shape is `async_tokio`'s, with only the Tokio API both versions have: a multi-thread
 //! runtime (two workers), a current-thread runtime when the first argument is `current`, or

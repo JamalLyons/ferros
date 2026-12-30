@@ -10,7 +10,7 @@ Ferros lists the tasks of a Tokio program, walks the `.await` chain of any one o
 You can:
 
 - Pretty-print `async fn` and `async` block futures by their coroutine state and live fields.
-- List live Tokio 1.x tasks and walk any parked or running task's logical `.await` call chain.
+- List live Tokio tasks and walk any parked or running task's logical `.await` call chain.
 - Step across pending `.await` points with `next`, `step`, and `finish`, even across work-stealing OS threads.
 - Inspect async tasks from the REPL, the [terminal UI](/docs/tui/), [editors (`ferros dap`)](/docs/editors/), and scripts or agents (`--json` and `ferros rpc`).
 
@@ -19,8 +19,9 @@ You can:
 ## Requirements and Tokio support
 
 - **Debug info:** Build your program with debug information (Cargo's default `dev` profile, or `debug = 2`). Ferros reads Tokio's task lists and coroutine layouts from DWARF types rather than hard-coded struct offsets.
-- **Stable Tokio 1.x:** Works out of the box with multi-thread runtimes, current-thread runtimes, and `tokio::task::LocalSet`. No special Cargo features or `tokio_unstable` flag are required.
-- **Optional `--cfg tokio_unstable`:** If you build your program with `RUSTFLAGS="--cfg tokio_unstable"`, Tokio records each task's `tokio::spawn` call site (`file`, `line`, `column`), and Ferros reports it automatically in task metadata. Stable Tokio builds omit this metadata; everything else works the same.
+- **Stable Tokio 1.23 or newer:** Works out of the box with multi-thread runtimes, current-thread runtimes, and `tokio::task::LocalSet`. No special Cargo features or `tokio_unstable` flag are required.
+- **Tokio older than 1.23:** It keeps no task id in task memory, so `tasks` lists nothing and says that the program's Tokio is older than 1.23. Future pretty-printing and await-aware stepping still work.
+- **Optional `--cfg tokio_unstable`:** If you build your program with `RUSTFLAGS="--cfg tokio_unstable"`, Tokio 1.46.1 or newer records each task's `tokio::spawn` call site (`file`, `line`, `column`), and Ferros reports it automatically in task metadata. Stable Tokio builds omit this metadata (as does Tokio before 1.46; 1.46.0 records a line inside Tokio); everything else works the same.
 - **No supported runtime linked:** If the program does not link Tokio (or no thread is currently running a Tokio runtime), listing tasks is not an error: Ferros returns an empty list with a diagnostic explaining why. Future state-machine pretty-printing and await-aware stepping still work for any Rust `async fn`, `async` block, or `async` closure regardless of executor.
 
 <Aside type="note" title="Task names on Tokio">
@@ -144,6 +145,6 @@ See [Command reference](/docs/cli/) for framing details and [Coding agents](/doc
 
 ## Current limitations
 
-- **Tokio 1.x only for task discovery:** Other async runtimes (`async-std`, `smol`, custom executors) are not yet discovered by `tasks`. Coroutine pretty-printing and await-aware stepping still work for any Rust `async fn` or `async` block.
+- **Tokio 1.23 or newer only for task discovery:** Other async runtimes (`async-std`, `smol`, custom executors) are not yet discovered by `tasks`. Coroutine pretty-printing and await-aware stepping still work for any Rust `async fn` or `async` block.
 - **No Tokio task names:** Tokio does not keep task names in task memory, so task names are not reported.
 - **No stepping a parked task directly:** Only a task currently running on an OS thread can be stepped.

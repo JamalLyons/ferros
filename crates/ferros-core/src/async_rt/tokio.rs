@@ -1,4 +1,4 @@
-//! Stable Tokio 1.x tasks, read from target memory with the program's DWARF types.
+//! Stable Tokio 1.23+ tasks, read from target memory with the program's DWARF types.
 //!
 //! Every task of a Tokio runtime is on one intrusive list its scheduler owns: an
 //! `OwnedTasks` (multi-thread and current-thread schedulers) or a `LocalOwnedTasks` (a

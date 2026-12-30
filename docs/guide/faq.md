@@ -29,7 +29,7 @@ Standard library values print as Rust for releases from about one year back to t
 
 ## Can I debug async code?
 
-Yes. Ferros prints futures by state, lists Tokio tasks, shows await-aware backtraces and steps across an `.await`, in the terminal UI, at the prompt and in editors. Task lists cover Tokio 1.x only. See [Async code](/docs/async/).
+Yes. Ferros prints futures by state, lists Tokio tasks, shows await-aware backtraces and steps across an `.await`, in the terminal UI, at the prompt and in editors. Task lists cover Tokio 1.23 or newer only. See [Async code](/docs/async/).
 
 ## Can I use it from my editor?
 

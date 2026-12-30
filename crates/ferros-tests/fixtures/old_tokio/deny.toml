@@ -1,0 +1,26 @@
+# `cargo deny` for this workspace alone (`just deny`); the root deny.toml covers the rest.
+# The fixture is here to have an old Tokio's task layout, so the version stays, and no
+# patched release of its line exists. It is a debuggee on this machine, never shipped.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2025-0023", reason = "broadcast channel: the fixture makes none" },
+    { id = "RUSTSEC-2026-0386", reason = "AsyncFd: the `net` feature, which has it, is off" },
+]
+
+[licenses]
+version = 2
+allow = ["Apache-2.0", "MIT"]
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

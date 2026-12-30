@@ -69,6 +69,13 @@ async_tokio task_running
 async_tokio task_running -- current
 async_tokio task_running -- local
 
+# Tokio before 1.35, one task list (#1408): fixtures/old_tokio/main.rs built with 1.32.
+old_tokio leaf_await
+old_tokio outer_await
+old_tokio task_running
+old_tokio task_running -- current
+old_tokio task_running -- local
+
 # tokio_unstable spawn locations (#1079): the spawn call lines the test reads, and the
 # running task.
 async_tokio_unstable spawn_parked

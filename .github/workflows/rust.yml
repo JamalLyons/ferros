@@ -11,7 +11,7 @@ on:
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       - '.github/workflows/rust.yml'
-      - 'deny.toml'
+      - '**/deny.toml'
       - 'rust-toolchain.toml'
       - 'rustfmt.toml'
       - 'JustFile'
@@ -46,7 +46,7 @@ on:
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       - '.github/workflows/rust.yml'
-      - 'deny.toml'
+      - '**/deny.toml'
       - 'rust-toolchain.toml'
       - 'rustfmt.toml'
       - 'JustFile'
@@ -97,6 +97,12 @@ jobs:
         tool: cargo-deny@0.22.2
     - name: cargo deny check
       run: cargo deny --all-features check
+    # Workspaces of their own (an old Tokio each), each with its own deny.toml.
+    - name: cargo deny check the old-Tokio fixtures
+      run: |
+        for manifest in crates/ferros-tests/fixtures/old_tokio/Cargo.toml crates/ferros-tests/fixtures/old_tokio/*/Cargo.toml; do
+          cargo deny --manifest-path "$manifest" --all-features check
+        done
 
   build-linux:
     runs-on: ubuntu-latest

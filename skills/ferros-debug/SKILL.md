@@ -196,4 +196,4 @@ An error line has `error.code` (stable), `error.message` (says what went wrong) 
 
 ## Limits
 
-No expression evaluation (`print`, `query` and conditions read values; they cannot call functions or do arithmetic), task discovery for Tokio 1.x only (not `async-std` or `smol`), no Linux, Windows or Intel Macs. Command reference: https://ferros.jamallyons.com/docs/cli/
+No expression evaluation (`print`, `query` and conditions read values; they cannot call functions or do arithmetic), task discovery for Tokio 1.23 or newer only (not `async-std` or `smol`), no Linux, Windows or Intel Macs. Command reference: https://ferros.jamallyons.com/docs/cli/

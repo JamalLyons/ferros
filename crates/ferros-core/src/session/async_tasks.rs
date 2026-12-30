@@ -65,7 +65,7 @@ impl AsyncCache
 
 impl Session
 {
-    /// The live tasks of the async runtime linked into the program (stable Tokio 1.x
+    /// The live tasks of the async runtime linked into the program (stable Tokio 1.23+
     /// today), read from target memory without running target code, ordered by id. When
     /// no supported runtime is linked, or none is running, the result has no tasks and
     /// [`AsyncTasks::diagnostic`] says why.

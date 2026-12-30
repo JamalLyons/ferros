@@ -1,0 +1,27 @@
+# A workspace of its own: one lockfile cannot hold this Tokio beside the fixtures' one (#1408).
+# `crates/ferros-tests/build.rs` builds it, and `deny.toml` here checks it (`just deny`).
+[workspace]
+
+[package]
+name = "ferros-fixture-older-tokio"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[[bin]]
+name = "ferros-fixture-old_tokio_1_22"
+path = "../main.rs"
+test = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The last Tokio without task ids in task memory, older than the oldest Ferros reads.
+tokio = { version = "=1.22.0", default-features = false, features = ["rt", "rt-multi-thread", "sync"] }
+
+# The profile of `ferros-fixtures`.
+[profile.dev]
+opt-level = 0
+debug = "full"
+split-debuginfo = "packed"
+# Rebuilt only when its source or Tokio changes: not worth the disk.
+incremental = false

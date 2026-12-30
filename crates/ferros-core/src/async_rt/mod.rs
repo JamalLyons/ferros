@@ -3,7 +3,7 @@
 //!
 //! An [`AsyncRuntime`] knows one executor's layout. [`RUNTIMES`] lists the ones the engine
 //! tries, in order; the first that finds itself linked into the program answers. Today
-//! that is [`Tokio`] (stable Tokio 1.x, multi-thread and current-thread schedulers, and
+//! that is [`Tokio`] (stable Tokio 1.23 or newer, multi-thread and current-thread schedulers, and
 //! `LocalSet`s), which needs no `tokio_unstable` build; a `tokio_unstable` build adds each
 //! task's spawn location.
 //!

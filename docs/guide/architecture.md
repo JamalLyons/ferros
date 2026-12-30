@@ -259,7 +259,7 @@ The `values` module ([`crates/ferros-core/src/values/`](https://github.com/Jamal
 
 The `async_rt` module ([`crates/ferros-core/src/async_rt/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/async_rt)) finds an executor's live tasks in a stopped program without running target code:
 
-- **`AsyncRuntime`:** one executor's task layout. `RUNTIMES` lists the runtimes discovery tries, in order; the first that finds itself linked into the program answers. Today that is `Tokio` (stable Tokio 1.x: multi-thread and current-thread schedulers and `LocalSet`s); a `tokio_unstable` build adds each task's spawn location.
+- **`AsyncRuntime`:** one executor's task layout. `RUNTIMES` lists the runtimes discovery tries, in order; the first that finds itself linked into the program answers. Today that is `Tokio` (stable Tokio 1.23 or newer: multi-thread and current-thread schedulers and `LocalSet`s); a `tokio_unstable` build adds each task's spawn location.
 - **`TaskTarget`:** the stopped program a runtime reads (stack frames and their variables, memory, image types). Only the engine builds it, so a runtime adapter needs no OS API.
 - **`Session::async_tasks`:** the discovered `AsyncTasks`, cached per stop. No supported runtime linked (or none running) is an empty list with a diagnostic, not an error.
 - **`Session::async_backtrace`:** a task's await chain from its root future, read the way `Session::async_frames` reads one from a variable (`session/async_frames.rs`, `session/async_tasks.rs`).

@@ -206,9 +206,11 @@ public-api MODE="check":
     done
     exit "$failed"
 
-# Check advisories, licenses, bans and sources (needs `brew install cargo-deny`)
+# Check advisories, licenses, bans and sources (needs `brew install cargo-deny`), of the
+# workspace and of the old-Tokio fixtures, which are workspaces with their own deny.toml.
 deny:
     @cargo deny --all-features check
+    @for manifest in crates/ferros-tests/fixtures/old_tokio/Cargo.toml crates/ferros-tests/fixtures/old_tokio/*/Cargo.toml; do cargo deny --manifest-path "$manifest" --all-features check || exit 1; done
 
 # Run clippy linter
 lint:

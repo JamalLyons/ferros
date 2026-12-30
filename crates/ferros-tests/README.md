@@ -117,7 +117,8 @@ The separate `ferros-fixtures` package (`crates/ferros-tests/fixtures/Cargo.toml
 (`debug = "full"`, `split-debuginfo = "packed"`), so `ferros-tests` test binaries skip `dsymutil`
 and editing `ferros-core` or `ferros-macos` relinks no fixture. `crates/ferros-tests/build.rs`
 also compiles `values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`, `async_dylib`, and
-`async_tokio_unstable` with `rustc` directly (see their entries) and emits
+`async_tokio_unstable` with `rustc` directly (see their entries), builds the old-Tokio fixtures
+(`old_tokio`) with `cargo`, and emits
 `FERROS_FIXTURE_BIN_<name>` for `fixture!`. `fixture!` fails loudly if a fixture binary is
 missing or older than its source (`cargo build -p ferros-fixtures`, or `just test-integration`).
 `fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture table
@@ -138,6 +139,15 @@ in its own directory, so the table does not list it).
   so tests run to `main` (marker `before_call`) before breaking in it. `Fixture::marker_line`
   finds markers of `main.rs`; read `lib.rs`'s with
   `fixture.marker_line_in("shared_lib/lib.rs", "in_exported")`.
+- `ferros-fixture-old_tokio` and `ferros-fixture-old_tokio_1_22`: `fixtures/old_tokio/main.rs`
+  built with Tokio 1.32 (one task list, before 1.35) and 1.22 (no task ids in task memory, older
+  than the oldest Ferros reads) (#1408). One lockfile cannot hold two 1.x versions of a crate,
+  so each is a workspace of its own (`fixtures/old_tokio/` and `v1_22/` in it), with a lockfile
+  and a `deny.toml`; `build.rs` runs `cargo build --locked` in each, which fetches the crates the
+  first time, into `old-tokio-fixtures/` in Cargo's profile directory (`target/debug/`), puts
+  each program and its dSYM beside the other fixtures there, and skips the build while nothing
+  they are built from has changed. The line markers are for the 1.32 build: its manifest is beside `main.rs`, while
+  the 1.22 build's debug info names it through `..`, so that test breaks by function.
 - `ferros-fixture-nested_calls`: Executes nested non-inlined function calls and prints the computed result.
   Markers `call_a`, `call_b` and `call_c` sit on the call lines, for backtrace call-site checks.
   `leaf_mix` is a frameless leaf (compact unwind `MODE_FRAMELESS`, no `__eh_frame` FDE) called

@@ -136,7 +136,7 @@ ferros launch --json -c 'break my_crate::handler' -c continue -c 'tasks --chains
 {"version":1,"kind":"response","id":null,"command":"tasks","type":"async_task_chains","data":{"runtime":"tokio","groups":[{"ids":[1,2,3,4,5],"state":"idle","function":"my_app::worker_inner","at":"src/main.rs:123","root":"my_app::worker_outer"},{"ids":[6],"state":"idle","function":"my_app::await_lost_reply","at":"src/main.rs:139","root":"my_app::stuck_request"}],"stop":3}}
 ```
 
-- `tasks --chains` groups the live Tokio 1.x tasks by identical state and await chain: each group's `ids`, `state`, the innermost `.await` in your code (`function`, `at`) and the `root` future. In a hang, the small group that differs from the rest is usually the stuck one. `runtime` is null with a `diagnostic` when no Tokio runtime is found; that is not an error.
+- `tasks --chains` groups the live Tokio tasks (1.23 or newer) by identical state and await chain: each group's `ids`, `state`, the innermost `.await` in your code (`function`, `at`) and the `root` future. In a hang, the small group that differs from the rest is usually the stuck one. `runtime` is null with a `diagnostic` when no Tokio runtime is found; that is not an error.
 - `bt --async <id>` prints that task's logical call chain, innermost `.await` first, without changing the selection. `task <id>` selects it, after which `bt`, `frame`, `locals` and `print` read its suspended state.
 - `tasks` without `--chains` lists every task (`id`, `state`, `thread_id`, `future`). Task names are always null (Tokio does not keep them); `spawn_location` is filled only when the program is built with `--cfg tokio_unstable`.
 - `next`, `step` and `finish` are await-aware: `next` over an `.await` stops on the next line of the same `async fn` when that task runs again, even on another worker thread. Only a task running on an OS thread can be stepped; for a parked task, set a breakpoint inside it.
@@ -196,4 +196,4 @@ An error line has `error.code` (stable), `error.message` (says what went wrong) 
 
 ## Limits
 
-No expression evaluation (`print`, `query` and conditions read values; they cannot call functions or do arithmetic), task discovery for Tokio 1.x only (not `async-std` or `smol`), no Linux, Windows or Intel Macs. Command reference: https://ferros.jamallyons.com/docs/cli/
+No expression evaluation (`print`, `query` and conditions read values; they cannot call functions or do arithmetic), task discovery for Tokio 1.23 or newer only (not `async-std` or `smol`), no Linux, Windows or Intel Macs. Command reference: https://ferros.jamallyons.com/docs/cli/

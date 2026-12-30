@@ -37,6 +37,10 @@ use crate::reach::{Recording, key};
 use crate::sources::{Cache, Placed, Workspace, package};
 use crate::syntax::{Item, Kind};
 
+/// Fixture folders that build a program under another name too, which tests then say:
+/// `crates/ferros-tests/build.rs` builds each.
+const ALSO_BUILT: &[(&str, &str)] = &[("old_tokio", "old_tokio_1_22")];
+
 /// Maps, each with the sources it was recorded from. All number the tests as the newest does.
 #[derive(Debug, Default)]
 pub struct Evidence
@@ -139,7 +143,12 @@ impl<'a> Chooser<'a>
         if matches!(name, "" | "src" | "asm" | "c" | "build") {
             return Ok(None);
         }
-        let found = self.names.quoted(name)?;
+        let mut found = self.names.quoted(name)?;
+        for (_, also) in ALSO_BUILT.iter().filter(|(folder, _)| *folder == name) {
+            if let Some(tests) = self.names.quoted(also)? {
+                found.get_or_insert_default().extend(&tests);
+            }
+        }
         // Nothing can run a fixture that was not there.
         let is_new = !self
             .names

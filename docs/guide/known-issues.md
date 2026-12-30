@@ -48,11 +48,11 @@ Every item below links to the documentation or GitHub issue that explains it. Qu
 
 ## Async debugging
 
-- **Tokio 1.x only for task discovery.** Ferros lists live Tokio 1.x tasks (`tasks`, `task <id>`, `bt --async`), shows await-aware backtraces, and steps over `.await`. This works in the REPL, `--json`, `ferros rpc`, editors and the TUI ([Async debugging](/docs/async/)).
+- **Tokio 1.23 or newer only for task discovery.** Ferros lists live tasks of Tokio 1.23 or newer (`tasks`, `task <id>`, `bt --async`), shows await-aware backtraces, and steps over `.await`. This works in the REPL, `--json`, `ferros rpc`, editors and the TUI ([Async debugging](/docs/async/)).
 
   Tasks of other executors (`async-std`, `smol`, custom ones) are not discovered yet. Future pretty-printing and await-aware stepping still work for any Rust `async fn` or `async` block.
 
-- **Tokio task names are not shown, and spawn locations need `--cfg tokio_unstable`.** Tokio 1.x does not keep task names in task memory (`task::Builder::name` goes only to a `tracing` span), so every task's name is empty. Spawn locations appear only when your program is built with `--cfg tokio_unstable` ([Async debugging](/docs/async/)).
+- **Tokio task names are not shown, and spawn locations need `--cfg tokio_unstable`.** Tokio 1.x does not keep task names in task memory (`task::Builder::name` goes only to a `tracing` span), so every task's name is empty. Spawn locations need your program built with `--cfg tokio_unstable` and are right from Tokio 1.46.1; 1.46.0 records a line inside Tokio, and earlier versions record none ([Async debugging](/docs/async/)).
 - **Parked tasks cannot be stepped directly.** In DAP and the REPL, stepping acts on a running OS thread; stepping a parked task returns an error ([Async debugging](/docs/async/#editors-ferros-dap)).
 
 ## Open issues

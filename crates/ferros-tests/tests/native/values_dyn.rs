@@ -119,7 +119,8 @@ fn shared_trait_objects_print()
 }
 
 /// Two versions of a crate have types of one name and size, and only the debug info of one
-/// describes them (issue #1505): the other's values never print as this one's.
+/// describes them (issue #1505): the other's values never print as this one's. The same goes
+/// for two types of one function (`old_local`).
 #[test]
 fn a_type_of_another_crate_version_is_not_taken()
 {
@@ -129,6 +130,8 @@ fn a_type_of_another_crate_version_is_not_taken()
         ("old_rc", "Rc(strong: 1, weak: 0) Q { int: 42 }"),
         ("old_arc", "Arc(strong: 1, weak: 1) Q { int: 43 }"),
         ("old_weak", "Weak(strong: 1, weak: 1) Q { int: 43 }"),
+        ("old_local", "locals::Local(48)"),
+        ("old_other", "locals::Local(-1)"),
         ("old_default", "D { int: 44 }"),
         ("old_future", "later::{async_fn_env#0} = Unresumed { int: 45 }"),
     ];

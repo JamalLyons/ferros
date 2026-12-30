@@ -219,12 +219,19 @@ A trait object prints the value behind it, and a boxed or shared closure prints 
 
 An optimized build can merge functions that compile to the same code. A value marked as inferred can then show another type whose merged function does the same: a closure that returns its captured `u32` can print as one that returns a captured `i32`.
 
+Ferros takes the type from the debug information of the value's own methods. Two versions of a crate, or two blocks of one function, can therefore each have a type of the same name, and each value prints as its own.
+
+A crate built with less debug information, such as `debug = 1` or `"line-tables-only"`, does not record the types of its methods. The program can still describe the type, because it uses it too. Ferros then shows the value only when it is sure that this is the type of that crate and not of another version: when the program was compiled by Rust 1.95 or newer, has a generic function for the type, such as `Box::new`, and the type is not declared inside a function. A type of the standard library needs none of this.
+
 Ferros prints `dyn { data, vtable }` with the two addresses when it cannot tell the type:
 
-- several different types with the same name fit, such as structs declared in separate blocks of one function or in two versions of a crate,
+- the type's crate was built with less debug information, and nothing says that a type of that name is from this crate; build the crate with `debug = 2` to see the value,
+- the methods of one value name different types, as merged functions in an optimized build can,
 - the type is so large that comparing its copies in the debug info would take too long,
+- the trait has no methods, such as a marker trait,
+- the trait has type parameters or associated types, such as `dyn Iterator<Item = u32>`,
 - the value is a function itself, such as `Box::new(my_fn)` behind `dyn Fn` (a function pointer prints),
-- the type has a type parameter with a default, such as a `Vec<i32>` behind `dyn Debug`,
+- some standard library values, such as a `&str` behind `dyn Display`, a `Box<dyn Error>` made from a string, or `std::future::ready`,
 - some async futures and types that Rust 1.96 or older compiled.
 
 ### Unavailable values

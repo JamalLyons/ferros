@@ -126,6 +126,14 @@ impl TypeTable
         self.compare_all(&[a, b], &mut definitions) == Verdict::Same
     }
 
+    /// Whether `entries` are known to describe one type.
+    pub(super) fn are_one_type(&self, entries: &HashSet<usize>, definitions: &mut Definitions) -> bool
+    {
+        let mut entries: Vec<usize> = entries.iter().copied().collect();
+        entries.sort_unstable();
+        self.compare_all(&entries, definitions) == Verdict::Same
+    }
+
     /// Whether every one of `entries` describes the same type.
     fn compare_all(&self, entries: &[usize], definitions: &mut Definitions) -> Verdict
     {

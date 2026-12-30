@@ -33,7 +33,7 @@ The `area` is the file or directory (such as `lifecycle/`) of that name in [`cra
 
 In a dev build from Rust 1.92 to 1.101, the newest release Ferros was verified with, the standard library types in [Inspecting values](/docs/values/#how-values-are-formatted) print as values, not as their internal fields.
 
-Hole: behind a trait object, some of them print as two addresses instead, such as a `Vec<i32>` behind `dyn Debug` ([Trait objects](/docs/values/#trait-objects)).
+Hole: behind a trait object, some of them print as two addresses instead, such as the text of a `Box<dyn Error>` made from a string ([Trait objects](/docs/values/#trait-objects)).
 
 Checked by `values_std::print_shows_standard_library_values` and `values_release::std_values_follow_the_debuggee_release`. The other types on that list are covered by the other `values_*` areas and `async_futures`; `just test-integration 'test(/^(values|async_futures)/)'` runs them all. For other compilers, `just test-values oldest`, `just test-values middle` and `just test-values stable` run the value tests on programs built by each.
 
@@ -41,12 +41,9 @@ Checked by `values_std::print_shows_standard_library_values` and `values_release
 
 For a program built by a Rust release newer than the last verified one, Ferros says so once. A value it cannot decode is an error or its raw fields.
 
-Holes:
+Hole: a newer standard library could change a layout in a way Ferros cannot detect. That is why it tells you.
 
-- A trait object can print as the wrong type, with a wrong value, when two versions of a crate have a type of the same name and one version was built with less debug information ([#1505](https://github.com/JamalLyons/ferros/issues/1505)).
-- A newer standard library could change a layout in a way Ferros cannot detect. That is why it tells you.
-
-Checked by `values::unverified_compiler_is_announced`, and `values::pretty::shared::tests::an_unknown_shared_layout_says_so_and_has_no_length` in `ferros-core` (`just test`) for a layout Ferros does not know. `values_release::query_needs_a_layout_the_printers_know` checks the same for a compiler older than 1.92, only when run as `just test-values older`.
+Checked by `values::unverified_compiler_is_announced`, `values_dyn::a_type_of_another_crate_version_is_not_taken` for a trait object whose type only another version of its crate describes, and `values::pretty::shared::tests::an_unknown_shared_layout_says_so_and_has_no_length` in `ferros-core` (`just test`) for a layout Ferros does not know. `values_release::query_needs_a_layout_the_printers_know` checks the same for a compiler older than 1.92, only when run as `just test-values older`.
 
 ### 3. Ferros never ends a program it only attached to, unless you tell it to
 

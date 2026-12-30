@@ -8,7 +8,7 @@ use crate::relative_paths::{rustc, write};
 use crate::{Fixture, find_marker, scratch};
 
 /// The program's `main.rs`. The types of `old` it has
-/// for itself are `Made` and the future of `wait`.
+/// for itself are `Made`, the future of `wait` and the second `Local`.
 const MAIN: &str = r#"use std::future::Future;
 use std::hint::black_box;
 use std::pin::pin;
@@ -32,6 +32,9 @@ fn main()
     let new_future = new::by_future(5.5);
     let made_old: Box<dyn old::Shape> = Box::new(old::Made { int: 46 });
     let made_new: Box<dyn new::Shape> = Box::new(new::Made { float: 6.5 });
+    let (old_local, other) = old::locals(48);
+    let old_other: Box<dyn old::Shape> = Box::new(other);
+    black_box((&old_local, &old_other));
     black_box((&old_ref, &old_rc, &old_weak, &old_default, &old_future)); // BREAK: made
     black_box((&new_ref, &new_rc, &new_weak, &new_default, &new_future));
     black_box((made_old.area(), made_new.area(), old_default.id(), new_default.id()));
@@ -112,6 +115,34 @@ pub fn by_arc(FIELD: TYPE) -> Arc<dyn Shape>
 pub fn by_default(FIELD: TYPE) -> Box<dyn Defaulted>
 {
     Box::new(D { FIELD })
+}
+
+/// Two types of one name. The caller gets to know only the second.
+pub fn locals(FIELD: TYPE) -> (Box<dyn Shape>, impl Shape)
+{
+    let first = {
+        struct Local(TYPE);
+        impl Shape for Local
+        {
+            fn area(&self) -> u32
+            {
+                self.0 as u32
+            }
+        }
+        Box::new(Local(FIELD))
+    };
+    let second = {
+        struct Local(i32);
+        impl Shape for Local
+        {
+            fn area(&self) -> u32
+            {
+                self.0 as u32
+            }
+        }
+        Local(-1)
+    };
+    (first, second)
 }
 
 pub fn by_future(FIELD: TYPE) -> Pin<Box<dyn Future<Output = u32>>>

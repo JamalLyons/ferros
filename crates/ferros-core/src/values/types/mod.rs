@@ -64,7 +64,7 @@ pub(in crate::values) use self::display::shared_pointer_name;
 #[cfg(any(test, feature = "test-util"))]
 pub use self::display::{display_type_name, rust_type_name, rust_type_names};
 pub use self::display::{format_rust_type_name, format_rust_type_names};
-pub(in crate::values) use self::methods::{Receiver, is_standard, name_with_crate_ids};
+pub(in crate::values) use self::methods::{Receiver, is_standard, mentions_local_item, name_with_crate_ids};
 #[cfg(any(test, feature = "test-util"))]
 pub use self::model::{
     ArrayType, Composite, DiscriminantRange, Enumeration, Enumerator, FunctionType, Qualifier, TemplateParam,

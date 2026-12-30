@@ -12,7 +12,9 @@ use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView};
 use crate::values::path::{Place, Storage};
 use crate::values::tree::{self, Children};
-use crate::values::types::{DieOffset, Receiver, Type, TypeId, TypeKind, TypeTable, is_standard, name_with_crate_ids};
+use crate::values::types::{
+    DieOffset, Receiver, Type, TypeId, TypeKind, TypeTable, is_standard, mentions_local_item, name_with_crate_ids,
+};
 
 /// Whether a type name starts with a trait object: `dyn A`, or `(dyn A + B)` as rustc writes
 /// one with several bounds behind a pointer.
@@ -366,6 +368,9 @@ fn type_by_name(
         .collect();
     if mangled.is_empty() {
         mangled = image.linker_names_at(address);
+    }
+    if mangled.iter().any(|mangled| mentions_local_item(mangled)) {
+        return None;
     }
     let mut owners = mangled.iter().map(|mangled| name_with_crate_ids(mangled));
     let owner = owners.next()??;

@@ -136,9 +136,14 @@ impl TypeTable
         if let Some(&found) = definitions.crate_types.get(&key) {
             return found;
         }
-        let found = self
-            .argument_of_crate(&self.complete_definitions(name, size, align), &crates)
-            .and_then(|offset| self.type_at(DieOffset(offset as u64)));
+        let named = self.complete_definitions(name, size, align);
+        // One function can declare several types of one name, all of one crate.
+        let several = !self.are_one_type(&named, &mut definitions);
+        let found = self.arguments_of_crate(&named, &crates, several);
+        let found = (!several || self.are_one_type(&found, &mut definitions))
+            .then(|| found.iter().min())
+            .flatten()
+            .and_then(|&offset| self.type_at(DieOffset(offset as u64)));
         if found.is_none() {
             tracing::debug!(name, owner, "no function says which crate's type this is");
         }
@@ -146,10 +151,12 @@ impl TypeTable
         found
     }
 
-    /// The first of the types at `candidates` that is an argument of a function whose mangled
-    /// name has the crates of `crates`, and no other crate of the same name.
-    fn argument_of_crate(&self, candidates: &HashSet<usize>, crates: &HashMap<&str, &str>) -> Option<usize>
+    /// The types at `candidates` that are an argument of a function whose mangled name has the
+    /// crates of `crates`, and no other crate of the same name: `all` of them, or the first.
+    /// None when there are more entries than may be read.
+    fn arguments_of_crate(&self, candidates: &HashSet<usize>, crates: &HashMap<&str, &str>, all: bool) -> HashSet<usize>
     {
+        let mut found = HashSet::new();
         let mut starts: Vec<usize> = candidates
             .iter()
             .filter_map(|&offset| Some(self.unit_at(offset)?.start))
@@ -158,13 +165,18 @@ impl TypeTable
         starts.dedup();
         let mut left = MAX_ENTRIES;
         for start in starts {
-            let unit = self.unit_at(start)?;
+            let Some(unit) = self.unit_at(start) else {
+                continue;
+            };
             let mut entries = unit.unit.entries();
             let mut depth = 0;
             // The function whose children are being read, and its depth.
             let mut function = None;
             while let Ok(Some((delta, entry))) = entries.next_dfs() {
-                left = left.checked_sub(1)?;
+                if left == 0 {
+                    return HashSet::new();
+                }
+                left -= 1;
                 depth += delta;
                 match entry.tag() {
                     constants::DW_TAG_subprogram => function = Some((depth, entry.offset())),
@@ -175,7 +187,7 @@ impl TypeTable
                         let Ok(Some(ty)) = type_ref(entry, unit.start) else {
                             continue;
                         };
-                        if !candidates.contains(&ty) {
+                        if !candidates.contains(&ty) || found.contains(&ty) {
                             continue;
                         }
                         let function = DieOffset((unit.start + function.0) as u64);
@@ -185,14 +197,17 @@ impl TypeTable
                             Some(crates.iter().all(|(name, id)| found.get(name) == Some(id)))
                         };
                         if same_crates() == Some(true) {
-                            return Some(ty);
+                            found.insert(ty);
+                            if !all {
+                                return found;
+                            }
                         }
                     }
                     _ => {}
                 }
             }
         }
-        None
+        found
     }
 
     /// The first answer of `find` among the entries that make up the function at `function`,
@@ -251,6 +266,20 @@ pub(in crate::values) fn name_with_crate_ids(mangled: &str) -> Option<String>
 {
     let mangled = mangled.starts_with("_R").then_some(mangled)?;
     Some(rustc_demangle::try_demangle(mangled).ok()?.to_string())
+}
+
+/// Whether `mangled` can mention an item declared inside a function, besides the function it
+/// names. One function can declare several of one name, and [`name_with_crate_ids`] does not
+/// tell them apart. A name that only looks as if it did counts too.
+pub(in crate::values) fn mentions_local_item(mangled: &str) -> bool
+{
+    // The function itself, or the coroutine in one.
+    let rest = mangled.strip_prefix("_RNv").or_else(|| mangled.strip_prefix("_RNCNv"));
+    // `Nv` is a path to a value: a function that encloses what follows it.
+    rest.is_none_or(|rest| {
+        rest.match_indices("Nv")
+            .any(|(at, _)| rest[at + 2..].starts_with(['C', 'N', 'M', 'X', 'Y', 'I', 'B', 's']))
+    })
 }
 
 /// The id of each crate that `name` ([`name_with_crate_ids`]) mentions. `None` when it
@@ -353,6 +382,19 @@ mod tests
     }
 
     #[test]
+    fn two_types_of_one_crate_and_name_are_not_told_apart()
+    {
+        let mut b = Builder::new();
+        let root = b.root();
+        let dep = b.add(root, constants::DW_TAG_namespace, &[name("dep")]);
+        thing(&mut b, dep, "one", ONE);
+        thing(&mut b, dep, "local", ONE);
+        let table = b.table();
+        let owner = name_with_crate_ids(ONE).expect("a mangled name with crate ids");
+        assert_eq!(table.type_of_crate("dep::Thing", 4, 4, &owner), None);
+    }
+
+    #[test]
     fn crates_are_read_from_names()
     {
         let ids = |name| {
@@ -384,5 +426,17 @@ mod tests
             assert!(!is_standard(name), "{name}");
         }
         assert_eq!(name_with_crate_ids("_ZN3dep5Thing4area17h0123456789abcdefE"), None);
+    }
+
+    #[test]
+    fn an_item_in_a_function_is_recognized()
+    {
+        // `<dep::Q as dep::Shape>::area` and `dep::wait::{closure#0}`.
+        assert!(!mentions_local_item("_RNvXCs1_3depNtB2_1QNtB2_5Shape4area"));
+        assert!(!mentions_local_item("_RNCNvCs1_3dep4wait0B3_"));
+        // `<dep::local::Q as dep::Shape>::area` and `dep::local::wait::{closure#0}`.
+        assert!(mentions_local_item("_RNvXNvCs1_3dep5localNtB2_1QNtB4_5Shape4area"));
+        assert!(mentions_local_item("_RNvXs_NvCs1_3dep5localNts_B2_1QNtB4_5Shape4area"));
+        assert!(mentions_local_item("_RNCNvNvCs1_3dep5local4wait0B5_"));
     }
 }

@@ -231,28 +231,35 @@ impl Session
         result
     }
 
-    /// The exit image index whose private hook `event` hit, if it is a breakpoint stop of
-    /// any thread at one of the hooks.
-    pub(super) fn exit_hook_hit(&self, exits: &ExitHooks, event: &StopEvent) -> Result<Option<(ThreadId, usize)>>
+    /// The exit image index whose hook `event` hit, if it is a breakpoint stop of any thread
+    /// at one of the hooks. Another thread's hit of the user's breakpoint there, and any hit
+    /// of it that stops, is that breakpoint's (`None`); one that does not stop is counted, and
+    /// the exit is followed.
+    pub(super) fn exit_hook_hit(&mut self, exits: &ExitHooks, event: &StopEvent) -> Result<Option<(ThreadId, usize)>>
     {
         let StopEvent::Breakpoint { thread, pc } = *event else {
             return Ok(None);
         };
         let address = self.arch()?.pc_after_trap(pc);
-        if !exits.private_hook_at(address) || self.hardware_site_at(address) {
+        let Some(hook) = exits.hooks.iter().find(|hook| hook.address == address) else {
+            return Ok(None);
+        };
+        let private = !matches!(hook.owner, SiteOwner::User) && !self.hardware_site_at(address);
+        let image = hook.image;
+        if !private && (thread != exits.thread || !self.swallow_breakpoint_hit(thread, address)) {
             return Ok(None);
         }
-        Ok(exits
-            .hooks
-            .iter()
-            .find(|hook| hook.address == address)
-            .map(|hook| (thread, hook.image)))
+        Ok(Some((thread, image)))
     }
 
     /// Start following an exit of the hooks' thread, which is stopped at an entry of
     /// image `image`. The caller single-steps the thread.
     pub(super) fn begin_exit(&mut self, exits: &mut ExitHooks, image: usize) -> Result<()>
     {
+        // Another entry on the way out, with a breakpoint of the user's: no new exit.
+        if exits.leaving() {
+            return Ok(());
+        }
         let sp = self.backend.read_registers(exits.thread)?.sp;
         exits.leaving = Some(Leaving { sp, image, steps: 0 });
         Ok(())

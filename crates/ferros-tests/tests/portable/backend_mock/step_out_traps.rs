@@ -187,6 +187,51 @@ fn step_out_hits_a_hardware_breakpoint_on_an_exit_entry()
     }
 }
 
+/// With its condition not met, the user's breakpoint on an exit entry is counted once and the
+/// exit is followed to where it lands, as without the breakpoint.
+#[test]
+fn step_out_follows_an_exit_through_a_breakpoint_that_does_not_stop()
+{
+    for hardware in [false, true] {
+        for at in [FIRST, SECOND] {
+            let case = format!("{at}, hardware: {hardware}");
+            let (mock, mut session) = two_exit_entries();
+            let location = ferros_core::BreakpointLocation::Address(at);
+            let condition = Some(ferros_core::HitCondition::Equal(9));
+            let id = if hardware {
+                session.set_hardware_breakpoint(location, condition)
+            } else {
+                session.set_breakpoint_with_condition(location, condition)
+            }
+            .expect("breakpoint");
+            let mut landed = session.read_registers_for(THREAD).expect("registers");
+            landed.pc = BREAKPOINT + 4;
+            landed.sp = session.stack_trace(8).expect("stack")[1].sp;
+            let step = ResumeRequest::step(THREAD);
+            let stepped = StopEvent::SingleStep { thread: THREAD };
+            at_first_entry(&mock);
+            if at == SECOND {
+                mock.script(
+                    MockStop::new(stepped.clone())
+                        .set_pc(THREAD, SECOND)
+                        .expect_resume(step.clone()),
+                );
+                let hit = StopEvent::Breakpoint { thread: THREAD, pc: at };
+                mock.script(MockStop::new(hit).expect_resume(step.clone()));
+            }
+            mock.script(
+                MockStop::new(stepped.clone())
+                    .set_registers(THREAD, landed)
+                    .expect_resume(step),
+            );
+            session.step_out().expect("finish");
+            assert_eq!(session.wait(None).expect("wait"), Some(stepped), "{case}");
+            assert_eq!(session.breakpoint(id).expect("listed").hit_count, 1, "{case}");
+            assert_eq!(mock.script_len(), 0, "{case}");
+        }
+    }
+}
+
 fn step_out_with_failed_return_restore(mock: &MockBackend, queued: Option<MockStop>) -> Session
 {
     use ferros_core::DebuggerError;

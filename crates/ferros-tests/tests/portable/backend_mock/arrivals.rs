@@ -823,22 +823,81 @@ fn a_late_completion_during_another_threads_step_is_a_new_arrival()
     assert_hits_again(&mock, &mut session, id, "stepi", "late under another step");
 }
 
-/// The guard against the double stop that could bring: on any other instruction a late
-/// completion with the thread at its reported hit is an earlier step's. The hit stays reported.
+/// The guard against the double stop that could bring: the completion of the step that brought
+/// the thread to the breakpoint comes behind the hit. It says nothing about the instruction
+/// there, also when that one branches to itself. The hit stays reported.
 #[test]
 fn a_late_completion_at_a_reported_hit_does_not_bring_it_back()
 {
     for hardware in [false, true] {
-        let (mock, mut session, _files) = program();
-        let id = set(&mut session, AT, hardware);
-        // The step to the breakpoint, with its completion still to come.
-        arrive(&mock, &mut session, "interrupted next");
-        mock.script_simultaneous(vec![MockStop::new(hit(THREAD)).expect_resume(go()), MockStop::new(STEPPED)]);
-        session.resume().expect("continue");
-        assert_eq!(session.wait(None).expect("hit"), Some(hit(THREAD)));
-        assert_eq!(session.wait(Some(Duration::ZERO)).expect("late"), None);
-        assert_runs_on(&mock, &mut session, id, "after the late completion");
-        assert_eq!(hits(&session, id), 1);
+        for itself in [false, true] {
+            for ended_by_wait in [false, true] {
+                let case = format!("hardware: {hardware}, b .: {itself}, drained by wait: {ended_by_wait}");
+                let (mock, mut session, _files) = program();
+                let id = if itself {
+                    branch_to_itself(&mut session, hardware)
+                } else {
+                    set(&mut session, AT, hardware)
+                };
+                // The step to the breakpoint, with its completion still to come.
+                arrive(&mock, &mut session, "interrupted next");
+                mock.script_simultaneous(vec![MockStop::new(hit(THREAD)).expect_resume(go()), MockStop::new(STEPPED)]);
+                session.resume().expect("continue");
+                assert_eq!(session.wait(None).expect("hit"), Some(hit(THREAD)), "{case}");
+                if ended_by_wait {
+                    assert_eq!(session.wait(Some(Duration::ZERO)).expect("late"), None, "{case}");
+                }
+                assert_runs_on(&mock, &mut session, id, &case);
+                assert_eq!(hits(&session, id), 1, "{case}");
+            }
+        }
+    }
+}
+
+/// `next` and `step` run over a call to a breakpoint that does not stop, at its return address
+/// and at the start of the next line: the end of the call and the start of the line are one
+/// arrival, counted and logged once (second review of PR #1540).
+#[test]
+fn a_hit_a_source_step_runs_to_is_judged_once()
+{
+    for hardware in [false, true] {
+        for log in [false, true] {
+            for command in ["next", "step"] {
+                let case = format!("{command}, hardware: {hardware}, log: {log}");
+                let (mock, mut session, _files) = program();
+                // `bl` from the first line to `RETURN`, code without line information
+                session
+                    .write_memory(LINES[0], &0x9400_0040_u32.to_le_bytes())
+                    .expect("a call");
+                let id = set(&mut session, AT, hardware);
+                if log {
+                    let message = LogMessage::parse("here").expect("message");
+                    session.set_breakpoint_log_message(id, Some(message)).expect("log");
+                } else {
+                    session
+                        .set_breakpoint_hit_condition(id, Some(HitCondition::Equal(2)))
+                        .expect("condition");
+                }
+                for round in 1..=2 {
+                    if command == "step" {
+                        mock.script(MockStop::new(STEPPED).set_pc(THREAD, RETURN).expect_resume(step(THREAD)));
+                    }
+                    mock.script(MockStop::new(hit(THREAD)).set_pc(THREAD, AT).expect_resume(go()));
+                    start(&mut session, command);
+                    let expected = if round == 2 && !log { hit(THREAD) } else { STEPPED };
+                    assert_eq!(session.wait(None).expect("wait"), Some(expected), "{case}, round {round}");
+                    assert_eq!(hits(&session, id), round, "{case}, round {round}");
+                    let logged = session.take_logpoint_messages().len();
+                    assert_eq!(logged, usize::from(log), "{case}, round {round}");
+                    // Round the loop, over the breakpoint and back to the call.
+                    mock.script(MockStop::new(STEPPED).set_pc(THREAD, LINES[2]).expect_resume(step(THREAD)));
+                    mock.script(MockStop::new(INTERRUPTED).set_pc(THREAD, LINES[0]).expect_resume(go()));
+                    session.resume().expect("continue");
+                    assert_eq!(session.wait(None).expect("round"), Some(INTERRUPTED), "{case}, round {round}");
+                    assert_eq!(hits(&session, id), round, "{case}, round {round}");
+                }
+            }
+        }
     }
 }
 

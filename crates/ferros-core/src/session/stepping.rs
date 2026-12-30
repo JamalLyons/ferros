@@ -908,8 +908,13 @@ impl Session
             return Ok(None);
         };
         let (thread, interrupted_sp) = (exits.thread(), pending.sp);
-        let hit = self.exit_hook_hit(exits, event)?;
         let stepped = exits.leaving() && *event == (StopEvent::SingleStep { thread });
+        let Some(exits) = self.handler_exits.take() else {
+            return Ok(None);
+        };
+        let hit = self.exit_hook_hit(&exits, event);
+        self.handler_exits = Some(exits);
+        let hit = hit?;
         if hit.is_none() && !stepped {
             return Ok(None);
         }

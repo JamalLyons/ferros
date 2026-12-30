@@ -17,7 +17,8 @@
 //!   note lasts until the thread has left: until the step over the breakpoint completes, or a
 //!   resume lets the thread run in any other way. A step over that is cut short keeps it, since
 //!   the thread may be where it was. Its completion can still come late, and then counts only
-//!   if the thread is back at an instruction that branches to itself (`left_late`).
+//!   if that step was started and the thread is back at an instruction that branches to
+//!   itself (`left_late`).
 //! - The thread has not run since the breakpoint was armed. Resumes are counted, and each
 //!   breakpoint and thread keeps the count at its arming and its last run, so nothing has to
 //!   be read when a breakpoint is set. Such a thread is noted when it is taken over the
@@ -30,6 +31,10 @@
 //! for one arrival, which a backend that answers a stop before publishing it can raise: a
 //! thread noted for a hit cannot hit the same breakpoint again, so the stop is dropped
 //! (`repeated_hit`).
+//!
+//! Nor is one judged twice. A hit that does not stop is noted as counted, and
+//! `Session::swallow_breakpoint_hit` asks for that first: a source step can come to the same
+//! arrival in more than one place, as the end of a call and as the start of a line.
 
 use std::collections::HashMap;
 
@@ -46,8 +51,10 @@ enum Note
     /// The backend raised the hit, with this pc, not mapped with `Arch::pc_after_trap` yet: to
     /// ask for the architecture is a backend call.
     Raised(Address),
-    /// The session reported or counted the hit at this address.
+    /// The session reported the hit at this address.
     Hit(Address),
+    /// The hit at this address was judged, counted and does not stop.
+    Counted(Address),
     /// The thread was at this address before the breakpoint, or is to pass it: no hit.
     Passed(Address),
 }
@@ -58,7 +65,7 @@ impl Note
     {
         match self {
             Self::Raised(pc) => arch.pc_after_trap(pc) == address,
-            Self::Hit(at) | Self::Passed(at) => at == address,
+            Self::Hit(at) | Self::Counted(at) | Self::Passed(at) => at == address,
         }
     }
 }
@@ -75,8 +82,9 @@ pub(super) struct Arrivals
     others_ran: u64,
     /// How many resumes had started when the breakpoint at an address was armed.
     armed: HashMap<Address, u64>,
-    /// Threads whose arrival at a breakpoint is dealt with.
-    noted: HashMap<ThreadId, Note>,
+    /// Threads whose arrival at a breakpoint is dealt with, and whether a step over that
+    /// breakpoint was started since.
+    noted: HashMap<ThreadId, (Note, bool)>,
 }
 
 impl Arrivals
@@ -91,25 +99,40 @@ impl Arrivals
     pub(super) fn raised(&mut self, event: &StopEvent)
     {
         if let StopEvent::Breakpoint { thread, pc } = *event {
-            self.noted.insert(thread, Note::Raised(pc));
+            self.noted.insert(thread, (Note::Raised(pc), false));
         }
     }
 
-    /// The hit of `thread` at `address` is reported or counted.
+    /// The hit of `thread` at `address` is reported.
     pub(super) fn hit(&mut self, thread: ThreadId, address: Address)
     {
-        self.noted.insert(thread, Note::Hit(address));
+        self.noted.insert(thread, (Note::Hit(address), false));
     }
 
-    /// `thread` is to go over the breakpoint at `address` without a hit.
+    /// The hit of `thread` at `address` is counted and does not stop.
+    pub(super) fn count(&mut self, thread: ThreadId, address: Address)
+    {
+        self.noted.insert(thread, (Note::Counted(address), false));
+    }
+
+    /// Whether the hit of `thread` at `address`, where it still is, was counted.
+    pub(super) fn is_counted(&self, thread: ThreadId, address: Address) -> bool
+    {
+        matches!(self.noted.get(&thread), Some((Note::Counted(at), _)) if *at == address)
+    }
+
+    /// `thread` is to go over the breakpoint at `address` without a hit. One that was dealt
+    /// with there already stays as it is noted.
     pub(super) fn pass(&mut self, thread: ThreadId, address: Address)
     {
-        self.noted.insert(thread, Note::Passed(address));
+        if !matches!(self.noted.get(&thread), Some((Note::Hit(at) | Note::Counted(at), _)) if *at == address) {
+            self.noted.insert(thread, (Note::Passed(address), false));
+        }
     }
 
     pub(super) fn is_noted(&self, thread: ThreadId, address: Address, arch: &dyn Arch) -> bool
     {
-        self.noted.get(&thread).is_some_and(|note| note.is_at(address, arch))
+        self.noted.get(&thread).is_some_and(|(note, _)| note.is_at(address, arch))
     }
 
     /// `thread` executed the instruction at the breakpoint it was at. Is it there again, it
@@ -122,7 +145,10 @@ impl Arrivals
     /// Whether a hit of `thread` is noted.
     fn has_hit(&self, thread: ThreadId) -> bool
     {
-        matches!(self.noted.get(&thread), Some(Note::Raised(_) | Note::Hit(_)))
+        matches!(
+            self.noted.get(&thread),
+            Some((Note::Raised(_) | Note::Hit(_) | Note::Counted(_), _))
+        )
     }
 
     /// Whether any arrival is noted.
@@ -164,6 +190,9 @@ impl Arrivals
         }
         self.noted
             .retain(|thread, _| over == Some(*thread) || request.action_for(*thread) == ThreadAction::Suspend);
+        if let Some((_, stepped)) = over.and_then(|thread| self.noted.get_mut(&thread)) {
+            *stepped = true;
+        }
     }
 
     /// Forget the threads that are not in `threads`: an id may name another thread later.
@@ -182,12 +211,15 @@ impl Arrivals
 
 impl Session
 {
-    /// A completion of a step of `thread` came after another stop had ended the step. When the
-    /// thread is noted where it is now, it either executed an instruction that branches to
-    /// itself, and has arrived again, or the completion is of a step before that.
+    /// A completion of a step of `thread` came after another stop had ended the step. It ends
+    /// the arrival the thread is noted for only if the thread executed the instruction there
+    /// and is there again: a step over the breakpoint was started, and the instruction
+    /// branches to itself. Without that step the completion is the one that brought the thread
+    /// there. It cannot be that one once the step was started, because a thread raises its
+    /// stops in order, and the hit came after it.
     pub(super) fn left_late(&mut self, thread: ThreadId)
     {
-        if !self.arrivals.noted.contains_key(&thread) {
+        if !matches!(self.arrivals.noted.get(&thread), Some((_, true))) {
             return;
         }
         match self.is_back(thread) {
@@ -197,10 +229,12 @@ impl Session
         }
     }
 
+    /// Whether `thread` is where it is noted, at an instruction that branches to itself.
     fn is_back(&mut self, thread: ThreadId) -> Result<bool>
     {
-        let pc = self.backend.read_registers(thread)?.pc;
-        self.branches_to_itself(pc)
+        let arch = self.arch()?;
+        let pc = arch.pc(&self.backend.read_registers(thread)?);
+        Ok(self.arrivals.is_noted(thread, pc, arch.as_ref()) && self.branches_to_itself(pc)?)
     }
 
     /// The thread and address of `event` when it is a second stop for one arrival: the thread

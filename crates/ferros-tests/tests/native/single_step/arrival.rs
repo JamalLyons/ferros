@@ -3,7 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use ferros_core::{BreakpointLocation, StopEvent};
+use ferros_core::values::ValueCondition;
+use ferros_core::{BreakpointLocation, HitCondition, LogMessage, StopEvent};
 use ferros_macos::MacOSBackend;
 use ferros_tests::symbols::function_address;
 use ferros_tests::{fixture, harness};
@@ -203,6 +204,90 @@ fn finish_hits_a_breakpoint_at_its_return_address()
             interrupt(&mut d);
         }
     });
+}
+
+/// A breakpoint that does not stop, where a call returns to and the next line starts: `next`
+/// over the call, or `finish` out of it, comes to it once, and it is counted, judged and
+/// logged once (second review of PR #1540).
+#[test]
+fn a_breakpoint_after_a_call_is_judged_once()
+{
+    harness::run_with_timeout(Duration::from_secs(60), |t| {
+        for hardware in [false, true] {
+            for kind in ["hit count", "value", "log"] {
+                for command in ["next", "finish"] {
+                    judged_once(t, hardware, kind, command);
+                }
+            }
+        }
+    });
+}
+
+fn judged_once(t: &harness::TestContext, hardware: bool, kind: &str, command: &str)
+{
+    let case = format!("{command}, {kind}, hardware: {hardware}");
+    let fixture = fixture!("hot_loop");
+    let mut d = t.launch_with_args(&fixture, &["void-calls"]);
+    let line = |marker| BreakpointLocation::Line {
+        file: "hot_loop.rs".into(),
+        line: fixture.marker_line(marker),
+    };
+    let call = d.set_breakpoint(line("void_call")).expect("the call");
+    let id = if hardware {
+        d.set_hardware_breakpoint(line("after_void_call"), None)
+    } else {
+        d.set_breakpoint(line("after_void_call"))
+    }
+    .expect("the line after it");
+    match kind {
+        "hit count" => d.set_breakpoint_hit_condition(id, Some(HitCondition::Equal(2))),
+        "value" => d.set_breakpoint_condition(id, Some(ValueCondition::parse("round == 2").expect("condition"))),
+        _ => d.set_breakpoint_log_message(id, Some(LogMessage::parse("round {round}").expect("message"))),
+    }
+    .expect("clause");
+    let after = d.breakpoint(id).expect("listed").sites[0].address;
+    for round in 1..=2 {
+        d.resume().expect("continue");
+        let Some(StopEvent::Breakpoint { thread, .. }) = d.wait(Some(STOP_TIMEOUT)).expect("wait") else {
+            panic!("{case}: expected the call's breakpoint, got {:?}", d.last_stop());
+        };
+        assert_eq!(d.breakpoint_hit().expect("hit").id, call, "{case}, round {round}");
+        assert_eq!(
+            d.breakpoint(id).expect("listed").hit_count,
+            round - 1,
+            "{case}, round {round}"
+        );
+        if command == "next" {
+            d.step_over().expect("next");
+        } else {
+            d.step_into().expect("step");
+            assert_eq!(
+                d.wait(Some(STOP_TIMEOUT)).expect("wait"),
+                Some(StopEvent::SingleStep { thread }),
+                "{case}, round {round}"
+            );
+            d.step_out().expect("finish");
+        }
+        let expected = if round == 2 && kind != "log" {
+            StopEvent::Breakpoint { thread, pc: after }
+        } else {
+            StopEvent::SingleStep { thread }
+        };
+        assert_eq!(
+            d.wait(Some(STOP_TIMEOUT)).expect("wait"),
+            Some(expected),
+            "{case}, round {round}"
+        );
+        assert_eq!(
+            d.read_registers_for(thread).expect("registers").pc,
+            after,
+            "{case}: the call returns to the start of the line"
+        );
+        assert_eq!(d.breakpoint(id).expect("listed").hit_count, round, "{case}, round {round}");
+        let logged: Vec<String> = d.take_logpoint_messages().into_iter().map(|message| message.text).collect();
+        let wanted: Vec<String> = (kind == "log").then(|| format!("round {round}")).into_iter().collect();
+        assert_eq!(logged, wanted, "{case}, round {round}");
+    }
 }
 
 const THREADS: usize = 4;

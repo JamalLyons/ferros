@@ -17,6 +17,10 @@
 //! With the first argument `empty-loop`, only the main thread runs, in an empty loop
 //! (`spin_in_place`): one instruction that branches to itself.
 //!
+//! With the first argument `void-calls`, only the main thread runs, in a loop that calls a
+//! function without a result (`void_call`), so the call returns to the first instruction of
+//! the next line (`after_void_call`). `round` counts from 1.
+//!
 //! Functions:
 //! - `spin_site`
 //! - `spin_in_place`
@@ -24,6 +28,8 @@
 //!
 //! Markers:
 //! - `spin_line`
+//! - `void_call`
+//! - `after_void_call`
 
 use std::io::Write;
 use std::sync::Arc;
@@ -69,6 +75,18 @@ fn spin_in_place() -> !
     loop {}
 }
 
+#[rustfmt::skip]
+#[inline(never)]
+fn call_without_result() -> !
+{
+    let mut round = 0_u64;
+    loop {
+        round += 1;
+        spin_site(); // BREAK: void_call
+        std::hint::black_box(round); // BREAK: after_void_call
+    }
+}
+
 #[inline(never)]
 fn counted_site(calls: &AtomicU64)
 {
@@ -104,6 +122,9 @@ fn main()
 {
     if std::env::args().nth(1).as_deref() == Some("one-line") {
         spin_on_one_line();
+    }
+    if std::env::args().nth(1).as_deref() == Some("void-calls") {
+        call_without_result();
     }
     if std::env::args().nth(1).as_deref() == Some("empty-loop") {
         spin_in_place();

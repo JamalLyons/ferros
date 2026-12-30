@@ -236,7 +236,8 @@ fn step_reports_a_user_breakpoint_where_it_enters_a_closure()
         stop(&mut d);
         let entered = d.read_registers().expect("registers").pc;
         d.kill().expect("kill");
-        for hardware in [false, true] {
+        for (hardware, met) in [(false, true), (true, true), (false, false), (true, false)] {
+            let case = format!("hardware: {hardware}, condition met: {met}");
             let mut d = t.launch(&fixture);
             start(&mut d, &fixture, "call_map");
             let now = d.read_registers().expect("registers").pc;
@@ -248,10 +249,20 @@ fn step_reports_a_user_breakpoint_where_it_enters_a_closure()
                 d.set_breakpoint(location)
             }
             .expect("breakpoint in the closure");
+            if !met {
+                d.set_breakpoint_hit_condition(id, Some(ferros_core::HitCondition::Equal(9)))
+                    .expect("condition");
+            }
             let thread = thread_before_step(&d);
             d.step_into().expect("step");
-            assert_eq!(stop(&mut d), StopEvent::Breakpoint { thread, pc: at }, "hardware: {hardware}");
-            assert_eq!(d.breakpoint(id).expect("listed").hit_count, 1, "hardware: {hardware}");
+            let expected = if met {
+                StopEvent::Breakpoint { thread, pc: at }
+            } else {
+                StopEvent::SingleStep { thread }
+            };
+            assert_eq!(stop(&mut d), expected, "{case}");
+            assert_eq!(d.read_registers().expect("registers").pc, at, "{case}");
+            assert_eq!(d.breakpoint(id).expect("listed").hit_count, 1, "{case}");
         }
     });
 }

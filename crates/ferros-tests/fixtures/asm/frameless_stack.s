@@ -314,6 +314,7 @@ _slot_caller:
 	bl	_reused_slots
 	bl	_released_slots
 	bl	_kept_in_registers
+	bl	_kept_beside_stack
 	add	sp, sp, #16
 	ldp	x29, x30, [sp, #32]
 	ldp	x20, x19, [sp, #16]
@@ -383,6 +384,26 @@ _kept_in_registers:
 	cbz	x0, 7f
 7:	fmov	d8, d16
 	mov	x19, x17
+	ret
+	.cfi_endproc
+
+	// The same with a stack allocation (0x02001000).
+	.globl	_kept_beside_stack
+	.p2align	2
+_kept_beside_stack:
+	.cfi_startproc
+	sub	sp, sp, #16
+	.cfi_def_cfa_offset 16
+	cbz	x0, 8f
+8:	fmov	d16, d8
+	mov	x17, x19
+	fmov	d8, #-16.0
+	mov	x19, #0x5151
+	nop
+	cbz	x0, 9f
+9:	fmov	d8, d16
+	mov	x19, x17
+	add	sp, sp, #16
 	ret
 	.cfi_endproc
 

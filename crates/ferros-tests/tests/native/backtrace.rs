@@ -1333,8 +1333,10 @@ fn a_reused_or_released_save_slot_gives_no_value_to_the_caller()
         let written = find_instruction(&mut d, untouched + 4, is_nop);
         let released = raw_symbol_address(&mut d, &fixture, "_released_slots");
         let tail_call = find_instruction(&mut d, released, |insn| insn == 0xD61F_0200); // br x16
-        let kept = raw_symbol_address(&mut d, &fixture, "_kept_in_registers");
-        let in_registers = find_instruction(&mut d, kept, is_nop);
+        let leaves = ["_kept_in_registers", "_kept_beside_stack"].map(|name| {
+            let start = raw_symbol_address(&mut d, &fixture, name);
+            find_instruction(&mut d, start, is_nop)
+        });
 
         // d8, d9, x19 and x20 of the caller, and those of the function itself.
         let mut at = |stop: Address| {
@@ -1360,10 +1362,12 @@ fn a_reused_or_released_save_slot_gives_no_value_to_the_caller()
         let [caller, stopped] = at(tail_call);
         assert_eq!(stopped, "8 9 0x3131 0x4242");
         assert_eq!(caller, "? ? 0x3131 0x4242", "the slots are released and reused");
-        // A leaf whose unwind entry says that it saves nothing.
-        let [caller, stopped] = at(in_registers);
-        assert_eq!(stopped, "-16 9 0x5151 0x4242");
-        assert_eq!(caller, "? 9 ? 0x4242", "what the leaf writes is not the caller's");
+        // Leaves whose unwind entries say that they save nothing.
+        for leaf in leaves {
+            let [caller, stopped] = at(leaf);
+            assert_eq!(stopped, "-16 9 0x5151 0x4242");
+            assert_eq!(caller, "? 9 ? 0x4242", "what the leaf writes is not the caller's");
+        }
     });
 }
 

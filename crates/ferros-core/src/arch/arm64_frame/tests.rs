@@ -132,6 +132,7 @@ fn neutral_instructions_report_their_destination()
 #[test]
 fn control_flow_and_unmodelled_frame_writes_are_not_understood()
 {
+    assert_eq!(decode(0xF822_6BE0), None, "str x0, [sp, x2]: somewhere in the frame");
     assert_eq!(decode(B), Some(FrameOp::Branch(0)));
     assert_eq!(decode(0x1400_0002), Some(FrameOp::Branch(8)));
     assert_eq!(decode(0x17FF_FFFF), Some(FrameOp::Branch(-4)));
@@ -505,6 +506,9 @@ fn prologue_drops_a_save_slot_that_was_overwritten_or_released()
     const STR_X9_X1: u32 = 0xF900_0029;
     const LDR_X11_X1: u32 = 0xF940_002B;
     const STR_X0_X11: u32 = 0xF900_0160;
+    const STP_X0_X9_X1: u32 = 0xA900_2420;
+    const ADRP_X9: u32 = 0x9000_0009;
+    const ADD_X10_X1_X2: u32 = 0x8B02_002A;
     const MOV_X9_1: u32 = 0xD280_0029;
     const MOV_X19_1: u32 = 0xD280_0033;
 
@@ -566,11 +570,23 @@ fn prologue_drops_a_save_slot_that_was_overwritten_or_released()
         ("through a sum", &[ADD_X10_SP_X1, STR_X0_X10], live),
         ("with it as the offset", &[MOV_X9_SP, STR_X0_X1_X9], live),
         ("by way of memory", &[MOV_X9_SP, STR_X9_X1, LDR_X11_X1, STR_X0_X11], live),
+        (
+            "by way of memory, as the second of a pair",
+            &[MOV_X9_SP, STP_X0_X9_X1, LDR_X11_X1, STR_X0_X11],
+            live,
+        ),
         ("by the kernel", &[MOV_X9_SP, SVC_0X80], live),
         // Addresses that do not come from this frame.
         ("through an argument", &[MOV_X9_SP, STR_X0_X1, STR_X0_X1_X2], slots),
         ("the register has another value now", &[MOV_X9_SP, MOV_X9_1, STR_X0_X9], slots),
         ("loaded from the caller", &[LDR_X11_X1, STR_X0_X11, SVC_0X80], slots),
+        ("a page of the program", &[MOV_X9_SP, ADRP_X9, STR_X0_X9], slots),
+        ("a plain sum", &[MOV_X9_SP, ADD_X10_X1_X2, STR_X0_X10], slots),
+        (
+            "another address is stored",
+            &[MOV_X9_SP, STR_X0_X1, LDR_X11_X1, STR_X0_X11],
+            slots,
+        ),
     ];
     for (name, code, expected) in cases {
         let state = after_saves(code, 0).unwrap_or_else(|| panic!("{name}: not followed"));
@@ -584,6 +600,15 @@ fn prologue_drops_a_save_slot_that_was_overwritten_or_released()
     assert_eq!(preserved(&state), [None, None, s19, s20]);
     let state = after_saves(&[LDP_D9_D8_X0, MOV_X19_1, ADD_SP_0X20], 0x20).expect("caller");
     assert_eq!(preserved(&state), [None, None, None, l20]);
+    // The kernel can hand such an address back, for a store after the saves.
+    const STP_D9_D8_SP: u32 = 0x6D00_23E9;
+    const STR_X1_X0: u32 = 0xF900_0001;
+    let mut machine = Machine::new(&[SUB_SP_0X20, MOV_X9_SP, SVC_0X80, STP_D9_D8_SP, LDP_D9_D8_X0, STR_X1_X0]);
+    machine.stack.extend([(0xfe0, 0x9999), (0xfe8, 0x8888)]);
+    let before = machine.prologue(5, &registers(0xfe0, 0x2000, 0x4444)).expect("caller");
+    assert_eq!(preserved(&before)[..2], [s8, s9]);
+    let after = machine.prologue(6, &registers(0xfe0, 0x2000, 0x4444)).expect("caller");
+    assert_eq!(preserved(&after)[..2], [None, None]);
     // Taking it again does not bring the values back.
     let state = after_saves(&[LDP_D9_D8_X0, MOV_X19_1, ADD_SP_0X20, SUB_SP_0X20], 0).expect("caller");
     assert_eq!(preserved(&state), [None, None, None, l20]);
@@ -654,6 +679,11 @@ fn epilogue_does_not_reload_a_word_that_is_about_to_change()
         [s8, s9, s19, None],
         "half of the stored value"
     );
+    // A base that is written back holds something else than at the start.
+    const STR_X0_X19_POST_8: u32 = 0xF800_8660;
+    let machine = Machine::new(&[STR_X0_X19_POST_8, RET]);
+    let state = machine.epilogue(0, &registers(0x1000, 0x2000, 0x4444)).expect("caller");
+    assert_eq!(preserved(&state)[2], None);
     // Stores at addresses that are not known.
     for code in [&[STR_X0_X1_X2][..], &[LDR_X11_X1, STR_X0_X11], &[SVC_0X80]] {
         assert_eq!(run(code, 0x5000), [None; 4], "{code:x?}");

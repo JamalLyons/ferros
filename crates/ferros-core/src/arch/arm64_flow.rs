@@ -528,6 +528,8 @@ mod tests
         for (insn, expected) in CASES {
             assert_eq!(may_write(*insn), *expected, "{insn:#010x}");
         }
+        // The base of a store that is written back: str x0, [x19], #8.
+        assert_eq!(run(&[0xf800_8660, RET]).expect("flow").written, 1 << 19);
         // An unknown instruction makes the state unknown.
         let after = states(&[0x043f_57ff, NOP, RET], 1);
         assert_eq!((after[0].sp, after[0].fp, after[0].lr), (None, FramePointer::Unknown, false));

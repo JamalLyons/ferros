@@ -33,13 +33,9 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         // Preserve only registers the hint says the leaf leaves untouched.
         let mut known = cursor.known & (FRAME_POINTER | (self.arch.callee_saved_register_mask() & !saved.mask));
         let mut vectors = cursor.vectors.without(saved.vector_mask);
-        // A leaf without stack can keep one of them in another register, which a hint cannot
-        // say, so what its instructions write is not the caller's either.
-        let flow = if stack_size == 0 {
-            self.flow_around(cursor.regs.pc)
-        } else {
-            None
-        };
+        // A leaf can keep one of them in another register, which a hint cannot say, so what its
+        // instructions write is not the caller's either.
+        let flow = self.flow_around(cursor.regs.pc);
         if let Some(flow) = &flow {
             known &= FRAME_POINTER | preserved(flow.written);
             vectors.forget(flow.written_vectors);

@@ -61,6 +61,18 @@ pub(crate) enum FrameOp
         /// Overwritten general registers.
         writes: [Option<u8>; 3],
     },
+    /// A store through a general register, which may be anywhere.
+    Store
+    {
+        /// The register holding the address.
+        base: u8,
+        /// Added to `base` for the first byte stored; `None` when a register is added.
+        offset: Option<i64>,
+        /// Bytes stored.
+        length: u8,
+        /// `base`, if it is written back.
+        writes: Option<u8>,
+    },
     /// `add`/`sub sp, sp, #imm`: `sp += delta`.
     AdjustSp(i64),
     /// `mov sp, x29`, `add`/`sub sp, x29, #imm`: `sp = x29 + delta`.
@@ -313,13 +325,16 @@ fn decode_single(insn: u32) -> Option<FrameOp>
         (0, 0b01) => access(load, registers, 1, size, rn, offset, Indexing::PostIndex),
         (0, _) => access(load, registers, 1, size, rn, offset, Indexing::PreIndex),
         // Register offset: the address is not known.
-        (1, 0b10) if rn != SP => {
-            if load && !simd {
-                neutral_write(rt)
-            } else {
-                Some(FrameOp::Neutral { writes: [None; 3] })
-            }
-        }
+        (1, 0b10) if rn != SP => match (load, simd) {
+            (true, false) => neutral_write(rt),
+            (true, true) => Some(FrameOp::Neutral { writes: [None; 3] }),
+            (false, _) => Some(FrameOp::Store {
+                base: rn,
+                offset: None,
+                length: size,
+                writes: None,
+            }),
+        },
         _ => None,
     }
 }
@@ -355,15 +370,18 @@ fn access(
     if (writeback && (rn == FP || rn == LR)) || (load && frame_register) {
         return None;
     }
-    let mut writes = [None; 3];
-    if load {
-        writes[0] = registers[0];
-        writes[1] = registers[1];
+    let written_back = writeback.then_some(rn);
+    if !load {
+        return Some(FrameOp::Store {
+            base: rn,
+            offset: Some(if indexing == Indexing::PostIndex { 0 } else { offset }),
+            length: size * count,
+            writes: written_back,
+        });
     }
-    if writeback {
-        writes[2] = Some(rn);
-    }
-    Some(FrameOp::Neutral { writes })
+    Some(FrameOp::Neutral {
+        writes: [registers[0], registers[1], written_back],
+    })
 }
 
 /// Registers of one frame during the analysis: `x0`-`x30`, `sp`, which of `x0`-`x30`
@@ -391,11 +409,49 @@ fn bit(register: u8) -> u32
     1 << register
 }
 
+/// The bits of an address the CPU uses for user memory: the top byte may hold a tag.
+const ADDRESS_BITS: u64 = (1 << 56) - 1;
+
+/// `svc`: the kernel may write to memory it is given an address of.
+fn is_system_call(insn: u32) -> bool
+{
+    insn & 0xFFE0_001F == 0xD400_0001
+}
+
+/// What the code followed by [`epilogue`] stored.
+#[derive(Default)]
+struct Stored
+{
+    /// First address, length, and the 64-bit value, or `None` when it is not known (another
+    /// size, a SIMD register, or a register that is not known). Oldest first.
+    ranges: Vec<(u64, u64, Option<u64>)>,
+    /// Something was stored at an address that is not known.
+    anywhere: bool,
+}
+
+impl Stored
+{
+    /// What the latest store to the word at `at` left there: `Some(None)` when it cannot be
+    /// told, `None` when nothing in `ranges` touched the word.
+    fn last(&self, at: u64) -> Option<Option<u64>>
+    {
+        let touches =
+            |&&(start, length, _): &&(u64, u64, _)| start < at.saturating_add(8) && at < start.saturating_add(length);
+        let &(start, _, value) = self.ranges.iter().rev().find(touches)?;
+        Some(value.filter(|_| start == at))
+    }
+}
+
 /// Execute the straight-line code from `pc` to its `ret`, and return the registers at
 /// that `ret`: the caller's `sp`, `x29`, the return address in `x30`, and the callee-saved
 /// registers the epilogue reloads. Registers the code overwrites otherwise become unknown.
 ///
 /// `read_code` reads one instruction word, `read_stack` one 64-bit word of the stack.
+///
+/// After a store to an address that is not known, a value reloaded from the stack may be the
+/// one just stored, so `x19`-`x28` and V8-V15 become unknown. `x29` and `x30` do not: a walk
+/// has no other source for them, and a function that overwrites them cannot return.
+///
 /// `None` when an instruction is not understood (see [`decode`]), memory cannot be read,
 /// a needed register is unknown, or no `ret` comes within [`EPILOGUE_LIMIT`] instructions.
 pub(crate) fn epilogue(
@@ -406,9 +462,7 @@ pub(crate) fn epilogue(
 ) -> Option<FrameRegisters>
 {
     let mut state = registers.clone();
-    // Stack words the simulated code stored: the value, or `None` when it is not known
-    // (a 32-bit or SIMD store, or an unknown register).
-    let mut stored: Vec<(u64, Option<u64>)> = Vec::new();
+    let mut stored = Stored::default();
     let mut at = pc;
     for _ in 0..EPILOGUE_LIMIT {
         let insn = read_code(at)?;
@@ -418,7 +472,25 @@ pub(crate) fn epilogue(
             // Code after an unconditional branch runs next; the limit ends any loop.
             FrameOp::Branch(offset) => next = at.checked_add_signed(offset)?,
             FrameOp::Neutral { writes } => {
+                stored.anywhere |= is_system_call(insn);
                 for register in writes.into_iter().flatten() {
+                    state.known &= !bit(register);
+                }
+            }
+            FrameOp::Store {
+                base,
+                offset,
+                length,
+                writes,
+            } => {
+                match offset {
+                    Some(offset) if state.known & bit(base) != 0 => {
+                        let at = state.x[usize::from(base)].wrapping_add_signed(offset) & ADDRESS_BITS;
+                        stored.ranges.push((at, u64::from(length), None));
+                    }
+                    _ => stored.anywhere = true,
+                }
+                if let Some(register) = writes {
                     state.known &= !bit(register);
                 }
             }
@@ -447,12 +519,12 @@ pub(crate) fn epilogue(
                 let vectors = arm64_vector::transferred(insn);
                 for (slot, (register, vector)) in (0u64..).zip(registers.into_iter().zip(vectors)).take(usize::from(count)) {
                     let at = address.checked_add(slot * size)?;
-                    // The low half is at the lower address. The value of one stored by this same
-                    // code is not followed.
+                    // The low half is at the lower address.
                     if load
                         && size >= 8
                         && let Some(vector) = vector.filter(|&vector| PreservedVectors::contains(vector))
-                        && !stored.iter().any(|(word, _)| word.abs_diff(at) < 8)
+                        && !stored.anywhere
+                        && stored.last(at).is_none()
                     {
                         state.vectors.set(vector, read_stack(at));
                     }
@@ -462,9 +534,9 @@ pub(crate) fn epilogue(
                         };
                         // A caller-saved register's value is not needed: no read.
                         let value = if size == 8 && register >= Arm64::FIRST_CALLEE_SAVED_INDEX {
-                            match stored.iter().rev().find(|(word, _)| *word == at) {
-                                Some((_, value)) => *value,
-                                None if stored.iter().any(|(word, _)| word.abs_diff(at) < 8) => None,
+                            match stored.last(at) {
+                                Some(value) => value,
+                                None if stored.anywhere && register < FP => None,
                                 None => Some(read_stack(at)?),
                             }
                         } else {
@@ -481,12 +553,7 @@ pub(crate) fn epilogue(
                         let value = register
                             .filter(|&r| size == 8 && state.known & bit(r) != 0)
                             .map(|r| state.x[usize::from(r)]);
-                        // A store of `size` bytes; record every word it touches.
-                        let mut word = at;
-                        while word < at.checked_add(size)? {
-                            stored.push((word, if size == 8 { value } else { None }));
-                            word = word.checked_add(8)?;
-                        }
+                        stored.ranges.push((at, size, value));
                     }
                 }
                 if indexing != Indexing::Offset {
@@ -500,17 +567,141 @@ pub(crate) fn epilogue(
     None
 }
 
+/// Where [`prologue`] saw the caller's registers stored, as bytes below the CFA. A slot is
+/// kept only as long as nothing can have changed it.
+struct Saves
+{
+    /// `x0`-`x30`.
+    general: [Option<u64>; 31],
+    /// The low halves of V0-V31.
+    vectors: [Option<u64>; 32],
+}
+
+impl Saves
+{
+    fn retain(&mut self, keep: impl Fn(u64) -> bool)
+    {
+        for slot in self.general.iter_mut().chain(&mut self.vectors) {
+            *slot = slot.filter(|&below| keep(below));
+        }
+    }
+
+    /// `length` bytes are stored, the first one `start` bytes below the CFA.
+    fn overwrite(&mut self, start: i64, length: u8)
+    {
+        let end = start.saturating_sub(i64::from(length));
+        self.retain(|below| {
+            let below = i64::try_from(below).unwrap_or(i64::MAX);
+            below <= end || start <= below - 8
+        });
+    }
+
+    /// Something is stored at an unknown address in the frame. `x29` and `x30` stay, as in
+    /// [`epilogue`].
+    fn overwrite_somewhere(&mut self)
+    {
+        self.general[..usize::from(FP)].fill(None);
+        self.vectors.fill(None);
+    }
+
+    /// `sp` is `allocated` bytes below the CFA: what lies below it is no longer the function's.
+    fn release(&mut self, allocated: u64)
+    {
+        self.retain(|below| below <= allocated);
+    }
+}
+
+/// Which general registers may hold an address in the function's own frame. A store through
+/// one of them may hit a save slot. Any other address comes from the caller, which cannot know
+/// where this frame is.
+#[derive(Default)]
+struct FrameAddresses
+{
+    /// Bit `n` for `xn`.
+    registers: u32,
+    /// One was stored, so a load may give it back.
+    stored: bool,
+}
+
+impl FrameAddresses
+{
+    fn holds(&self, register: u8) -> bool
+    {
+        register < SP && self.registers & bit(register) != 0
+    }
+
+    fn set(&mut self, register: u8, address: bool)
+    {
+        self.registers = self.registers & !bit(register) | if address { bit(register) } else { 0 };
+    }
+
+    /// Follow a [`FrameOp::Neutral`] instruction that writes `writes`.
+    fn follow(&mut self, insn: u32, writes: [Option<u8>; 3])
+    {
+        let derived = match bits(insn, 25, 4) {
+            0b1000 | 0b1001 | 0b0101 | 0b1101 => self.is_derived(insn),
+            // The results of a system call.
+            0b1010 | 0b1011 => self.reaches_system_call(),
+            _ => {
+                // A load; a base that is written back still holds what it did.
+                let [first, second, _] = writes;
+                for register in [first, second].into_iter().flatten() {
+                    self.set(register, self.stored);
+                }
+                return;
+            }
+        };
+        for register in writes.into_iter().flatten() {
+            self.set(register, derived);
+        }
+    }
+
+    /// Whether the result of a data processing instruction may be computed from such an
+    /// address. Fields that are no register in some forms count as well.
+    fn is_derived(&self, insn: u32) -> bool
+    {
+        let first = register(insn, 5);
+        match bits(insn, 23, 6) {
+            // Add/subtract (immediate): 31 is `sp`.
+            0b10_0010 => first == SP || self.holds(first),
+            // `adr`, `adrp`, `movz`, `movn`.
+            0b10_0000 | 0b10_0001 => false,
+            0b10_0101 if bits(insn, 29, 2) != 0b11 => false,
+            // Add/subtract (extended register): 31 is `sp`.
+            _ if first == SP && bits(insn, 24, 5) == 0b0_1011 && bits(insn, 21, 1) == 1 => true,
+            _ => [0, 5, 10, 16].into_iter().any(|low| self.holds(register(insn, low))),
+        }
+    }
+
+    /// Whether a system call may be given such an address, in `x0`-`x17` or in memory.
+    fn reaches_system_call(&self) -> bool
+    {
+        self.stored || self.registers & ((1 << 18) - 1) != 0
+    }
+
+    /// Follow a store of the general registers that `insn` names.
+    fn follow_store(&mut self, insn: u32)
+    {
+        let general = bits(insn, 26, 1) == 0;
+        let pair = bits(insn, 27, 3) == 0b101;
+        self.stored |= general && (self.holds(register(insn, 0)) || pair && self.holds(register(insn, 10)));
+    }
+}
+
 /// Follow the instructions from the function's first instruction `start` up to (not
 /// including) `pc`, the pc of the innermost frame, tracking the stack allocated below the
 /// caller's `sp` and where registers were stored, and return the caller's registers: `sp`
-/// plus the allocation, and `x29`, `x30` and `x19`-`x28` from their save slots when they
-/// were stored, else their current values. A register overwritten before it was stored
-/// becomes unknown.
+/// plus the allocation, and `x29`, `x30`, `x19`-`x28` and the low halves of V8-V15.
 ///
-/// `None` when the code is not a straight line of understood instructions (any load from
-/// the stack, branch or `ret` before the pc), memory cannot be read, `pc` is not within
-/// [`PROLOGUE_LIMIT`] instructions after `start`, or a store lands at or above the
-/// caller's `sp`.
+/// A register comes from its save slot while the slot is sure to hold what was saved: not
+/// after a store that overlaps it, a store through a register that may point into the frame
+/// (except for `x29` and `x30`, as in [`epilogue`]), or once `sp` was raised above it. Without
+/// a slot it is still in the register, unless something wrote that: then it is unknown.
+///
+/// `None` when the code is not a straight line of understood instructions (a reload of
+/// `x19`-`x30`, a load that moves `sp`, a call, branch or `ret` before the pc), memory cannot
+/// be read, `pc` is not within [`PROLOGUE_LIMIT`] instructions after `start`, or a store
+/// lands at or above the caller's `sp`.
 pub(crate) fn prologue(
     start: u64,
     pc: u64,
@@ -525,25 +716,53 @@ pub(crate) fn prologue(
     }
     // Bytes allocated below the caller's sp (the CFA).
     let mut allocated: u64 = 0;
-    // Save slot of each register, as bytes below the CFA.
-    let mut saved: [Option<u64>; 31] = [None; 31];
-    let mut clobbered: u32 = 0;
-    // The same for the low halves of the SIMD and floating-point registers.
-    let mut saved_vectors: [Option<u64>; 32] = [None; 32];
-    let mut clobbered_vectors: u32 = 0;
+    let mut saves = Saves {
+        general: [None; 31],
+        vectors: [None; 32],
+    };
+    // Registers written since the function's start.
+    let mut written: u32 = 0;
+    let mut written_vectors: u32 = 0;
+    let mut addresses = FrameAddresses::default();
+    // `x29` as bytes below the CFA, once it is set from `sp`.
+    let mut frame_pointer: Option<i64> = None;
     for index in 0..distance / 4 {
         let insn = read_code(start.checked_add(index * 4)?)?;
-        clobbered_vectors |= arm64_vector::written(insn);
+        written_vectors |= arm64_vector::written(insn);
         match decode(insn)? {
             FrameOp::Neutral { writes } => {
+                if is_system_call(insn) && addresses.reaches_system_call() {
+                    saves.overwrite_somewhere();
+                }
+                addresses.follow(insn, writes);
                 for register in writes.into_iter().flatten() {
-                    if saved[usize::from(register)].is_none() {
-                        clobbered |= bit(register);
-                    }
+                    written |= bit(register);
                 }
             }
+            FrameOp::Store {
+                base,
+                offset,
+                length,
+                writes,
+            } => {
+                match (offset, frame_pointer) {
+                    (Some(offset), Some(at)) if base == FP => saves.overwrite(at.checked_sub(offset)?, length),
+                    // With a register as offset, that one may hold the address too.
+                    (None, _) if addresses.holds(base) || addresses.holds(register(insn, 16)) => {
+                        saves.overwrite_somewhere();
+                    }
+                    _ if addresses.holds(base) => saves.overwrite_somewhere(),
+                    _ => {}
+                }
+                addresses.follow_store(insn);
+                written |= writes.map_or(0, bit);
+            }
             FrameOp::AdjustSp(delta) => allocated = allocated.checked_add_signed(delta.checked_neg()?)?,
-            FrameOp::FpFromSp(_) => clobbered |= bit(FP),
+            FrameOp::FpFromSp(delta) => {
+                frame_pointer = Some(i64::try_from(allocated).ok()?.checked_sub(delta)?);
+                addresses.set(FP, true);
+                written |= bit(FP);
+            }
             FrameOp::SpAccess {
                 load: true,
                 registers,
@@ -551,14 +770,14 @@ pub(crate) fn prologue(
                 ..
             } => {
                 // Reloading a spilled argument is harmless; reloading a register the
-                // caller needs back is not a prologue.
+                // caller needs back is not a prologue. (A reloaded SIMD register counts as
+                // written: it is known only as long as its slot is.)
                 for register in registers.into_iter().flatten() {
                     if register >= Arm64::FIRST_CALLEE_SAVED_INDEX {
                         return None;
                     }
-                    if saved[usize::from(register)].is_none() {
-                        clobbered |= bit(register);
-                    }
+                    addresses.set(register, addresses.stored);
+                    written |= bit(register);
                 }
             }
             FrameOp::SpFromFp(_) | FrameOp::Return | FrameOp::Branch(_) | FrameOp::SpAccess { load: true, .. } => {
@@ -576,27 +795,25 @@ pub(crate) fn prologue(
                 let shifted = allocated.checked_add_signed(negated)?;
                 // The store's address as bytes below the CFA.
                 let below = if indexing == Indexing::PostIndex { allocated } else { shifted };
+                saves.overwrite(i64::try_from(below).ok()?, size * count);
+                addresses.follow_store(insn);
                 let vectors = arm64_vector::transferred(insn);
                 for (slot, (register, vector)) in (0u64..).zip(registers.into_iter().zip(vectors)).take(usize::from(count)) {
                     let slot_below = below.checked_sub(slot * u64::from(size)).filter(|&b| b > 0)?;
                     if let Some(vector) = vector
                         && size >= 8
-                        && clobbered_vectors & bit(vector) == 0
+                        && written_vectors & bit(vector) == 0
                     {
-                        saved_vectors[usize::from(vector)].get_or_insert(slot_below);
+                        saves.vectors[usize::from(vector)].get_or_insert(slot_below);
                     }
-                    let Some(register) = register else {
-                        continue;
-                    };
-                    let index = usize::from(register);
                     // Only callee-saved registers and x30 are saved for the caller; a
                     // spilled argument register says nothing about the caller's value.
-                    if register >= Arm64::FIRST_CALLEE_SAVED_INDEX
+                    if let Some(register) = register
+                        && register >= Arm64::FIRST_CALLEE_SAVED_INDEX
                         && size == 8
-                        && saved[index].is_none()
-                        && clobbered & bit(register) == 0
+                        && written & bit(register) == 0
                     {
-                        saved[index] = Some(slot_below);
+                        saves.general[usize::from(register)].get_or_insert(slot_below);
                     }
                 }
                 if indexing != Indexing::Offset {
@@ -604,19 +821,20 @@ pub(crate) fn prologue(
                 }
             }
         }
+        saves.release(allocated);
     }
     let cfa = registers.sp.checked_add(allocated)?;
     let mut caller = registers.clone();
     caller.sp = cfa;
-    for (register, slot) in (0u8..).zip(saved) {
+    caller.known &= !written;
+    for (register, slot) in (0u8..).zip(saves.general) {
         if let Some(below) = slot {
             caller.x[usize::from(register)] = read_stack(cfa.checked_sub(below)?)?;
             caller.known |= bit(register);
         }
     }
-    caller.known &= !(clobbered & !saved_mask(&saved));
-    caller.vectors.forget(clobbered_vectors);
-    for (vector, slot) in (0u8..).zip(saved_vectors) {
+    caller.vectors.forget(written_vectors);
+    for (vector, slot) in (0u8..).zip(saves.vectors) {
         if let Some(below) = slot
             && PreservedVectors::contains(vector)
         {
@@ -624,14 +842,6 @@ pub(crate) fn prologue(
         }
     }
     Some(caller)
-}
-
-fn saved_mask(saved: &[Option<u64>; 31]) -> u32
-{
-    (0u8..)
-        .zip(saved)
-        .filter(|(_, slot)| slot.is_some())
-        .fold(0, |mask, (register, _)| mask | bit(register))
 }
 
 #[cfg(test)]

@@ -1318,6 +1318,46 @@ fn preserved_vector_registers_are_recovered_in_caller_frames()
     });
 }
 
+/// #1407: a function that reuses the slots it saved its caller's registers to. The caller's
+/// values are the ones still in the registers, or unknown, and never what was stored over them.
+#[test]
+fn a_reused_or_released_save_slot_gives_no_value_to_the_caller()
+{
+    harness::run(|t| {
+        let fixture = fixture!("frameless_stack");
+        let mut d = t.launch(&fixture);
+        let is_nop = |insn| insn == 0xD503_201F;
+        let reused = raw_symbol_address(&mut d, &fixture, "_reused_slots");
+        let untouched = find_instruction(&mut d, reused, is_nop);
+        let written = find_instruction(&mut d, untouched + 4, is_nop);
+        let released = raw_symbol_address(&mut d, &fixture, "_released_slots");
+        let tail_call = find_instruction(&mut d, released, |insn| insn == 0xD61F_0200); // br x16
+
+        // d8, d9, x19 and x20 of the caller, and those of the function itself.
+        let mut at = |stop: Address| {
+            run_to(&mut d, stop);
+            let trace = d.stack_trace_with_registers(2).expect("stack trace");
+            assert_eq!(trace.frames()[1].status, FrameStatus::InstructionAnalysis);
+            [1, 0].map(|index| {
+                let registers = trace.frame_registers(index).expect("a frame");
+                let vector = |number: u16| {
+                    let bytes = registers.dwarf_vector_register(64 + number)?;
+                    Some(f64::from_le_bytes(bytes[..8].try_into().expect("eight bytes")).to_string())
+                };
+                let general = |number| registers.dwarf_register(number).map(|value| format!("{value:#x}"));
+                [vector(8), vector(9), general(19), general(20)].map(Option::unwrap_or_default)
+            })
+        };
+        assert_eq!(at(untouched)[0], ["8", "9", "0x3131", "0x4242"], "still in the registers");
+        let [caller, stopped] = at(written);
+        assert_eq!(stopped[2..], ["0x5151", "0x6161"], "the function has written them");
+        assert_eq!(caller, ["", "", "", ""], "the slots hold something else");
+        let [caller, stopped] = at(tail_call);
+        assert_eq!(stopped, ["8", "9", "0x3131", "0x4242"]);
+        assert_eq!(caller, ["", "", "0x3131", "0x4242"], "the slots are released and reused");
+    });
+}
+
 #[test]
 fn unverified_frame_record_fallback_keeps_cfa_and_saved_registers_unknown()
 {

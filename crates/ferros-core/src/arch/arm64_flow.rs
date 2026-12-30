@@ -306,6 +306,7 @@ fn execute(insn: u32, state: State, written: &mut u32) -> (State, Next)
                 *written |= 1 << register;
             }
         }
+        Some(FrameOp::Store { writes, .. }) => *written |= writes.map_or(0, |register| 1 << register),
         Some(FrameOp::Return | FrameOp::Branch(_)) => {}
         None => change(&may_write(insn), &mut state, written),
     }

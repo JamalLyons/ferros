@@ -282,11 +282,99 @@ _compact_vector_child:
 	ret
 	.cfi_endproc
 
+	// Save slots that stop holding what was saved (#1407). `slot_caller` gives d8, d9, x19 and
+	// x20 a value. Each function it calls saves them low in its frame, then reuses those slots
+	// for something else. The branch before each `ret` keeps the epilogue analysis out, so the
+	// caller's values can only come from following the function from its start.
+	.globl	_slot_caller
+	.p2align	2
+_slot_caller:
+	.cfi_startproc
+	stp	d9, d8, [sp, #-48]!
+	.cfi_def_cfa_offset 48
+	stp	x20, x19, [sp, #16]
+	stp	x29, x30, [sp, #32]
+	add	x29, sp, #32
+	.cfi_def_cfa w29, 16
+	.cfi_offset w30, -8
+	.cfi_offset w29, -16
+	.cfi_offset w19, -24
+	.cfi_offset w20, -32
+	.cfi_offset b8, -40
+	.cfi_offset b9, -48
+	sub	sp, sp, #16
+	fmov	d8, #8.0
+	fmov	d9, #9.0
+	mov	x19, #0x3131
+	mov	x20, #0x4242
+	mov	x0, #0x7777
+	fmov	d0, #-7.0
+	mov	x1, sp
+	stp	x0, x0, [sp]
+	bl	_reused_slots
+	bl	_released_slots
+	add	sp, sp, #16
+	ldp	x29, x30, [sp, #32]
+	ldp	x20, x19, [sp, #16]
+	ldp	d9, d8, [sp], #48
+	ret
+	.cfi_endproc
+
+	// The copies at the top of the frame are the ones that are reloaded.
+	.globl	_reused_slots
+	.p2align	2
+_reused_slots:
+	.cfi_startproc
+	sub	sp, sp, #64
+	.cfi_def_cfa_offset 64
+	stp	d9, d8, [sp]
+	stp	x20, x19, [sp, #16]
+	stp	d9, d8, [sp, #32]
+	stp	x20, x19, [sp, #48]
+	.cfi_offset w19, -8
+	.cfi_offset w20, -16
+	.cfi_offset b8, -24
+	.cfi_offset b9, -32
+	mov	x9, sp
+	stp	d0, d0, [sp]
+	stp	x0, x0, [x9, #16]
+	nop
+	ldp	d9, d8, [x1]
+	mov	x19, #0x5151
+	mov	x20, #0x6161
+	nop
+	cbz	x0, 5f
+5:	ldp	d9, d8, [sp, #32]
+	ldp	x20, x19, [sp, #48]
+	add	sp, sp, #64
+	ret
+	.cfi_endproc
+
+	// Reloads its registers, reuses the slots, gives its stack back and leaves by a tail call.
+	.globl	_released_slots
+	.p2align	2
+_released_slots:
+	.cfi_startproc
+	sub	sp, sp, #32
+	.cfi_def_cfa_offset 32
+	stp	d9, d8, [sp, #16]
+	.cfi_offset b8, -8
+	.cfi_offset b9, -16
+	ldr	d9, [sp, #16]
+	ldr	d8, [sp, #24]
+	stp	d0, d0, [sp, #16]
+	adr	x16, 6f
+	add	sp, sp, #32
+	br	x16
+6:	ret
+	.cfi_endproc
+
 	.section	__DATA,__mod_init_func,mod_init_funcs
 	.p2align	3
 	.quad	_frameless_caller
 	.quad	_unwind_only_caller
 	.quad	_frame_registers_caller
 	.quad	_vector_caller
+	.quad	_slot_caller
 
 	.subsections_via_symbols

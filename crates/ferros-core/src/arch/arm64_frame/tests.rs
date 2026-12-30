@@ -453,3 +453,589 @@ fn prologue_single_store_in_the_top_slot()
     let state = machine.prologue(2, &registers(0xff0, 0x2000, 0x7777)).expect("caller");
     assert_eq!((state.sp, state.x[30]), (0x1000, 0x5555));
 }
+
+// ---- save slots that no longer hold what was saved ----
+/// `sub sp, sp, #0x20; stp d9, d8, [sp]; stp x20, x19, [sp, #0x10]`, then `code`. The
+/// registers at the end are those of a function that went on to write `d8` and `x19`, if
+/// `code` says so, and the slots hold `0x8888`, `0x9999`, `0x1919` and `0x2020`.
+fn after_saves(code: &[u32], released: u64) -> Option<FrameRegisters>
+{
+    const STP_D9_D8_SP: u32 = 0x6D00_23E9;
+    const STP_X20_X19_SP_0X10: u32 = 0xA901_4FF4;
+    let mut machine = Machine::new(&[&[SUB_SP_0X20, STP_D9_D8_SP, STP_X20_X19_SP_0X10], code].concat());
+    machine
+        .stack
+        .extend([(0xfe0, 0x9999), (0xfe8, 0x8888), (0xff0, 0x2020), (0xff8, 0x1919)]);
+    let end = 3 + u64::try_from(code.len()).expect("a short function");
+    machine.prologue(end, &registers(0xfe0 + released, 0x2000, 0x4444))
+}
+
+/// What `prologue` says of `d8`, `d9`, `x19` and `x20`.
+fn preserved(state: &FrameRegisters) -> [Option<u64>; 4]
+{
+    let general = |register: usize| (state.known & (1 << register) != 0).then(|| state.x[register]);
+    [state.vectors.get(8), state.vectors.get(9), general(19), general(20)]
+}
+
+/// Issue #1407: a slot counts only while it is sure to hold the caller's value. After that the
+/// value is still in the register, unless the function wrote that too.
+#[test]
+fn prologue_drops_a_save_slot_that_was_overwritten_or_released()
+{
+    const LDP_D9_D8_X0: u32 = 0x6D40_2009;
+    const LDR_D9_SP: u32 = 0xFD40_03E9;
+    const LDR_D8_SP_8: u32 = 0xFD40_07E8;
+    const STR_D0_SP: u32 = 0xFD00_03E0;
+    const STR_D0_SP_8: u32 = 0xFD00_07E0;
+    const STP_X0_X1_SP_8: u32 = 0xA900_87E0;
+    const STR_W0_SP_4: u32 = 0xB900_07E0;
+    const STRB_W0_SP_15: u32 = 0x3900_3FE0;
+    const STR_Q0_SP_16: u32 = 0x3D80_07E0;
+    const STUR_X0_FP_M8: u32 = 0xF81F_83A0;
+    const STUR_X0_FP_M16: u32 = 0xF81F_03A0;
+    const MOV_X9_SP: u32 = 0x9100_03E9;
+    const SUB_X9_FP_8: u32 = 0xD100_23A9;
+    const MOV_X10_X9: u32 = 0xAA09_03EA;
+    const ADD_X10_SP_X1: u32 = 0x8B21_63EA;
+    const STR_X0_X9: u32 = 0xF900_0120;
+    const STR_X0_X10: u32 = 0xF900_0140;
+    const STR_X0_X1: u32 = 0xF900_0020;
+    const STR_X0_X1_X9: u32 = 0xF829_6820;
+    const STR_X0_X1_X2: u32 = 0xF822_6820;
+    const STR_X9_X1: u32 = 0xF900_0029;
+    const LDR_X11_X1: u32 = 0xF940_002B;
+    const STR_X0_X11: u32 = 0xF900_0160;
+    const MOV_X9_1: u32 = 0xD280_0029;
+    const MOV_X19_1: u32 = 0xD280_0033;
+
+    // Slots, and what is still in the registers (`registers` and the CFA `0x1000`).
+    let slots = [Some(0x8888), Some(0x9999), Some(0x1919), Some(0x2020)];
+    let live = [Some(0x88), Some(0x99), Some(0x1919), Some(0)];
+    let [s8, s9, s19, s20] = slots;
+    let [l8, l9, _, l20] = live;
+    let cases: &[(&str, &[u32], [Option<u64>; 4])] = &[
+        ("nothing else", &[NOP], slots),
+        ("registers written", &[LDP_D9_D8_X0, MOV_X19_1], slots),
+        (
+            "reloaded, then reused",
+            &[LDR_D9_SP, LDR_D8_SP_8, STR_D0_SP, STR_D0_SP_8],
+            [None, None, s19, s20],
+        ),
+        (
+            "reused, registers untouched",
+            &[STR_D0_SP, STR_D0_SP_8, NOP],
+            [l8, l9, s19, s20],
+        ),
+        (
+            "written, then half of it reused",
+            &[LDP_D9_D8_X0, STR_W0_SP_4],
+            [s8, None, s19, s20],
+        ),
+        (
+            "written, then its last byte reused",
+            &[LDP_D9_D8_X0, STRB_W0_SP_15],
+            [None, s9, s19, s20],
+        ),
+        (
+            "a pair over two slots",
+            &[LDP_D9_D8_X0, MOV_X19_1, STP_X0_X1_SP_8],
+            [None, s9, s19, l20],
+        ),
+        ("16 bytes at once", &[MOV_X19_1, STR_Q0_SP_16], [s8, s9, None, l20]),
+        // `x29` is 0x10 above `sp`: the word of `d8`, then that of `d9`.
+        (
+            "through x29",
+            &[ADD_FP_SP_0X10, LDP_D9_D8_X0, STUR_X0_FP_M8],
+            [None, s9, s19, s20],
+        ),
+        (
+            "through x29, below",
+            &[ADD_FP_SP_0X10, LDP_D9_D8_X0, STUR_X0_FP_M16],
+            [s8, None, s19, s20],
+        ),
+        ("through the caller's x29", &[LDP_D9_D8_X0, STUR_X0_FP_M8], slots),
+        // An address made from `sp` or `x29`, by whatever way it gets into a base register.
+        (
+            "through a copy of sp",
+            &[LDP_D9_D8_X0, MOV_X19_1, MOV_X9_SP, STR_X0_X9],
+            [None, None, None, l20],
+        ),
+        ("through a copy of x29", &[ADD_FP_SP_0X10, SUB_X9_FP_8, STR_X0_X9], live),
+        ("through a copy of a copy", &[MOV_X9_SP, MOV_X10_X9, STR_X0_X10], live),
+        ("through a sum", &[ADD_X10_SP_X1, STR_X0_X10], live),
+        ("with it as the offset", &[MOV_X9_SP, STR_X0_X1_X9], live),
+        ("by way of memory", &[MOV_X9_SP, STR_X9_X1, LDR_X11_X1, STR_X0_X11], live),
+        ("by the kernel", &[MOV_X9_SP, SVC_0X80], live),
+        // Addresses that do not come from this frame.
+        ("through an argument", &[MOV_X9_SP, STR_X0_X1, STR_X0_X1_X2], slots),
+        ("the register has another value now", &[MOV_X9_SP, MOV_X9_1, STR_X0_X9], slots),
+        ("loaded from the caller", &[LDR_X11_X1, STR_X0_X11, SVC_0X80], slots),
+    ];
+    for (name, code, expected) in cases {
+        let state = after_saves(code, 0).unwrap_or_else(|| panic!("{name}: not followed"));
+        assert_eq!(preserved(&state), *expected, "{name}");
+        assert_eq!((state.sp, state.x[30]), (0x1000, 0x4444), "{name}");
+    }
+
+    // Stack that was given back, up to the slots of x19 and x20, or all of it.
+    const ADD_SP_0X10: u32 = 0x9100_43FF;
+    let state = after_saves(&[LDP_D9_D8_X0, MOV_X19_1, ADD_SP_0X10], 0x10).expect("caller");
+    assert_eq!(preserved(&state), [None, None, s19, s20]);
+    let state = after_saves(&[LDP_D9_D8_X0, MOV_X19_1, ADD_SP_0X20], 0x20).expect("caller");
+    assert_eq!(preserved(&state), [None, None, None, l20]);
+    // Taking it again does not bring the values back.
+    let state = after_saves(&[LDP_D9_D8_X0, MOV_X19_1, ADD_SP_0X20, SUB_SP_0X20], 0).expect("caller");
+    assert_eq!(preserved(&state), [None, None, None, l20]);
+}
+
+/// The frame record is what the walk goes by, so an uncertain store does not drop it; one that
+/// is sure to hit it does.
+#[test]
+fn prologue_keeps_the_frame_record_unless_a_store_hits_it()
+{
+    const MOV_X9_SP: u32 = 0x9100_03E9;
+    const STR_X0_X9: u32 = 0xF900_0120;
+    const STR_X0_SP_16: u32 = 0xF900_0BE0;
+
+    let mut machine = Machine::new(&[
+        SUB_SP_0X20,
+        STP_FP_LR_SP_0X10,
+        ADD_FP_SP_0X10,
+        MOV_X9_SP,
+        STR_X0_X9,
+        STR_X0_SP_16,
+    ]);
+    machine.stack.extend([(0xff0, 0x2000), (0xff8, 0x5555)]);
+    let state = machine.prologue(5, &registers(0xfe0, 0xff0, 0x5555)).expect("caller");
+    assert_eq!((state.known & bit(FP), state.x[29], state.x[30]), (bit(FP), 0x2000, 0x5555));
+    let state = machine.prologue(6, &registers(0xfe0, 0xff0, 0x5555)).expect("caller");
+    assert_eq!((state.known & bit(FP), state.x[30]), (0, 0x5555));
+}
+
+/// The same for what an epilogue reloads: not a word that the code before the reload changes.
+#[test]
+fn epilogue_does_not_reload_a_word_that_is_about_to_change()
+{
+    const LDP_X20_X19_POST_0X10: u32 = 0xA8C1_4FF4;
+    const STR_X19_SP: u32 = 0xF900_03F3;
+    const STR_W0_SP_4: u32 = 0xB900_07E0;
+    const STR_X0_X1: u32 = 0xF900_0020;
+    const STR_X0_X1_X2: u32 = 0xF822_6820;
+    const LDR_X11_X1: u32 = 0xF940_002B;
+    const STR_X0_X11: u32 = 0xF900_0160;
+
+    let run = |code: &[u32], x1: u64| {
+        let mut machine = Machine::new(&[code, &[LDP_X20_X19_POST_0X10, LDP_D9_D8_POST_0X10, RET]].concat());
+        machine
+            .stack
+            .extend([(0xfe0, 0x2020), (0xfe8, 0x1919), (0xff0, 0x9999), (0xff8, 0x8888)]);
+        let mut registers = registers(0xfe0, 0x2000, 0x4444);
+        registers.x[1] = x1;
+        registers.x[19] = 0x77;
+        let state = machine.epilogue(0, &registers).expect("caller");
+        assert_eq!((state.sp, state.x[30]), (0x1000, 0x4444));
+        preserved(&state)
+    };
+    let slots = [Some(0x8888), Some(0x9999), Some(0x1919), Some(0x2020)];
+    let [s8, s9, s19, s20] = slots;
+    assert_eq!(run(&[NOP], 0), slots);
+    assert_eq!(run(&[STR_X0_X1], 0x5000), slots, "elsewhere");
+    assert_eq!(run(&[STR_X0_X1], 0xfe8), [s8, s9, None, s20]);
+    assert_eq!(
+        run(&[STR_X0_X1], 0xb400_0000_0000_0fe8),
+        [s8, s9, None, s20],
+        "a tagged address"
+    );
+    assert_eq!(run(&[STR_X0_X1], 0xffc), [None, s9, s19, s20], "half of it");
+    assert_eq!(run(&[STR_X19_SP], 0), [s8, s9, s19, Some(0x77)], "the stored value");
+    assert_eq!(
+        run(&[STR_X19_SP, STR_W0_SP_4], 0),
+        [s8, s9, s19, None],
+        "half of the stored value"
+    );
+    // Stores at addresses that are not known.
+    for code in [&[STR_X0_X1_X2][..], &[LDR_X11_X1, STR_X0_X11], &[SVC_0X80]] {
+        assert_eq!(run(code, 0x5000), [None; 4], "{code:x?}");
+    }
+}
+
+// ---- random functions ----
+/// One instruction of a random function: its encoding, and what it does.
+#[derive(Debug, Clone, Copy)]
+enum Step
+{
+    /// `sp += delta`, `xD = xN + delta` with 31 for `sp`.
+    Add
+    {
+        to: u8, from: u8, delta: i64
+    },
+    /// `mov xD, xN`.
+    Copy
+    {
+        to: u8, from: u8
+    },
+    /// `movz xD, #value`.
+    Set
+    {
+        to: u8, value: u16
+    },
+    /// `ldr`/`str`, or `ldp`/`stp`, of `x` or `d` registers.
+    Access
+    {
+        load: bool,
+        simd: bool,
+        registers: [Option<u8>; 2],
+        base: u8,
+        offset: i64,
+    },
+    /// `str wT, [xN, #offset]`.
+    StoreWord
+    {
+        register: u8, base: u8, offset: i64
+    },
+    /// `str xT, [xN, xM]`.
+    StoreIndexed
+    {
+        register: u8, base: u8, index: u8
+    },
+}
+
+impl Step
+{
+    fn encode(self) -> u32
+    {
+        let field = |register: u8, low: u32| u32::from(register) << low;
+        let low_bits = |value: i64, count: u32| u32::try_from(value & ((1 << count) - 1)).expect("a field");
+        match self {
+            Self::Add { to, from, delta } => {
+                let base = if delta < 0 { 0xD100_0000 } else { 0x9100_0000 };
+                base | low_bits(delta.abs(), 12) << 10 | field(from, 5) | field(to, 0)
+            }
+            Self::Copy { to, from } => 0xAA00_03E0 | field(from, 16) | field(to, 0),
+            Self::Set { to, value } => 0xD280_0000 | u32::from(value) << 5 | field(to, 0),
+            Self::Access {
+                load,
+                simd,
+                registers: [Some(first), second],
+                base,
+                offset,
+            } => {
+                let common = u32::from(simd) << 26 | u32::from(load) << 22 | field(base, 5) | field(first, 0);
+                match second {
+                    // `stp`, `stur`.
+                    Some(second) if simd => 0x6900_0000 | common | low_bits(offset / 8, 7) << 15 | field(second, 10),
+                    Some(second) => 0xA900_0000 | common | low_bits(offset / 8, 7) << 15 | field(second, 10),
+                    None => 0xF800_0000 | common | low_bits(offset, 9) << 12,
+                }
+            }
+            Self::Access { .. } => unreachable!("the first register is always there"),
+            Self::StoreWord { register, base, offset } => {
+                0xB800_0000 | low_bits(offset, 9) << 12 | field(base, 5) | field(register, 0)
+            }
+            Self::StoreIndexed { register, base, index } => {
+                0xF820_6800 | field(index, 16) | field(base, 5) | field(register, 0)
+            }
+        }
+    }
+}
+
+/// Registers and memory as the CPU has them.
+#[derive(Debug, Clone)]
+struct Cpu
+{
+    x: [u64; 31],
+    sp: u64,
+    /// The low halves of V0-V31.
+    v: [u64; 32],
+    /// Bytes from [`Cpu::LOWEST`] up.
+    memory: Vec<u8>,
+}
+
+impl Cpu
+{
+    const LOWEST: u64 = 0x1_0000;
+    /// The caller's `sp`. What it has above it is the caller's.
+    const CFA: u64 = Self::LOWEST + 0x800;
+
+    fn new(random: &mut Random) -> Self
+    {
+        let mut cpu = Self {
+            x: std::array::from_fn(|_| random.next()),
+            sp: Self::CFA,
+            v: std::array::from_fn(|_| random.next()),
+            memory: (0..0x1000).map(|_| random.next().to_le_bytes()[0]).collect(),
+        };
+        // Arguments that point into the caller's memory, and a small index.
+        (cpu.x[0], cpu.x[1], cpu.x[2]) = (Self::CFA + 0x200, Self::CFA + 0x300, 8);
+        cpu.x[29] = Self::CFA + 0x400;
+        cpu
+    }
+
+    fn base(&self, register: u8) -> u64
+    {
+        if register == SP {
+            self.sp
+        } else {
+            self.x[usize::from(register)]
+        }
+    }
+
+    fn at(address: u64, length: usize) -> Option<std::ops::Range<usize>>
+    {
+        let start = usize::try_from(address.checked_sub(Self::LOWEST)?).ok()?;
+        (start + length <= 0x1000).then_some(start..start + length)
+    }
+
+    fn read(&self, address: u64) -> Option<u64>
+    {
+        Some(u64::from_le_bytes(self.memory[Self::at(address, 8)?].try_into().ok()?))
+    }
+
+    /// `None` when the instruction would fault, or hand out what is not modelled.
+    fn run(&mut self, step: Step) -> Option<()>
+    {
+        match step {
+            Step::Add { to, from, delta } => {
+                let value = self.base(from).checked_add_signed(delta)?;
+                if to == SP {
+                    self.sp = value
+                } else {
+                    self.x[usize::from(to)] = value
+                }
+            }
+            Step::Copy { to, from } => self.x[usize::from(to)] = self.x[usize::from(from)],
+            Step::Set { to, value } => self.x[usize::from(to)] = u64::from(value),
+            Step::Access {
+                load,
+                simd,
+                registers,
+                base,
+                offset,
+            } => {
+                let start = self.base(base).checked_add_signed(offset)?;
+                for (address, register) in (start..).step_by(8).zip(registers.into_iter().flatten()) {
+                    let file: &mut [u64] = if simd { &mut self.v } else { &mut self.x };
+                    let value = &mut file[usize::from(register)];
+                    let range = Self::at(address, 8)?;
+                    if load {
+                        *value = u64::from_le_bytes(self.memory[range].try_into().ok()?);
+                    } else {
+                        self.memory[range].copy_from_slice(&value.to_le_bytes());
+                    }
+                }
+            }
+            Step::StoreWord { register, base, offset } => {
+                let range = Self::at(self.base(base).checked_add_signed(offset)?, 4)?;
+                self.memory[range].copy_from_slice(&self.x[usize::from(register)].to_le_bytes()[..4]);
+            }
+            Step::StoreIndexed { register, base, index } => {
+                let range = Self::at(self.base(base).wrapping_add(self.x[usize::from(index)]), 8)?;
+                self.memory[range].copy_from_slice(&self.x[usize::from(register)].to_le_bytes());
+            }
+        }
+        Some(())
+    }
+
+    fn frame(&self) -> FrameRegisters
+    {
+        let mut vectors = PreservedVectors::default();
+        for (register, &value) in (0u8..).zip(&self.v) {
+            vectors.set(register, Some(value));
+        }
+        FrameRegisters {
+            x: self.x,
+            sp: self.sp,
+            known: (1 << 31) - 1,
+            vectors,
+        }
+    }
+
+    /// Fail when `claimed` says something about `x19`-`x28` or V8-V15 (and `x29`, `x30` if
+    /// `record`) that is not so. Returns how many values it knows.
+    fn check(&self, claimed: &FrameRegisters, record: bool, context: &dyn Fn() -> String) -> usize
+    {
+        assert_eq!(claimed.sp, self.sp, "sp, {}", context());
+        let last = if record { 30 } else { 28 };
+        let mut known = 0;
+        for register in 19..=last {
+            if claimed.known & (1 << register) != 0 {
+                assert_eq!(claimed.x[register], self.x[register], "x{register}, {}", context());
+                known += 1;
+            }
+        }
+        for register in 8..16 {
+            if let Some(value) = claimed.vectors.get(register) {
+                assert_eq!(value, self.v[usize::from(register)], "d{register}, {}", context());
+                known += 1;
+            }
+        }
+        known
+    }
+}
+
+/// xorshift64*, so that every run tests the same functions.
+struct Random(u64);
+
+impl Random
+{
+    fn next(&mut self) -> u64
+    {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, count: u64) -> u64
+    {
+        (self.next() >> 32) % count
+    }
+
+    fn pick<T: Copy>(&mut self, from: &[T]) -> T
+    {
+        from[usize::try_from(self.below(from.len() as u64)).expect("an index")]
+    }
+
+    /// Few registers and few slots, so that they collide often.
+    fn step(&mut self) -> Step
+    {
+        let word = |random: &mut Self, count| i64::try_from(random.below(count)).expect("a small number") * 8;
+        let base = self.pick(&[SP, SP, SP, SP, FP, FP, 9, 10, 1]);
+        match self.below(12) {
+            0 => Step::Add {
+                to: SP,
+                from: SP,
+                delta: self.pick(&[-48, -32, -16, 16, 32]),
+            },
+            1 => Step::Add {
+                to: FP,
+                from: SP,
+                delta: word(self, 5),
+            },
+            2 => Step::Add {
+                to: self.pick(&[9, 10, 19]),
+                from: self.pick(&[SP, FP, 9, 10, 1]),
+                delta: word(self, 5) - 16,
+            },
+            3 => Step::Copy {
+                to: self.pick(&[9, 10, 19, 20]),
+                from: self.pick(&[0, 9, 10, 29]),
+            },
+            4 => Step::Set {
+                to: self.pick(&[9, 10, 19, 20]),
+                value: 7,
+            },
+            5 => Step::StoreWord {
+                register: 0,
+                base,
+                offset: word(self, 6) - 4,
+            },
+            6 => Step::StoreIndexed {
+                register: self.pick(&[0, 9]),
+                base: self.pick(&[1, 9, 10]),
+                index: self.pick(&[2, 2, 9]),
+            },
+            _ => {
+                let simd = self.below(2) == 0;
+                let load = self.below(3) == 0;
+                let names: &[u8] = match (simd, load) {
+                    (true, _) => &[0, 8, 9, 10],
+                    // Most reloads of `x19`-`x30` end the analysis.
+                    (false, true) => &[3, 9, 10, 11, 19],
+                    (false, false) => &[0, 9, 19, 20, 29, 30],
+                };
+                let first = self.pick(names);
+                let second = (self.below(2) == 0)
+                    .then(|| self.pick(names))
+                    .filter(|&second| second != first);
+                Step::Access {
+                    load,
+                    simd,
+                    registers: [Some(first), second],
+                    base,
+                    offset: word(self, 7) - 8,
+                }
+            }
+        }
+    }
+}
+
+fn uses_other_bases(steps: &[Step]) -> bool
+{
+    steps.iter().any(|step| match *step {
+        Step::Access { load: false, base, .. } | Step::StoreWord { base, .. } => base != SP,
+        Step::StoreIndexed { .. } => true,
+        _ => false,
+    })
+}
+
+/// Issue #1407: whatever [`prologue`] says about the caller's registers is what they were on
+/// entry, however the function uses its stack: values may be unknown, never wrong.
+#[test]
+fn prologue_never_claims_a_wrong_value()
+{
+    let mut random = Random(0x1407);
+    let (mut followed, mut known) = (0, 0);
+    for _ in 0..60_000 {
+        let entry = Cpu::new(&mut random);
+        let mut cpu = entry.clone();
+        let mut steps: Vec<Step> = Vec::new();
+        let mut code: Vec<u32> = Vec::new();
+        for _ in 0..12 {
+            let step = random.step();
+            let mut next = cpu.clone();
+            // Only code that keeps to its own stack; a function may not take the caller's.
+            if next.run(step).is_none() || next.sp > Cpu::CFA {
+                continue;
+            }
+            cpu = next;
+            steps.push(step);
+            code.push(step.encode());
+            // What is below `sp` may be anything, at any time.
+            let released = Cpu::at(cpu.sp, 0).expect("sp in memory").start;
+            let mut seen = cpu.clone();
+            seen.memory[..released].fill(0xEE);
+            let read_code = |address: u64| code.get(usize::try_from((address - CODE) / 4).ok()?).copied();
+            let pc = CODE + 4 * code.len() as u64;
+            if let Some(caller) = prologue(CODE, pc, &seen.frame(), read_code, |at| seen.read(at)) {
+                followed += 1;
+                known += entry.check(&caller, !uses_other_bases(&steps), &|| format!("after {steps:#?}"));
+            }
+        }
+    }
+    // Neither refuses nearly everything.
+    assert!(followed > 100_000, "{followed} functions followed");
+    assert!(known > 12 * followed, "{known} values known in {followed} functions");
+}
+
+/// The same for [`epilogue`] and the registers at the `ret`.
+#[test]
+fn epilogue_never_claims_a_wrong_value()
+{
+    let mut random = Random(0x7041);
+    let (mut followed, mut known) = (0, 0);
+    for _ in 0..60_000 {
+        let mut entry = Cpu::new(&mut random);
+        entry.sp -= 0x60;
+        entry.x[29] = entry.sp + 0x20;
+        entry.x[9] = entry.sp + 0x10;
+        let mut cpu = entry.clone();
+        let mut steps: Vec<Step> = Vec::new();
+        for _ in 0..8 {
+            let step = random.step();
+            let mut next = cpu.clone();
+            if next.run(step).is_some() {
+                cpu = next;
+                steps.push(step);
+            }
+        }
+        let code: Vec<u32> = steps.iter().map(|step| step.encode()).chain([RET]).collect();
+        let read_code = |address: u64| code.get(usize::try_from((address - CODE) / 4).ok()?).copied();
+        if let Some(caller) = epilogue(CODE, &entry.frame(), read_code, |at| entry.read(at)) {
+            followed += 1;
+            known += cpu.check(&caller, !uses_other_bases(&steps), &|| format!("after {steps:#?}"));
+        }
+    }
+    assert!(followed > 20_000, "{followed} functions followed");
+    assert!(known > 10 * followed, "{known} values known in {followed} functions");
+}

@@ -403,6 +403,22 @@ pub(crate) fn ends_flow(insn: u32) -> bool
     matches!(control(insn), Some(Next::Jump(_) | Next::End)) || branch(insn).is_some()
 }
 
+/// The registers that some instruction from `start` to `end` may write, reached or not: bit `n`
+/// for `x<n>` and for V`n`. `None` when there are too many to read, or one cannot be read.
+pub(crate) fn written_between(start: u64, end: u64, read_code: impl Fn(u64) -> Option<u32>) -> Option<(u32, u32)>
+{
+    if end.checked_sub(start)? / 4 > INSTRUCTION_LIMIT as u64 {
+        return None;
+    }
+    let (mut general, mut vectors) = (0, 0);
+    for at in (start..end).step_by(4) {
+        let insn = read_code(at)?;
+        execute(insn, State::ENTRY, &mut general);
+        vectors |= arm64_vector::written(insn);
+    }
+    Some((general, vectors))
+}
+
 /// The registers a function leaves alone for its caller, as far as `written` shows.
 pub(crate) fn preserved(written: u32) -> u32
 {

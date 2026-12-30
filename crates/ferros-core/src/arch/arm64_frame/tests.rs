@@ -332,11 +332,11 @@ fn epilogue_restores_reloaded_vector_registers()
     assert_eq!(state.vectors, vectors(&[(8, 0x8888), (9, 0x9999)]));
 
     // Half of a register, and a value stored by the followed code itself.
-    for code in [&[LDR_S8_SP, RET][..], &[STR_D8_SP, LDR_D8_SP, RET]] {
+    for (code, d8) in [(&[LDR_S8_SP, RET][..], None), (&[STR_D8_SP, LDR_D8_SP, RET], Some(0x88))] {
         let mut machine = Machine::new(code);
         machine.stack.insert(0xff0, 0x8888);
         let state = machine.epilogue(0, &registers(0xff0, 0x2000, 0x4444)).expect("caller");
-        assert_eq!(state.vectors, vectors(&[(9, 0x99), (10, 0xaa)]));
+        assert_eq!([8, 9, 10].map(|v| state.vectors.get(v)), [d8, Some(0x99), Some(0xaa)]);
     }
     // A store next to the slot does not touch it.
     const STR_D8_SP_8: u32 = 0xFD00_07E8;
@@ -690,18 +690,91 @@ fn epilogue_does_not_reload_a_word_that_is_about_to_change()
     }
 }
 
+/// A value that the followed code stored is no more certain than one in memory once something
+/// may have been stored over it. One stored after that is.
+#[test]
+fn epilogue_does_not_trust_a_stored_value_after_an_uncertain_store()
+{
+    const STR_X19_SP: u32 = 0xF900_03F3;
+    const LDR_X19_SP: u32 = 0xF940_03F3;
+    const STR_D8_SP: u32 = 0xFD00_03E8;
+    const LDR_D8_SP: u32 = 0xFD40_03E8;
+    const MOV_X9_SP: u32 = 0x9100_03E9;
+    const STR_X0_X9: u32 = 0xF900_0120;
+    const STR_X0_X1_X2: u32 = 0xF822_6820;
+    const AUTIA1716: u32 = 0xD503_219F;
+    const CHKFEAT_X16: u32 = 0xD503_251F;
+    const STR_X0_X16: u32 = 0xF900_0200;
+    const STR_X0_X17: u32 = 0xF900_0220;
+    const STP_FP_LR_SP: u32 = 0xA900_7BFD;
+    const LDP_FP_LR_SP: u32 = 0xA940_7BFD;
+
+    let run = |code: &[u32]| {
+        let mut machine = Machine::new(&[code, &[RET]].concat());
+        machine.stack.extend([(0xff0, 0x7777), (0xff8, 0x5555), (0x2000, 0x7777)]);
+        let mut registers = registers(0xff0, 0x2000, 0x4444);
+        (registers.x[16], registers.x[17]) = (0x5000, 0x5000);
+        machine.epilogue(0, &registers).expect("caller")
+    };
+    let shown = |state: &FrameRegisters| [preserved(state)[0], preserved(state)[2]];
+    let certain = [Some(0x88), Some(0x1919)];
+    assert_eq!(shown(&run(&[STR_X19_SP, LDR_X19_SP])), certain);
+    let uncertain: &[&[u32]] = &[
+        &[STR_X0_X1_X2],
+        &[MOV_X9_SP, STR_X0_X9],
+        &[SVC_0X80],
+        &[AUTIA1716, STR_X0_X17],
+        &[CHKFEAT_X16, STR_X0_X16],
+    ];
+    for store in uncertain {
+        let general = run(&[&[STR_X19_SP], *store, &[LDR_X19_SP]].concat());
+        assert_eq!(shown(&general), [certain[0], None], "{store:x?}");
+        let vector = run(&[&[STR_D8_SP], *store, &[LDR_D8_SP]].concat());
+        assert_eq!(shown(&vector), [None, certain[1]], "{store:x?}");
+        let after = run(&[*store, &[STR_X19_SP, LDR_X19_SP, STR_D8_SP, LDR_D8_SP]].concat());
+        assert_eq!(shown(&after), certain, "{store:x?}");
+        // The walk keeps its frame record, stored or read.
+        let record = run(&[&[STP_FP_LR_SP], *store, &[LDP_FP_LR_SP]].concat());
+        assert_eq!((record.x[29], record.x[30]), (0x2000, 0x4444), "{store:x?}");
+        // But nothing is read from where such an `x29` points to.
+        let moved = run(&[*store, &[LDP_FP_LR_SP, MOV_SP_FP, STR_X19_SP, LDR_X19_SP]].concat());
+        assert_eq!(shown(&moved), [certain[0], None], "{store:x?}");
+        let moved = run(&[
+            *store,
+            &[LDP_FP_LR_SP, MOV_SP_FP, MOV_FP_SP, MOV_SP_FP, STR_X19_SP, LDR_X19_SP],
+        ]
+        .concat());
+        assert_eq!(shown(&moved), [certain[0], None], "{store:x?}");
+    }
+    assert_eq!(shown(&run(&[AUTIA1716, CHKFEAT_X16, STR_X19_SP, LDR_X19_SP])), certain);
+}
+
 // ---- random functions ----
-/// One instruction of a random function: its encoding, and what it does.
+/// How [`Step::Access`] forms its address: as [`Indexing`], for the encoder.
+type Access = Indexing;
+
+/// One instruction of a random function: its encoding, and what it does. 31 stands for `sp` as
+/// a base and in [`Step::Add`].
 #[derive(Debug, Clone, Copy)]
 enum Step
 {
-    /// `sp += delta`, `xD = xN + delta` with 31 for `sp`.
+    /// `add`/`sub xD, xN, #delta`, `mov` to and from `sp`.
     Add
     {
         to: u8, from: u8, delta: i64
     },
+    /// `add xD, xN, xM`, and with `sp` for `xN`.
+    Sum
+    {
+        to: u8, from: u8, other: u8
+    },
     /// `mov xD, xN`.
     Copy
+    {
+        to: u8, from: u8
+    },
+    /// `and xD, xN, #~15`.
+    Align
     {
         to: u8, from: u8
     },
@@ -710,25 +783,43 @@ enum Step
     {
         to: u8, value: u16
     },
-    /// `ldr`/`str`, or `ldp`/`stp`, of `x` or `d` registers.
+    /// `movk xD, #0x5a00, lsl #48`: a tag in the top byte.
+    Tag
+    {
+        to: u8
+    },
+    /// `ldr`/`str`, or `ldp`/`stp`, of `x`, `d` or `q` registers.
     Access
     {
         load: bool,
         simd: bool,
+        size: u8,
         registers: [Option<u8>; 2],
         base: u8,
         offset: i64,
+        indexing: Access,
     },
-    /// `str wT, [xN, #offset]`.
-    StoreWord
+    /// `ldr`/`str` of `wT` or `sT`.
+    Word
     {
-        register: u8, base: u8, offset: i64
+        load: bool,
+        simd: bool,
+        register: u8,
+        base: u8,
+        offset: i64,
     },
     /// `str xT, [xN, xM]`.
     StoreIndexed
     {
         register: u8, base: u8, index: u8
     },
+    /// `svc`: the kernel writes 8 bytes at the address in `xN`, or at the one stored there.
+    SystemCall
+    {
+        address: u8, indirect: bool
+    },
+    /// `b` to the next instruction.
+    Branch,
 }
 
 impl Step
@@ -742,30 +833,59 @@ impl Step
                 let base = if delta < 0 { 0xD100_0000 } else { 0x9100_0000 };
                 base | low_bits(delta.abs(), 12) << 10 | field(from, 5) | field(to, 0)
             }
+            Self::Sum { to, from: SP, other } => 0x8B20_63E0 | field(other, 16) | field(to, 0),
+            Self::Sum { to, from, other } => 0x8B00_0000 | field(other, 16) | field(from, 5) | field(to, 0),
             Self::Copy { to, from } => 0xAA00_03E0 | field(from, 16) | field(to, 0),
+            Self::Align { to, from } => 0x927C_EC00 | field(from, 5) | field(to, 0),
             Self::Set { to, value } => 0xD280_0000 | u32::from(value) << 5 | field(to, 0),
+            Self::Tag { to } => 0xF2EB_4000 | field(to, 0),
             Self::Access {
                 load,
                 simd,
-                registers: [Some(first), second],
+                size,
+                registers: [first, second],
+                base,
+                offset,
+                indexing,
+            } => {
+                let first = first.expect("the first register is always there");
+                let common = u32::from(simd) << 26 | u32::from(load) << 22 | field(base, 5) | field(first, 0);
+                let whole = size == 16;
+                if let Some(second) = second {
+                    let form = match indexing {
+                        Indexing::PostIndex => 0x0080_0000,
+                        Indexing::Offset => 0x0100_0000,
+                        Indexing::PreIndex => 0x0180_0000,
+                    };
+                    let width = match (simd, whole) {
+                        (true, false) => 0x6800_0000,
+                        _ => 0xA800_0000,
+                    };
+                    return width | form | common | low_bits(offset / i64::from(size), 7) << 15 | field(second, 10);
+                }
+                let form = match indexing {
+                    Indexing::Offset => 0,
+                    Indexing::PostIndex => 0x400,
+                    Indexing::PreIndex => 0xC00,
+                };
+                let width = if whole { 0x3880_0000 } else { 0xF800_0000 };
+                width | form | common | low_bits(offset, 9) << 12
+            }
+            Self::Word {
+                load,
+                simd,
+                register,
                 base,
                 offset,
             } => {
-                let common = u32::from(simd) << 26 | u32::from(load) << 22 | field(base, 5) | field(first, 0);
-                match second {
-                    // `stp`, `stur`.
-                    Some(second) if simd => 0x6900_0000 | common | low_bits(offset / 8, 7) << 15 | field(second, 10),
-                    Some(second) => 0xA900_0000 | common | low_bits(offset / 8, 7) << 15 | field(second, 10),
-                    None => 0xF800_0000 | common | low_bits(offset, 9) << 12,
-                }
-            }
-            Self::Access { .. } => unreachable!("the first register is always there"),
-            Self::StoreWord { register, base, offset } => {
-                0xB800_0000 | low_bits(offset, 9) << 12 | field(base, 5) | field(register, 0)
+                let kind = u32::from(simd) << 26 | u32::from(load) << 22;
+                0xB800_0000 | kind | low_bits(offset, 9) << 12 | field(base, 5) | field(register, 0)
             }
             Self::StoreIndexed { register, base, index } => {
                 0xF820_6800 | field(index, 16) | field(base, 5) | field(register, 0)
             }
+            Self::SystemCall { .. } => SVC_0X80,
+            Self::Branch => 0x1400_0001,
         }
     }
 }
@@ -776,8 +896,7 @@ struct Cpu
 {
     x: [u64; 31],
     sp: u64,
-    /// The low halves of V0-V31.
-    v: [u64; 32],
+    v: [u128; 32],
     /// Bytes from [`Cpu::LOWEST`] up.
     memory: Vec<u8>,
 }
@@ -786,19 +905,20 @@ impl Cpu
 {
     const LOWEST: u64 = 0x1_0000;
     /// The caller's `sp`. What it has above it is the caller's.
-    const CFA: u64 = Self::LOWEST + 0x800;
+    const CFA: u64 = Self::LOWEST + 0x400;
+    const MEMORY: usize = 0x800;
 
     fn new(random: &mut Random) -> Self
     {
         let mut cpu = Self {
             x: std::array::from_fn(|_| random.next()),
             sp: Self::CFA,
-            v: std::array::from_fn(|_| random.next()),
-            memory: (0..0x1000).map(|_| random.next().to_le_bytes()[0]).collect(),
+            v: std::array::from_fn(|_| u128::from(random.next()) << 64 | u128::from(random.next())),
+            memory: (0..Self::MEMORY / 8).flat_map(|_| random.next().to_le_bytes()).collect(),
         };
         // Arguments that point into the caller's memory, and a small index.
-        (cpu.x[0], cpu.x[1], cpu.x[2]) = (Self::CFA + 0x200, Self::CFA + 0x300, 8);
-        cpu.x[29] = Self::CFA + 0x400;
+        (cpu.x[0], cpu.x[1], cpu.x[2]) = (Self::CFA + 0x100, Self::CFA + 0x180, 8);
+        cpu.x[29] = Self::CFA + 0x200;
         cpu
     }
 
@@ -813,79 +933,152 @@ impl Cpu
 
     fn at(address: u64, length: usize) -> Option<std::ops::Range<usize>>
     {
-        let start = usize::try_from(address.checked_sub(Self::LOWEST)?).ok()?;
-        (start + length <= 0x1000).then_some(start..start + length)
+        let start = usize::try_from((address & ADDRESS_BITS).checked_sub(Self::LOWEST)?).ok()?;
+        (start + length <= Self::MEMORY).then_some(start..start + length)
+    }
+
+    fn load(&self, address: u64, length: usize) -> Option<u128>
+    {
+        let bytes = self.memory[Self::at(address, length)?].iter().rev();
+        Some(bytes.fold(0, |value, &byte| value << 8 | u128::from(byte)))
+    }
+
+    fn store(&mut self, address: u64, length: usize, value: u128) -> Option<()>
+    {
+        self.memory[Self::at(address, length)?].copy_from_slice(&value.to_le_bytes()[..length]);
+        Some(())
     }
 
     fn read(&self, address: u64) -> Option<u64>
     {
-        Some(u64::from_le_bytes(self.memory[Self::at(address, 8)?].try_into().ok()?))
+        u64::try_from(self.load(address, 8)?).ok()
     }
 
-    /// `None` when the instruction would fault, or hand out what is not modelled.
+    fn register(&self, simd: bool, register: u8) -> u128
+    {
+        if simd {
+            self.v[usize::from(register)]
+        } else {
+            u128::from(self.x[usize::from(register)])
+        }
+    }
+
+    fn set(&mut self, simd: bool, register: u8, value: u128)
+    {
+        if simd {
+            self.v[usize::from(register)] = value;
+        } else {
+            self.x[usize::from(register)] = u64::try_from(value).expect("a general register's value");
+        }
+    }
+
+    /// `None` when the instruction would fault, or do something unpredictable.
     fn run(&mut self, step: Step) -> Option<()>
     {
         match step {
             Step::Add { to, from, delta } => {
                 let value = self.base(from).checked_add_signed(delta)?;
                 if to == SP {
-                    self.sp = value
+                    // The stack stays in memory and aligned.
+                    Self::at(value, 0).filter(|_| value.is_multiple_of(16) && value >> 56 == 0)?;
+                    self.sp = value;
                 } else {
-                    self.x[usize::from(to)] = value
+                    self.x[usize::from(to)] = value;
                 }
             }
+            Step::Sum { to, from, other } => {
+                self.x[usize::from(to)] = self.base(from).wrapping_add(self.x[usize::from(other)]);
+            }
             Step::Copy { to, from } => self.x[usize::from(to)] = self.x[usize::from(from)],
+            Step::Align { to, from } => self.x[usize::from(to)] = self.x[usize::from(from)] & !15,
             Step::Set { to, value } => self.x[usize::from(to)] = u64::from(value),
+            Step::Tag { to } => {
+                let value = self.x[usize::from(to)] & ((1 << 48) - 1);
+                self.x[usize::from(to)] = value | 0x5A00 << 48;
+            }
             Step::Access {
                 load,
                 simd,
+                size,
                 registers,
                 base,
                 offset,
+                indexing,
             } => {
-                let start = self.base(base).checked_add_signed(offset)?;
-                for (address, register) in (start..).step_by(8).zip(registers.into_iter().flatten()) {
-                    let file: &mut [u64] = if simd { &mut self.v } else { &mut self.x };
-                    let value = &mut file[usize::from(register)];
-                    let range = Self::at(address, 8)?;
+                let moved = self.base(base).checked_add_signed(offset)?;
+                let start = if indexing == Indexing::PostIndex {
+                    self.base(base)
+                } else {
+                    moved
+                };
+                let named = registers.into_iter().flatten();
+                if indexing != Indexing::Offset && !simd && named.clone().any(|register| register == base) {
+                    return None;
+                }
+                for (address, register) in (start..).step_by(usize::from(size)).zip(named) {
                     if load {
-                        *value = u64::from_le_bytes(self.memory[range].try_into().ok()?);
+                        self.set(simd, register, self.load(address, usize::from(size))?);
                     } else {
-                        self.memory[range].copy_from_slice(&value.to_le_bytes());
+                        self.store(address, usize::from(size), self.register(simd, register))?;
                     }
                 }
+                if indexing != Indexing::Offset {
+                    let to = Step::Add {
+                        to: base,
+                        from: base,
+                        delta: offset,
+                    };
+                    self.run(to)?;
+                }
             }
-            Step::StoreWord { register, base, offset } => {
-                let range = Self::at(self.base(base).checked_add_signed(offset)?, 4)?;
-                self.memory[range].copy_from_slice(&self.x[usize::from(register)].to_le_bytes()[..4]);
+            Step::Word {
+                load,
+                simd,
+                register,
+                base,
+                offset,
+            } => {
+                let address = self.base(base).checked_add_signed(offset)?;
+                if load {
+                    self.set(simd, register, self.load(address, 4)?);
+                } else {
+                    self.store(address, 4, self.register(simd, register))?;
+                }
             }
             Step::StoreIndexed { register, base, index } => {
-                let range = Self::at(self.base(base).wrapping_add(self.x[usize::from(index)]), 8)?;
-                self.memory[range].copy_from_slice(&self.x[usize::from(register)].to_le_bytes());
+                let address = self.base(base).wrapping_add(self.x[usize::from(index)]);
+                self.store(address, 8, self.register(false, register))?;
             }
+            Step::SystemCall { address, indirect } => {
+                let mut at = self.x[usize::from(address)];
+                if indirect {
+                    at = self.read(at)?;
+                }
+                self.store(at, 8, 0x1407_1407_1407_1407)?;
+                (self.x[0], self.x[1]) = (0, 0);
+            }
+            Step::Branch => {}
         }
         Some(())
     }
 
     fn frame(&self) -> FrameRegisters
     {
-        let mut vectors = PreservedVectors::default();
-        for (register, &value) in (0u8..).zip(&self.v) {
-            vectors.set(register, Some(value));
-        }
         FrameRegisters {
             x: self.x,
             sp: self.sp,
             known: (1 << 31) - 1,
-            vectors,
+            vectors: PreservedVectors::of(&self.v.map(crate::types::VectorRegisterValue::from_u128)),
         }
     }
 
-    /// Fail when `claimed` says something about `x19`-`x28` or V8-V15 (and `x29`, `x30` if
-    /// `record`) that is not so. Returns how many values it knows.
+    /// Fail when `claimed` says something about `x19`-`x28` or V8-V15 that is not so, or, if
+    /// `record`, about `x29`, `x30` and `sp`. Returns how many values it knows.
     fn check(&self, claimed: &FrameRegisters, record: bool, context: &dyn Fn() -> String) -> usize
     {
-        assert_eq!(claimed.sp, self.sp, "sp, {}", context());
+        if record {
+            assert_eq!(claimed.sp, self.sp, "sp, {}", context());
+        }
         let last = if record { 30 } else { 28 };
         let mut known = 0;
         for register in 19..=last {
@@ -894,9 +1087,10 @@ impl Cpu
                 known += 1;
             }
         }
+        let truth = self.frame().vectors;
         for register in 8..16 {
             if let Some(value) = claimed.vectors.get(register) {
-                assert_eq!(value, self.v[usize::from(register)], "d{register}, {}", context());
+                assert_eq!(Some(value), truth.get(register), "d{register}, {}", context());
                 known += 1;
             }
         }
@@ -927,12 +1121,18 @@ impl Random
         from[usize::try_from(self.below(from.len() as u64)).expect("an index")]
     }
 
-    /// Few registers and few slots, so that they collide often.
-    fn step(&mut self) -> Step
+    /// `0`, `8`, ... below `8 * count`.
+    fn word(&mut self, count: u64) -> i64
     {
-        let word = |random: &mut Self, count| i64::try_from(random.below(count)).expect("a small number") * 8;
+        i64::try_from(self.below(count)).expect("a small number") * 8
+    }
+
+    /// Any instruction, with few registers and few slots, so that they collide often.
+    /// `reloads` are the general registers it loads.
+    fn step(&mut self, reloads: &[u8]) -> Step
+    {
         let base = self.pick(&[SP, SP, SP, SP, FP, FP, 9, 10, 1]);
-        match self.below(12) {
+        match self.below(20) {
             0 => Step::Add {
                 to: SP,
                 from: SP,
@@ -941,38 +1141,62 @@ impl Random
             1 => Step::Add {
                 to: FP,
                 from: SP,
-                delta: word(self, 5),
+                delta: self.word(5),
             },
             2 => Step::Add {
                 to: self.pick(&[9, 10, 19]),
                 from: self.pick(&[SP, FP, 9, 10, 1]),
-                delta: word(self, 5) - 16,
+                delta: self.word(5) - 16,
             },
             3 => Step::Copy {
                 to: self.pick(&[9, 10, 19, 20]),
                 from: self.pick(&[0, 9, 10, 29]),
             },
             4 => Step::Set {
-                to: self.pick(&[9, 10, 19, 20]),
-                value: 7,
+                to: self.pick(&[2, 9, 10, 19, 20]),
+                value: self.pick(&[0, 8]),
             },
-            5 => Step::StoreWord {
-                register: 0,
+            5 => Step::Word {
+                load: self.below(3) == 0,
+                simd: self.below(2) == 0,
+                register: self.pick(&[0, 8, 9]),
                 base,
-                offset: word(self, 6) - 4,
+                offset: self.word(6) - 4,
             },
-            6 => Step::StoreIndexed {
-                register: self.pick(&[0, 9]),
+            6 | 7 => Step::StoreIndexed {
+                register: self.pick(&[0, 9, 19]),
                 base: self.pick(&[1, 9, 10]),
                 index: self.pick(&[2, 2, 9]),
+            },
+            8 => Step::SystemCall {
+                address: self.pick(&[0, 1, 9, 10]),
+                indirect: self.below(2) == 0,
+            },
+            9 => Step::Sum {
+                to: self.pick(&[9, 10, 20]),
+                from: self.pick(&[SP, FP, 9, 1]),
+                other: self.pick(&[2, 2, 9]),
+            },
+            10 => match self.below(4) {
+                0 => Step::Align {
+                    to: 9,
+                    from: self.pick(&[9, 10, 29]),
+                },
+                1 => Step::Tag { to: self.pick(&[9, 10]) },
+                2 => Step::Add {
+                    to: SP,
+                    from: FP,
+                    delta: self.word(5) - 16,
+                },
+                _ => Step::Branch,
             },
             _ => {
                 let simd = self.below(2) == 0;
                 let load = self.below(3) == 0;
+                let size = if simd && self.below(4) == 0 { 16 } else { 8 };
                 let names: &[u8] = match (simd, load) {
                     (true, _) => &[0, 8, 9, 10],
-                    // Most reloads of `x19`-`x30` end the analysis.
-                    (false, true) => &[3, 9, 10, 11, 19],
+                    (false, true) => reloads,
                     (false, false) => &[0, 9, 19, 20, 29, 30],
                 };
                 let first = self.pick(names);
@@ -982,20 +1206,80 @@ impl Random
                 Step::Access {
                     load,
                     simd,
+                    size,
                     registers: [Some(first), second],
                     base,
-                    offset: word(self, 7) - 8,
+                    offset: self.word(7) / i64::from(size) * i64::from(size) - i64::from(size),
+                    indexing: self.pick(&[
+                        Indexing::Offset,
+                        Indexing::Offset,
+                        Indexing::Offset,
+                        Indexing::PreIndex,
+                        Indexing::PostIndex,
+                    ]),
                 }
             }
         }
     }
+
+    /// An instruction that saves `register` to the word at `slot`, reloads it, changes the word
+    /// in some other way, or gets its address into a register.
+    fn step_at(&mut self, cpu: &Cpu, slot: u64, (simd, register): (bool, u8)) -> Step
+    {
+        let from = |base: u64| (slot & ADDRESS_BITS).cast_signed() - (base & ADDRESS_BITS).cast_signed();
+        let near = |offset: i64| if (-240..240).contains(&offset) { offset } else { 0 };
+        let access = |load, simd, register, base| Step::Access {
+            load,
+            simd,
+            size: 8,
+            registers: [Some(register), None],
+            base,
+            offset: near(from(cpu.base(base))),
+            indexing: Indexing::Offset,
+        };
+        match self.below(14) {
+            0..=2 => access(false, simd, register, SP),
+            3..=5 => access(true, simd, register, SP),
+            6 => access(false, false, self.pick(&[0, 9]), self.pick(&[SP, FP, 9, 10])),
+            7 => Step::Word {
+                load: false,
+                simd: false,
+                register: 0,
+                base: SP,
+                offset: near(from(cpu.sp)) + self.pick(&[-2, 0, 4]),
+            },
+            8 => Step::Add {
+                to: 9,
+                from: SP,
+                delta: near(from(cpu.sp)) - self.pick(&[0, 0, 8]),
+            },
+            9 | 10 => Step::StoreIndexed {
+                register: 0,
+                base: 9,
+                index: 2,
+            },
+            11 => Step::SystemCall {
+                address: 9,
+                indirect: false,
+            },
+            12 => Step::Set {
+                to: 2,
+                value: self.pick(&[0, 8]),
+            },
+            // The register changes while its value is in memory.
+            _ if simd => access(true, true, register, 1),
+            _ => Step::Set { to: register, value: 7 },
+        }
+    }
 }
 
-fn uses_other_bases(steps: &[Step]) -> bool
+/// Whether something in `steps` may have changed `x29` or `x30` in memory, or moved `sp` by such
+/// an `x29`, without the analysis taking it into account (see [`epilogue`]).
+fn frame_record_is_in_doubt(steps: &[Step]) -> bool
 {
     steps.iter().any(|step| match *step {
-        Step::Access { load: false, base, .. } | Step::StoreWord { base, .. } => base != SP,
-        Step::StoreIndexed { .. } => true,
+        Step::Access { load: false, base, .. } | Step::Word { load: false, base, .. } => base != SP,
+        Step::StoreIndexed { .. } | Step::SystemCall { .. } => true,
         _ => false,
     })
 }
@@ -1005,15 +1289,41 @@ fn uses_other_bases(steps: &[Step]) -> bool
 #[test]
 fn prologue_never_claims_a_wrong_value()
 {
+    // Reloading `x19`-`x30` ends the analysis, so that is rare.
+    const RELOADS: &[u8] = &[3, 3, 9, 9, 10, 10, 11, 11, 19];
     let mut random = Random(0x1407);
     let (mut followed, mut known) = (0, 0);
-    for _ in 0..60_000 {
+    for round in 0..100_000 {
         let entry = Cpu::new(&mut random);
         let mut cpu = entry.clone();
+        let slot = Cpu::CFA - 8 - random.word(6).cast_unsigned();
+        let saved = random.pick(&[(true, 8), (true, 9), (false, 19), (false, 20)]);
         let mut steps: Vec<Step> = Vec::new();
         let mut code: Vec<u32> = Vec::new();
-        for _ in 0..12 {
-            let step = random.step();
+        for index in 0..12 {
+            let step = match (round % 2, index) {
+                (0, _) => random.step(RELOADS),
+                (_, 0) => Step::Add {
+                    to: SP,
+                    from: SP,
+                    delta: -64,
+                },
+                _ if random.below(4) == 0 => random.step(RELOADS),
+                _ => random.step_at(&cpu, slot, saved),
+            };
+            if matches!(
+                step,
+                Step::Access {
+                    load: true,
+                    simd: false,
+                    base: SP,
+                    registers: [Some(19 | 20), _],
+                    ..
+                }
+            ) && random.below(8) != 0
+            {
+                continue;
+            }
             let mut next = cpu.clone();
             // Only code that keeps to its own stack; a function may not take the caller's.
             if next.run(step).is_none() || next.sp > Cpu::CFA {
@@ -1030,7 +1340,8 @@ fn prologue_never_claims_a_wrong_value()
             let pc = CODE + 4 * code.len() as u64;
             if let Some(caller) = prologue(CODE, pc, &seen.frame(), read_code, |at| seen.read(at)) {
                 followed += 1;
-                known += entry.check(&caller, !uses_other_bases(&steps), &|| format!("after {steps:#?}"));
+                let record = !frame_record_is_in_doubt(&steps);
+                known += entry.check(&caller, record, &|| format!("after {steps:#?}"));
             }
         }
     }
@@ -1043,30 +1354,72 @@ fn prologue_never_claims_a_wrong_value()
 #[test]
 fn epilogue_never_claims_a_wrong_value()
 {
+    const RELOADS: &[u8] = &[3, 9, 19, 19, 20, 20, 29, 30];
     let mut random = Random(0x7041);
     let (mut followed, mut known) = (0, 0);
-    for _ in 0..60_000 {
+    // Functions with a store, then one the analysis cannot place, then a reload, all of one word.
+    let mut covered = 0;
+    for round in 0..300_000 {
         let mut entry = Cpu::new(&mut random);
         entry.sp -= 0x60;
         entry.x[29] = entry.sp + 0x20;
         entry.x[9] = entry.sp + 0x10;
+        let slot = entry.sp + random.word(6).cast_unsigned();
+        let saved = random.pick(&[(true, 8), (true, 9), (false, 19), (false, 20)]);
         let mut cpu = entry.clone();
         let mut steps: Vec<Step> = Vec::new();
+        let mut progress = 0;
         for _ in 0..8 {
-            let step = random.step();
+            let step = if round % 2 == 0 || random.below(4) == 0 {
+                random.step(RELOADS)
+            } else {
+                random.step_at(&cpu, slot, saved)
+            };
             let mut next = cpu.clone();
-            if next.run(step).is_some() {
-                cpu = next;
-                steps.push(step);
+            if next.run(step).is_none() {
+                continue;
             }
+            let at_slot = |base: u8, offset: i64| cpu.base(base).checked_add_signed(offset) == Some(slot);
+            progress = match (progress, step) {
+                (
+                    0,
+                    Step::Access {
+                        load: false,
+                        base: SP,
+                        offset,
+                        registers,
+                        ..
+                    },
+                ) if at_slot(SP, offset) && registers[0] == Some(saved.1) => 1,
+                (1, Step::StoreIndexed { .. } | Step::SystemCall { .. }) if next.read(slot) != cpu.read(slot) => 2,
+                (
+                    2,
+                    Step::Access {
+                        load: true,
+                        base: SP,
+                        offset,
+                        registers,
+                        ..
+                    },
+                ) if at_slot(SP, offset) && registers[0] == Some(saved.1) => 3,
+                (progress, _) => progress,
+            };
+            cpu = next;
+            steps.push(step);
         }
         let code: Vec<u32> = steps.iter().map(|step| step.encode()).chain([RET]).collect();
         let read_code = |address: u64| code.get(usize::try_from((address - CODE) / 4).ok()?).copied();
         if let Some(caller) = epilogue(CODE, &entry.frame(), read_code, |at| entry.read(at)) {
             followed += 1;
-            known += cpu.check(&caller, !uses_other_bases(&steps), &|| format!("after {steps:#?}"));
+            covered += usize::from(progress == 3);
+            let record = !frame_record_is_in_doubt(&steps);
+            known += cpu.check(&caller, record, &|| format!("after {steps:#?}"));
         }
     }
     assert!(followed > 20_000, "{followed} functions followed");
     assert!(known > 10 * followed, "{known} values known in {followed} functions");
+    assert!(
+        covered > 100,
+        "{covered} functions reload a word that an uncertain store changed"
+    );
 }

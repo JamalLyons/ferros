@@ -315,6 +315,8 @@ _slot_caller:
 	bl	_released_slots
 	bl	_kept_in_registers
 	bl	_kept_beside_stack
+	bl	_kept_behind_jump
+	bl	_restored_by_store
 	add	sp, sp, #16
 	ldp	x29, x30, [sp, #32]
 	ldp	x20, x19, [sp, #16]
@@ -403,6 +405,44 @@ _kept_beside_stack:
 	cbz	x0, 9f
 9:	fmov	d8, d16
 	mov	x19, x17
+	add	sp, sp, #16
+	ret
+	.cfi_endproc
+
+	// The same in code that only an indirect jump leads to, as in a `match` with a jump table.
+	.globl	_kept_behind_jump
+	.p2align	2
+_kept_behind_jump:
+	.cfi_startproc
+	adr	x16, 10f
+	br	x16
+	ret
+10:	fmov	d16, d8
+	mov	x17, x19
+	fmov	d8, #-16.0
+	mov	x19, #0x5151
+	nop
+	cbz	x0, 11f
+11:	fmov	d8, d16
+	mov	x19, x17
+	ret
+	.cfi_endproc
+
+	// Stores x19, then the caller's x19 over it through a sum of two registers, and reloads
+	// that. Stopped on the first store, all of it is still to come.
+	.globl	_restored_by_store
+	.p2align	2
+_restored_by_store:
+	.cfi_startproc
+	sub	sp, sp, #16
+	.cfi_def_cfa_offset 16
+	mov	x0, x19
+	mov	x19, #0x5151
+	mov	x9, sp
+	mov	x2, #0
+	str	x19, [sp]
+	str	x0, [x9, x2]
+	ldr	x19, [sp]
 	add	sp, sp, #16
 	ret
 	.cfi_endproc

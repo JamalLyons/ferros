@@ -53,10 +53,25 @@ impl<M: MemoryAccess> StackUnwinder<'_, M>
         })
     }
 
-    /// The paths through the function that contains `pc`. `None` when they cannot be followed.
-    pub(super) fn flow_around(&self, pc: Address) -> Option<Flow>
+    /// What the function that contains `pc` may write on its way there, as [`Flow`] counts it,
+    /// and whether it can get there with something else than the return address in the link
+    /// register. The first is `None` when the function's extent or instructions are not known.
+    pub(super) fn writes_around(&self, pc: Address) -> (Option<(u32, u32)>, bool)
     {
-        self.function_of(pc).and_then(|function| self.flow(&function))
+        let Some(function) = self.function_of(pc) else {
+            return (None, false);
+        };
+        if let Some(flow) = self.flow(&function)
+            && let states = flow.at(pc.value())
+            && !states.is_empty()
+        {
+            let changes_link = states.iter().any(|state| !state.lr);
+            return (Some((flow.written, flow.written_vectors)), changes_link);
+        }
+        // Too many paths, or a place only a jump table leads to: whatever is in the function.
+        let read = |address| self.memory.read_u32(Address::new(address)).ok();
+        let written = |end: Address| arm64_flow::written_between(function.start.value(), end.value(), read);
+        (function.end.and_then(written), false)
     }
 
     fn flow(&self, function: &FunctionRange) -> Option<Flow>

@@ -25,8 +25,11 @@
 //!    allocation). Elsewhere the instructions are analysed first (see *Prologues and
 //!    epilogues* below), so a stop after the epilogue released the allocation gets the
 //!    caller's `sp` right. If analysis fails, registers that the leaf may save are
-//!    unknown because the stores may not have executed. A frameless leaf makes no calls,
-//!    so it cannot be a caller frame; there the walk stops instead of guessing.
+//!    unknown because the stores may not have executed. So are those that the leaf's
+//!    instructions write, since a hint cannot say that a leaf keeps one in another
+//!    register, and all but `fp` when the instructions are not known. A frameless leaf
+//!    makes no calls, so it cannot be a caller frame; there the walk stops instead of
+//!    guessing.
 //! 3. **[`UnwindHint::FrameRecord`]**: the frame-pointer chain: the record at `fp` holds
 //!    the caller's `fp` and the return address. The hint describes general register
 //!    saves below that record and gives a CFA of `fp + 16` after the frame is built.

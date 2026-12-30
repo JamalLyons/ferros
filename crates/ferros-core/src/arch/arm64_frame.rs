@@ -207,7 +207,14 @@ fn decode_branch_or_system(insn: u32) -> Option<FrameOp>
     if insn == 0xD65F_0BFF || insn == 0xD65F_0FFF {
         return Some(FrameOp::Return);
     }
-    // Hints: `nop`, `pacibsp`, `autibsp`, `paciasp`, `autiasp`, `bti`, ... They change
+    // `pacia1716`, `autia1716` and their `b` forms change `x17`, and `chkfeat` changes `x16`.
+    if insn & 0xFFFF_FF3F == 0xD503_211F {
+        return neutral_write(17);
+    }
+    if insn == 0xD503_251F {
+        return neutral_write(16);
+    }
+    // Other hints: `nop`, `pacibsp`, `autibsp`, `paciasp`, `autiasp`, `bti`, ... They change
     // at most the pointer-authentication bits of `x30`, which the unwinder strips.
     if insn & 0xFFFF_F01F == 0xD503_201F {
         return Some(FrameOp::Neutral { writes: [None; 3] });
@@ -418,27 +425,66 @@ fn is_system_call(insn: u32) -> bool
     insn & 0xFFE0_001F == 0xD400_0001
 }
 
-/// What the code followed by [`epilogue`] stored.
+/// The stack as the code followed by [`epilogue`] changes it.
 #[derive(Default)]
 struct Stored
 {
     /// First address, length, and the 64-bit value, or `None` when it is not known (another
-    /// size, a SIMD register, or a register that is not known). Oldest first.
+    /// size, or a register that is not known). Oldest first.
     ranges: Vec<(u64, u64, Option<u64>)>,
-    /// Something was stored at an address that is not known.
+    /// How many of `ranges` came before a store that may have hit any address: the words they
+    /// describe, and those that nothing in `ranges` describes, may hold something else since.
+    doubtful: usize,
+    /// There was such a store.
     anywhere: bool,
+}
+
+/// What a reload finds.
+struct Reload
+{
+    /// `None` when it cannot be told.
+    value: Option<u64>,
+    /// A store to an address that is not known may have changed it.
+    doubtful: bool,
 }
 
 impl Stored
 {
-    /// What the latest store to the word at `at` left there: `Some(None)` when it cannot be
-    /// told, `None` when nothing in `ranges` touched the word.
-    fn last(&self, at: u64) -> Option<Option<u64>>
+    fn store(&mut self, at: u64, length: u64, value: Option<u64>)
     {
-        let touches =
-            |&&(start, length, _): &&(u64, u64, _)| start < at.saturating_add(8) && at < start.saturating_add(length);
-        let &(start, _, value) = self.ranges.iter().rev().find(touches)?;
-        Some(value.filter(|_| start == at))
+        self.ranges.push((at, length, value));
+    }
+
+    /// Something is stored at an address that is not known.
+    fn store_anywhere(&mut self)
+    {
+        self.anywhere = true;
+        self.doubtful = self.doubtful.max(self.ranges.len());
+    }
+
+    /// `sp` is no longer certain, so nothing on the stack is, whatever is stored from here on.
+    fn lose_stack(&mut self)
+    {
+        self.anywhere = true;
+        self.doubtful = usize::MAX;
+    }
+
+    /// The word at `at`. `None` when memory cannot be read.
+    fn reload(&self, at: u64, read_stack: impl Fn(u64) -> Option<u64>) -> Option<Reload>
+    {
+        let touches = |&(_, &(start, length, _)): &(usize, &(u64, u64, _))| {
+            start < at.saturating_add(8) && at < start.saturating_add(length)
+        };
+        Some(match self.ranges.iter().enumerate().rev().find(touches) {
+            Some((index, &(start, _, value))) => Reload {
+                value: value.filter(|_| start == at),
+                doubtful: index < self.doubtful,
+            },
+            None => Reload {
+                value: Some(read_stack(at)?),
+                doubtful: self.anywhere,
+            },
+        })
     }
 }
 
@@ -448,9 +494,11 @@ impl Stored
 ///
 /// `read_code` reads one instruction word, `read_stack` one 64-bit word of the stack.
 ///
-/// After a store to an address that is not known, a value reloaded from the stack may be the
-/// one just stored, so `x19`-`x28` and V8-V15 become unknown. `x29` and `x30` do not: a walk
-/// has no other source for them, and a function that overwrites them cannot return.
+/// After a store to an address that is not known, the stack may hold something else than was
+/// read or stored before, so `x19`-`x28` and V8-V15 reloaded from it become unknown. What the
+/// code stores after that counts again. `x29` and `x30` stay known: a walk has no other source
+/// for them, and a function that overwrites them cannot return. But no address is taken from
+/// such an `x29`.
 ///
 /// `None` when an instruction is not understood (see [`decode`]), memory cannot be read,
 /// a needed register is unknown, or no `ret` comes within [`EPILOGUE_LIMIT`] instructions.
@@ -463,6 +511,8 @@ pub(crate) fn epilogue(
 {
     let mut state = registers.clone();
     let mut stored = Stored::default();
+    // `x29` or `x30`, reloaded from a word that may have changed.
+    let mut doubtful: u32 = 0;
     let mut at = pc;
     for _ in 0..EPILOGUE_LIMIT {
         let insn = read_code(at)?;
@@ -472,7 +522,9 @@ pub(crate) fn epilogue(
             // Code after an unconditional branch runs next; the limit ends any loop.
             FrameOp::Branch(offset) => next = at.checked_add_signed(offset)?,
             FrameOp::Neutral { writes } => {
-                stored.anywhere |= is_system_call(insn);
+                if is_system_call(insn) {
+                    stored.store_anywhere();
+                }
                 for register in writes.into_iter().flatten() {
                     state.known &= !bit(register);
                 }
@@ -484,11 +536,11 @@ pub(crate) fn epilogue(
                 writes,
             } => {
                 match offset {
-                    Some(offset) if state.known & bit(base) != 0 => {
+                    Some(offset) if state.known & !doubtful & bit(base) != 0 => {
                         let at = state.x[usize::from(base)].wrapping_add_signed(offset) & ADDRESS_BITS;
-                        stored.ranges.push((at, u64::from(length), None));
+                        stored.store(at, u64::from(length), None);
                     }
-                    _ => stored.anywhere = true,
+                    _ => stored.store_anywhere(),
                 }
                 if let Some(register) = writes {
                     state.known &= !bit(register);
@@ -500,10 +552,18 @@ pub(crate) fn epilogue(
                     return None;
                 }
                 state.sp = state.x[usize::from(FP)].checked_add_signed(delta)?;
+                if doubtful & bit(FP) != 0 {
+                    stored.lose_stack();
+                }
             }
             FrameOp::FpFromSp(delta) => {
                 state.x[usize::from(FP)] = state.sp.checked_add_signed(delta)?;
                 state.known |= bit(FP);
+                // The new value is as certain as `sp`.
+                doubtful &= !bit(FP);
+                if stored.doubtful == usize::MAX {
+                    doubtful |= bit(FP);
+                }
             }
             FrameOp::SpAccess {
                 load,
@@ -519,41 +579,37 @@ pub(crate) fn epilogue(
                 let vectors = arm64_vector::transferred(insn);
                 for (slot, (register, vector)) in (0u64..).zip(registers.into_iter().zip(vectors)).take(usize::from(count)) {
                     let at = address.checked_add(slot * size)?;
-                    // The low half is at the lower address.
-                    if load
-                        && size >= 8
-                        && let Some(vector) = vector.filter(|&vector| PreservedVectors::contains(vector))
-                        && !stored.anywhere
-                        && stored.last(at).is_none()
-                    {
-                        state.vectors.set(vector, read_stack(at));
-                    }
-                    if load {
-                        let Some(register) = register else {
-                            continue;
+                    if !load {
+                        let general = |register: u8| {
+                            let known = state.known & !doubtful & bit(register) != 0;
+                            known.then(|| state.x[usize::from(register)])
                         };
-                        // A caller-saved register's value is not needed: no read.
-                        let value = if size == 8 && register >= Arm64::FIRST_CALLEE_SAVED_INDEX {
-                            match stored.last(at) {
-                                Some(value) => value,
-                                None if stored.anywhere && register < FP => None,
-                                None => Some(read_stack(at)?),
-                            }
-                        } else {
-                            None
-                        };
-                        match value {
-                            Some(value) => {
-                                state.x[usize::from(register)] = value;
-                                state.known |= bit(register);
-                            }
-                            None => state.known &= !bit(register),
-                        }
-                    } else {
                         let value = register
-                            .filter(|&r| size == 8 && state.known & bit(r) != 0)
-                            .map(|r| state.x[usize::from(r)]);
-                        stored.ranges.push((at, size, value));
+                            .and_then(general)
+                            .or_else(|| vector.and_then(|vector| state.vectors.get(vector)));
+                        stored.store(at, size, value.filter(|_| size == 8));
+                        continue;
+                    }
+                    // The low half of a vector is at the lower address. `arm64_vector::written`
+                    // made it unknown already.
+                    if let Some(vector) = vector.filter(|&vector| size >= 8 && PreservedVectors::contains(vector)) {
+                        let word = stored.reload(at, &read_stack).filter(|word| !word.doubtful);
+                        state.vectors.set(vector, word.and_then(|word| word.value));
+                    }
+                    let Some(register) = register else {
+                        continue;
+                    };
+                    state.known &= !bit(register);
+                    doubtful &= !bit(register);
+                    // A caller-saved register's value is not needed: no read.
+                    if size != 8 || register < Arm64::FIRST_CALLEE_SAVED_INDEX {
+                        continue;
+                    }
+                    let word = stored.reload(at, &read_stack)?;
+                    if let Some(value) = word.value.filter(|_| !word.doubtful || register >= FP) {
+                        state.x[usize::from(register)] = value;
+                        state.known |= bit(register);
+                        doubtful |= if word.doubtful { bit(register) } else { 0 };
                     }
                 }
                 if indexing != Indexing::Offset {

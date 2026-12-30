@@ -5,7 +5,7 @@ use gimli::Register;
 
 use super::{ALL_GENERAL, Cursor, FRAME_POINTER, Hinted, LINK_REGISTER, MemoryAccess, StackUnwinder, UnwindStep};
 use crate::arch::Arm64;
-use crate::arch::arm64_flow::{Flow, preserved};
+use crate::arch::arm64_flow::preserved;
 use crate::arch::arm64_frame::{self, FrameRegisters as CodeRegisters};
 use crate::objfile::SavedRegisterSlots;
 use crate::runtime::{SignalContext, TrampolineFrame};
@@ -34,13 +34,12 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         let mut known = cursor.known & (FRAME_POINTER | (self.arch.callee_saved_register_mask() & !saved.mask));
         let mut vectors = cursor.vectors.without(saved.vector_mask);
         // A leaf can keep one of them in another register, which a hint cannot say, so what its
-        // instructions write is not the caller's either.
-        let flow = self.flow_around(cursor.regs.pc);
-        if let Some(flow) = &flow {
-            known &= FRAME_POINTER | preserved(flow.written);
-            vectors.forget(flow.written_vectors);
-        }
-        let changes_link = |flow: &Flow| flow.at(cursor.regs.pc.value()).iter().any(|state| !state.lr);
+        // instructions write is not the caller's either. When they are not known, neither is
+        // whether the leaf wrote one. `fp` stays: the walk goes by it.
+        let (written, changes_link) = self.writes_around(cursor.regs.pc);
+        let (general, vector) = written.unwrap_or((u32::MAX, u32::MAX));
+        known &= FRAME_POINTER | preserved(general);
+        vectors.forget(vector);
         Some(UnwindStep {
             next,
             known,
@@ -48,7 +47,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             status: FrameStatus::CfiFallback,
             // Before the allocation, on a path that code_step cannot follow, `sp` is wrong. And
             // the linker gives a `naked` function this hint whatever it does with `x30`.
-            certain: stack_size == 0 && !flow.as_ref().is_some_and(changes_link),
+            certain: stack_size == 0 && !changes_link,
         })
     }
 
@@ -360,6 +359,9 @@ pub(super) fn hinted(image: &BinaryImage, lookup: Address) -> Hinted
 #[cfg(test)]
 pub(super) mod tests
 {
+    use std::collections::HashMap;
+
+    use super::super::FunctionRange;
     use super::super::test_support::{ARCH, FakeMemory, RUNTIME, innermost, regs};
     use super::*;
     use crate::arch::Arch;
@@ -455,7 +457,23 @@ pub(super) mod tests
         let mut memory = FakeMemory::default();
         memory.words.insert(0xf18, 190);
         let symbols = SymbolCache::new(crate::objfile::mock::MockObjectFormat::shared());
-        let unwinder = StackUnwinder::new(&ARCH, &symbols, &memory).with_runtime(&*RUNTIME);
+        // `nop`, `nop`, then `mov x20, #1` and `ret` from the pc on.
+        memory.words.insert(0x3fff_fff8, 0xd503_201f_d503_201f);
+        memory.words.insert(0x4000_0000, 0xd65f_03c0_d280_0034);
+        let functions = HashMap::from([(
+            Address::new(0x4000_0000),
+            FunctionRange {
+                start: Address::new(0x3fff_fff8),
+                end: Some(Address::new(0x4000_0008)),
+                before: None,
+                label: false,
+                confirmed: true,
+            },
+        )]);
+        let unknown_function = StackUnwinder::new(&ARCH, &symbols, &memory);
+        let unwinder = StackUnwinder::new(&ARCH, &symbols, &memory)
+            .with_runtime(&*RUNTIME)
+            .with_functions(&functions);
         let mut regs = regs(0x4000_0000, 0xf00, 0x1000, 0x8012_0000_4000_0abc);
         regs.general[3] = 33;
         regs.general[19] = 19;
@@ -479,6 +497,12 @@ pub(super) mod tests
         assert_eq!(step.known & LINK_REGISTER, 0);
         assert_eq!([8, 9, 10].map(|v| step.vectors.get(v)), [None, None, Some(0x10a)]);
         assert_eq!([7, 16].map(|v| step.vectors.get(v)), [None; 2], "caller-saved");
+        // Without the leaf's instructions nothing vouches for them; the walk goes on.
+        let step = unknown_function
+            .frameless_step(&innermost(regs.clone()), 32, saved)
+            .expect("innermost frameless");
+        assert_eq!((step.known, step.vectors), (FRAME_POINTER, PreservedVectors::default()));
+        assert_eq!(step.next.pc, Address::new(0x4000_0abc));
         let entry = unwinder.entry_step(&innermost(regs.clone())).expect("no allocation");
         assert_eq!(entry.vectors.get(8), Some(0x108));
         assert_ne!(entry.known & (1 << 20), 0, "x20 is known before any allocation");

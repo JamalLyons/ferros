@@ -427,7 +427,7 @@ process exited with status 101
 
 The stop line names the `panic!` call, and Ferros selects that frame, so `locals` shows
 the arguments that led to the panic. `bt` would show the standard library's panic
-machinery in frames 0 to 4 above it. The last `continue` lets the panic run its course,
+machinery in the frames above it. The last `continue` lets the panic run its course,
 and the program exits with status 101.
 
 `catch panic` also stops on panics that `catch_unwind` would recover from. `catch panic

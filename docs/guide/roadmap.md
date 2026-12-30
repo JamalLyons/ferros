@@ -21,7 +21,7 @@ Work is planned in phases. Each phase is a GitHub epic, and [#41](https://github
 | TUI 3 ([#864](https://github.com/JamalLyons/ferros/issues/864)) | Disassembly, interactive program stdin, `ferros tui` with a launcher and process picker, hardware watchpoints, and stepping through std into user closures | Done |
 | Perf ([#982](https://github.com/JamalLyons/ferros/issues/982)) | Runtime performance: faster DWARF function and line indexing, image loading, line stepping and value rendering, with no change in behavior | Done |
 | 0.1 beta | `ferros report` diagnostics ([#928](https://github.com/JamalLyons/ferros/issues/928)), `launch --resign` for hardened and system programs ([#1024](https://github.com/JamalLyons/ferros/issues/1024)), the Homebrew tap; `0.1.0-beta.1` released | Done, 2026-12-16 |
-| 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | [Async debugging](/docs/async/): future state machines, Tokio 1.x task discovery, await-aware backtraces and stepping, async tasks in the REPL, JSON/RPC, DAP and TUI | Done, 2026-12-20 |
+| 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | [Async debugging](/docs/async/): future state machines, Tokio 1.23+ task discovery, await-aware backtraces and stepping, async tasks in the REPL, JSON/RPC, DAP and TUI | Done, 2026-12-20 |
 
 The first end-to-end test on real projects ([#40](https://github.com/JamalLyons/ferros/issues/40)) is done. The design behind Phase 3 is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
@@ -42,7 +42,7 @@ Every area below is covered by tests in `crates/ferros-tests`, most of which deb
 | REPL and machine front ends: interactive, piped, batch, `--json`, `ferros rpc`, `ferros dap` | `tests/native/cli.rs`, `tests/native/cli_json.rs`, `tests/native/cli_rpc.rs`, `tests/native/dap*.rs`, `tests/native/repl_pty.rs`, `crates/ferros/src/repl/tests.rs` |
 | Terminal UI: panes, run keys, breakpoints from the gutter, mouse, terminal restore, workflows over a pty | `tests/native/tui/`, `crates/ferros/src/tui/` (unit and snapshot tests) |
 | Frames, locals, `print` paths, statics, types, pretty-printers, the release window | `tests/native/frames.rs`, `tests/native/values*.rs`, `tests/native/types.rs` |
-| Async: future state machines, Tokio 1.x task discovery, `tokio_unstable` spawn locations, await-aware stepping, REPL/JSON/RPC, DAP parked-task threads, TUI Async Tasks view | `tests/native/async_futures.rs`, `tests/native/async_tokio.rs`, `tests/native/async_tokio_unstable.rs`, `tests/native/async_stepping.rs`, `tests/native/cli.rs`, `tests/native/cli_rpc.rs`, `tests/native/dap_async.rs`, `tests/native/tui/async_tasks.rs` |
+| Async: future state machines, Tokio 1.23+ task discovery, `tokio_unstable` spawn locations, await-aware stepping, REPL/JSON/RPC, DAP parked-task threads, TUI Async Tasks view | `tests/native/async_futures.rs`, `tests/native/async_tokio.rs`, `tests/native/async_tokio_unstable.rs`, `tests/native/async_stepping.rs`, `tests/native/cli.rs`, `tests/native/cli_rpc.rs`, `tests/native/dap_async.rs`, `tests/native/tui/async_tasks.rs` |
 | Re-signed copies of hardened programs (`launch --resign`), `ferros report` | `tests/native/resign.rs`, `crates/ferros/src/report.rs` (unit tests) |
 | Platform boundary and core layering | `scripts/check-boundary.sh`, `crates/ferros-lints/tests/platform_boundary.rs`, `crates/ferros-lints/tests/core_layers.rs` |
 

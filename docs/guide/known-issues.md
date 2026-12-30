@@ -52,7 +52,7 @@ Every item below links to the documentation or GitHub issue that explains it. Qu
 
   Tasks of other executors (`async-std`, `smol`, custom ones) are not discovered yet. Future pretty-printing and await-aware stepping still work for any Rust `async fn` or `async` block.
 
-- **Tokio task names are not shown, and spawn locations need `--cfg tokio_unstable`.** Tokio 1.x does not keep task names in task memory (`task::Builder::name` goes only to a `tracing` span), so every task's name is empty. Spawn locations appear only when your program is built with `--cfg tokio_unstable` and uses Tokio 1.46.1 or newer ([Async debugging](/docs/async/)).
+- **Tokio task names are not shown, and spawn locations need `--cfg tokio_unstable`.** Tokio 1.x does not keep task names in task memory (`task::Builder::name` goes only to a `tracing` span), so every task's name is empty. Spawn locations need your program built with `--cfg tokio_unstable` and are right from Tokio 1.46.1; 1.46.0 records a line inside Tokio, and earlier versions record none ([Async debugging](/docs/async/)).
 - **Parked tasks cannot be stepped directly.** In DAP and the REPL, stepping acts on a running OS thread; stepping a parked task returns an error ([Async debugging](/docs/async/#editors-ferros-dap)).
 
 ## Open issues

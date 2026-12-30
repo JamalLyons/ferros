@@ -423,6 +423,10 @@ fn fixture_sources_for_freshness(name: &str) -> Vec<PathBuf>
     if name == "values_basic" {
         sources.push(dir.join("c/values_registers.c"));
     }
+    // Built from `old_tokio`'s source with an older Tokio, by `build.rs`.
+    if name == "old_tokio_1_22" {
+        sources.push(dir.join("old_tokio/main.rs"));
+    }
     if name == "symbols" {
         sources.push(dir.join("symbols/left/twin.rs"));
         sources.push(dir.join("symbols/right/twin.rs"));
@@ -533,6 +537,14 @@ mod tests
         let src = "// BREAK: top_line\nfn main() {}\n// BREAK: third_line";
         assert_eq!(find_marker(src, "top_line"), Ok(1));
         assert_eq!(find_marker(src, "third_line"), Ok(3));
+    }
+
+    #[test]
+    fn a_fixture_built_from_another_fixtures_source_is_checked_against_it()
+    {
+        let source = fixtures_dir().join("old_tokio/main.rs");
+        assert_eq!(fixture_sources_for_freshness("old_tokio"), [source.clone()]);
+        assert_eq!(fixture_sources_for_freshness("old_tokio_1_22"), [source]);
     }
 
     #[test]

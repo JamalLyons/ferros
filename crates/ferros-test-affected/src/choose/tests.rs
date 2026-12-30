@@ -226,3 +226,32 @@ impl std::fmt::Display for Engine
     /*@a d*/engine.to_string()
 }
 ";
+
+#[test]
+fn a_fixture_folder_that_builds_two_programs_runs_the_tests_of_both()
+{
+    let program = "crates/ferros-tests/fixtures/old_tokio/main.rs";
+    let files = [
+        (program, "fn main() {}"),
+        (
+            "crates/ferros-tests/tests/native/one.rs",
+            "/*@a*/#[test]\nfn a()\n{\n    /*@a*/run(\"old_tokio\");\n}\n",
+        ),
+        (
+            "crates/ferros-tests/tests/native/other.rs",
+            "/*@b*/#[test]\nfn b()\n{\n    /*@b*/run(\"old_tokio_1_22\");\n}\n",
+        ),
+    ];
+    let evidence = Evidence {
+        newest: (map(&files), sources(&files)),
+        earlier: Vec::new(),
+    };
+    let tree = sources(&files);
+    let cache = Cache::default();
+    let found = Chooser::new(&cache, &evidence, &tree, &tree)
+        .fixture(program)
+        .expect("readable sources")
+        .expect("a fixture that tests name");
+    let names: Vec<&str> = found.iter().map(|test| TESTS[test]).collect();
+    assert_eq!(names, ["a", "b"]);
+}

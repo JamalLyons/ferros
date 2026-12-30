@@ -23,7 +23,7 @@ Agents: build the program with `cargo build` (debug info is required), then run 
 ## Reference
 
 - [Command reference](https://ferros.jamallyons.com/docs/cli/): every subcommand, flag, REPL command and alias
-- [Async debugging](https://ferros.jamallyons.com/docs/async/): Tokio 1.x task discovery, await-aware backtraces and stepping, `async fn` state machines
+- [Async debugging](https://ferros.jamallyons.com/docs/async/): Tokio 1.23+ task discovery, await-aware backtraces and stepping, `async fn` state machines
 - [Terminal UI](https://ferros.jamallyons.com/docs/tui/): the default interface on a terminal, a first session and every key on one card
 - [Terminal UI keys and commands](https://ferros.jamallyons.com/docs/tui/keys/): every key and `:` command, by task and by pane
 - [Terminal UI launch and attach](https://ferros.jamallyons.com/docs/tui/launch/): flags and the `ferros tui` dialog

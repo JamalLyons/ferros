@@ -313,13 +313,15 @@ fn search(roots: Vec<Place>, formatter: &mut ValueFormatter<'_>) -> Vec<TaskList
 }
 
 // ---- Layout ----
-/// Whether the image's Tokio is older than [`OLDEST_TOKIO`]: its task vtable is described,
-/// without the offset of the task id.
+/// Whether the image's Tokio is older than [`OLDEST_TOKIO`], from what only such a Tokio has
+/// in its task layout: up to 1.20 a task's `Header` holds its owned-list links (`owned`), and
+/// 1.9 to 1.22 abort a task through `Vtable::remote_abort`. A layout that only lacks the task
+/// id's offset may be a newer one that keeps the id elsewhere, so it is not called old: it is
+/// a layout that cannot be read.
 fn predates_oldest(types: &TypeTable) -> bool
 {
-    types
-        .type_named(VTABLE)
-        .is_some_and(|vtable| member(types, vtable, "poll").is_some() && member(types, vtable, "id_offset").is_none())
+    let has = |ty, name| types.type_named(ty).is_some_and(|ty| member(types, ty, name).is_some());
+    !has(VTABLE, "id_offset") && (has(HEADER, "owned") || has(VTABLE, "remote_abort"))
 }
 
 /// Offsets of the task fields discovery reads, from the image's DWARF.
@@ -602,5 +604,79 @@ impl TaskReader<'_>
             stage,
             stage_offset,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use gimli::constants::{
+        DW_AT_byte_size, DW_AT_data_member_location, DW_AT_encoding, DW_AT_name, DW_AT_type, DW_ATE_unsigned,
+        DW_TAG_base_type, DW_TAG_member, DW_TAG_structure_type,
+    };
+    use gimli::write::{AttributeValue, DwarfUnit};
+
+    use super::*;
+    use crate::values::location::tests::{encoding, synthetic_dwarf};
+
+    /// The types of a program whose task `Header` and `Vtable` have these members, a word each.
+    fn task_types(header: &[&str], vtable: &[&str]) -> TypeTable
+    {
+        let mut unit = DwarfUnit::new(encoding(4));
+        let root = unit.unit.root();
+        let word = unit.unit.add(root, DW_TAG_base_type);
+        let entry = unit.unit.get_mut(word);
+        entry.set(DW_AT_name, AttributeValue::String(b"usize".to_vec()));
+        entry.set(DW_AT_encoding, AttributeValue::Encoding(DW_ATE_unsigned));
+        entry.set(DW_AT_byte_size, AttributeValue::Data1(8));
+        for (name, members) in [(HEADER, header), (VTABLE, vtable)] {
+            let ty = unit.unit.add(root, DW_TAG_structure_type);
+            let entry = unit.unit.get_mut(ty);
+            entry.set(DW_AT_name, AttributeValue::String(name.as_bytes().to_vec()));
+            entry.set(DW_AT_byte_size, AttributeValue::Udata(8 * members.len() as u64));
+            for (index, member) in (0u64..).zip(members) {
+                let field = unit.unit.add(ty, DW_TAG_member);
+                let entry = unit.unit.get_mut(field);
+                entry.set(DW_AT_name, AttributeValue::String(member.as_bytes().to_vec()));
+                entry.set(DW_AT_type, AttributeValue::UnitRef(word));
+                entry.set(DW_AT_data_member_location, AttributeValue::Udata(8 * index));
+            }
+        }
+        TypeTable::build(synthetic_dwarf(unit, RunTimeEndian::Little), RunTimeEndian::Little)
+    }
+
+    #[test]
+    fn a_task_layout_of_tokio_before_1_23_is_called_too_old()
+    {
+        // 1.0 to 1.8: the owned list's links are in the header.
+        let header = ["state", "owned", "queue_next", "stack_next", "vtable"];
+        assert!(predates_oldest(&task_types(&header, &["poll", "dealloc", "shutdown"])));
+        // 1.21 and 1.22: they moved to the trailer.
+        let header = ["state", "queue_next", "vtable", "owner_id"];
+        let vtable = ["poll", "dealloc", "remote_abort", "shutdown", "trailer_offset"];
+        assert!(predates_oldest(&task_types(&header, &vtable)));
+    }
+
+    #[test]
+    fn a_task_layout_that_is_merely_unknown_is_not_called_too_old()
+    {
+        let header = ["state", "queue_next", "vtable", "owner_id"];
+        // The newest one, which is read.
+        let vtable = ["poll", "schedule", "trailer_offset", "scheduler_offset", "id_offset"];
+        assert!(!predates_oldest(&task_types(&header, &vtable)));
+        // A later one that keeps the task id elsewhere.
+        let vtable = [
+            "poll",
+            "schedule",
+            "trailer_offset",
+            "scheduler_offset",
+            "spawn_location_offset",
+        ];
+        assert!(!predates_oldest(&task_types(&header, &vtable)));
+        // One that shares no offset with any known Tokio.
+        assert!(!predates_oldest(&task_types(&["state", "vtable"], &["poll", "dealloc"])));
+        // The id's offset settles it, whatever else the layout has.
+        let header = ["state", "owned", "vtable"];
+        assert!(!predates_oldest(&task_types(&header, &["poll", "id_offset"])));
     }
 }

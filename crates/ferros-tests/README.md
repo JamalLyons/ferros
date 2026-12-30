@@ -144,7 +144,8 @@ in its own directory, so the table does not list it).
   than the oldest Ferros reads) (#1408). One lockfile cannot hold two 1.x versions of a crate,
   so each is a workspace of its own (`fixtures/old_tokio/` and `v1_22/` in it), with a lockfile
   and a `deny.toml`; `build.rs` runs `cargo build --locked` in each, which fetches the crates the
-  first time. The line markers are for the 1.32 build: its manifest is beside `main.rs`, while
+  first time, into `old-tokio-fixtures/` in Cargo's profile directory (`target/debug/`), and
+  skips that while nothing they are built from has changed. The line markers are for the 1.32 build: its manifest is beside `main.rs`, while
   the 1.22 build's debug info names it through `..`, so that test breaks by function.
 - `ferros-fixture-nested_calls`: Executes nested non-inlined function calls and prints the computed result.
   Markers `call_a`, `call_b` and `call_c` sit on the call lines, for backtrace call-site checks.

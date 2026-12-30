@@ -571,7 +571,7 @@ fn reader_bytes(reader: &OwnedReader, offset: usize, len: usize) -> EvalResult<V
 }
 
 #[cfg(test)]
-pub(super) mod tests
+pub(crate) mod tests
 {
     use std::sync::Arc;
 
@@ -582,7 +582,7 @@ pub(super) mod tests
     use crate::symbols::OwnedDwarf;
     use crate::types::{PreservedVectors, VectorRegisterValue};
 
-    pub(in crate::values) fn encoding(version: u16) -> Encoding
+    pub(crate) fn encoding(version: u16) -> Encoding
     {
         Encoding {
             format: Format::Dwarf32,
@@ -591,7 +591,7 @@ pub(super) mod tests
         }
     }
 
-    pub(in crate::values) fn synthetic_dwarf(mut unit: DwarfUnit, endian: RunTimeEndian) -> OwnedDwarf
+    pub(crate) fn synthetic_dwarf(mut unit: DwarfUnit, endian: RunTimeEndian) -> OwnedDwarf
     {
         let mut sections = Sections::new(EndianVec::new(endian));
         unit.write(&mut sections).unwrap();

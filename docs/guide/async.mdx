@@ -1,6 +1,6 @@
 ---
 title: Async debugging
-description: Inspecting Rust futures, listing Tokio 1.x tasks, await-aware stepping, and async views across the REPL, TUI, DAP, and JSON/RPC.
+description: Inspecting Rust futures, listing the tasks of Tokio 1.23 or newer, await-aware stepping, and async views across the REPL, TUI, DAP, and JSON/RPC.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -21,7 +21,7 @@ You can:
 - **Debug info:** Build your program with debug information (Cargo's default `dev` profile, or `debug = 2`). Ferros reads Tokio's task lists and coroutine layouts from DWARF types rather than hard-coded struct offsets.
 - **Stable Tokio 1.23 or newer:** Works out of the box with multi-thread runtimes, current-thread runtimes, and `tokio::task::LocalSet`. No special Cargo features or `tokio_unstable` flag are required.
 - **Tokio older than 1.23:** It keeps no task id in task memory, so `tasks` lists nothing and says that the program's Tokio is older than 1.23. Future pretty-printing and await-aware stepping still work.
-- **Optional `--cfg tokio_unstable`:** If you build your program with `RUSTFLAGS="--cfg tokio_unstable"`, Tokio 1.46.1 or newer records each task's `tokio::spawn` call site (`file`, `line`, `column`), and Ferros reports it automatically in task metadata. Stable Tokio builds omit this metadata (as does Tokio before 1.46; 1.46.0 records a line inside Tokio); everything else works the same.
+- **Optional `--cfg tokio_unstable`:** If you build your program with `RUSTFLAGS="--cfg tokio_unstable"`, Tokio 1.46.1 or newer records each task's `tokio::spawn` call site (`file`, `line`, `column`), and Ferros reports it automatically in task metadata. Stable Tokio builds, and Tokio before 1.46, omit this metadata, and 1.46.0 records a line inside Tokio instead of your call; everything else works the same.
 - **No supported runtime linked:** If the program does not link Tokio (or no thread is currently running a Tokio runtime), listing tasks is not an error: Ferros returns an empty list with a diagnostic explaining why. Future state-machine pretty-printing and await-aware stepping still work for any Rust `async fn`, `async` block, or `async` closure regardless of executor.
 
 <Aside type="note" title="Task names on Tokio">

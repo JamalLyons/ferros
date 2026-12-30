@@ -23,3 +23,5 @@ tokio = { version = "=1.32.0", default-features = false, features = ["rt", "rt-m
 opt-level = 0
 debug = "full"
 split-debuginfo = "packed"
+# Rebuilt only when its source or Tokio changes: not worth the disk.
+incremental = false

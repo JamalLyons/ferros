@@ -543,8 +543,9 @@ mod tests
     fn a_fixture_built_from_another_fixtures_source_is_checked_against_it()
     {
         let source = fixtures_dir().join("old_tokio/main.rs");
-        assert_eq!(fixture_sources_for_freshness("old_tokio"), [source.clone()]);
-        assert_eq!(fixture_sources_for_freshness("old_tokio_1_22"), [source]);
+        let expected = std::slice::from_ref(&source);
+        assert_eq!(fixture_sources_for_freshness("old_tokio"), expected);
+        assert_eq!(fixture_sources_for_freshness("old_tokio_1_22"), expected);
     }
 
     #[test]

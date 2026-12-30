@@ -147,7 +147,7 @@ struct Route
 /// further out than the one that catches it.
 fn routes() -> Vec<Route>
 {
-    [
+    vec![
         (fixture!("long_jump"), "call_middle", None),
         (fixture!("long_jump"), "in_jumper", Some("jumper")),
         (fixture!("caught_panic"), "call_inner", None),
@@ -155,8 +155,9 @@ fn routes() -> Vec<Route>
         (fixture!("caught_panic"), "in_burst", Some("::holds")),
         (fixture!("caught_panic"), "in_inner", Some("std::panic::catch_unwind")),
     ]
+    .into_iter()
     .map(|(fixture, marker, finish)| Route { fixture, marker, finish })
-    .into()
+    .collect()
 }
 
 /// Where the main executable is loaded: it differs between launches, offsets in it do not.

@@ -3,7 +3,7 @@ title: What v0.1 promises
 description: What Ferros v0.1 promises for Rust programs on Apple Silicon, what it does not, and the test that could prove each promise false.
 ---
 
-This page says what you can rely on in Ferros v0.1. Each promise names a test or a check in the [Ferros repository](https://github.com/JamalLyons/ferros) that fails if the promise is broken. Where a promise has a hole we know of, the hole is written under it. Everything v0.1 leaves out is in [Known issues](/docs/known-issues/). Some of this is newer than the release `0.1.0-beta.4`.
+This page says what you can rely on in Ferros v0.1. Each promise names tests or checks in the [Ferros repository](https://github.com/JamalLyons/ferros) that could prove it false. Passing them is evidence, not proof. Where a promise has a hole we know of, the hole is written under it. Everything v0.1 leaves out is in [Known issues](/docs/known-issues/). Some of this is newer than the release `0.1.0-beta.4`.
 
 ## Two terms
 

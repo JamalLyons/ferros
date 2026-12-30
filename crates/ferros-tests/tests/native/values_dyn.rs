@@ -120,7 +120,8 @@ fn shared_trait_objects_print()
 
 /// Two versions of a crate have types of one name and size, and only the debug info of one
 /// describes them (issue #1505): the other's values never print as this one's. The same goes
-/// for two types of one function (`old_local`).
+/// for two types of one function (`old_local`). The program has functions that mention both
+/// versions, and the crate can have a name of the standard library's.
 #[test]
 fn a_type_of_another_crate_version_is_not_taken()
 {
@@ -132,6 +133,7 @@ fn a_type_of_another_crate_version_is_not_taken()
         ("old_weak", "Weak(strong: 1, weak: 1) Q { int: 43 }"),
         ("old_local", "locals::Local(48)"),
         ("old_other", "locals::Local(-1)"),
+        ("old_debug", "Option<Q> = Some(Q { int: 49 })"),
         ("old_default", "D { int: 44 }"),
         ("old_future", "later::{async_fn_env#0} = Unresumed { int: 45 }"),
     ];
@@ -141,6 +143,7 @@ fn a_type_of_another_crate_version_is_not_taken()
         ("new_rc", "Rc(strong: 1, weak: 0) Q { float: 2.5 }"),
         ("new_arc", "Arc(strong: 1, weak: 1) Q { float: 3.5 }"),
         ("new_weak", "Weak(strong: 1, weak: 1) Q { float: 3.5 }"),
+        ("new_debug", "Option<Q> = Some(Q { float: 7.5 })"),
         ("new_default", "D { float: 4.5 }"),
         ("new_future", "later::{async_fn_env#0} = Unresumed { float: 5.5 }"),
         // The program describes this type of `old`, and its `Box::new` names the crate.
@@ -149,8 +152,15 @@ fn a_type_of_another_crate_version_is_not_taken()
     ];
     let _ = transcript::ferros_bin();
     harness::run(|t| {
-        for level in ["1", "line-tables-only", "2"] {
-            let built = TwoVersions::build(t, level);
+        for (krate, level) in [
+            ("quiet", "1"),
+            ("quiet", "line-tables-only"),
+            ("quiet", "2"),
+            ("alloc", "1"),
+            ("core", "line-tables-only"),
+            ("std", "1"),
+        ] {
+            let built = TwoVersions::build_named(t, krate, level);
             let break_at = format!("break {}", built.location("main.rs", "made"));
             let prints: Vec<_> = OLD.iter().chain(NEW).map(|(name, _)| format!("print {name}")).collect();
             let mut commands = vec![break_at.as_str(), "continue"];
@@ -164,7 +174,8 @@ fn a_type_of_another_crate_version_is_not_taken()
                     .lines()
                     .find_map(|line| line.strip_prefix(&prefix)?.split_once(" = ").map(|(_, value)| value))
                     .unwrap_or_else(|| panic!("missing {name} in:\n{}", run.stdout))
-                    .replace("quiet::", "")
+                    .replace("core::option::", "")
+                    .replace(&format!("{krate}::"), "")
             };
             for &(name, expected) in OLD {
                 let value = printed(name);
@@ -174,12 +185,12 @@ fn a_type_of_another_crate_version_is_not_taken()
                     // The counts are known, the type is not.
                     let counts = expected.find(") ").map_or("", |end| &expected[..end + 2]);
                     let start = format!("{counts}dyn {{ data: 0x");
-                    assert!(value.starts_with(&start), "debuginfo={level}: {name} = {value}");
+                    assert!(value.starts_with(&start), "{krate}, debuginfo={level}: {name} = {value}");
                 }
             }
             for &(name, expected) in NEW {
                 let expected = format!("{expected} (type inferred from vtable methods)");
-                assert_eq!(printed(name), expected, "debuginfo={level}: {name}");
+                assert_eq!(printed(name), expected, "{krate}, debuginfo={level}: {name}");
             }
         }
     });

@@ -74,7 +74,7 @@
 //! - `---- FunctionIndex ----`: built by `FunctionIndex::build` from `by_last_segment`, `index_die`,
 //!   `resolve_name`, `complete_names`, `scoped_name`, `function_code`, `entry_base`, and `after_prologue`.
 //! - `---- Name normalization ----`: `normalized_path`, `normalize`, `normalize_type`, `split_top`, `strip_generics`.
-//! - `---- impl BinaryImage ----`: `function_name_at`, `function_offsets_at`, `linker_names_at`, `closure_shims_at`, `function_index`, `function_addresses`, `function_containing`.
+//! - `---- impl BinaryImage ----`: `function_name_at`, `function_offsets_at`, `function_offsets`, `linker_names_at`, `closure_shims_at`, `function_index`, `function_addresses`, `function_containing`.
 //! - `---- Tests ----`: tests in `mod tests`.
 
 use std::collections::{BTreeSet, HashMap};
@@ -1043,6 +1043,15 @@ impl BinaryImage
             let at_entry = index.offsets[start..].iter().take_while(move |&&(other, _)| other == entry);
             at_entry.map(|&(_, offset)| offset)
         })
+    }
+
+    /// The `.debug_info` offset of every concrete function.
+    pub(crate) fn function_offsets(&self) -> impl Iterator<Item = usize>
+    {
+        let index = self.function_index().ok();
+        index
+            .into_iter()
+            .flat_map(|index| index.offsets.iter().map(|&(_, offset)| offset))
     }
 
     /// The linker's mangled names of the functions starting at `address`.

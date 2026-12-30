@@ -9,16 +9,55 @@ use crate::harness::TestContext;
 use crate::relative_paths::{rustc, write};
 use crate::{Fixture, find_marker, scratch};
 
-/// The program's `main.rs`. The types of `old` it has
-/// for itself are `Made`, the future of `wait` and the second `Local`.
-const MAIN: &str = r"use std::future::Future;
+/// The program's `main.rs`. Of the types of `old`, it makes values of `Made`, the future of
+/// `wait` and the second `Local` with functions of its own. `decoy` has functions whose names
+/// mention `Q` of `old`, next to a parameter that is `Q` of `new`.
+const MAIN: &str = r#"use std::future::Future;
 use std::hint::black_box;
 use std::pin::pin;
 use std::task::{Context, Waker};
 
+mod decoy
+{
+    #[inline(never)]
+    pub fn touch<T>(value: &T)
+    {
+        std::hint::black_box(value);
+    }
+
+    /// Follows `touch` in the debug information.
+    pub struct Hold<T>
+    {
+        pub inner: T,
+    }
+
+    /// A name leaves out an argument that is the default: `Pair<old::Q>`.
+    pub struct Pair<A, B = new::Q>
+    {
+        pub first: A,
+        pub second: B,
+    }
+
+    impl<B> Pair<old::Q, B>
+    {
+        #[inline(never)]
+        pub fn touch(&self)
+        {
+            std::hint::black_box(&self.second);
+        }
+    }
+}
+
 fn main()
 {
     let old_box = old::by_box(41);
+    decoy::touch(&old_box);
+    black_box(&decoy::Hold { inner: new::Q { float: 0.5 } });
+    decoy::Pair { first: old::Q { int: 40 }, second: new::Q { float: 0.5 } }.touch();
+    let old_debug = old::by_debug(49);
+    let new_debug = new::by_debug(7.5);
+    let text: Box<dyn std::fmt::Debug> = Box::new(String::from("text"));
+    black_box((&old_debug, &new_debug, &text));
     let old_ref: &dyn old::Shape = &*old_box;
     let old_rc = old::by_rc(42);
     let old_arc = old::by_arc(43);
@@ -45,7 +84,7 @@ fn main()
     let _ = pin!(old::wait(47)).poll(context);
     let _ = pin!(new::wait(7.5)).poll(context);
 }
-";
+"#;
 
 /// The `lib.rs` of a version. `FIELD` and `TYPE` are what its types hold.
 const LIBRARY: &str = r"use std::future::Future;
@@ -58,9 +97,15 @@ pub trait Shape
     fn area(&self) -> u32;
 }
 
+#[derive(Debug)]
 pub struct Q
 {
     pub FIELD: TYPE,
+}
+
+pub fn by_debug(FIELD: TYPE) -> Box<dyn std::fmt::Debug>
+{
+    Box::new(Some(Q { FIELD }))
 }
 
 impl Shape for Q
@@ -187,6 +232,16 @@ impl TwoVersions
     #[must_use]
     pub fn build(t: &TestContext, old: &str) -> Self
     {
+        Self::build_named(t, "quiet", old)
+    }
+
+    /// As [`build`](Self::build), with `krate` as the name of the crate.
+    ///
+    /// # Panics
+    /// Panics if a file cannot be written or `rustc` fails.
+    #[must_use]
+    pub fn build_named(t: &TestContext, krate: &str, old: &str) -> Self
+    {
         let directory = scratch::create_dir("ferros-two-versions");
         t.remove_on_cleanup(directory.clone());
         let directory = directory.canonicalize().expect("resolve the scratch directory");
@@ -203,10 +258,10 @@ impl TwoVersions
             let level = format!("-Cdebuginfo={level}");
             let metadata = format!("-Cmetadata={version}");
             let suffix = format!("-Cextra-filename=-{version}");
-            rustc(&directory, "quiet", &source, "rlib", &[&level, &metadata, &suffix]);
+            rustc(&directory, krate, &source, "rlib", &[&level, &metadata, &suffix]);
         }
-        let versions = ["--extern=old=libquiet-old.rlib", "--extern=new=libquiet-new.rlib"];
-        rustc(&directory, "app", "main.rs", "bin", &versions);
+        let versions = ["old", "new"].map(|version| format!("--extern={version}=lib{krate}-{version}.rlib"));
+        rustc(&directory, "app", "main.rs", "bin", &versions.each_ref().map(String::as_str));
         let program = directory.join("app").to_str().expect("UTF-8 path").to_owned();
         let fixture = Fixture::from_built("two_versions", Box::leak(program.into_boxed_str()));
         Self { directory, fixture }

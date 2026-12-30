@@ -4,23 +4,25 @@
 //! crate have types of one path. The debug info of the method itself refers to the exact
 //! type ([`TypeTable::self_type`]). Code built without type information (`debug = 1`, line
 //! tables only) refers to none. Then the name is enough only for a type of the standard
-//! library, which a program has once; for another, [`TypeTable::type_of_crate`] looks for a
-//! function that ties a described type to the same crate.
+//! library ([`TypeTable::library`]), which a program has once; for another,
+//! [`TypeTable::type_of_symbol`] looks for a function that was made for that very type.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::PoisonError;
+use std::collections::HashSet;
+use std::sync::{Arc, PoisonError};
 
 use gimli::{Reader as _, UnitOffset, constants};
 
 use super::display::shared_pointer_name;
-use super::dwarf::{die_ref, type_ref};
+use super::dwarf::{die_ref, type_ref, udata};
+use super::mangled::{Library, argument_for, is_in_standard_name};
 use super::model::{DieOffset, TypeId, TypeKind};
 use super::{Entry, IndexedUnit, TypeTable};
+use crate::symbols::lines::unit_file_path;
 
 /// How many entries a function's name or parameter is looked for through: a bound on
 /// reference cycles in malformed DWARF.
 const MAX_ORIGINS: usize = 8;
-/// The most entries read to find the crate of a type.
+/// The most entries read to find a function that was made for a type.
 const MAX_ENTRIES: usize = 1 << 21;
 
 /// Which parameter of a function points to the value it belongs to.
@@ -118,45 +120,69 @@ impl TypeTable
         })
     }
 
-    /// The type of `size` and `align` named `name` that belongs to the very crates `owner`
-    /// names. `owner` is a type or function as a mangled name writes it, with the id that
-    /// tells crates of one name apart (`dep[1c9a]::Thing`).
-    ///
-    /// Debug info does not say which crate a type is from. A function that has the type as an
-    /// argument does, with its own mangled name (`Box::<dep[1c9a]::Thing>::new`). `None` when
-    /// there is no such function, and when the compiler mangled names without crate ids.
-    pub(in crate::values) fn type_of_crate(&self, name: &str, size: u64, align: u64, owner: &str) -> Option<TypeId>
+    /// Whether the function at `function` is from the source of the standard library. `None`
+    /// when its debug info names no file.
+    pub(in crate::values) fn is_library_source(&self, function: DieOffset) -> Option<bool>
     {
-        let crates = crate_ids(owner).filter(|crates| !crates.is_empty())?;
-        if crate_roots(name).any(|root| !crates.contains_key(root)) {
-            return None;
-        }
+        self.through_origins(function, |unit, entry| {
+            let file = udata(entry, constants::DW_AT_decl_file).ok()??;
+            let file = unit_file_path(&self.dwarf, &unit.unit, file).ok()??;
+            Some(is_library_path(&file))
+        })
+    }
+
+    /// Which crates are the standard library. `functions` are all of the image's.
+    pub(in crate::values) fn library(&self, functions: impl Iterator<Item = DieOffset>) -> Arc<Library>
+    {
+        let mut definitions = self.definitions.lock().unwrap_or_else(PoisonError::into_inner);
+        let library = definitions.library.get_or_insert_with(|| {
+            let functions = functions.filter_map(|function| {
+                let mangled = self.linkage_name(function).filter(|name| is_in_standard_name(name))?;
+                Some((mangled, self.is_library_source(function)?))
+            });
+            Arc::new(Library::new(functions))
+        });
+        Arc::clone(library)
+    }
+
+    /// The type of `size` and `align` that symbols write as `owner`
+    /// ([`name_with_crate_ids`](super::name_with_crate_ids)) and debug info as `name`. With
+    /// `coroutine`, `owner` is a coroutine's resume function.
+    ///
+    /// `None` when no function in the debug info proves that a type of that name is the one
+    /// ([`argument_for`]).
+    pub(in crate::values) fn type_of_symbol(
+        &self,
+        name: &str,
+        size: u64,
+        align: u64,
+        owner: &str,
+        library: &Library,
+        coroutine: bool,
+    ) -> Option<TypeId>
+    {
         let mut definitions = self.definitions.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (name.to_owned(), owner.to_owned(), size, align);
-        if let Some(&found) = definitions.crate_types.get(&key) {
+        if let Some(&found) = definitions.symbol_types.get(&key) {
             return found;
         }
-        let named = self.complete_definitions(name, size, align);
-        // One function can declare several types of one name, all of one crate.
-        let several = !self.are_one_type(&named, &mut definitions);
-        let found = self.arguments_of_crate(&named, &crates, several);
-        let found = (!several || self.are_one_type(&found, &mut definitions))
-            .then(|| found.iter().min())
-            .flatten()
-            .and_then(|&offset| self.type_at(DieOffset(offset as u64)));
+        let candidates = self.complete_definitions(name, size, align);
+        let found = self
+            .argument_among(&candidates, |mangled, parameters| {
+                argument_for(mangled, parameters, owner, library, coroutine)
+            })
+            .and_then(|offset| self.type_at(DieOffset(offset as u64)));
         if found.is_none() {
-            tracing::debug!(name, owner, "no function says which crate's type this is");
+            tracing::debug!(name, owner, "no function proves which crate's type this is");
         }
-        definitions.crate_types.insert(key, found);
+        definitions.symbol_types.insert(key, found);
         found
     }
 
-    /// The types at `candidates` that are an argument of a function whose mangled name has the
-    /// crates of `crates`, and no other crate of the same name: `all` of them, or the first.
-    /// None when there are more entries than may be read.
-    fn arguments_of_crate(&self, candidates: &HashSet<usize>, crates: &HashMap<&str, &str>, all: bool) -> HashSet<usize>
+    /// The first of the types at `candidates` that `place` finds to be a type argument of a
+    /// function, given the function's mangled name and the names of its type parameters.
+    fn argument_among(&self, candidates: &HashSet<usize>, place: impl Fn(&str, &[&str]) -> Option<usize>) -> Option<usize>
     {
-        let mut found = HashSet::new();
         let mut starts: Vec<usize> = candidates
             .iter()
             .filter_map(|&offset| Some(self.unit_at(offset)?.start))
@@ -169,45 +195,46 @@ impl TypeTable
                 continue;
             };
             let mut entries = unit.unit.entries();
-            let mut depth = 0;
-            // The function whose children are being read, and its depth.
-            let mut function = None;
-            while let Ok(Some((delta, entry))) = entries.next_dfs() {
-                if left == 0 {
-                    return HashSet::new();
+            while let Ok(Some((_, entry))) = entries.next_dfs() {
+                left = left.checked_sub(1)?;
+                if entry.tag() != constants::DW_TAG_subprogram {
+                    continue;
                 }
-                left -= 1;
-                depth += delta;
-                match entry.tag() {
-                    constants::DW_TAG_subprogram => function = Some((depth, entry.offset())),
-                    constants::DW_TAG_template_type_parameter => {
-                        let Some((_, function)) = function.filter(|&(parent, _)| depth == parent + 1) else {
-                            continue;
-                        };
-                        let Ok(Some(ty)) = type_ref(entry, unit.start) else {
-                            continue;
-                        };
-                        if !candidates.contains(&ty) || found.contains(&ty) {
-                            continue;
-                        }
-                        let function = DieOffset((unit.start + function.0) as u64);
-                        let same_crates = || {
-                            let name = name_with_crate_ids(&self.linkage_name(function)?)?;
-                            let found = crate_ids(&name)?;
-                            Some(crates.iter().all(|(name, id)| found.get(name) == Some(id)))
-                        };
-                        if same_crates() == Some(true) {
-                            found.insert(ty);
-                            if !all {
-                                return found;
-                            }
-                        }
-                    }
-                    _ => {}
+                let Some(arguments) = self.type_arguments(unit, entry.offset()) else {
+                    continue;
+                };
+                if !arguments.iter().any(|(_, ty)| candidates.contains(ty)) {
+                    continue;
+                }
+                let function = DieOffset((unit.start + entry.offset().0) as u64);
+                let Some(mangled) = self.linkage_name(function) else {
+                    continue;
+                };
+                let parameters: Vec<&str> = arguments.iter().map(|(name, _)| name.as_str()).collect();
+                let ty = place(&mangled, &parameters).and_then(|place| Some(arguments.get(place)?.1));
+                if let Some(ty) = ty.filter(|ty| candidates.contains(ty)) {
+                    return Some(ty);
                 }
             }
         }
-        found
+        None
+    }
+
+    /// The type parameters of the function at `function` itself, in order: name and argument.
+    /// `None` when one cannot be read.
+    fn type_arguments(&self, unit: &IndexedUnit, function: UnitOffset) -> Option<Vec<(String, usize)>>
+    {
+        let mut tree = unit.unit.entries_tree(Some(function)).ok()?;
+        let mut children = tree.root().ok()?.children();
+        let mut arguments = Vec::new();
+        while let Some(child) = children.next().ok()? {
+            let entry = child.entry();
+            if entry.tag() == constants::DW_TAG_template_type_parameter {
+                let name = String::from_utf8(self.entry_name(unit, entry)?).ok()?;
+                arguments.push((name, type_ref(entry, unit.start).ok()??));
+            }
+        }
+        Some(arguments)
     }
 
     /// The first answer of `find` among the entries that make up the function at `function`,
@@ -260,77 +287,16 @@ impl TypeTable
     }
 }
 
-/// `mangled` as Rust writes it, with the id of every crate (`<dep[1c9a]::Thing>::new`). `None`
-/// for a name mangled another way, which has no crate ids.
-pub(in crate::values) fn name_with_crate_ids(mangled: &str) -> Option<String>
+/// Whether the source file `path` is of the standard library, as the compiler records it:
+/// `/rustc/<commit>/library/..`, or where a toolchain keeps the library's source.
+fn is_library_path(path: &str) -> bool
 {
-    let mangled = mangled.starts_with("_R").then_some(mangled)?;
-    Some(rustc_demangle::try_demangle(mangled).ok()?.to_string())
-}
-
-/// Whether `mangled` can mention an item declared inside a function, besides the function it
-/// names. One function can declare several of one name, and [`name_with_crate_ids`] does not
-/// tell them apart. A name that only looks as if it did counts too.
-pub(in crate::values) fn mentions_local_item(mangled: &str) -> bool
-{
-    // The function itself, or the coroutine in one.
-    let rest = mangled.strip_prefix("_RNv").or_else(|| mangled.strip_prefix("_RNCNv"));
-    // `Nv` is a path to a value: a function that encloses what follows it.
-    rest.is_none_or(|rest| {
-        let mut after = rest.split("Nv").skip(1);
-        after.any(|path| path.starts_with(['C', 'N', 'M', 'X', 'Y', 'I', 'B']))
-    })
-}
-
-/// The id of each crate that `name` ([`name_with_crate_ids`]) mentions. `None` when it
-/// mentions two crates of one name.
-fn crate_ids(name: &str) -> Option<HashMap<&str, &str>>
-{
-    let mut crates = HashMap::new();
-    let mut rest = name;
-    while let Some((before, after)) = rest.split_once('[') {
-        rest = after;
-        let krate = last_identifier(before);
-        // An array or slice type has no name before its bracket and no path after it.
-        if let Some((id, path)) = after.split_once(']')
-            && !krate.is_empty()
-            && path.starts_with("::")
-            && id.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && crates.insert(krate, id).is_some_and(|other| other != id)
-        {
-            return None;
-        }
-    }
-    Some(crates)
-}
-
-/// The crates whose items the type name `name` mentions: the first segment of each path.
-fn crate_roots(name: &str) -> impl Iterator<Item = &str>
-{
-    // What follows the last `::` starts no path.
-    let paths = name.rsplit_once("::").map(|(paths, _)| paths);
-    let pieces = paths.into_iter().flat_map(|paths| paths.split("::").enumerate());
-    pieces.filter_map(|(index, piece)| {
-        let segment = last_identifier(piece);
-        // A later segment of a path is all there is between two `::`, and `{impl#0}` or
-        // `Vec<T>` ends in a bracket.
-        (!segment.is_empty() && (index == 0 || segment.len() < piece.len())).then_some(segment)
-    })
-}
-
-/// Whether every path in the type name `name` is of the standard library, which a program
-/// has only one of.
-pub(in crate::values) fn is_standard(name: &str) -> bool
-{
-    crate_roots(name).all(|root| matches!(root, "core" | "alloc" | "std"))
-}
-
-/// The identifier `text` ends with, or nothing.
-fn last_identifier(text: &str) -> &str
-{
-    text.rsplit(|c: char| c != '_' && !c.is_alphanumeric())
-        .next()
-        .unwrap_or_default()
+    let of_commit = || {
+        let (commit, path) = path.strip_prefix("/rustc/")?.split_once('/')?;
+        let is_commit = commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
+        Some(is_commit && path.starts_with("library/"))
+    };
+    of_commit().unwrap_or(false) || path.contains("/lib/rustlib/src/rust/library/")
 }
 
 #[cfg(test)]
@@ -338,107 +304,110 @@ mod tests
 {
     use gimli::write::{AttributeValue as W, UnitEntryId};
 
+    use super::super::mangled::name_with_crate_ids;
     use super::super::resolve::tests::{Builder, base, member, name};
     use super::*;
 
-    /// `dep::Thing` of a crate `dep` that symbols call `dep[..]`, for the ids below.
-    const ONE: &str = "_RNvMNtCs1_5alloc5boxedINtB2_3BoxNtCs2_3dep5ThingE3new";
-    const OTHER: &str = "_RNvMNtCs1_5alloc5boxedINtB2_3BoxNtCs3_3dep5ThingE3new";
+    /// `dep::f::<dep::Thing>` of two crates `dep`.
+    const ONE: &str = "_RINvCs2_3dep1fNtB2_5ThingE";
+    const OTHER: &str = "_RINvCs3_3dep1fNtB2_5ThingE";
 
-    /// A `dep::Thing` with one field, and a function named `linkage` that has it as argument.
-    fn thing(b: &mut Builder, scope: UnitEntryId, field: &str, linkage: &str)
+    /// A `dep::Thing` with one field.
+    fn thing(b: &mut Builder, scope: UnitEntryId, field: &str) -> UnitEntryId
     {
         let u32_ty = base(b, "u32", 4, constants::DW_ATE_unsigned);
         let ty = [name("Thing"), (constants::DW_AT_byte_size, W::Data1(4))];
         let ty = b.add(scope, constants::DW_TAG_structure_type, &ty);
         member(b, ty, Some(field), u32_ty, 0);
-        let root = b.root();
-        let linkage = (constants::DW_AT_linkage_name, W::String(linkage.into()));
-        let function = b.add(root, constants::DW_TAG_subprogram, &[linkage]);
-        let argument = [name("T"), (constants::DW_AT_type, W::UnitRef(ty))];
-        b.add(function, constants::DW_TAG_template_type_parameter, &argument);
+        ty
     }
 
-    #[test]
-    fn a_function_that_names_the_crate_tells_its_types_apart()
+    /// A function `linkage`, or a struct without one, with a type parameter for each argument.
+    fn with_arguments(b: &mut Builder, linkage: Option<&str>, arguments: &[UnitEntryId])
     {
-        let mut b = Builder::new();
         let root = b.root();
-        let dep = b.add(root, constants::DW_TAG_namespace, &[name("dep")]);
-        thing(&mut b, dep, "one", ONE);
-        thing(&mut b, dep, "other", OTHER);
-        let table = b.table();
-        let owner = |mangled| name_with_crate_ids(mangled).expect("a mangled name with crate ids");
-        let field = |owner: &str| {
-            let ty = table.type_of_crate("dep::Thing", 4, 4, owner)?;
-            match &table.get(ty)?.kind {
-                TypeKind::Struct(layout) => layout.members[0].name.clone(),
-                _ => None,
+        let owner = match linkage {
+            Some(linkage) => {
+                let linkage = (constants::DW_AT_linkage_name, W::String(linkage.into()));
+                b.add(root, constants::DW_TAG_subprogram, &[linkage])
             }
+            None => b.add(root, constants::DW_TAG_structure_type, &[name("Hold")]),
         };
-        assert_eq!(field(&owner(ONE)).as_deref(), Some("one"));
-        assert_eq!(field(&owner(OTHER)).as_deref(), Some("other"));
-        assert_eq!(field("dep[ffff]::Thing"), None, "a third version, which nothing describes");
-        assert_eq!(field("dep::Thing"), None, "no crate id");
-        assert_eq!(field("core[1]::Thing"), None, "not the crate of the type");
+        for &ty in arguments {
+            let argument = [name("T"), (constants::DW_AT_type, W::UnitRef(ty))];
+            b.add(owner, constants::DW_TAG_template_type_parameter, &argument);
+        }
+    }
+
+    /// The field of the `dep::Thing` that `owner` (`dep[2]::Thing`) is.
+    fn field(table: &TypeTable, owner: &str) -> Option<String>
+    {
+        let ty = table.type_of_symbol("dep::Thing", 4, 4, owner, &Library::default(), false)?;
+        match &table.get(ty)?.kind {
+            TypeKind::Struct(layout) => layout.members[0].name.clone(),
+            _ => None,
+        }
+    }
+
+    /// `dep[..]::Thing`, as the name of `dep::f::<dep::Thing>` has it.
+    fn owner(mangled: &str) -> String
+    {
+        let name = name_with_crate_ids(mangled).expect("a mangled name with crate ids");
+        let (_, argument) = name.split_once('<').expect("an argument");
+        argument.trim_end_matches('>').to_owned()
     }
 
     #[test]
-    fn two_types_of_one_crate_and_name_are_not_told_apart()
+    fn a_function_made_for_a_type_tells_it_from_another_of_its_name()
     {
         let mut b = Builder::new();
         let root = b.root();
         let dep = b.add(root, constants::DW_TAG_namespace, &[name("dep")]);
-        thing(&mut b, dep, "one", ONE);
-        thing(&mut b, dep, "local", ONE);
+        for (field, linkage) in [("one", ONE), ("other", OTHER)] {
+            let ty = thing(&mut b, dep, field);
+            with_arguments(&mut b, Some(linkage), &[ty]);
+        }
         let table = b.table();
-        let owner = name_with_crate_ids(ONE).expect("a mangled name with crate ids");
-        assert_eq!(table.type_of_crate("dep::Thing", 4, 4, &owner), None);
-    }
-
-    #[test]
-    fn crates_are_read_from_names()
-    {
-        let ids = |name| {
-            let mut ids: Vec<_> = crate_ids(name)?.into_iter().collect();
-            ids.sort_unstable();
-            Some(ids)
-        };
+        assert_eq!(field(&table, &owner(ONE)).as_deref(), Some("one"));
+        assert_eq!(field(&table, &owner(OTHER)).as_deref(), Some("other"));
         assert_eq!(
-            ids("<alloc[1]::vec::Vec<dep[2f]::Q> as dep[2f]::Shape>::area"),
-            Some(vec![("alloc", "1"), ("dep", "2f")])
+            field(&table, "dep[ffff]::Thing"),
+            None,
+            "a third version, which nothing describes"
         );
-        assert_eq!(ids("dep[2]::pair::<dep[3]::Q>"), None, "two crates of one name");
-        assert_eq!(ids("[u8; 4]"), Some(vec![]));
-        for name in [
-            "u32",
-            "&str",
-            "alloc::vec::Vec<core::option::Option<u8>, alloc::alloc::Global>",
-            "[std::io::error::Error; 2]",
-        ] {
-            assert!(is_standard(name), "{name}");
-        }
-        for name in [
-            "dep::Q",
-            "alloc::vec::Vec<dep::Q>",
-            "&dyn dep::Shape",
-            "dep::core::Q",
-            "core::option::Option<(u8, dep::std::Q)>",
-        ] {
-            assert!(!is_standard(name), "{name}");
-        }
-        assert_eq!(name_with_crate_ids("_ZN3dep5Thing4area17h0123456789abcdefE"), None);
+        assert_eq!(field(&table, "dep::Thing"), None, "no crate id");
+    }
+
+    /// The parameter of a struct that follows a function in the debug info is not the function's.
+    #[test]
+    fn a_parameter_belongs_to_the_entry_that_holds_it()
+    {
+        let mut b = Builder::new();
+        let root = b.root();
+        let dep = b.add(root, constants::DW_TAG_namespace, &[name("dep")]);
+        let ty = thing(&mut b, dep, "other");
+        with_arguments(&mut b, Some(ONE), &[]);
+        with_arguments(&mut b, None, &[ty]);
+        // Nor are more parameters than the name has arguments.
+        with_arguments(&mut b, Some(ONE), &[ty, ty]);
+        let table = b.table();
+        assert_eq!(field(&table, &owner(ONE)), None);
     }
 
     #[test]
-    fn an_item_in_a_function_is_recognized()
+    fn library_source_is_known_by_its_whole_path()
     {
-        // `<dep::Q as dep::Shape>::area` and `dep::wait::{closure#0}`.
-        assert!(!mentions_local_item("_RNvXCs1_3depNtB2_1QNtB2_5Shape4area"));
-        assert!(!mentions_local_item("_RNCNvCs1_3dep4wait0B3_"));
-        // `<dep::local::Q as dep::Shape>::area` and `dep::local::wait::{closure#0}`.
-        assert!(mentions_local_item("_RNvXNvCs1_3dep5localNtB2_1QNtB4_5Shape4area"));
-        assert!(mentions_local_item("_RNvXs_NvCs1_3dep5localNts_B2_1QNtB4_5Shape4area"));
-        assert!(mentions_local_item("_RNCNvNvCs1_3dep5local4wait0B5_"));
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        assert!(is_library_path(&format!("/rustc/{commit}/library/alloc/src/string.rs")));
+        assert!(is_library_path("/opt/rust/lib/rustlib/src/rust/library/core/src/ptr/mod.rs"));
+        for path in [
+            "/work/alloc/src/lib.rs",
+            "/work/library/alloc/src/lib.rs",
+            "library/alloc/src/lib.rs",
+            "/rustc/main/library/alloc/src/lib.rs",
+            &format!("/rustc/{commit}/compiler/alloc/src/lib.rs"),
+        ] {
+            assert!(!is_library_path(path), "{path}");
+        }
     }
 }

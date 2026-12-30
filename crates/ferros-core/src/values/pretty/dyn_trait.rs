@@ -7,13 +7,14 @@ use gimli::RunTimeEndian;
 use super::futures::{coroutine_for_resume, is_coroutine_type, resume_function};
 use super::{BOX_NAME, PrettyPrinter, field, raw_layout, thin_pointer, word};
 use crate::symbols::BinaryImage;
-use crate::symbols::functions::{find_top, group_end};
+use crate::symbols::functions::find_top;
 use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView};
 use crate::values::path::{Place, Storage};
 use crate::values::tree::{self, Children};
 use crate::values::types::{
-    DieOffset, Receiver, Type, TypeId, TypeKind, TypeTable, is_standard, mentions_local_item, name_with_crate_ids,
+    DieOffset, Receiver, Type, TypeId, TypeKind, TypeTable, has_no_path, implementation, is_identifier, mentions_local_item,
+    name_with_crate_ids,
 };
 
 /// Whether a type name starts with a trait object: `dyn A`, or `(dyn A + B)` as rustc writes
@@ -298,10 +299,10 @@ fn method_type(
             None => return None,
         };
         match self_type(&image, address, method, types)? {
-            // Another unit can hold the parts that this one leaves out.
-            Some(ty) if !types.is_complete(ty) => types.sole_type_named(types.get(ty)?.name.as_deref()?, size, align)?,
-            Some(ty) => ty,
-            None => type_by_name(&image, address, method, types, size, align)?,
+            Some(ty) if types.is_complete(ty) => ty,
+            // Another unit can hold the parts that this one leaves out, but only the name says
+            // which type there is this one.
+            _ => type_by_name(&image, address, method, types, size, align)?,
         }
     };
     let concrete = types.get(ty)?;
@@ -359,17 +360,25 @@ fn type_by_name(
     };
     let named = types.get(named)?;
     let name = named.name.as_deref()?;
-    if is_standard(name) {
-        return types.sole_type_named(name, size, align);
-    }
-    let mut mangled: Vec<String> = image
-        .function_offsets_at(address)
-        .filter_map(|offset| types.linkage_name(DieOffset(offset as u64)))
-        .collect();
+    let functions = || image.function_offsets_at(address).map(|offset| DieOffset(offset as u64));
+    let mut mangled: Vec<String> = functions().filter_map(|function| types.linkage_name(function)).collect();
     if mangled.is_empty() {
         mangled = image.linker_names_at(address);
     }
-    if mangled.iter().any(|mangled| mentions_local_item(mangled)) {
+    let library = types.library(image.function_offsets().map(|offset| DieOffset(offset as u64)));
+    if mangled.iter().any(|mangled| !mangled.starts_with("_R")) {
+        // Without crate ids (Rust 1.96 or older), the name has the type as the impl's source
+        // spells it. In the library's source that is a type of the library.
+        let certain = if has_no_path(name) {
+            // An impl for its own parameter spells `T`.
+            matches!(named.kind, TypeKind::Base(_)) || !is_identifier(name)
+        } else {
+            library.is_unambiguous(name) && functions().all(|function| types.is_library_source(function) == Some(true))
+        };
+        return certain.then(|| types.sole_type_named(name, size, align))?;
+    }
+    let coroutine = matches!(method, Method::Resume(_));
+    if mangled.iter().any(|mangled| mentions_local_item(mangled, coroutine)) {
         return None;
     }
     let mut owners = mangled.iter().map(|mangled| name_with_crate_ids(mangled));
@@ -381,7 +390,10 @@ fn type_by_name(
         Method::Of(_) => implementation(&owner)?.0,
         Method::Resume(_) => &owner,
     };
-    types.type_of_crate(name, size, align, owner)
+    if library.has_type(owner, name) {
+        return types.sole_type_named(name, size, align);
+    }
+    types.type_of_symbol(name, size, align, owner, &library, coroutine)
 }
 
 /// `T` of `name`, a method `<T as Principal>::method`.
@@ -389,17 +401,6 @@ fn implementor<'a>(name: &'a str, principal: &str) -> Option<&'a str>
 {
     let (ty, of) = implementation(name)?;
     (of == principal).then_some(ty)
-}
-
-/// `T` and `Trait` of `name`, a method `<T as Trait>::method`.
-fn implementation(name: &str) -> Option<(&str, &str)>
-{
-    let end = group_end(name)?;
-    let qualifier = name
-        .get(1..end)
-        .filter(|_| name.starts_with('<') && name.get(end + 1..).is_some_and(|rest| rest.starts_with("::")))?;
-    let separator = find_top(qualifier, " as ")?;
-    Some((qualifier.get(..separator)?, qualifier.get(separator + " as ".len()..)?))
 }
 
 /// The closure that every function of `shims` calls (see `BinaryImage::closure_shims_at`).

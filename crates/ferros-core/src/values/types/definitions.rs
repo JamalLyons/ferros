@@ -12,6 +12,7 @@ use std::sync::{Arc, PoisonError};
 use gimli::{Reader as _, UnitOffset, constants};
 
 use super::dwarf::{die_ref, type_ref, udata};
+use super::mangled::Library;
 use super::model::{DieOffset, TypeId};
 use super::{IndexedUnit, Node, TypeTable};
 
@@ -27,11 +28,13 @@ pub(super) struct Definitions
 {
     /// By name, size and alignment: what `sole_type_named` found.
     sole_types: HashMap<(String, u64, u64), Option<TypeId>>,
-    /// By name, owner, size and alignment: what `type_of_crate` found.
-    pub(super) crate_types: HashMap<(String, String, u64, u64), Option<TypeId>>,
+    /// By name, owner, size and alignment: what `type_of_symbol` found.
+    pub(super) symbol_types: HashMap<(String, String, u64, u64), Option<TypeId>>,
     /// An entry proven to describe the same type as this one: a forest whose roots stand for
     /// all entries of a type.
     same_as: HashMap<usize, usize>,
+    /// Which crates are the standard library.
+    pub(super) library: Option<Arc<Library>>,
 }
 
 /// The entry that stands for all those joined with `entry` in the forest `same_as`. Shortens
@@ -124,14 +127,6 @@ impl TypeTable
         };
         let mut definitions = self.definitions.lock().unwrap_or_else(PoisonError::into_inner);
         self.compare_all(&[a, b], &mut definitions) == Verdict::Same
-    }
-
-    /// Whether `entries` are known to describe one type.
-    pub(super) fn are_one_type(&self, entries: &HashSet<usize>, definitions: &mut Definitions) -> bool
-    {
-        let mut entries: Vec<usize> = entries.iter().copied().collect();
-        entries.sort_unstable();
-        self.compare_all(&entries, definitions) == Verdict::Same
     }
 
     /// Whether every one of `entries` describes the same type.

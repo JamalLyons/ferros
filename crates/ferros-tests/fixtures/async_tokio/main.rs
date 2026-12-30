@@ -2,7 +2,8 @@
 //!
 //! Runs a multi-thread runtime (two workers), a current-thread runtime when the first
 //! argument is `current`, or a `LocalSet` on a current-thread runtime that spawns every
-//! task with `spawn_local` when it is `local`. Before the marker, `PARKED` tasks are each suspended in a
+//! task with `spawn_local` when it is `local`; `twins` spawns two more tasks on a
+//! current-thread runtime, whose futures share a name (issue #1505). Before the marker, `PARKED` tasks are each suspended in a
 //! two-deep chain (`parked_outer` awaits `parked_leaf`, which awaits a oneshot that never
 //! fires), `pending_forever` has been spawned from the running task but not polled yet on
 //! the current-thread runtime, and `running_task` stops at `task_running` on the thread
@@ -86,6 +87,30 @@ async fn pending_forever()
     Never.await;
 }
 
+/// Spawn the futures of two functions with one name, laid out differently in their tasks.
+#[cfg(target_os = "macos")]
+fn spawn_twins()
+{
+    {
+        async fn same(narrow: u8)
+        {
+            Never.await;
+            black_box(&narrow);
+        }
+        spawn(same(5));
+    }
+    {
+        #[repr(align(64))]
+        struct Wide(u8);
+        async fn same(wide: Wide)
+        {
+            Never.await;
+            black_box(&wide.0);
+        }
+        spawn(same(Wide(6)));
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[inline(never)]
 fn task_running(tag: u32) -> u32
@@ -139,6 +164,9 @@ async fn run()
         started.recv().await;
     }
     wait_for_parked_workers();
+    if std::env::args().nth(1).as_deref() == Some("twins") {
+        spawn_twins();
+    }
     let seen = spawn(running_task(7)).await.unwrap_or(0);
     if std::env::args().nth(1).as_deref() == Some("park") {
         Never.await;
@@ -158,7 +186,7 @@ fn main()
 {
     let mode = std::env::args().nth(1);
     let runtime = match mode.as_deref() {
-        Some("current" | "local") => tokio::runtime::Builder::new_current_thread().build(),
+        Some("current" | "local" | "twins") => tokio::runtime::Builder::new_current_thread().build(),
         _ => tokio::runtime::Builder::new_multi_thread().worker_threads(2).build(),
     }
     .expect("runtime");

@@ -699,7 +699,7 @@ pub(super) mod tests
             id
         }
 
-        fn set(&mut self, id: UnitEntryId, name: DwAt, value: W)
+        pub(in crate::values::types) fn set(&mut self, id: UnitEntryId, name: DwAt, value: W)
         {
             self.unit.get_mut(id).set(name, value);
         }

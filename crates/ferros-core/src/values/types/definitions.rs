@@ -538,4 +538,51 @@ mod tests
         assert!(table.sole_type_named("One", 8, 8).is_some());
         assert_eq!(table.sole_type_named("Either", 8, 8), None);
     }
+
+    #[test]
+    fn an_incomplete_copy_is_not_a_type_of_another_size()
+    {
+        let mut b = Builder::new();
+        let root = b.root();
+        // A one-byte `Kind` that lists no variants, and a complete one of four bytes.
+        let small = enumeration(&mut b, "Kind", &[]);
+        let attributes = [name("Kind"), (constants::DW_AT_byte_size, W::Data1(4))];
+        let large = b.add(root, constants::DW_TAG_enumeration_type, &attributes);
+        let attributes = [name("X"), (constants::DW_AT_const_value, W::Udata(0))];
+        b.add(large, constants::DW_TAG_enumerator, &attributes);
+        // Copies that differ in the type underneath only.
+        let [byte, signed] = [("u8", constants::DW_ATE_unsigned), ("i8", constants::DW_ATE_signed)]
+            .map(|(text, encoding)| base(&mut b, text, 1, encoding));
+        let bare = enumeration(&mut b, "Under", &[]);
+        let full = enumeration(&mut b, "Under", &["X"]);
+        for (id, underlying) in [(bare, byte), (full, signed)] {
+            b.set(id, constants::DW_AT_type, W::UnitRef(underlying));
+        }
+        for (holder, kinds) in [("Sizes", [small, large]), ("Types", [bare, full])] {
+            for kind in kinds {
+                let pointer = pointer_to(&mut b, kind);
+                let id = structure(&mut b, holder, 8);
+                member(&mut b, id, Some("kind"), pointer, 0);
+            }
+        }
+        let table = b.table();
+        assert_eq!(table.sole_type_named("Sizes", 8, 8), None);
+        assert_eq!(table.sole_type_named("Types", 8, 8), None);
+    }
+
+    #[test]
+    fn following_a_chain_shortens_it()
+    {
+        const LENGTH: usize = 1000;
+        let mut same_as: HashMap<usize, usize> = (0..LENGTH).map(|entry| (entry, entry + 1)).collect();
+        let steps = |same_as: &HashMap<usize, usize>| {
+            std::iter::successors(Some(0), |entry| same_as.get(entry).copied()).count() - 1
+        };
+        assert_eq!(steps(&same_as), LENGTH);
+        // Each search at least halves what the next one has to follow.
+        for _ in 0..LENGTH.ilog2() + 1 {
+            assert_eq!(root(&mut same_as, 0), LENGTH);
+        }
+        assert_eq!(steps(&same_as), 1);
+    }
 }

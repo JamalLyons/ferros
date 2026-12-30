@@ -301,3 +301,88 @@ fn is_identifier(c: char) -> bool
 {
     c == '_' || c.is_alphanumeric()
 }
+
+#[cfg(test)]
+mod tests
+{
+    use gimli::write::{AttributeValue as W, UnitEntryId};
+
+    use super::super::resolve::tests::{Builder, base, member, name};
+    use super::*;
+
+    /// `dep::Thing` of a crate `dep` that symbols call `dep[..]`, for the ids below.
+    const ONE: &str = "_RNvMNtCs1_5alloc5boxedINtB2_3BoxNtCs2_3dep5ThingE3new";
+    const OTHER: &str = "_RNvMNtCs1_5alloc5boxedINtB2_3BoxNtCs3_3dep5ThingE3new";
+
+    /// A `dep::Thing` with one field, and a function named `linkage` that has it as argument.
+    fn thing(b: &mut Builder, scope: UnitEntryId, field: &str, linkage: &str)
+    {
+        let u32_ty = base(b, "u32", 4, constants::DW_ATE_unsigned);
+        let ty = [name("Thing"), (constants::DW_AT_byte_size, W::Data1(4))];
+        let ty = b.add(scope, constants::DW_TAG_structure_type, &ty);
+        member(b, ty, Some(field), u32_ty, 0);
+        let root = b.root();
+        let linkage = (constants::DW_AT_linkage_name, W::String(linkage.into()));
+        let function = b.add(root, constants::DW_TAG_subprogram, &[linkage]);
+        let argument = [name("T"), (constants::DW_AT_type, W::UnitRef(ty))];
+        b.add(function, constants::DW_TAG_template_type_parameter, &argument);
+    }
+
+    #[test]
+    fn a_function_that_names_the_crate_tells_its_types_apart()
+    {
+        let mut b = Builder::new();
+        let root = b.root();
+        let dep = b.add(root, constants::DW_TAG_namespace, &[name("dep")]);
+        thing(&mut b, dep, "one", ONE);
+        thing(&mut b, dep, "other", OTHER);
+        let table = b.table();
+        let owner = |mangled| name_with_crate_ids(mangled).expect("a mangled name with crate ids");
+        let field = |owner: &str| {
+            let ty = table.type_of_crate("dep::Thing", 4, 4, owner)?;
+            match &table.get(ty)?.kind {
+                TypeKind::Struct(layout) => layout.members[0].name.clone(),
+                _ => None,
+            }
+        };
+        assert_eq!(field(&owner(ONE)).as_deref(), Some("one"));
+        assert_eq!(field(&owner(OTHER)).as_deref(), Some("other"));
+        assert_eq!(field("dep[ffff]::Thing"), None, "a third version, which nothing describes");
+        assert_eq!(field("dep::Thing"), None, "no crate id");
+        assert_eq!(field("core[1]::Thing"), None, "not the crate of the type");
+    }
+
+    #[test]
+    fn crates_are_read_from_names()
+    {
+        let ids = |name| {
+            let mut ids: Vec<_> = crate_ids(name)?.into_iter().collect();
+            ids.sort_unstable();
+            Some(ids)
+        };
+        assert_eq!(
+            ids("<alloc[1]::vec::Vec<dep[2f]::Q> as dep[2f]::Shape>::area"),
+            Some(vec![("alloc", "1"), ("dep", "2f")])
+        );
+        assert_eq!(ids("dep[2]::pair::<dep[3]::Q>"), None, "two crates of one name");
+        assert_eq!(ids("[u8; 4]"), Some(vec![]));
+        for name in [
+            "u32",
+            "&str",
+            "alloc::vec::Vec<core::option::Option<u8>, alloc::alloc::Global>",
+            "[std::io::error::Error; 2]",
+        ] {
+            assert!(is_standard(name), "{name}");
+        }
+        for name in [
+            "dep::Q",
+            "alloc::vec::Vec<dep::Q>",
+            "&dyn dep::Shape",
+            "dep::core::Q",
+            "core::option::Option<(u8, dep::std::Q)>",
+        ] {
+            assert!(!is_standard(name), "{name}");
+        }
+        assert_eq!(name_with_crate_ids("_ZN3dep5Thing4area17h0123456789abcdefE"), None);
+    }
+}

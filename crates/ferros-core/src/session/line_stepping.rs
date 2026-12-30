@@ -699,7 +699,8 @@ impl Session
             ExitStep::Landed { pc, sp } => {
                 // A user breakpoint on the landing's first instruction is that breakpoint's
                 // hit, as on any line-step stop; it must not be stepped over by the continue.
-                if self.armed_site_at(pc) {
+                // One that does not stop is counted, and the step goes on as without it.
+                if self.armed_site_at(pc) && !self.swallow_breakpoint_hit(thread, pc) {
                     return Ok(Some(StopEvent::Breakpoint { thread, pc }));
                 }
                 // A landing in the function that holds the inlined frame a `step_out` leaves

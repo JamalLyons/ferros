@@ -981,8 +981,9 @@ impl Session
                     self.handler_return = None;
                 }
                 // A user breakpoint at the landing is that breakpoint's hit; the continue
-                // must not step over it.
-                if self.armed_site_at(pc) {
+                // must not step over it. One that does not stop is judged here, not by
+                // `finish_breakpoint_condition`: the exit traps and the user's continue stay.
+                if self.armed_site_at(pc) && !self.swallow_breakpoint_hit(thread, pc) {
                     return Ok(Follow::Report(StopEvent::Breakpoint { thread, pc }));
                 }
                 Ok(Follow::Continue)

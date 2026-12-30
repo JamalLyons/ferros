@@ -392,6 +392,50 @@ fn handler_exit_step_drops_a_stale_trap_stop_that_refuses_it()
     assert_eq!(mock.script_len(), 0);
 }
 
+/// Issue #1541: a stopped handler's exit lands inside the handler, on a breakpoint that does not
+/// stop. The user's continue goes on, with the exit still trapped: when the handler then leaves
+/// the frame it interrupted, that frame's next arrival at the breakpoint there is a real hit.
+#[test]
+fn a_breakpoint_where_a_handler_exit_lands_keeps_the_exit_trapped()
+{
+    let mock = handler_stopped_with_long_jump();
+    let mut session = exit_session(&mock);
+    session
+        .launch(&LaunchSpec::new("breakpoint-at-a-handler-landing"))
+        .expect("launch");
+    let (id, registers) = handler_stopped_in_its_handler(&mock, &mut session);
+    let landing = INTERRUPTED + 40;
+    let not_yet = Some(ferros_core::HitCondition::Equal(9));
+    let conditional = session
+        .set_breakpoint_with_condition(BreakpointLocation::Address(landing), not_yet)
+        .expect("breakpoint at the landing");
+
+    let stepped = |pc, sp| {
+        let mut registers = registers.clone();
+        registers.pc = pc;
+        registers.sp = Address::new(sp);
+        MockStop::new(StopEvent::SingleStep { thread: HANDLER })
+            .set_registers(HANDLER, registers)
+            .expect_resume(ResumeRequest::step(HANDLER))
+    };
+    let at_exit = || handler_at_long_jump(&registers).expect_resume(ResumeRequest::continue_all());
+    mock.script(at_exit());
+    mock.script(stepped(landing, 0x7F00));
+    mock.script(stepped(landing + 4, 0x7F00));
+    mock.script(at_exit());
+    mock.script(stepped(INTERRUPTED + 48, 0x8000));
+    mock.script(handler_return(&registers).expect_resume(ResumeRequest::continue_all()));
+    session.resume().expect("let the handler run on");
+    let hit = StopEvent::Breakpoint {
+        thread: HANDLER,
+        pc: INTERRUPTED,
+    };
+    assert_eq!(session.wait(None).expect("wait"), Some(hit));
+    assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 1);
+    assert_eq!(session.breakpoint(conditional).expect("breakpoint").hit_count, 1);
+    assert_eq!(mock.script_len(), 0);
+}
+
 /// #165: the same refusal for a stop at a real trap (a session breakpoint, or the
 /// program's own `brk #1`) is reported, and the exit step is not issued again.
 #[test]

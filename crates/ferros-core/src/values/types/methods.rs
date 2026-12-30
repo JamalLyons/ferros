@@ -278,7 +278,7 @@ pub(in crate::values) fn mentions_local_item(mangled: &str) -> bool
     // `Nv` is a path to a value: a function that encloses what follows it.
     rest.is_none_or(|rest| {
         let mut after = rest.split("Nv").skip(1);
-        after.any(|path| path.starts_with(['C', 'N', 'M', 'X', 'Y', 'I', 'B', 's']))
+        after.any(|path| path.starts_with(['C', 'N', 'M', 'X', 'Y', 'I', 'B']))
     })
 }
 

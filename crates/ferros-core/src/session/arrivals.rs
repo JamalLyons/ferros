@@ -121,11 +121,11 @@ impl Arrivals
         matches!(self.noted.get(&thread), Some((Note::Counted(at), _)) if *at == address)
     }
 
-    /// `thread` is to go over the breakpoint at `address` without a hit. One that was dealt
-    /// with there already stays as it is noted.
+    /// `thread` is to go over the breakpoint at `address` without a hit. One that is counted
+    /// there stays counted.
     pub(super) fn pass(&mut self, thread: ThreadId, address: Address)
     {
-        if !matches!(self.noted.get(&thread), Some((Note::Hit(at) | Note::Counted(at), _)) if *at == address) {
+        if !self.is_counted(thread, address) {
             self.noted.insert(thread, (Note::Passed(address), false));
         }
     }

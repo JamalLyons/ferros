@@ -232,9 +232,8 @@ impl Session
     }
 
     /// The exit image index whose hook `event` hit, if it is a breakpoint stop of any thread
-    /// at one of the hooks. Another thread's hit of the user's breakpoint there, and any hit
-    /// of it that stops, is that breakpoint's (`None`); one that does not stop is counted, and
-    /// the exit is followed.
+    /// at one of the hooks. A hit of the user's breakpoint there is that breakpoint's if it
+    /// stops (`None`). One that does not is counted, and the exit is followed.
     pub(super) fn exit_hook_hit(&mut self, exits: &ExitHooks, event: &StopEvent) -> Result<Option<(ThreadId, usize)>>
     {
         let StopEvent::Breakpoint { thread, pc } = *event else {
@@ -246,7 +245,7 @@ impl Session
         };
         let private = !matches!(hook.owner, SiteOwner::User) && !self.hardware_site_at(address);
         let image = hook.image;
-        if !private && (thread != exits.thread || !self.swallow_breakpoint_hit(thread, address)) {
+        if !private && !self.swallow_breakpoint_hit(thread, address) {
             return Ok(None);
         }
         Ok(Some((thread, image)))

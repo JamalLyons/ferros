@@ -217,7 +217,22 @@ fn step_out_follows_an_exit_through_a_breakpoint_that_does_not_stop()
                         .expect_resume(step.clone()),
                 );
                 let hit = StopEvent::Breakpoint { thread: THREAD, pc: at };
-                mock.script(MockStop::new(hit).expect_resume(step.clone()));
+                let mut deeper = landed.clone();
+                deeper.pc = at;
+                deeper.sp = STACK - 0x40;
+                mock.script(
+                    MockStop::new(hit)
+                        .set_registers(THREAD, deeper.clone())
+                        .expect_resume(step.clone()),
+                );
+                // Out of the image, but not above where the exit began: still on the way.
+                deeper.pc = CALLEE + 0x20;
+                deeper.sp = STACK - 0x20;
+                mock.script(
+                    MockStop::new(stepped.clone())
+                        .set_registers(THREAD, deeper)
+                        .expect_resume(step.clone()),
+                );
             }
             mock.script(
                 MockStop::new(stepped.clone())

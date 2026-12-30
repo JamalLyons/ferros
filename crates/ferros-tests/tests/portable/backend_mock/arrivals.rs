@@ -901,6 +901,59 @@ fn a_hit_a_source_step_runs_to_is_judged_once()
     }
 }
 
+/// A second stop for the arrival that was counted there, as in
+/// `a_second_stop_for_one_arrival_is_dropped`, is dropped too.
+#[test]
+fn a_second_stop_for_a_counted_hit_is_dropped()
+{
+    for hardware in [false, true] {
+        let (mock, mut session, _files) = program();
+        session
+            .write_memory(LINES[0], &0x9400_0040_u32.to_le_bytes())
+            .expect("a call");
+        let id = set(&mut session, AT, hardware);
+        session
+            .set_breakpoint_hit_condition(id, Some(HitCondition::Equal(2)))
+            .expect("condition");
+        mock.script_simultaneous(vec![
+            MockStop::new(hit(THREAD)).set_pc(THREAD, AT).expect_resume(go()),
+            MockStop::new(hit(THREAD)),
+        ]);
+        session.step_over().expect("next");
+        assert_eq!(session.wait(None).expect("wait"), Some(STEPPED));
+        assert_eq!(session.wait(Some(Duration::ZERO)).expect("the second"), None);
+        assert_runs_on(&mock, &mut session, id, "after the second stop");
+        assert_eq!(hits(&session, id), 1, "hardware: {hardware}");
+    }
+}
+
+/// Another thread's hit that does not stop, on the way of a source step, is counted once.
+#[test]
+fn another_threads_hit_on_the_way_of_a_source_step_is_counted_once()
+{
+    for hardware in [false, true] {
+        let (mock, mut session, _files) = program();
+        session
+            .write_memory(LINES[0], &0x9400_0040_u32.to_le_bytes())
+            .expect("a call");
+        let id = set(&mut session, AT, hardware);
+        session
+            .set_breakpoint_hit_condition(id, Some(HitCondition::Equal(9)))
+            .expect("condition");
+        mock.script(MockStop::new(hit(PEER)).set_pc(PEER, AT).expect_resume(go()));
+        mock.script(
+            MockStop::new(StopEvent::SingleStep { thread: PEER })
+                .set_pc(PEER, RETURN)
+                .expect_resume(step(PEER)),
+        );
+        mock.script(MockStop::new(hit(THREAD)).set_pc(THREAD, AT).expect_resume(go()));
+        session.step_over().expect("next");
+        assert_eq!(session.wait(None).expect("wait"), Some(STEPPED));
+        assert_eq!(hits(&session, id), 2, "one for each thread, hardware: {hardware}");
+        assert_eq!(mock.script_len(), 0);
+    }
+}
+
 /// `next`, `step` and `finish` from the hit on `b .`, in code without line information, where a
 /// source step is one instruction: they stop at the breakpoint again.
 #[test]

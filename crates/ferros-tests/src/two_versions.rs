@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use ferros_core::BreakpointLocation;
+
 use crate::harness::TestContext;
 use crate::relative_paths::{rustc, write};
 use crate::{Fixture, find_marker, scratch};
@@ -210,16 +212,19 @@ impl TwoVersions
         Self { directory, fixture }
     }
 
-    /// `<path>:<line>` of `marker` in `file` (`main.rs`, `old/lib.rs`, `new/lib.rs`).
+    /// The location of `marker` in `file` (`main.rs`, `old/lib.rs`, `new/lib.rs`).
     ///
     /// # Panics
     /// Panics if the marker does not exist.
     #[must_use]
-    pub fn location(&self, file: &str, marker: &str) -> String
+    pub fn location(&self, file: &str, marker: &str) -> BreakpointLocation
     {
         let path = self.directory.join(file);
         let text = std::fs::read_to_string(&path).expect("read a source file");
         let line = find_marker(&text, marker).unwrap_or_else(|error| panic!("{file}: {error:?}"));
-        format!("{}:{line}", path.display())
+        BreakpointLocation::Line {
+            file: path.to_str().expect("UTF-8 path").to_owned(),
+            line,
+        }
     }
 }

@@ -9,7 +9,7 @@ use std::time::Duration;
 use ferros_core::values::{ChildKind, FormatOptions, Path, ValueChildren, ValueNode, Variable};
 use ferros_core::{AsyncFrame, AsyncFrameVariables, CoroutineState, DebuggerError, Session, StopEvent};
 use ferros_tests::two_versions::TwoVersions;
-use ferros_tests::{fixture, harness, transcript};
+use ferros_tests::{fixture, harness};
 
 const FIXTURE: &str = "ferros_fixture_async_futures";
 const INFERRED: &str = " (type inferred from vtable methods)";
@@ -772,24 +772,20 @@ fn an_async_chain_continues_into_a_dyn_future_another_image_defines()
 #[test]
 fn an_argument_is_listed_once_in_each_crate_version()
 {
-    let _ = transcript::ferros_bin();
     harness::run(|t| {
         let built = TwoVersions::build(t, "2");
-        let breaks = ["old/lib.rs", "new/lib.rs"].map(|file| format!("break {}", built.location(file, "in_wait")));
-        let commands = vec![
-            breaks[0].as_str(),
-            &breaks[1],
-            "continue",
-            "locals",
-            "continue",
-            "locals",
-            "quit",
-        ];
-        let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &commands);
-        assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
-        for argument in ["int: u32 = 47", "float: f32 = 7.5"] {
-            let shown = run.stdout.lines().filter(|line| line.contains(argument)).count();
-            assert_eq!(shown, 1, "{argument}:\n{}", run.stdout);
+        let mut d = t.launch(&built.fixture);
+        for file in ["old/lib.rs", "new/lib.rs"] {
+            d.set_breakpoint(built.location(file, "in_wait"))
+                .expect("break in the async fn");
+        }
+        for argument in ["int", "float"] {
+            d.resume().expect("resume");
+            let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+            assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+            let variables = d.selected_frame_variables().expect("the async fn's variables");
+            let names: Vec<_> = variables.iter().map(|variable| variable.name.as_str()).collect();
+            assert_eq!(names, [argument, "sum"]);
         }
     });
 }

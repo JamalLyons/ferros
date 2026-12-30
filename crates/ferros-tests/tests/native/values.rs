@@ -252,7 +252,7 @@ fn float_locals_of_a_signal_interrupted_frame_are_read()
             "got {stop:?}"
         );
         let interrupted = d.read_registers().expect("registers at the signal");
-        let live = locals(&mut d);
+        let expected = locals(&mut d);
         d.resume_with_signal().expect("deliver SIGUSR1");
         let stop = d.wait(Some(Duration::from_secs(5))).expect("wait for the handler");
         assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
@@ -273,7 +273,7 @@ fn float_locals_of_a_signal_interrupted_frame_are_read()
         }
         d.select_frame(spin.index).expect("select the interrupted frame");
         let restored = locals(&mut d);
-        assert_eq!(restored, live);
+        assert_eq!(restored, expected);
         assert!(restored.iter().any(|line| line == "third: f64 = 3.0"), "{restored:#?}");
         d.kill().expect("kill");
     });

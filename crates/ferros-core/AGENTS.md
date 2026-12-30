@@ -148,6 +148,7 @@ Sits above `values` and below `session`: a runtime reads the stopped program thr
 - `arm64_branch.rs`: arm64 calls and indirect jumps, for `symbols::unwind`.
 - `arm64_flow.rs`: what an arm64 function has done to its caller's frame at an instruction, along every path, for `symbols::unwind`.
 - `arm64_frame.rs`: arm64 prologue and epilogue analysis for `symbols::unwind`.
+- `arm64_vector.rs`: which SIMD and floating-point registers an arm64 instruction writes, for the two above.
 - `x86_64.rs`: x86_64 placeholder.
 
 ## `src/breakpoints/`

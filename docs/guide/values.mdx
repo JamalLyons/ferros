@@ -237,6 +237,14 @@ A value Ferros cannot read prints a reason instead:
 
 Other reasons include an unrecovered register or frame address, an unsupported DWARF location expression, and a value larger than the 1 MiB read limit. Optimized builds often keep variables in registers for only part of a function, so values come and go as you step.
 
+An optimized build also keeps `f32` and `f64` variables in registers. Ferros reads them in the frame the program stopped in, and in a frame that a signal interrupted. In a caller, only the registers that a function must give back unchanged still have the caller's values: `x19` to `x28`, and the low 64 bits of `v8` to `v15`, which are enough for a float but not for a 16-byte SIMD value. A variable in any other register is gone during the call:
+
+```text
+lost: f64 = <unavailable: register v0 not saved in this frame>
+```
+
+It is readable again when the program is back in that function, if the compiler still has a use for it (0.1.0-beta.4 reads no float from a register).
+
 ## Registers and memory
 
 | Command | What it does |

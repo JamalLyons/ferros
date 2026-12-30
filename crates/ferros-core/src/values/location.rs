@@ -790,8 +790,10 @@ pub(super) mod tests
         let based = [op::DW_OP_bregx.0, 64 + 9, 0];
         let computed = [op::DW_OP_bregx.0, 64 + 9, 0, op::DW_OP_stack_value.0];
         let unsupported = || Err(Unavailable::UnsupportedLocation);
+        // An expression, the value's size, and what a stopped and a caller frame read.
+        type Case<'a> = (&'a [u8], u64, EvalResult<Vec<u8>>, EvalResult<Vec<u8>>);
         #[rustfmt::skip]
-        let cases: &[(&[u8], u64, EvalResult<Vec<u8>>, EvalResult<Vec<u8>>)] = &[
+        let cases: &[Case<'_>] = &[
             (&v9, 4, ok(&[0, 1, 2, 3]), ok(&[0, 1, 2, 3])),
             (&v9, 8, ok(&[0, 1, 2, 3, 4, 5, 6, 7]), ok(&[0, 1, 2, 3, 4, 5, 6, 7])),
             (&v9, 16, ok(value.bytes()), unknown(9)),

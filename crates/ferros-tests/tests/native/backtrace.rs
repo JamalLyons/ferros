@@ -1296,23 +1296,24 @@ fn preserved_vector_registers_are_recovered_in_caller_frames()
                 run_to(&mut d, stop);
             }
             let registers = d.frame_registers(index).expect("unwind").expect("a frame");
-            [0, 8, 9, 10].map(|vector| {
+            let read = |vector: u16| {
                 let bytes = registers.dwarf_vector_register(64 + vector)?;
                 assert_eq!(bytes.len(), if index == 0 { 16 } else { 8 }, "v{vector} of frame {index}");
                 Some(f64::from_le_bytes(bytes[..8].try_into().expect("eight bytes")))
-            })
+            };
+            [0, 8, 9, 10].into_iter().map(read).collect::<Vec<_>>()
         };
-        let callers = [None, Some(8.0), Some(9.0), Some(10.0)];
+        let callers = vec![None, Some(8.0), Some(9.0), Some(10.0)];
 
         // On the first instruction, and saved but not changed yet.
         assert_eq!(known(callee, 1), callers);
-        assert_eq!(known(overwrite, 0), [Some(1.0), Some(8.0), Some(9.0), Some(10.0)]);
+        assert_eq!(known(overwrite, 0), vec![Some(1.0), Some(8.0), Some(9.0), Some(10.0)]);
         assert_eq!(known(overwrite, 1), callers);
         // The prologue analysis does not model `fmov`, and the bare chain knows no slot.
-        assert_eq!(known(call, 0), [Some(1.0), Some(18.0), Some(19.0), Some(10.0)]);
-        assert_eq!(known(call, 1), [None; 4]);
+        assert_eq!(known(call, 0), vec![Some(1.0), Some(18.0), Some(19.0), Some(10.0)]);
+        assert_eq!(known(call, 1), vec![None; 4]);
         // The child saved nothing. Its caller's hint has the slots of d8 and d9, but not d10.
-        assert_eq!(known(in_child, 1), [None, Some(18.0), Some(19.0), Some(10.0)]);
+        assert_eq!(known(in_child, 1), vec![None, Some(18.0), Some(19.0), Some(10.0)]);
         assert_eq!(known(in_child, 2), callers);
     });
 }

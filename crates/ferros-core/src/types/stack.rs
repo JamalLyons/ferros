@@ -36,7 +36,7 @@ impl PreservedVectors
     {
         let mut preserved = Self::default();
         for (register, value) in (0u8..=31).zip(vectors) {
-            preserved.set(register, Some(value.as_u128() as u64));
+            preserved.set(register, value.bytes().first_chunk().map(|low| u64::from_le_bytes(*low)));
         }
         preserved
     }

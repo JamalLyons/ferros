@@ -14,7 +14,7 @@ use super::scope::frame_variables;
 use super::types::DieOffset;
 use crate::error::{DebuggerError, Result as EngineResult};
 use crate::symbols::fuzz::{ByteCursor, FILE_BASE, IMAGE_SIZE, STACK_BASE, load_dwarf_image};
-use crate::types::{Address, FrameId, FrameKind, FrameRegisters, ThreadId};
+use crate::types::{Address, FrameId, FrameKind, FrameRegisters, PreservedVectors, ThreadId, VectorRegisterValue};
 
 /// Read a slice from a bounded synthetic memory buffer mapped at `base`.
 fn read_bounded_memory(base: u64, mem: &[u8], address: Address, len: usize) -> EngineResult<Vec<u8>>
@@ -155,10 +155,17 @@ fn fuzzed_frame_registers(cursor: &mut ByteCursor<'_>) -> FrameRegisters
     vals[30] = FILE_BASE + 0x1000 + u64::from(cursor.take_u16());
     vals[31] = STACK_BASE + u64::from(cursor.take_u16() & 0x3f8);
     vals[32] = FILE_BASE + 0x1000 + u64::from(cursor.take_u16());
-    FrameRegisters::new(cfa, |reg| {
+    let registers = FrameRegisters::new(cfa, |reg| {
         let idx = usize::from(reg);
         (idx < vals.len() && (mask & (1u64 << idx)) != 0).then(|| vals[idx])
-    })
+    });
+    // V0-V31 of a stopped frame, the low halves of V8-V15 of a caller, or none of them.
+    let vectors = vec![VectorRegisterValue::from_u128(u128::from(vals[0]) << 64 | u128::from(vals[1])); 32];
+    match mask >> 62 {
+        0 => registers,
+        1 => registers.with_preserved_vectors(PreservedVectors::of(&vectors)),
+        _ => registers.with_vectors(vectors),
+    }
 }
 
 fn check_direct_expression(data: &[u8])

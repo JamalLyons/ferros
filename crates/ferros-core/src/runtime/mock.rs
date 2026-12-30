@@ -4,13 +4,14 @@
 //! [`MockRuntime::with_signal_trampoline`] names the code range of a trampoline. A caller
 //! frame whose pc lies in it, and whose frame pointer is known, has its saved state at
 //! `fp + 16`, as little-endian `u64` words: `x0`-`x28`, then `fp`, `lr`, `sp` and `pc`
-//! ([`MockRuntime::CONTEXT_WORDS`] words). The state ends right after them.
+//! ([`MockRuntime::CONTEXT_WORDS`] words). The state ends right after them. V0-V31, two words
+//! each, may be read from there; they are outside the state so that a test can leave them out.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use super::{ExitSource, MemoryAccess, SignalContext, TargetRuntime, TrampolineFrame};
-use crate::types::{Address, Architecture, Registers};
+use crate::types::{Address, Architecture, Registers, VectorRegisterValue};
 
 /// The made-up runtime of the [module documentation](self).
 #[derive(Debug, Clone, Default)]
@@ -39,6 +40,8 @@ impl MockRuntime
     pub const SP: u64 = Self::FP + 16;
     /// Offset of the saved `pc`.
     pub const PC: u64 = Self::FP + 24;
+    /// Offset of V0.
+    pub const VECTORS: u64 = Self::PC + 8;
 
     /// A runtime with no exit sources and no signal trampoline.
     #[must_use]
@@ -123,8 +126,16 @@ impl TargetRuntime for MockRuntime
         for index in 0..Self::GENERAL_WORDS {
             general.push(read(8 * index)?);
         }
+        let vector: Option<Vec<_>> = (0..32)
+            .map(|index| {
+                let low = read(Self::VECTORS + 16 * index)?;
+                let high = read(Self::VECTORS + 16 * index + 8)?;
+                Some(VectorRegisterValue::from_u128(u128::from(high) << 64 | u128::from(low)))
+            })
+            .collect();
         Some(SignalContext {
             general,
+            vector: vector.unwrap_or_default(),
             fp: read(Self::FP)?,
             lr: read(Self::LR)?,
             sp: read(Self::SP)?,

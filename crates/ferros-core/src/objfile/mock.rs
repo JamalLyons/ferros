@@ -368,19 +368,26 @@ const HINT_CFI: u64 = 0x200;
 const HINT_LEAF: u64 = 0x201;
 const HINT_FRAME_RECORD: u64 = 0x202;
 
-fn encode_saved_slots(saved: SavedRegisterSlots) -> u64
+/// One word, and one more for the SIMD and floating-point registers if any are saved.
+fn encode_saved_slots(saved: SavedRegisterSlots) -> Vec<u8>
 {
-    u64::from(saved.mask) | (u64::from(saved.first_offset.cast_unsigned()) << 32)
+    let word = u64::from(saved.mask) | (u64::from(saved.first_offset.cast_unsigned()) << 32);
+    let mut bytes = word.to_le_bytes().to_vec();
+    if saved.vector_mask != 0 {
+        bytes.extend(u64::from(saved.vector_mask).to_le_bytes());
+    }
+    bytes
 }
 
 #[allow(
     clippy::cast_possible_truncation,
     reason = "splits the two 32-bit halves encode_saved_slots packed; the truncation is the point"
 )]
-fn decode_saved_slots(value: u64) -> SavedRegisterSlots
+fn decode_saved_slots(value: u64, vectors: Option<u64>) -> SavedRegisterSlots
 {
     SavedRegisterSlots {
         mask: value as u32,
+        vector_mask: vectors.unwrap_or_default() as u32,
         first_offset: ((value >> 32) as u32).cast_signed(),
     }
 }
@@ -446,15 +453,14 @@ impl MockObjectFile
     #[must_use]
     pub fn with_hint(mut self, start: u64, hint: UnwindHint) -> Self
     {
-        let (kind, value, extra) = match hint {
-            UnwindHint::Cfi { eh_frame_offset } => (HINT_CFI, eh_frame_offset as u64, None),
-            UnwindHint::Leaf { stack_size, saved } => (HINT_LEAF, stack_size, Some(encode_saved_slots(saved))),
-            UnwindHint::FrameRecord { saved } => (HINT_FRAME_RECORD, encode_saved_slots(saved), None),
+        let (kind, data) = match hint {
+            UnwindHint::Cfi { eh_frame_offset } => (HINT_CFI, (eh_frame_offset as u64).to_le_bytes().to_vec()),
+            UnwindHint::Leaf { stack_size, saved } => (
+                HINT_LEAF,
+                [&stack_size.to_le_bytes()[..], &encode_saved_slots(saved)].concat(),
+            ),
+            UnwindHint::FrameRecord { saved } => (HINT_FRAME_RECORD, encode_saved_slots(saved)),
         };
-        let mut data = value.to_le_bytes().to_vec();
-        if let Some(extra) = extra {
-            data.extend(extra.to_le_bytes());
-        }
         self.entries.push((kind, start, data));
         self
     }
@@ -546,11 +552,11 @@ impl MockObjectFile
                             saved: if data.len() == 8 {
                                 SavedRegisterSlots::default()
                             } else {
-                                decode_saved_slots(word_at(8).ok_or_else(invalid)?)
+                                decode_saved_slots(word_at(8).ok_or_else(invalid)?, word_at(16))
                             },
                         },
                         _ => UnwindHint::FrameRecord {
-                            saved: decode_saved_slots(value),
+                            saved: decode_saved_slots(value, word_at(8)),
                         },
                     };
                     let start = mapping.relocate(address).ok_or_else(invalid)?;

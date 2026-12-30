@@ -16,9 +16,9 @@
 
 use std::collections::HashMap;
 
-use super::Arm64;
 use super::arm64_branch::{Branch, branch};
 use super::arm64_frame::{FrameOp, Indexing, bits, decode, register, sign_extend};
+use super::{Arm64, arm64_vector};
 
 const FP: u8 = 29;
 const LR: u8 = 30;
@@ -124,6 +124,8 @@ pub(crate) struct Flow
     pub(crate) runs_into: Vec<u64>,
     /// Bit `n` set: some instruction may have changed `x<n>`.
     pub(crate) written: u32,
+    /// Bit `n` set: some instruction may have changed V`n`.
+    pub(crate) written_vectors: u32,
 }
 
 impl Flow
@@ -188,7 +190,9 @@ pub(crate) fn explore(start: u64, end: Option<u64>, read_code: impl Fn(u64) -> O
             if flow.states.len() > INSTRUCTION_LIMIT {
                 return None;
             }
-            let (state, next) = execute(read_code(at)?, state, &mut flow.written);
+            let insn = read_code(at)?;
+            flow.written_vectors |= arm64_vector::written(insn);
+            let (state, next) = execute(insn, state, &mut flow.written);
             if state.sp.is_some_and(|sp| sp > 0) {
                 return None;
             }
@@ -492,6 +496,18 @@ mod tests
     fn code_that_gives_up_a_frame_it_did_not_build_is_no_function()
     {
         assert!(run(&[LOAD, LDP_POP, RET]).is_none());
+    }
+
+    /// #1407: on any path, also where the general registers are left alone.
+    #[test]
+    fn written_vector_registers_are_those_of_every_path()
+    {
+        const FADD_D8: u32 = 0x1e68_2928; // fadd d8, d9, d8
+        const LDR_D9: u32 = 0xfd40_0009; // ldr d9, [x0]
+        const CBZ_2: u32 = 0xb400_0040; // cbz x0, #8
+        let flow = run(&[CBZ_2, FADD_D8, LDR_D9, RET]).expect("flow");
+        assert_eq!(flow.written_vectors, 0b11 << 8);
+        assert_eq!(flow.written, 0);
     }
 
     #[test]

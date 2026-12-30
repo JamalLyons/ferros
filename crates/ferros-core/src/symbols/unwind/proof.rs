@@ -33,6 +33,7 @@ impl<M: MemoryAccess> StackUnwinder<'_, M>
         Some(UnwindStep {
             next,
             known: cursor.known & (FRAME_POINTER | preserved(flow.written)),
+            vectors: cursor.vectors.without(flow.written_vectors),
             status: FrameStatus::InstructionAnalysis,
             certain: true,
         })

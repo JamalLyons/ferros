@@ -439,25 +439,30 @@ pub enum UnwindHint
     {
         /// Bytes allocated on the stack.
         stack_size: u64,
-        /// Saved general registers relative to the caller's stack pointer.
+        /// Saved registers relative to the caller's stack pointer.
         saved: SavedRegisterSlots,
     },
     /// The function keeps a standard frame record at the frame pointer.
     FrameRecord
     {
-        /// Saved general registers relative to the frame pointer.
+        /// Saved registers relative to the frame pointer.
         saved: SavedRegisterSlots,
     },
 }
 
-/// Packed, pointer-sized register saves in a frame.
+/// Packed, 8-byte register saves in a frame: general registers, then the low halves of SIMD
+/// and floating-point registers.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SavedRegisterSlots
 {
     /// Bit `n` identifies DWARF register `n`. Registers occupy consecutive slots in
     /// ascending register order, from higher to lower addresses.
     pub mask: u32,
+    /// Bit `n` identifies SIMD and floating-point register `n` (V`n` on arm64), of which the
+    /// low 64 bits are saved. Their slots follow the last one of [`mask`](Self::mask), in the
+    /// same order.
+    pub vector_mask: u32,
     /// The first slot's signed byte offset from the base named by the hint.
-    /// Ignored for an empty mask.
+    /// Ignored when both masks are empty.
     pub first_offset: i32,
 }

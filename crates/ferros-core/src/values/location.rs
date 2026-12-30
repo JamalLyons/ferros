@@ -10,7 +10,7 @@ use gimli::{
 use crate::error::Result as DebuggerResult;
 use crate::symbols::OwnedReader;
 use crate::symbols::frames::safe_address;
-use crate::types::{Address, FrameRegisters};
+use crate::types::{Address, FrameRegisters, vector_register};
 
 /// Storage described by a variable's DWARF location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,8 @@ pub enum Unavailable
     /// The variable has no location at this PC, or a piece is missing.
     #[error("optimized out")]
     OptimizedOut,
-    /// The frame's recovered registers do not include this DWARF register.
+    /// The frame's recovered registers do not include this DWARF register, or only its low
+    /// 64 bits when the variable needs more (a caller's V8-V15).
     ///
     /// A named AArch64 register prints as `register x0 not saved in this frame`.
     /// A number this engine does not name prints as `DWARF register N not saved in this frame`.
@@ -143,6 +144,9 @@ fn register_unknown_reason(number: &u16) -> String
 
 // Bound allocations and target reads driven by sizes from debug information.
 const MAX_VALUE_BYTES: usize = 1024 * 1024;
+
+/// Bytes of an AArch64 SIMD and floating-point register.
+const VECTOR_REGISTER_BYTES: usize = 16;
 
 type EvalResult<T> = Result<T, Unavailable>;
 
@@ -383,6 +387,9 @@ where
                 let address = address.checked_add(offset as u64).ok_or(dwarf(gimli::Error::InvalidPiece))?;
                 self.memory(Address::new(address), len)
             }
+            Location::Register { register } if vector_register(register.0).is_some() => {
+                self.vector_bytes(register.0, offset, len)
+            }
             Location::Register { register } => scalar_bytes(self.endian(), self.register(register.0)?, offset, len),
             Location::Value { value } => {
                 let bits = match value {
@@ -413,9 +420,34 @@ where
         Ok(bytes)
     }
 
+    /// A register as an operand of an expression, which computes with 64 bits.
     fn register(&self, reg: u16) -> EvalResult<u64>
     {
-        self.registers.dwarf_register(reg).ok_or(Unavailable::RegisterUnknown(reg))
+        match self.registers.dwarf_vector_register(reg) {
+            // Its high half would be lost.
+            Some(_) => Err(Unavailable::UnsupportedLocation),
+            None => self.registers.dwarf_register(reg).ok_or(Unavailable::RegisterUnknown(reg)),
+        }
+    }
+
+    /// `len` bytes of a SIMD and floating-point register, `offset` bytes above its least
+    /// significant one, in target order.
+    fn vector_bytes(&self, reg: u16, offset: usize, len: usize) -> EvalResult<Vec<u8>>
+    {
+        let end = offset + len;
+        if end > VECTOR_REGISTER_BYTES {
+            return Err(Unavailable::UnsupportedLocation);
+        }
+        let mut bytes = self
+            .registers
+            .dwarf_vector_register(reg)
+            .and_then(|known| known.get(offset..end))
+            .ok_or(Unavailable::RegisterUnknown(reg))?
+            .to_vec();
+        if self.endian() == RunTimeEndian::Big {
+            bytes.reverse();
+        }
+        Ok(bytes)
     }
 
     fn runtime_address(&self, address: u64) -> EvalResult<u64>
@@ -548,6 +580,7 @@ pub(super) mod tests
 
     use super::*;
     use crate::symbols::OwnedDwarf;
+    use crate::types::{PreservedVectors, VectorRegisterValue};
 
     pub(in crate::values) fn encoding(version: u16) -> Encoding
     {
@@ -738,6 +771,67 @@ pub(super) mod tests
         assert_eq!(value.bytes, Err(Unavailable::SizeUnknown));
     }
 
+    /// #1407: V0-V31 as a stopped frame has them, and as a caller has them after a call.
+    #[test]
+    fn reads_the_known_bytes_of_a_vector_register()
+    {
+        let value = VectorRegisterValue::from_bytes([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        let stopped = FrameRegisters::new(None, |_| None).with_vectors(vec![value; 32]);
+        let caller = FrameRegisters::new(None, |_| None).with_preserved_vectors(PreservedVectors::of(&[value; 32]));
+        let unknown = |register: u8| Err(Unavailable::RegisterUnknown(64 + u16::from(register)));
+        let ok = |bytes: &[u8]| Ok::<_, Unavailable>(bytes.to_vec());
+        let (v9, v1) = ([op::DW_OP_regx.0, 64 + 9], [op::DW_OP_regx.0, 64 + 1]);
+        // Two halves of a register, two registers, and bits that are not whole bytes.
+        let pair = [&v9[..], &[op::DW_OP_piece.0, 4], &v1, &[op::DW_OP_piece.0, 4]].concat();
+        let high = [&v9[..], &[op::DW_OP_bit_piece.0, 32, 64]].concat();
+        let past = [&v9[..], &[op::DW_OP_bit_piece.0, 64, 96]].concat();
+        let bits = [&v9[..], &[op::DW_OP_bit_piece.0, 12, 0]].concat();
+        // As an address, and as an operand of a computed value.
+        let based = [op::DW_OP_bregx.0, 64 + 9, 0];
+        let computed = [op::DW_OP_bregx.0, 64 + 9, 0, op::DW_OP_stack_value.0];
+        let unsupported = || Err(Unavailable::UnsupportedLocation);
+        #[rustfmt::skip]
+        let cases: &[(&[u8], u64, EvalResult<Vec<u8>>, EvalResult<Vec<u8>>)] = &[
+            (&v9, 4, ok(&[0, 1, 2, 3]), ok(&[0, 1, 2, 3])),
+            (&v9, 8, ok(&[0, 1, 2, 3, 4, 5, 6, 7]), ok(&[0, 1, 2, 3, 4, 5, 6, 7])),
+            (&v9, 16, ok(value.bytes()), unknown(9)),
+            (&v9, 17, unsupported(), unsupported()),
+            (&v1, 4, ok(&[0, 1, 2, 3]), unknown(1)),
+            (&pair, 8, ok(&[0, 1, 2, 3, 0, 1, 2, 3]), unknown(1)),
+            (&high, 4, ok(&[8, 9, 10, 11]), unknown(9)),
+            (&past, 8, unsupported(), unsupported()),
+            (&bits, 2, unsupported(), unsupported()),
+            (&based, 4, unsupported(), unsupported()),
+            (&computed, 8, unsupported(), unsupported()),
+        ];
+        for endian in [RunTimeEndian::Little, RunTimeEndian::Big] {
+            let dwarf = synthetic_dwarf(DwarfUnit::new(encoding(5)), endian);
+            let unit = dwarf.unit(dwarf.units().next().unwrap().unwrap()).unwrap();
+            for (registers, frame) in [(&stopped, 0), (&caller, 1)] {
+                let mut evaluator = LocationEvaluator::new(
+                    UnitRef::new(&dwarf, &unit),
+                    registers,
+                    |_, _| panic!("a register must not read memory"),
+                    |_| None,
+                    Ok(None),
+                );
+                for (ops, size, in_stopped, in_caller) in cases {
+                    let expected = if frame == 0 { in_stopped } else { in_caller };
+                    let mut expected = expected.clone();
+                    if endian == RunTimeEndian::Big
+                        && let Ok(bytes) = &mut expected
+                    {
+                        // Each piece in target order.
+                        let piece = if ops.len() > 4 { 4 } else { bytes.len() };
+                        bytes.chunks_mut(piece).for_each(<[u8]>::reverse);
+                    }
+                    let read = evaluator.read_value(expr(ops, endian), Some(*size)).bytes;
+                    assert_eq!(read, expected, "{ops:x?} of {size} bytes in frame {frame}, {endian:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn unavailable_register_reason_names_the_register()
     {
@@ -746,7 +840,9 @@ pub(super) mod tests
             (30, "register x30 not saved in this frame"),
             (31, "register sp not saved in this frame"),
             (32, "register pc not saved in this frame"),
-            (64, "DWARF register 64 not saved in this frame"),
+            (64, "register v0 not saved in this frame"),
+            (95, "register v31 not saved in this frame"),
+            (96, "DWARF register 96 not saved in this frame"),
             (u16::MAX, "DWARF register 65535 not saved in this frame"),
         ];
         for (number, text) in cases {

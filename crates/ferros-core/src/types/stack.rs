@@ -8,22 +8,114 @@ use std::ops::Range;
 use gimli::AArch64;
 
 use super::origin::FrameOrigin;
+use super::registers::VectorRegisterValue;
 use super::symbols::{FunctionParameter, SourceLocation, SymbolName};
 use super::{Address, ThreadId};
 
 const FRAME_REGISTER_COUNT: usize = AArch64::PC.0 as usize + 1;
+
+/// The low 64 bits of V8-V15, the part of the SIMD and floating-point registers that a call
+/// preserves (AAPCS64, "SIMD and Floating-Point registers"). A register is known only when its
+/// value was recovered; numbers outside V8-V15 are never known.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PreservedVectors
+{
+    /// Least significant byte first; zero when not known.
+    values: [[u8; 8]; Self::COUNT],
+    known: u8,
+}
+
+impl PreservedVectors
+{
+    /// V8.
+    pub(crate) const FIRST: u8 = 8;
+    const COUNT: usize = 8;
+
+    /// The low halves of a complete register set, V0 first.
+    pub(crate) fn of(vectors: &[VectorRegisterValue]) -> Self
+    {
+        let mut preserved = Self::default();
+        for (register, value) in (0u8..=31).zip(vectors) {
+            preserved.set(register, Some(value.as_u128() as u64));
+        }
+        preserved
+    }
+
+    /// Whether a call preserves the low half of V`register`.
+    pub(crate) fn contains(register: u8) -> bool
+    {
+        Self::slot(register).is_some()
+    }
+
+    fn slot(register: u8) -> Option<usize>
+    {
+        let slot = usize::from(register.checked_sub(Self::FIRST)?);
+        (slot < Self::COUNT).then_some(slot)
+    }
+
+    /// The low bytes of V`register`, least significant first.
+    pub(crate) fn bytes(&self, register: u8) -> Option<&[u8; 8]>
+    {
+        let slot = Self::slot(register)?;
+        (self.known & (1 << slot) != 0).then(|| &self.values[slot])
+    }
+
+    pub(crate) fn get(&self, register: u8) -> Option<u64>
+    {
+        self.bytes(register).map(|bytes| u64::from_le_bytes(*bytes))
+    }
+
+    /// Record the low half of V`register`, or that it is not known. Does nothing for a
+    /// register that a call does not preserve.
+    pub(crate) fn set(&mut self, register: u8, value: Option<u64>)
+    {
+        let Some(slot) = Self::slot(register) else {
+            return;
+        };
+        self.values[slot] = value.unwrap_or_default().to_le_bytes();
+        if value.is_some() {
+            self.known |= 1 << slot;
+        } else {
+            self.known &= !(1 << slot);
+        }
+    }
+
+    /// These registers with those in `mask` (bit `n` for V`n`) not known.
+    pub(crate) fn without(mut self, mask: u32) -> Self
+    {
+        self.forget(mask);
+        self
+    }
+
+    /// Forget the registers in `mask` (bit `n` for V`n`).
+    pub(crate) fn forget(&mut self, mask: u32)
+    {
+        for register in (Self::FIRST..).take(Self::COUNT) {
+            if mask & (1 << register) != 0 {
+                self.set(register, None);
+            }
+        }
+    }
+}
 
 /// Registers known for one physical stack frame. Inline frames share this state.
 ///
 /// Values are indexed by AArch64 DWARF register number. Ordinary caller frames expose
 /// recovered callee-saved registers, SP and PC. A frame restored from a signal context
 /// can also expose the registers that would be volatile across an ordinary call.
+///
+/// The SIMD and floating-point registers are read with
+/// [`dwarf_vector_register`](Self::dwarf_vector_register), which says how much of one is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameRegisters
 {
     values: [u64; FRAME_REGISTER_COUNT],
     known: u64,
     cfa: Option<Address>,
+    /// V0-V31 of a frame stopped at an instruction, all bits known. Empty for a caller.
+    vectors: Vec<VectorRegisterValue>,
+    /// What an ordinary caller has instead.
+    preserved_vectors: PreservedVectors,
 }
 
 impl FrameRegisters
@@ -38,7 +130,27 @@ impl FrameRegisters
                 known |= 1 << register;
             }
         }
-        Self { values, known, cfa }
+        Self {
+            values,
+            known,
+            cfa,
+            vectors: Vec::new(),
+            preserved_vectors: PreservedVectors::default(),
+        }
+    }
+
+    /// These registers with all of V0-V31, for a frame stopped at an instruction.
+    pub(crate) fn with_vectors(mut self, vectors: Vec<VectorRegisterValue>) -> Self
+    {
+        self.vectors = vectors;
+        self
+    }
+
+    /// These registers with the SIMD state that survived a call, for a caller frame.
+    pub(crate) fn with_preserved_vectors(mut self, preserved: PreservedVectors) -> Self
+    {
+        self.preserved_vectors = preserved;
+        self
     }
 
     /// The value of AArch64 DWARF register `number` (`0`–`30` for X0–X30, `31` for SP,
@@ -53,11 +165,35 @@ impl FrameRegisters
         (self.known & (1 << number) != 0).then_some(*value)
     }
 
+    /// The known low bytes of AArch64 DWARF register `number` (`64`-`95` for V0-V31), least
+    /// significant byte first. An `f32` in the register is the first 4 bytes, an `f64` the
+    /// first 8.
+    ///
+    /// The slice has 16 bytes in an innermost or signal-interrupted frame. An ordinary caller
+    /// has at most the 8 low bytes of V8-V15, because a call preserves no more than that; the
+    /// high half is not known there. Returns `None` for an unavailable register and for any
+    /// other number.
+    pub fn dwarf_vector_register(&self, number: u16) -> Option<&[u8]>
+    {
+        let register = vector_register(number)?;
+        match self.vectors.get(usize::from(register)) {
+            Some(value) => Some(value.bytes()),
+            None => self.preserved_vectors.bytes(register).map(<[u8; 8]>::as_slice),
+        }
+    }
+
     /// The canonical frame address from CFI or a function's frame-record hint, if available.
     pub fn cfa(&self) -> Option<Address>
     {
         self.cfa
     }
+}
+
+/// `n` for the AArch64 DWARF number of V`n`.
+pub(crate) fn vector_register(number: u16) -> Option<u8>
+{
+    let register = u8::try_from(number.checked_sub(AArch64::V0.0)?).ok()?;
+    (register < 32).then_some(register)
 }
 
 /// Logical and physical frame data from one unwind of a stopped thread.

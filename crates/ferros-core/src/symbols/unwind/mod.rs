@@ -140,6 +140,12 @@
 //! general registers for ordinary callers and records the CFA of the frame whose
 //! CFI computed it. Inline frames share their physical frame's register view.
 //!
+//! Of the SIMD and floating-point registers an arm64 call preserves only the low 64 bits of
+//! V8-V15, so a caller frame has at most those ([`PreservedVectors`]). They come from the same
+//! places as the general registers: a CFI rule, a hint's save slots, the followed
+//! instructions, or the callee's own registers when nothing says that it saved them. The bare
+//! frame-pointer chain says nothing about them, so they are unknown past it.
+//!
 //! ## Signal handler frames
 //!
 //! A kernel delivers a signal by saving the interrupted register state on the thread's
@@ -154,7 +160,8 @@
 //! about every caller frame (arm64 only) before any other rule. A
 //! [`StackUnwinder::new`] without [`with_runtime`](StackUnwinder::with_runtime) finds
 //! none. When the runtime returns a [`SignalContext`], the trampoline's caller is the
-//! interrupted frame, with every register restored from it (all known, `x30` included),
+//! interrupted frame, with every register restored from it (all known, `x30` included; V0-V31
+//! when the runtime could read them),
 //! and it is treated like an innermost frame: its pc is the interrupted instruction, not
 //! a return address, so it is looked up at `pc` rather than `pc - 4`, and the
 //! innermost-frame rules (link register, first instruction, frameless leaf) apply to it.
@@ -216,8 +223,8 @@ use crate::runtime::SignalContext;
 use crate::runtime::{MemoryAccess, NoRuntime, TargetRuntime};
 use crate::symbols::{BinaryImage, SymbolCache, SymbolFrame, Symbolication};
 use crate::types::{
-    Address, Architecture, CallerProof, FrameId, FrameKind, FrameRegisters, FrameStatus, Registers, StackFrame, StackTrace,
-    ThreadId,
+    Address, Architecture, CallerProof, FrameId, FrameKind, FrameRegisters, FrameStatus, PreservedVectors, Registers,
+    StackFrame, StackTrace, ThreadId,
 };
 
 // ---- StackUnwinder ----
@@ -255,6 +262,9 @@ struct Cursor
     /// known in the innermost frame. For callers, the unwind step determines which
     /// values are known using the target ABI and any register recovery rules.
     known: u32,
+    /// The known low halves of V8-V15. `regs` has all of V0-V31 in a frame stopped at an
+    /// instruction, and none of them in a caller.
+    vectors: PreservedVectors,
     /// Whether this frame's pc is a return address (every frame but the innermost).
     is_caller: bool,
 }
@@ -268,6 +278,8 @@ struct UnwindStep
 {
     next: Registers,
     known: u32,
+    /// As in [`Cursor`].
+    vectors: PreservedVectors,
     status: FrameStatus,
     /// Whether the callee's own unwind information or instructions say so. The bare
     /// frame-pointer chain does not: a callee without a frame record leaves its caller out.
@@ -375,6 +387,10 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         let mut cursor = Cursor {
             regs: regs.clone(),
             known: ALL_GENERAL,
+            vectors: match self.arch.architecture() {
+                Architecture::Arm64 => PreservedVectors::of(&regs.vector),
+                _ => PreservedVectors::default(),
+            },
             is_caller: false,
         };
         let mut status = FrameStatus::Complete;
@@ -429,9 +445,13 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
                     *slot = 0;
                 }
             }
+            if !interrupted {
+                regs.vector.clear();
+            }
             cursor = Cursor {
                 regs,
                 known: step.known,
+                vectors: step.vectors,
                 // The frame a signal interrupted is stopped at an instruction, not at a
                 // return address.
                 is_caller: !interrupted,
@@ -517,7 +537,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
                     return self.entry_step(cursor);
                 }
                 self.code_step(cursor, self.function_start(image, cursor, start))
-                    .or_else(|| self.frameless_step(cursor, stack_size, saved.mask))
+                    .or_else(|| self.frameless_step(cursor, stack_size, saved))
             }
             Hinted::Hint {
                 hint: UnwindHint::FrameRecord { saved },
@@ -584,7 +604,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         } else {
             cursor.known
         };
-        FrameRegisters::new(cfa, |number| {
+        let registers = FrameRegisters::new(cfa, |number| {
             let register = Register(number);
             if architecture != Architecture::Arm64 || general_bit(register).is_some_and(|bit| known & bit == 0) {
                 return None;
@@ -593,7 +613,12 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
                 return Some(cursor.regs.pc.value());
             }
             read_register_value(architecture, &cursor.regs, register)
-        })
+        });
+        match architecture {
+            Architecture::Arm64 if cursor.is_caller => registers.with_preserved_vectors(cursor.vectors),
+            Architecture::Arm64 => registers.with_vectors(cursor.regs.vector.clone()),
+            _ => registers,
+        }
     }
 
     fn set_register_value(&self, regs: &mut Registers, register: Register, value: u64)
@@ -765,6 +790,7 @@ mod test_support
     pub(super) fn innermost(regs: Registers) -> Cursor
     {
         Cursor {
+            vectors: PreservedVectors::of(&regs.vector),
             regs,
             known: ALL_GENERAL,
             is_caller: false,

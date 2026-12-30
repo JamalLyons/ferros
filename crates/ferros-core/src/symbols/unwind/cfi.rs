@@ -8,7 +8,7 @@ use gimli::{
 use super::{Cursor, LINK_REGISTER, MemoryAccess, StackUnwinder, UnwindStep, general_bit, return_register};
 use crate::arch::UndefinedReturnAddress;
 use crate::symbols::BinaryImage;
-use crate::types::{Address, FrameStatus};
+use crate::types::{Address, FrameStatus, PreservedVectors, vector_register};
 
 impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
 {
@@ -185,8 +185,13 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
 
         let mut next = regs.clone();
         let mut known = cursor.known & self.arch.callee_saved_register_mask();
+        let mut vectors = cursor.vectors;
         for (register, rule) in row.registers() {
             if *register == return_register {
+                continue;
+            }
+            if let Some(vector) = vector_register(register.0).filter(|&vector| PreservedVectors::contains(vector)) {
+                vectors.set(vector, self.recover_vector(cursor, rule, cfa, vector));
                 continue;
             }
             let Some(bit) = general_bit(*register) else {
@@ -205,9 +210,25 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         Some(UnwindStep {
             next,
             known,
+            vectors,
             status: FrameStatus::Complete,
             certain: true,
         })
+    }
+
+    /// The low 64 bits of V`vector` in the caller, which are what a function saves and a rule
+    /// describes. `None` when they are not known.
+    fn recover_vector(&self, cursor: &Cursor, rule: &RegisterRule<usize>, cfa: u64, vector: u8) -> Option<u64>
+    {
+        match rule {
+            RegisterRule::SameValue => cursor.vectors.get(vector),
+            RegisterRule::Offset(offset) => {
+                let address = cfa.checked_add_signed(*offset)?;
+                self.memory.read_u64(Address::new(address)).ok()
+            }
+            RegisterRule::Register(other) => cursor.vectors.get(vector_register(other.0)?),
+            _ => None,
+        }
     }
 
     /// Recover a register's value in the caller. `None` when the rule cannot be evaluated
@@ -352,6 +373,29 @@ mod tests
         );
     }
 
+    /// #1407: a rule for V8-V15 describes the low half, whichever way it recovers it. What a
+    /// rule cannot tell is not known.
+    #[test]
+    fn rules_recover_the_low_half_of_a_vector_register()
+    {
+        let mut memory = FakeMemory::default();
+        memory.words.insert(0x1000 - 24, 0x4009_0000_0000_0000);
+        let symbols = SymbolCache::new(crate::objfile::mock::MockObjectFormat::shared());
+        let unwinder = StackUnwinder::new(&ARCH, &symbols, &memory);
+        let mut cursor = innermost(regs(0x4000_0000, 0xf00, 0x1000, 0));
+        cursor.vectors.set(8, Some(0x88));
+        cursor.vectors.set(9, Some(0x99));
+        let recover = |rule| unwinder.recover_vector(&cursor, &rule, 0x1000, 8);
+        assert_eq!(recover(RegisterRule::SameValue), Some(0x88));
+        assert_eq!(recover(RegisterRule::Offset(-24)), Some(0x4009_0000_0000_0000));
+        assert_eq!(recover(RegisterRule::Offset(-32)), None, "unreadable");
+        assert_eq!(recover(RegisterRule::Register(Register(64 + 9))), Some(0x99));
+        assert_eq!(recover(RegisterRule::Register(Register(64 + 10))), None, "not known");
+        assert_eq!(recover(RegisterRule::Register(Register(64 + 1))), None, "caller-saved");
+        assert_eq!(recover(RegisterRule::Undefined), None);
+        assert_eq!(recover(RegisterRule::ValOffset(8)), None);
+    }
+
     /// #222: the meaning of an undefined return-address column is the target's: the
     /// link register by default, the end of the stack where the target says so.
     #[test]
@@ -476,6 +520,7 @@ mod tests
         let interrupted = Cursor {
             regs: regs(interrupted_pc, 0x2000, 0x1f00, 0x4000_0aa0),
             known: ALL_GENERAL,
+            vectors: PreservedVectors::default(),
             is_caller: false,
         };
         let image = symbols.image_for_address(Address::new(interrupted_pc)).expect("image");

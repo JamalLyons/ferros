@@ -21,11 +21,14 @@
 //! pre-index and post-index), `sub`/`add sp, sp, #N`, `add x29, sp, #N` (`mov x29, sp`),
 //! `mov sp, x29` / `sub sp, x29, #N`, `ret`/`retaa`/`retab`, and hints such as `pacibsp`
 //! and `autibsp`. Ordinary data processing and loads into `x0`-`x28` are neutral, and so
-//! is `svc`, which writes only `x0` and `x1`.
+//! is `svc`, which writes only `x0` and `x1`. The low halves of V8-V15 are followed through
+//! the same saves and reloads; what an instruction writes is in
+//! [`arm64_vector`](super::arm64_vector).
 
 #![forbid(unsafe_code)]
 
-use super::Arm64;
+use super::{Arm64, arm64_vector};
+use crate::types::PreservedVectors;
 
 /// `x29`, the frame pointer.
 const FP: u8 = 29;
@@ -363,8 +366,8 @@ fn access(
     Some(FrameOp::Neutral { writes })
 }
 
-/// Registers of one frame during the analysis: `x0`-`x30`, `sp`, and which of `x0`-`x30`
-/// hold known values (bit `n` for `xn`).
+/// Registers of one frame during the analysis: `x0`-`x30`, `sp`, which of `x0`-`x30`
+/// hold known values (bit `n` for `xn`), and the known low halves of V8-V15.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FrameRegisters
 {
@@ -374,6 +377,8 @@ pub(crate) struct FrameRegisters
     pub(crate) sp: u64,
     /// Bit `n` set: `x[n]` is known.
     pub(crate) known: u32,
+    /// The SIMD and floating-point state a call preserves.
+    pub(crate) vectors: PreservedVectors,
 }
 
 /// Most instructions [`epilogue`] reads before giving up.
@@ -408,6 +413,7 @@ pub(crate) fn epilogue(
     for _ in 0..EPILOGUE_LIMIT {
         let insn = read_code(at)?;
         let mut next = at.checked_add(4)?;
+        state.vectors.forget(arm64_vector::written(insn));
         match decode(insn)? {
             // Code after an unconditional branch runs next; the limit ends any loop.
             FrameOp::Branch(offset) => next = at.checked_add_signed(offset)?,
@@ -438,8 +444,18 @@ pub(crate) fn epilogue(
                 let shifted = state.sp.checked_add_signed(offset)?;
                 let address = if indexing == Indexing::PostIndex { state.sp } else { shifted };
                 let size = u64::from(size);
-                for (slot, register) in (0u64..).zip(registers).take(usize::from(count)) {
+                let vectors = arm64_vector::transferred(insn);
+                for (slot, (register, vector)) in (0u64..).zip(registers.into_iter().zip(vectors)).take(usize::from(count)) {
                     let at = address.checked_add(slot * size)?;
+                    // The low half is at the lower address. The value of one stored by this same
+                    // code is not followed.
+                    if load
+                        && size >= 8
+                        && let Some(vector) = vector.filter(|&vector| PreservedVectors::contains(vector))
+                        && !stored.iter().any(|(word, _)| word.abs_diff(at) < 8)
+                    {
+                        state.vectors.set(vector, read_stack(at));
+                    }
                     if load {
                         let Some(register) = register else {
                             continue;
@@ -512,8 +528,12 @@ pub(crate) fn prologue(
     // Save slot of each register, as bytes below the CFA.
     let mut saved: [Option<u64>; 31] = [None; 31];
     let mut clobbered: u32 = 0;
+    // The same for the low halves of the SIMD and floating-point registers.
+    let mut saved_vectors: [Option<u64>; 32] = [None; 32];
+    let mut clobbered_vectors: u32 = 0;
     for index in 0..distance / 4 {
         let insn = read_code(start.checked_add(index * 4)?)?;
+        clobbered_vectors |= arm64_vector::written(insn);
         match decode(insn)? {
             FrameOp::Neutral { writes } => {
                 for register in writes.into_iter().flatten() {
@@ -556,8 +576,15 @@ pub(crate) fn prologue(
                 let shifted = allocated.checked_add_signed(negated)?;
                 // The store's address as bytes below the CFA.
                 let below = if indexing == Indexing::PostIndex { allocated } else { shifted };
-                for (slot, register) in (0u64..).zip(registers).take(usize::from(count)) {
+                let vectors = arm64_vector::transferred(insn);
+                for (slot, (register, vector)) in (0u64..).zip(registers.into_iter().zip(vectors)).take(usize::from(count)) {
                     let slot_below = below.checked_sub(slot * u64::from(size)).filter(|&b| b > 0)?;
+                    if let Some(vector) = vector
+                        && size >= 8
+                        && clobbered_vectors & bit(vector) == 0
+                    {
+                        saved_vectors[usize::from(vector)].get_or_insert(slot_below);
+                    }
                     let Some(register) = register else {
                         continue;
                     };
@@ -588,6 +615,14 @@ pub(crate) fn prologue(
         }
     }
     caller.known &= !(clobbered & !saved_mask(&saved));
+    caller.vectors.forget(clobbered_vectors);
+    for (vector, slot) in (0u8..).zip(saved_vectors) {
+        if let Some(below) = slot
+            && PreservedVectors::contains(vector)
+        {
+            caller.vectors.set(vector, cfa.checked_sub(below).and_then(&read_stack));
+        }
+    }
     Some(caller)
 }
 
@@ -805,7 +840,17 @@ mod tests
             x,
             sp,
             known: (1 << 31) - 1,
+            vectors: vectors(&[(8, 0x88), (9, 0x99), (10, 0xaa)]),
         }
+    }
+
+    fn vectors(known: &[(u8, u64)]) -> PreservedVectors
+    {
+        let mut vectors = PreservedVectors::default();
+        for &(register, value) in known {
+            vectors.set(register, Some(value));
+        }
+        vectors
     }
 
     /// `sub sp, sp, #0x20; stp x29, x30, [sp, #0x10]; add x29, sp, #0x10; ...;
@@ -864,6 +909,71 @@ mod tests
         assert_eq!(state.sp, 0x1000);
         assert_eq!((state.x[19], state.x[20], state.x[30]), (0x1919_0000, 0x2020, 0x4444));
         assert_eq!(state.known & (1 << 8), 0, "x8 was overwritten");
+    }
+
+    /// #1407: the low halves of V8-V15 come from their save slots once stored, and a register
+    /// overwritten without a save is not known.
+    #[test]
+    fn prologue_restores_saved_vector_registers_and_forgets_clobbered_ones()
+    {
+        const LDP_D9_D8_X0: u32 = 0x6D40_2009;
+        const LDR_D10_X0: u32 = 0xFD40_000A;
+        const STP_Q9_Q8_PRE_M0X20: u32 = 0xADBF_23E9;
+
+        let mut machine = Machine::new(&[STP_D9_D8_PRE_M0X10, LDP_D9_D8_X0, LDR_D10_X0]);
+        let state = machine.prologue(0, &registers(0x1000, 0x2000, 0x4444)).expect("entry");
+        assert_eq!(state.vectors, registers(0, 0, 0).vectors, "nothing ran");
+        let unreadable = machine.prologue(3, &registers(0xff0, 0x2000, 0x4444)).expect("caller");
+        assert_eq!(unreadable.vectors, vectors(&[]), "the slots cannot be read");
+        machine.stack.insert(0xff0, 0x9999);
+        machine.stack.insert(0xff8, 0x8888);
+        let state = machine.prologue(3, &registers(0xff0, 0x2000, 0x4444)).expect("caller");
+        assert_eq!((state.sp, state.x[30]), (0x1000, 0x4444));
+        assert_eq!(state.vectors, vectors(&[(8, 0x8888), (9, 0x9999)]), "d10 was overwritten");
+
+        // A store after the register changed is no save.
+        let machine = Machine::new(&[LDP_D9_D8_X0, STP_D9_D8_PRE_M0X10]);
+        let state = machine.prologue(2, &registers(0xff0, 0x2000, 0x4444)).expect("caller");
+        assert_eq!(state.vectors, vectors(&[(10, 0xaa)]));
+
+        // The low half of a register saved whole is at the lower address.
+        let mut machine = Machine::new(&[STP_Q9_Q8_PRE_M0X20, LDP_D9_D8_X0]);
+        machine
+            .stack
+            .extend([(0xfe0, 0x9999), (0xfe8, 1), (0xff0, 0x8888), (0xff8, 2)]);
+        let state = machine.prologue(2, &registers(0xfe0, 0x2000, 0x4444)).expect("caller");
+        assert_eq!(state.vectors, vectors(&[(8, 0x8888), (9, 0x9999), (10, 0xaa)]));
+    }
+
+    /// The same on the way out: a reload gives the caller's value back, any other write does not.
+    #[test]
+    fn epilogue_restores_reloaded_vector_registers()
+    {
+        const LDR_D10_X0: u32 = 0xFD40_000A;
+        const LDR_S8_SP: u32 = 0xBD40_03E8;
+        const STR_D8_SP: u32 = 0xFD00_03E8;
+        const LDR_D8_SP: u32 = 0xFD40_03E8;
+
+        let mut machine = Machine::new(&[LDR_D10_X0, LDP_D9_D8_POST_0X10, RET]);
+        let unreadable = machine.epilogue(0, &registers(0xff0, 0x2000, 0x4444)).expect("caller");
+        assert_eq!(unreadable.vectors, vectors(&[]), "the slots cannot be read");
+        assert_eq!(
+            (unreadable.sp, unreadable.x[30]),
+            (0x1000, 0x4444),
+            "the caller is still found"
+        );
+        machine.stack.insert(0xff0, 0x9999);
+        machine.stack.insert(0xff8, 0x8888);
+        let state = machine.epilogue(0, &registers(0xff0, 0x2000, 0x4444)).expect("caller");
+        assert_eq!(state.vectors, vectors(&[(8, 0x8888), (9, 0x9999)]));
+
+        // Half of a register, and a value stored by the followed code itself.
+        for code in [&[LDR_S8_SP, RET][..], &[STR_D8_SP, LDR_D8_SP, RET]] {
+            let mut machine = Machine::new(code);
+            machine.stack.insert(0xff0, 0x8888);
+            let state = machine.epilogue(0, &registers(0xff0, 0x2000, 0x4444)).expect("caller");
+            assert_eq!(state.vectors, vectors(&[(9, 0x99), (10, 0xaa)]));
+        }
     }
 
     #[test]

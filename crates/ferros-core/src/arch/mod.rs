@@ -23,6 +23,7 @@ mod arm64;
 pub(crate) mod arm64_branch;
 pub(crate) mod arm64_flow;
 pub(crate) mod arm64_frame;
+mod arm64_vector;
 mod x86_64;
 
 pub use arm64::Arm64;

@@ -199,9 +199,8 @@ impl Session
 
     fn is_back(&mut self, thread: ThreadId) -> Result<bool>
     {
-        let arch = self.arch()?;
-        let pc = arch.pc(&self.backend.read_registers(thread)?);
-        Ok(self.arrivals.is_noted(thread, pc, arch.as_ref()) && self.branches_to_itself(pc)?)
+        let pc = self.backend.read_registers(thread)?.pc;
+        self.branches_to_itself(pc)
     }
 
     /// The thread and address of `event` when it is a second stop for one arrival: the thread

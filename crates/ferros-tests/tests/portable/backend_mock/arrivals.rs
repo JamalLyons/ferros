@@ -798,6 +798,31 @@ fn a_late_completion_on_a_branch_to_itself_is_a_new_arrival()
     }
 }
 
+/// The same completion, only once another thread is stepped over the breakpoint.
+#[test]
+fn a_late_completion_during_another_threads_step_is_a_new_arrival()
+{
+    let (mock, mut session, _files, id) = hit_on_a_branch_to_itself(false);
+    mock.script(MockStop::new(INTERRUPTED).set_pc(PEER, AT).expect_resume(step(THREAD)));
+    session.resume().expect("continue");
+    assert_eq!(session.wait(None).expect("cut"), Some(INTERRUPTED));
+    // `stepi` of the other thread, which the caller put at the breakpoint.
+    let mut elsewhere = session.read_registers_for(PEER).expect("registers");
+    elsewhere.pc = LINES[3];
+    session.write_registers_for(PEER, &elsewhere).expect("away");
+    elsewhere.pc = AT;
+    session.write_registers_for(PEER, &elsewhere).expect("back");
+    mock.script(MockStop::new(STEPPED).expect_resume(step(PEER)));
+    mock.script(MockStop::new(StopEvent::SingleStep { thread: PEER }).expect_resume(step(PEER)));
+    session.step_instruction(PEER).expect("stepi of the other thread");
+    assert_eq!(
+        session.wait(None).expect("wait"),
+        Some(StopEvent::SingleStep { thread: PEER })
+    );
+    session.select_thread(THREAD).expect("select");
+    assert_hits_again(&mock, &mut session, id, "stepi", "late under another step");
+}
+
 /// The guard against the double stop that could bring: on any other instruction a late
 /// completion with the thread at its reported hit is an earlier step's. The hit stays reported.
 #[test]

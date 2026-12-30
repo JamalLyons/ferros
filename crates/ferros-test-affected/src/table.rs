@@ -53,6 +53,7 @@ const DAP_AREAS: &[&str] = &[
     "dlopen_breakpoints",
     "harness",
     "lifecycle",
+    "parent_paths",
     "threads_names",
 ];
 
@@ -69,6 +70,7 @@ const RPC_AREAS: &[&str] = &[
     "launch_errors",
     "lifecycle",
     "mcp",
+    "parent_paths",
     "setup",
     "stop_at_main",
     "values_maps",

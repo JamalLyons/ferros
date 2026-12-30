@@ -860,7 +860,9 @@ control and real kernel exception messages:
 - `single_step::arrival::` (#1515) interrupts the step that brings a thread to a software or
   hardware breakpoint, before the trap there runs. The next command (`continue`, `next`,
   `step`, `stepi`, `finish`) must report the hit once, and the `continue` after it must reach
-  the next breakpoint. `every_call_is_hit_once_while_another_breakpoint_is_edited` forces
+  the next breakpoint. On an empty loop, one instruction that branches to itself, every
+  second `stepi` must hit the breakpoint again, and `finish` must report a breakpoint at its
+  return address. `every_call_is_hit_once_while_another_breakpoint_is_edited` forces
   nothing: four threads of `hot_loop` count their own calls after the breakpoint while the
   program is interrupted and another breakpoint edited, so each hit shows whether one was
   missed or reported twice.

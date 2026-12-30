@@ -643,3 +643,257 @@ fn a_handlers_return_to_a_reported_hit_is_no_hit()
         assert_eq!(mock.script_len(), 0, "{interrupted}");
     }
 }
+
+/// `b .`, which an empty loop compiles to.
+fn branch_to_itself(session: &mut Session, hardware: bool) -> LogicalBreakpointId
+{
+    session.write_memory(AT, &0x1400_0000_u32.to_le_bytes()).expect("b .");
+    set(session, AT, hardware)
+}
+
+/// `THREAD` has hit the breakpoint on `b .`.
+fn hit_on_a_branch_to_itself(hardware: bool) -> (MockBackend, Session, RemoveOnDrop, LogicalBreakpointId)
+{
+    let (mock, mut session, files) = program();
+    let id = branch_to_itself(&mut session, hardware);
+    mock.script(MockStop::new(hit(THREAD)).set_pc(THREAD, AT));
+    session.resume().expect("continue");
+    assert_eq!(session.wait(None).expect("hit"), Some(hit(THREAD)));
+    (mock, session, files, id)
+}
+
+/// The next command must run `THREAD` into the trap.
+fn assert_hits_again(mock: &MockBackend, session: &mut Session, id: LogicalBreakpointId, command: &str, case: &str)
+{
+    let before = hits(session, id);
+    let request = if command == "stepi" { step(THREAD) } else { go() };
+    mock.script(MockStop::new(hit(THREAD)).expect_resume(request));
+    start(session, command);
+    assert_eq!(session.wait(None).expect("hit again"), Some(hit(THREAD)), "{case}");
+    assert_eq!(hits(session, id), before + 1, "{case}");
+    assert_eq!(mock.script_len(), 0, "{case}");
+}
+
+/// The step over the breakpoint ends where it started, but the instruction ran: the thread has
+/// arrived again (review of PR #1540). The step's completion comes on time.
+#[test]
+fn a_branch_to_itself_is_hit_every_time()
+{
+    for hardware in [false, true] {
+        for command in ["stepi", "continue"] {
+            let (mock, mut session, _files, id) = hit_on_a_branch_to_itself(hardware);
+            for round in 0..3 {
+                let case = format!("{command}, round {round}, hardware: {hardware}");
+                mock.script(MockStop::new(STEPPED).expect_resume(step(THREAD)));
+                session.step_instruction(THREAD).expect("stepi");
+                assert_eq!(session.wait(None).expect("wait"), Some(STEPPED), "{case}");
+                assert_hits_again(&mock, &mut session, id, command, &case);
+            }
+        }
+    }
+}
+
+/// A `continue` that ends after its step over the breakpoint, before it lets the threads run.
+#[test]
+fn a_continue_cut_after_its_step_leaves_a_branch_to_itself_to_be_hit()
+{
+    let signal = StopEvent::Signal {
+        thread: PEER,
+        signal: 30,
+    };
+    for hardware in [false, true] {
+        for cut in ["interrupt", "another stop", "another thread's step"] {
+            let case = format!("{cut}, hardware: {hardware}");
+            let (mock, mut session, _files) = program();
+            let id = branch_to_itself(&mut session, hardware);
+            let mut both = MockStop::new(hit(THREAD)).set_pc(THREAD, AT);
+            if cut == "another thread's step" {
+                both = both.set_pc(PEER, AT);
+            }
+            mock.script(both);
+            session.resume().expect("continue");
+            assert_eq!(session.wait(None).expect("hit"), Some(hit(THREAD)));
+            let mut expected = INTERRUPTED;
+            let completed = MockStop::new(STEPPED).expect_resume(step(THREAD));
+            match cut {
+                "interrupt" => {
+                    mock.drop_interrupts();
+                    mock.hold_scripted_stops(1);
+                    mock.script(completed);
+                    session.resume().expect("continue");
+                    session.interrupt().expect("interrupt");
+                }
+                "another stop" => {
+                    expected = signal.clone();
+                    mock.script_simultaneous(vec![completed, MockStop::new(expected.clone())]);
+                    session.resume().expect("continue");
+                }
+                _ => {
+                    // Both threads are to be stepped over; the second step is cut short.
+                    mock.script(completed);
+                    mock.script(MockStop::new(hit(PEER)).expect_resume(go()));
+                    session.resume().expect("continue");
+                    assert_eq!(session.wait(None).expect("the other one"), Some(hit(PEER)), "{case}");
+                    mock.script(MockStop::new(hit(THREAD)).expect_resume(step(PEER)));
+                    session.resume().expect("continue");
+                    assert_eq!(session.wait(None).expect("again"), Some(hit(THREAD)), "{case}");
+                    assert_eq!(hits(&session, id), 3, "{case}");
+                    continue;
+                }
+            }
+            assert_eq!(session.wait(None).expect("cut"), Some(expected), "{case}");
+            session.select_thread(THREAD).expect("select");
+            assert_hits_again(&mock, &mut session, id, "stepi", &case);
+        }
+    }
+}
+
+/// Two threads that both have hit it: the first is stepped over, the step of the second is cut
+/// short. The first has arrived again, the second has not left.
+#[test]
+fn a_step_over_cut_on_the_second_thread_keeps_only_that_ones_hit()
+{
+    for hardware in [false, true] {
+        let (mock, mut session, _files) = program();
+        let id = branch_to_itself(&mut session, hardware);
+        mock.script_simultaneous(vec![
+            MockStop::new(hit(THREAD)).set_pc(THREAD, AT).set_pc(PEER, AT),
+            MockStop::new(hit(PEER)),
+        ]);
+        session.resume().expect("continue");
+        assert_eq!(session.wait(None).expect("first"), Some(hit(THREAD)));
+        assert_eq!(session.wait(None).expect("second"), Some(hit(PEER)));
+        mock.script(MockStop::new(STEPPED).expect_resume(step(THREAD)));
+        mock.script(MockStop::new(INTERRUPTED).expect_resume(step(PEER)));
+        session.resume().expect("continue");
+        assert_eq!(session.wait(None).expect("cut"), Some(INTERRUPTED));
+        // Only the second is stepped over; then the first runs into the trap.
+        mock.script(MockStop::new(StopEvent::SingleStep { thread: PEER }).expect_resume(step(PEER)));
+        mock.script(MockStop::new(hit(THREAD)).expect_resume(go()));
+        session.resume().expect("continue");
+        assert_eq!(session.wait(None).expect("again"), Some(hit(THREAD)));
+        assert_eq!(hits(&session, id), 3, "hardware: {hardware}");
+    }
+}
+
+/// An interrupt beats the completion of the step over the breakpoint. Dropped or returned, it
+/// says that the instruction ran.
+#[test]
+fn a_late_completion_on_a_branch_to_itself_is_a_new_arrival()
+{
+    for hardware in [false, true] {
+        for command in ["continue", "stepi"] {
+            let case = format!("{command}, hardware: {hardware}");
+            let (mock, mut session, _files, id) = hit_on_a_branch_to_itself(hardware);
+            mock.script_simultaneous(vec![
+                MockStop::new(INTERRUPTED).expect_resume(step(THREAD)),
+                MockStop::new(STEPPED),
+            ]);
+            start(&mut session, command);
+            assert_eq!(session.wait(None).expect("cut"), Some(INTERRUPTED), "{case}");
+            let returned = (command == "stepi").then_some(STEPPED);
+            assert_eq!(session.wait(Some(Duration::ZERO)).expect("late"), returned, "{case}");
+            assert_hits_again(&mock, &mut session, id, "stepi", &case);
+        }
+    }
+}
+
+/// The guard against the double stop that could bring: on any other instruction a late
+/// completion with the thread at its reported hit is an earlier step's. The hit stays reported.
+#[test]
+fn a_late_completion_at_a_reported_hit_does_not_bring_it_back()
+{
+    for hardware in [false, true] {
+        let (mock, mut session, _files) = program();
+        let id = set(&mut session, AT, hardware);
+        // The step to the breakpoint, with its completion still to come.
+        arrive(&mock, &mut session, "interrupted next");
+        mock.script_simultaneous(vec![MockStop::new(hit(THREAD)).expect_resume(go()), MockStop::new(STEPPED)]);
+        session.resume().expect("continue");
+        assert_eq!(session.wait(None).expect("hit"), Some(hit(THREAD)));
+        assert_eq!(session.wait(Some(Duration::ZERO)).expect("late"), None);
+        assert_runs_on(&mock, &mut session, id, "after the late completion");
+        assert_eq!(hits(&session, id), 1);
+    }
+}
+
+/// `next`, `step` and `finish` from the hit on `b .`, in code without line information, where a
+/// source step is one instruction: they stop at the breakpoint again.
+#[test]
+fn source_steps_on_a_branch_to_itself_hit_it_again()
+{
+    for hardware in [false, true] {
+        for command in ["next", "step", "finish"] {
+            let case = format!("{command}, hardware: {hardware}");
+            let (mock, mut session, _files) = program();
+            session.write_memory(RETURN, &0x1400_0000_u32.to_le_bytes()).expect("b .");
+            let id = set(&mut session, RETURN, hardware);
+            let again = StopEvent::Breakpoint {
+                thread: THREAD,
+                pc: RETURN,
+            };
+            let mut inside = session.read_registers_for(THREAD).expect("registers");
+            inside.pc = RETURN;
+            mock.script(MockStop::new(again.clone()).set_registers(THREAD, inside));
+            session.resume().expect("continue");
+            assert_eq!(session.wait(None).expect("hit"), Some(again.clone()), "{case}");
+            mock.script(MockStop::new(STEPPED).expect_resume(step(THREAD)));
+            if command == "finish" {
+                mock.script(MockStop::new(again.clone()).expect_resume(go()));
+            }
+            start(&mut session, command);
+            assert_eq!(session.wait(None).expect("again"), Some(again), "{case}");
+            assert_eq!(hits(&session, id), 2, "{case}");
+        }
+    }
+}
+
+/// `finish` to a return address with the user's breakpoint on it, software or hardware: that
+/// breakpoint's hit, once, or passed over by its condition.
+#[test]
+fn finish_reports_a_breakpoint_at_its_return_address()
+{
+    for hardware in [false, true] {
+        for met in [true, false] {
+            let case = format!("hardware: {hardware}, condition met: {met}");
+            let (mock, mut session, _files) = program();
+            let id = set(&mut session, RETURN, hardware);
+            if !met {
+                session
+                    .set_breakpoint_hit_condition(id, Some(HitCondition::Equal(9)))
+                    .expect("condition");
+            }
+            let mut returned = session.read_registers_for(THREAD).expect("registers");
+            returned.pc = RETURN;
+            returned.sp = session.stack_trace(8).expect("stack")[1].sp;
+            let at_return = StopEvent::Breakpoint {
+                thread: THREAD,
+                pc: RETURN,
+            };
+            mock.script(MockStop::new(at_return.clone()).set_registers(THREAD, returned));
+            session.step_out().expect("finish");
+            let expected = if met { at_return } else { STEPPED };
+            assert_eq!(session.wait(None).expect("wait"), Some(expected), "{case}");
+            assert_eq!(hits(&session, id), 1, "{case}");
+            assert_runs_on(&mock, &mut session, id, &case);
+        }
+    }
+}
+
+/// Another thread reaches the return address of a `next` first, where the user has a hardware
+/// breakpoint: its hit, not the step's own trap.
+#[test]
+fn another_threads_hit_at_a_return_address_is_reported()
+{
+    for hardware in [false, true] {
+        let (mock, mut session, _files) = program();
+        session
+            .write_memory(LINES[0], &0x9400_0040_u32.to_le_bytes())
+            .expect("a call");
+        let id = set(&mut session, AT, hardware);
+        mock.script(MockStop::new(hit(PEER)).set_pc(PEER, AT).expect_resume(go()));
+        session.step_over().expect("next");
+        assert_eq!(session.wait(None).expect("wait"), Some(hit(PEER)), "hardware: {hardware}");
+        assert_eq!(hits(&session, id), 1);
+    }
+}

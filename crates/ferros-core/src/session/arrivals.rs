@@ -14,15 +14,18 @@
 //! - It is noted for this thread: a breakpoint stop of the thread there was taken from the
 //!   backend, or the session reported a hit itself, or takes the thread over the breakpoint
 //!   without one (the caller wrote the pc, or `next` passes a second site on its line). The
-//!   note lasts until a resume lets the thread run other than to take it over the breakpoint.
-//!   That one can be cut short with the thread where it was, so the note stays.
+//!   note lasts until the thread has left: until the step over the breakpoint completes, or a
+//!   resume lets the thread run in any other way. A step over that is cut short keeps it, since
+//!   the thread may be where it was. Its completion can still come late, and then counts only
+//!   if the thread is back at an instruction that branches to itself (`left_late`).
 //! - The thread has not run since the breakpoint was armed. Resumes are counted, and each
 //!   breakpoint and thread keeps the count at its arming and its last run, so nothing has to
 //!   be read when a breakpoint is set. Such a thread is noted when it is taken over the
 //!   breakpoint, so a cut does not turn it into an arrival.
 //!
 //! No arrival is reported twice. From the hit on, the thread is noted, and a noted thread is
-//! only taken over the breakpoint, with the trap out of the way. The note goes only with a
+//! only taken over the breakpoint, with the trap out of the way. The note goes only when the
+//! thread has executed the instruction there, so that it is back for another time, or with a
 //! resume from elsewhere, or with no breakpoint armed there. That also tells a second stop
 //! for one arrival, which a backend that answers a stop before publishing it can raise: a
 //! thread noted for a hit cannot hit the same breakpoint again, so the stop is dropped
@@ -33,6 +36,7 @@ use std::collections::HashMap;
 use super::Session;
 use crate::arch::Arch;
 use crate::backend::{ResumeRequest, StopEvent, ThreadAction};
+use crate::error::Result;
 use crate::types::{Address, ThreadId};
 
 /// How the arrival of a thread at a breakpoint was dealt with.
@@ -108,6 +112,13 @@ impl Arrivals
         self.noted.get(&thread).is_some_and(|note| note.is_at(address, arch))
     }
 
+    /// `thread` executed the instruction at the breakpoint it was at. Is it there again, it
+    /// has arrived again.
+    pub(super) fn left(&mut self, thread: ThreadId)
+    {
+        self.noted.remove(&thread);
+    }
+
     /// Whether a hit of `thread` is noted.
     fn has_hit(&self, thread: ThreadId) -> bool
     {
@@ -171,6 +182,28 @@ impl Arrivals
 
 impl Session
 {
+    /// A completion of a step of `thread` came after another stop had ended the step. When the
+    /// thread is noted where it is now, it either executed an instruction that branches to
+    /// itself, and has arrived again, or the completion is of a step before that.
+    pub(super) fn left_late(&mut self, thread: ThreadId)
+    {
+        if !self.arrivals.noted.contains_key(&thread) {
+            return;
+        }
+        match self.is_back(thread) {
+            Ok(true) => self.arrivals.left(thread),
+            Ok(false) => {}
+            Err(error) => tracing::debug!(thread = thread.raw(), "could not look for a new arrival: {error}"),
+        }
+    }
+
+    fn is_back(&mut self, thread: ThreadId) -> Result<bool>
+    {
+        let arch = self.arch()?;
+        let pc = arch.pc(&self.backend.read_registers(thread)?);
+        Ok(self.arrivals.is_noted(thread, pc, arch.as_ref()) && self.branches_to_itself(pc)?)
+    }
+
     /// The thread and address of `event` when it is a second stop for one arrival: the thread
     /// has not left the breakpoint since. Not while the thread runs a signal handler with the
     /// trap armed, before it is stepped over: its return to the trap is waited for.

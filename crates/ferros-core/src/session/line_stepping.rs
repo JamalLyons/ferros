@@ -844,7 +844,9 @@ impl Session
         // defer it again.
         if let StopEvent::Breakpoint { thread, pc } = event
             && thread != plan.thread
-            && plan.private_site_at(self.arch()?.pc_after_trap(pc))
+            && let address = self.arch()?.pc_after_trap(pc)
+            && plan.private_site_at(address)
+            && !self.hardware_site_at(address)
         {
             if self.interrupt_requested {
                 return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
@@ -872,7 +874,7 @@ impl Session
             && thread == plan.thread
             && let address = self.arch()?.pc_after_trap(pc)
             && let Some(user) = plan.closures.armed_at(address)
-            && (!user || self.swallow_breakpoint_hit(thread, address))
+            && (!(user || self.hardware_site_at(address)) || self.swallow_breakpoint_hit(thread, address))
         {
             if self.interrupt_requested {
                 return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
@@ -884,7 +886,9 @@ impl Session
             if let StopEvent::Breakpoint { thread, pc } = event
                 && thread == plan.thread
                 && self.arch()?.pc_after_trap(pc) == site.address
-                && (!matches!(site.owner, SiteOwner::User) || self.swallow_breakpoint_hit(thread, site.address))
+                // The trap of the step's own can share the address with a hardware breakpoint.
+                && (!(matches!(site.owner, SiteOwner::User) || self.hardware_site_at(site.address))
+                    || self.swallow_breakpoint_hit(thread, site.address))
             {
                 let registers = self.backend.read_registers(thread)?;
                 if registers.sp != site.sp {
@@ -1189,7 +1193,7 @@ impl Session
                 self.update_threads(threads);
             }
             let matches = self.matches_async_continuation(&plan.async_step, thread, address);
-            if user && !self.swallow_breakpoint_hit(thread, address) {
+            if (user || self.hardware_site_at(address)) && !self.swallow_breakpoint_hit(thread, address) {
                 return Ok(Some(event));
             }
             if !matches {

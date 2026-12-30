@@ -98,6 +98,105 @@ fn an_interrupt_at_a_hardware_breakpoint_loses_no_hit()
     next_command_reports_the_hit(true);
 }
 
+/// An empty loop is one instruction that branches to itself (review of PR #1540): each time it
+/// runs, the thread is back at the breakpoint and hits it again.
+#[test]
+fn a_breakpoint_on_an_empty_loop_is_hit_every_time()
+{
+    harness::run(|t| {
+        for hardware in [false, true] {
+            let case = format!("hardware: {hardware}");
+            let fixture = fixture!("hot_loop");
+            let debugger = MacOSBackend::new().expect("backend");
+            let faults = debugger.reply_fault_injector();
+            let _release = Release(faults.clone());
+            let mut d = t.launch_with_backend(&fixture, &["empty-loop"], debugger);
+            let entry = function_address(&mut d, &fixture, "spin_in_place");
+            let at = d
+                .disassemble(entry, 8)
+                .expect("the empty loop's code")
+                .iter()
+                .find(|instruction| instruction.branch_target == Some(instruction.address))
+                .expect("a branch to itself in spin_in_place")
+                .address;
+            let location = BreakpointLocation::Address(at);
+            let id = if hardware {
+                d.set_hardware_breakpoint(location, None)
+            } else {
+                d.set_breakpoint(location)
+            }
+            .expect("breakpoint");
+            d.resume().expect("continue");
+            let Some(StopEvent::Breakpoint { thread, pc }) = d.wait(Some(STOP_TIMEOUT)).expect("wait") else {
+                panic!("{case}: expected a breakpoint stop, got {:?}", d.last_stop());
+            };
+            assert_eq!(pc, at, "{case}");
+            let hit = Some(StopEvent::Breakpoint { thread, pc });
+            let stepped = Some(StopEvent::SingleStep { thread });
+            for hits in 2..5 {
+                d.step_instruction(thread).expect("stepi");
+                assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("wait"), stepped, "{case}");
+                assert_eq!(d.breakpoint(id).expect("listed").hit_count, hits - 1, "{case}");
+                d.step_instruction(thread).expect("stepi");
+                assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("wait"), hit, "{case}");
+                assert_eq!(d.breakpoint(id).expect("listed").hit_count, hits, "{case}");
+            }
+
+            // An interrupt beats the completion of the step off the breakpoint.
+            faults.pause_next_stop_publication();
+            d.step_instruction(thread).expect("stepi");
+            wait_until("the step never completed", || faults.stop_publication_is_paused());
+            interrupt(&mut d);
+            faults.release_stop_publication();
+            wait_until("the completion was never published", || faults.has_pending_stop());
+            assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("wait"), stepped, "{case}");
+            d.step_instruction(thread).expect("stepi");
+            assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("wait"), hit, "{case}");
+            assert_eq!(d.breakpoint(id).expect("listed").hit_count, 5, "{case}");
+        }
+    });
+}
+
+/// `finish` to a return address the user has a breakpoint on: its hit, once.
+#[test]
+fn finish_hits_a_breakpoint_at_its_return_address()
+{
+    harness::run(|t| {
+        for hardware in [false, true] {
+            let case = format!("hardware: {hardware}");
+            let fixture = fixture!("hot_loop");
+            let mut d = t.launch_with_args(&fixture, &["one-line"]);
+            let line = BreakpointLocation::Line {
+                file: "hot_loop.rs".into(),
+                line: fixture.marker_line("spin_line"),
+            };
+            let call = first_of_two_calls(&mut d, line);
+            let (thread, _) = run_to(&mut d, BreakpointLocation::Address(call));
+            d.step_instruction(thread).expect("into the call");
+            assert_eq!(
+                d.wait(Some(STOP_TIMEOUT)).expect("wait"),
+                Some(StopEvent::SingleStep { thread }),
+                "{case}"
+            );
+            let location = BreakpointLocation::Address(call + 4);
+            let id = if hardware {
+                d.set_hardware_breakpoint(location, None)
+            } else {
+                d.set_breakpoint(location)
+            }
+            .expect("breakpoint");
+            d.set_breakpoint(BreakpointLocation::Address(call)).expect("the call");
+            d.step_out().expect("finish");
+            let hit = |pc| Some(StopEvent::Breakpoint { thread, pc });
+            assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("wait"), hit(call + 4), "{case}");
+            assert_eq!(d.breakpoint(id).expect("listed").hit_count, 1, "{case}");
+            d.resume().expect("continue");
+            assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("wait"), hit(call), "{case}");
+            assert_eq!(d.breakpoint(id).expect("listed").hit_count, 1, "{case}");
+        }
+    });
+}
+
 const THREADS: usize = 4;
 
 /// What a run of `count_hits` saw at the breakpoint that stays.
@@ -187,6 +286,7 @@ fn count_hits(hardware: bool, duration: Duration) -> Count
 #[test]
 fn every_call_is_hit_once_while_another_breakpoint_is_edited()
 {
+    let _load = harness::spinner_load();
     for hardware in [false, true] {
         let count = count_hits(hardware, Duration::from_millis(1500));
         assert!(count.hits > 100 && count.edits > 10, "hardware: {hardware}, {count:?}");

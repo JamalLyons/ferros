@@ -14,8 +14,12 @@
 //! With the first argument `one-line`, only the main thread runs, in a loop written on a
 //! single source line (`spin_line`), so a source `next` there never reaches another line.
 //!
+//! With the first argument `empty-loop`, only the main thread runs, in an empty loop
+//! (`spin_in_place`): one instruction that branches to itself.
+//!
 //! Functions:
 //! - `spin_site`
+//! - `spin_in_place`
 //! - `spin_on_one_line`
 //!
 //! Markers:
@@ -56,6 +60,16 @@ fn spin_on_one_line() -> !
 }
 
 #[inline(never)]
+#[allow(
+    clippy::empty_loop,
+    reason = "the instruction that branches to itself is what the tests need"
+)]
+fn spin_in_place() -> !
+{
+    loop {}
+}
+
+#[inline(never)]
 fn counted_site(calls: &AtomicU64)
 {
     calls.fetch_add(1, Ordering::Relaxed);
@@ -90,6 +104,9 @@ fn main()
 {
     if std::env::args().nth(1).as_deref() == Some("one-line") {
         spin_on_one_line();
+    }
+    if std::env::args().nth(1).as_deref() == Some("empty-loop") {
+        spin_in_place();
     }
     let threads = std::env::args()
         .nth(1)

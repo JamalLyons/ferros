@@ -48,8 +48,9 @@ threads-required = 4
 
 [[profile.default.overrides]]
 filter = """
-binary(exceptions) & (test(=exception_queued_just_before_detach_teardown_is_answered)
-| test(=exception_queued_before_teardown_without_held_exception_is_answered))
+(binary(exceptions) & (test(=exception_queued_just_before_detach_teardown_is_answered)
+| test(=exception_queued_before_teardown_without_held_exception_is_answered)))
+| (binary(native) & test(=single_step::arrival::every_call_is_hit_once_while_another_breakpoint_is_edited))
 """
 threads-required = 2
 
@@ -62,6 +63,7 @@ filter = """
 | test(=exception_queued_before_teardown_without_held_exception_is_answered)))
 | (binary(native) & (test(=code_writes::planted_trap_is_executed_once_the_target_runs)
 | test(=lifecycle::launch_exit::running_wait_honours_its_timeout)
+| test(=single_step::arrival::every_call_is_hit_once_while_another_breakpoint_is_edited)
 | test(=single_step::basic_step::back_to_back_steps_do_not_wait_for_the_exception_loop_poll)
 | test(=tui::launcher::a_200_character_burst_of_keys_reaches_a_text_field_within_a_second)
 | test(=tui::output::stdio_burst_keeps_ui_responsive_within_one_second)))

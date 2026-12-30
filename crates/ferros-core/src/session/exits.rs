@@ -234,7 +234,7 @@ impl Session
             return Ok(None);
         };
         let address = self.arch()?.pc_after_trap(pc);
-        if !exits.private_hook_at(address) {
+        if !exits.private_hook_at(address) || self.hardware_site_at(address) {
             return Ok(None);
         }
         Ok(exits
@@ -274,7 +274,7 @@ impl Session
         if leaving.steps < MAX_EXIT_STEPS {
             leaving.steps += 1;
             // Another entry on the way out is no new exit: the steps go over its trap.
-            if exits.private_hook_at(registers.pc) {
+            if exits.private_hook_at(registers.pc) && !self.hardware_site_at(registers.pc) {
                 self.arrivals.pass(exits.thread, registers.pc);
             }
             return Ok(ExitStep::Stepping);

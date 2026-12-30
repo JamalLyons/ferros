@@ -228,6 +228,10 @@ impl Session
         if late {
             tracing::debug!(thread = thread.raw(), "dropping the late completion of a step that is over");
         }
+        // A step over a breakpoint in progress takes note of its own completion.
+        if late || self.step_plan.is_none() {
+            self.left_late(thread);
+        }
         late
     }
 
@@ -252,8 +256,16 @@ impl Session
         if arch.pc(&self.backend.read_registers(thread)?) != start {
             return Ok(false);
         }
-        let instruction = self.backend.read_memory(start, arch.max_instruction_length())?;
-        Ok(arch.decode_instruction(start, &instruction)?.branch_target != Some(start))
+        Ok(!self.branches_to_itself(start)?)
+    }
+
+    /// Whether the instruction at `address`, under a trap or not, is a direct branch to itself.
+    pub(super) fn branches_to_itself(&mut self, address: Address) -> Result<bool>
+    {
+        let arch = self.arch()?;
+        let mut instruction = self.backend.read_memory(address, arch.max_instruction_length())?;
+        self.overlay_originals(address, &mut instruction);
+        Ok(arch.decode_instruction(address, &instruction)?.branch_target == Some(address))
     }
 
     /// Whether the step of `thread` that a consumed stop just ended had run its instruction.

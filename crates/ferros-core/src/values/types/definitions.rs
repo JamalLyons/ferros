@@ -3,16 +3,17 @@
 //! rustc repeats a type in every unit that uses it, so most names have several entries that
 //! describe one type. Two types can also share a name: ones declared in different blocks of
 //! a function, or in two versions of a crate. [`TypeTable::type_named`] takes the first
-//! entry; a caller that would show a value in the wrong type asks here instead.
+//! entry; a caller that would show a value in the wrong type asks here instead, or takes the
+//! type from the code that uses the value (`methods`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 
 use gimli::{Reader as _, UnitOffset, constants};
 
-use super::dwarf::{die_ref, type_ref};
+use super::dwarf::{die_ref, type_ref, udata};
 use super::model::{DieOffset, TypeId};
-use super::{Entry, IndexedUnit, Node, TypeTable};
+use super::{IndexedUnit, Node, TypeTable};
 
 /// The most entries read to compare one definition with the first.
 const MAX_PER_DEFINITION: usize = 1 << 19;
@@ -26,16 +27,23 @@ pub(super) struct Definitions
 {
     /// By name, size and alignment: what `sole_type_named` found.
     sole_types: HashMap<(String, u64, u64), Option<TypeId>>,
+    /// By name, owner, size and alignment: what `type_of_crate` found.
+    pub(super) crate_types: HashMap<(String, String, u64, u64), Option<TypeId>>,
     /// An entry proven to describe the same type as this one: a forest whose roots stand for
     /// all entries of a type.
     same_as: HashMap<usize, usize>,
 }
 
-/// The entry that stands for all those joined with `entry` in the forest `same_as`.
-fn root(same_as: &HashMap<usize, usize>, mut entry: usize) -> usize
+/// The entry that stands for all those joined with `entry` in the forest `same_as`. Shortens
+/// the chain it follows, so that a long one is not walked again.
+fn root(same_as: &mut HashMap<usize, usize>, mut entry: usize) -> usize
 {
     while let Some(&next) = same_as.get(&entry) {
-        entry = next;
+        let Some(&after) = same_as.get(&next) else {
+            return next;
+        };
+        same_as.insert(entry, after);
+        entry = after;
     }
     entry
 }
@@ -58,14 +66,18 @@ struct Shape
     /// Whether the entry leaves out what the type is made of: a declaration, or an
     /// enumeration without its variants, as a unit of an optimized program can hold.
     incomplete: bool,
+    /// Its size, which an incomplete entry can still give.
+    size: Option<u64>,
+    /// The entry of an enumeration's underlying type.
+    underlying: Option<usize>,
 }
 
 /// The entries read so far, and how many more may be.
 struct Reading
 {
     shapes: HashMap<usize, Arc<Shape>>,
-    /// The complete entry that stands for the incomplete ones of a name.
-    complete: HashMap<String, usize>,
+    /// The complete entry that stands for the incomplete ones of a name and size.
+    complete: HashMap<(String, Option<u64>), usize>,
     budget: usize,
 }
 
@@ -104,7 +116,7 @@ impl TypeTable
     }
 
     /// Whether `a` and `b` are one type, repeated in the debug info.
-    pub(in crate::values) fn same_type(&self, a: TypeId, b: TypeId) -> bool
+    pub(crate) fn same_type(&self, a: TypeId, b: TypeId) -> bool
     {
         let offset = |id| usize::try_from(self.get(id)?.die.0).ok();
         let (Some(a), Some(b)) = (offset(a), offset(b)) else {
@@ -147,7 +159,7 @@ impl TypeTable
         let mut joined = HashMap::new();
         let mut pending = vec![(a, b)];
         while let Some((a, b)) = pending.pop() {
-            let [a, b] = [a, b].map(|entry| root(&joined, root(&definitions.same_as, entry)));
+            let [a, b] = [a, b].map(|entry| root(&mut joined, root(&mut definitions.same_as, entry)));
             if a == b {
                 continue;
             }
@@ -160,6 +172,12 @@ impl TypeTable
             if a_shape.incomplete != b_shape.incomplete {
                 // Another unit's entry stands for the incomplete one, if all of them agree.
                 let (complete, incomplete) = if a_shape.incomplete { (b, a) } else { (a, b) };
+                if let (Some(a), Some(b)) = (a_shape.size, b_shape.size)
+                    && a != b
+                {
+                    return Verdict::Different;
+                }
+                pending.extend(a_shape.underlying.zip(b_shape.underlying));
                 match self.complete_entry(incomplete, reading, &mut pending) {
                     Some(other) => pending.push((complete, other)),
                     None => return Verdict::Unknown,
@@ -180,17 +198,19 @@ impl TypeTable
         Verdict::Same
     }
 
-    /// A complete entry named as the one at `offset` is. The others of that name join
-    /// `pending`, because the incomplete entry could mean any of them.
+    /// A complete entry named as the incomplete one at `offset` is, and of its size if it gives
+    /// one. The others join `pending`, because the incomplete entry could mean any of them.
     fn complete_entry(&self, offset: usize, reading: &mut Reading, pending: &mut Vec<(usize, usize)>) -> Option<usize>
     {
-        let name = self.names.get(&offset)?;
-        if let Some(&known) = reading.complete.get(name) {
+        let size = self.shape(offset, reading)?.size;
+        let key = (self.names.get(&offset)?.clone(), size);
+        if let Some(&known) = reading.complete.get(&key) {
             return Some(known);
         }
         let mut first = None;
-        for &other in self.by_name.get(name)? {
-            if self.shape(other, reading)?.incomplete {
+        for &other in self.by_name.get(&key.0)? {
+            let shape = self.shape(other, reading)?;
+            if shape.incomplete || size.is_some_and(|size| shape.size.is_some_and(|other| other != size)) {
                 continue;
             }
             match first {
@@ -198,8 +218,24 @@ impl TypeTable
                 Some(first) => pending.push((first, other)),
             }
         }
-        reading.complete.insert(name.clone(), first?);
+        reading.complete.insert(key, first?);
         first
+    }
+
+    /// Whether `ty` lists what it is made of.
+    pub(in crate::values) fn is_complete(&self, ty: TypeId) -> bool
+    {
+        self.get(ty)
+            .is_some_and(|ty| !ty.declaration && usize::try_from(ty.die.0).is_ok_and(|offset| !self.lacks_variants(offset)))
+    }
+
+    /// The entries that define a type of `size` and `align` named `name`, with its variants.
+    pub(super) fn complete_definitions(&self, name: &str, size: u64, align: u64) -> HashSet<usize>
+    {
+        let entries = self.by_name.get(name).into_iter().flatten().copied();
+        entries
+            .filter(|&offset| self.may_have_layout(offset, size, align) && !self.lacks_variants(offset))
+            .collect()
     }
 
     /// Whether the entry at `offset` is an enumeration that lists no variants.
@@ -231,56 +267,20 @@ impl TypeTable
         }
         let unit = self.unit_at(offset)?;
         let mut tree = unit.unit.entries_tree(Some(UnitOffset(offset - unit.start))).ok()?;
+        let root = tree.root().ok()?;
+        let entry = root.entry();
+        let is_enumeration = entry.tag() == constants::DW_TAG_enumeration_type;
         let mut shape = Shape {
             content: Vec::new(),
             references: Vec::new(),
-            incomplete: tree
-                .root()
-                .ok()?
-                .entry()
-                .attr_value(constants::DW_AT_declaration)
-                .ok()?
-                .is_some()
-                || self.lacks_variants(offset),
+            incomplete: entry.attr_value(constants::DW_AT_declaration).ok()?.is_some() || self.lacks_variants(offset),
+            size: udata(entry, constants::DW_AT_byte_size).ok()?,
+            underlying: is_enumeration.then(|| type_ref(entry, unit.start).ok()?).flatten(),
         };
         self.read_shape(unit, tree.root().ok()?, &mut shape, &mut reading.budget)?;
         let shape = Arc::new(shape);
         reading.shapes.insert(offset, Arc::clone(&shape));
         Some(shape)
-    }
-
-    /// The type argument `Self` of the generic function at `function`, as its own debug info
-    /// refers to it, or that of the function it is a copy of.
-    pub(in crate::values) fn self_argument(&self, function: DieOffset) -> Option<TypeId>
-    {
-        let mut offset = usize::try_from(function.0).ok()?;
-        // A short bound guards against reference cycles in malformed DWARF.
-        for _ in 0..8 {
-            let unit = self.unit_at(offset)?;
-            let mut tree = unit.unit.entries_tree(Some(UnitOffset(offset - unit.start))).ok()?;
-            let node = tree.root().ok()?;
-            let next = [constants::DW_AT_specification, constants::DW_AT_abstract_origin]
-                .into_iter()
-                .find_map(|name| die_ref(node.entry().attr_value(name).ok()?, unit.start).ok()?);
-            let mut children = node.children();
-            while let Ok(Some(child)) = children.next() {
-                let entry = child.entry();
-                if entry.tag() == constants::DW_TAG_template_type_parameter
-                    && self.entry_name(unit, entry).as_deref() == Some(b"Self")
-                {
-                    return self.type_at(DieOffset(type_ref(entry, unit.start).ok()?? as u64));
-                }
-            }
-            offset = next?;
-        }
-        None
-    }
-
-    fn entry_name(&self, unit: &IndexedUnit, entry: &Entry<'_, '_>) -> Option<Vec<u8>>
-    {
-        let name = entry.attr_value(constants::DW_AT_name).ok()??;
-        let name = self.dwarf.attr_string(&unit.unit, name).ok()?;
-        Some(name.to_slice().ok()?.into_owned())
     }
 
     /// Whether the entry at `offset` defines a type that can have this size and alignment.

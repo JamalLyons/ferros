@@ -228,21 +228,21 @@ impl Session
         Ok(frames)
     }
 
-    /// `variables`, read from a frame running `function`, with each upvar of the coroutine
-    /// whose resume function `function` is and the local the body moved it into reported
-    /// once (see the module docs). Unchanged when `function` is no coroutine's resume
-    /// function or the coroutine cannot be found in memory.
+    /// `variables`, read from a frame running `function` (its debug info entry and name), with each
+    /// upvar of the coroutine whose resume function that is and the local the body moved it
+    /// into reported once (see the module docs). Unchanged when `function` is no coroutine's
+    /// resume function or the coroutine cannot be found in memory.
     pub(super) fn live_resume_variables(
         &mut self,
         image: &Arc<BinaryImage>,
-        function: &str,
+        function: (DieOffset, &str),
         mut variables: Vec<Variable>,
     ) -> Vec<Variable>
     {
         let Ok(types) = image.types() else {
             return variables;
         };
-        let Some(layout) = resume_layout(function, types) else {
+        let Some(layout) = resume_layout(function.0, function.1, types) else {
             return variables;
         };
 

@@ -10,7 +10,7 @@
 //! # Map of this file
 //!
 //! - `---- Coroutine states ----`: `CoroutineState`, `coroutine_state`, `is_coroutine`,
-//!   `coroutine_for_resume`, `active_state`.
+//!   `is_coroutine_type`, `resume_function`, `coroutine_for_resume`, `active_state`.
 //! - `---- Async call chains ----`: `FieldRole`, `CoroutineFrame`, `coroutine_chain`,
 //!   `coroutine_function`, `coroutine_place`, `field_roles`, `coroutine_frame`.
 //! - `---- Moved upvars ----`: `moves_upvars`, `survives_move`, `ResumeLayout`,
@@ -30,7 +30,7 @@ use crate::types::{Address, SourceLocation};
 use crate::values::format::{ValueFormatter, ValueView};
 use crate::values::path::Place;
 use crate::values::tree::{self, Child, Children};
-use crate::values::types::{Member, RustEnum, Type, TypeId, TypeKind, TypeTable, Variant};
+use crate::values::types::{DieOffset, Member, Receiver, RustEnum, Type, TypeId, TypeKind, TypeTable, Variant};
 
 // ---- Coroutine states ----
 /// The suffix of a coroutine's payload struct for the state before its first poll.
@@ -149,24 +149,37 @@ fn is_coroutine(layout: &RustEnum, enum_name: &str, types: &TypeTable) -> bool
         })
 }
 
-/// The coroutine type whose resume function `function`, a demangled symbol
-/// (`crate::f::{closure#0}`), is: `crate::f::{async_fn_env#0}` or another [`ENV_KINDS`]
-/// spelling that names a coroutine in `types`.
-pub(super) fn coroutine_for_resume(function: &str, types: &TypeTable) -> Option<TypeId>
+/// Whether `ty` is a coroutine.
+pub(super) fn is_coroutine_type(ty: TypeId, types: &TypeTable) -> bool
+{
+    let Some(ty) = types.get(ty) else {
+        return false;
+    };
+    match (&ty.kind, ty.name.as_deref()) {
+        (TypeKind::Enum(layout), Some(name)) => is_coroutine(layout, name, types),
+        _ => false,
+    }
+}
+
+/// What encloses the coroutine whose resume function `function`, a demangled symbol, could be,
+/// and the coroutine's number there (`crate::f` and `0` of `crate::f::{closure#0}`).
+pub(super) fn resume_function(function: &str) -> Option<(&str, &str)>
 {
     let (parent, closure) = function.rsplit_once("::")?;
     let index = closure.strip_prefix("{closure#")?.strip_suffix('}')?;
-    if index.is_empty() || !index.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
+    (!index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())).then_some((parent, index))
+}
+
+/// A coroutine type whose resume function `function`, a demangled symbol
+/// (`crate::f::{closure#0}`), can be: `crate::f::{async_fn_env#0}` or another [`ENV_KINDS`]
+/// spelling that names a coroutine in `types`. Another version of the crate can have one of
+/// the same name.
+pub(super) fn coroutine_for_resume(function: &str, types: &TypeTable) -> Option<TypeId>
+{
+    let (parent, index) = resume_function(function)?;
     ENV_KINDS.iter().find_map(|kind| {
-        let name = format!("{parent}::{{{kind}#{index}}}");
-        let id = types.type_named(&name)?;
-        let ty = types.get(id)?;
-        let TypeKind::Enum(layout) = &ty.kind else {
-            return None;
-        };
-        is_coroutine(layout, &name, types).then_some(id)
+        let id = types.type_named(&format!("{parent}::{{{kind}#{index}}}"))?;
+        is_coroutine_type(id, types).then_some(id)
     })
 }
 
@@ -642,11 +655,15 @@ pub(crate) struct ResumeLayout
     pub(crate) upvars: Vec<(String, TypeId, u64)>,
 }
 
-/// The coroutine whose resume function `function` (a demangled symbol such as
-/// `crate::f::{closure#0}`) is, and its upvars as the `Unresumed` state lays them out.
-pub(crate) fn resume_layout(function: &str, types: &TypeTable) -> Option<ResumeLayout>
+/// The coroutine whose resume function is the one at `function`, with the demangled symbol
+/// `name` (such as `crate::f::{closure#0}`), and its upvars as the `Unresumed` state lays them
+/// out.
+pub(crate) fn resume_layout(function: DieOffset, name: &str, types: &TypeTable) -> Option<ResumeLayout>
 {
-    let id = coroutine_for_resume(function, types)?;
+    resume_function(name)?;
+    let id = types
+        .self_type(function, Receiver::Resume)
+        .filter(|&id| is_coroutine_type(id, types))?;
     let ty = types.get(id)?;
     let (TypeKind::Enum(layout), Some(name)) = (&ty.kind, ty.name.as_deref()) else {
         return None;

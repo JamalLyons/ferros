@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gimli::RunTimeEndian;
 
-use super::futures::coroutine_for_resume;
+use super::futures::{coroutine_for_resume, is_coroutine_type, resume_function};
 use super::{BOX_NAME, PrettyPrinter, field, raw_layout, thin_pointer, word};
 use crate::symbols::BinaryImage;
 use crate::symbols::functions::{find_top, group_end};
@@ -12,7 +12,7 @@ use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView};
 use crate::values::path::{Place, Storage};
 use crate::values::tree::{self, Children};
-use crate::values::types::{DieOffset, Type, TypeId, TypeKind, TypeTable};
+use crate::values::types::{DieOffset, Receiver, Type, TypeId, TypeKind, TypeTable, is_standard, name_with_crate_ids};
 
 /// Whether a type name starts with a trait object: `dyn A`, or `(dyn A + B)` as rustc writes
 /// one with several bounds behind a pointer.
@@ -263,7 +263,7 @@ fn from_methods(
         };
         if concrete
             .as_ref()
-            .is_some_and(|(_, previous, id)| !Arc::ptr_eq(previous, &types) || *id != ty)
+            .is_some_and(|(_, previous, id)| !Arc::ptr_eq(previous, &types) || !types.same_type(*id, ty))
         {
             return None;
         }
@@ -288,38 +288,113 @@ fn method_type(
         closure_type(shims, types)?
     } else {
         let name = image.function_name_at(address)?;
-        let ty = impl_type(name, principal, types).or_else(|| resume_type(name, principal, types))?;
-        // Different types can share a name; the symbol does not say which one it means.
-        types.sole_type_named(types.get(ty)?.name.as_deref()?, size, align)?
+        let method = match implementor(name, principal) {
+            Some(named) => Method::Of(named),
+            // An `async fn` or `async` block's vtable holds its resume function
+            // (`f::{closure#0}`), not a `<T as Future>::poll` method.
+            None if trait_path(principal) == FUTURE_TRAIT => resume_function(name).map(|_| Method::Resume(name))?,
+            None => return None,
+        };
+        match self_type(&image, address, method, types)? {
+            // Another unit can hold the parts that this one leaves out.
+            Some(ty) if !types.is_complete(ty) => types.sole_type_named(types.get(ty)?.name.as_deref()?, size, align)?,
+            Some(ty) => ty,
+            None => type_by_name(&image, address, method, types, size, align)?,
+        }
     };
     let concrete = types.get(ty)?;
     (!concrete.declaration && concrete.size == Some(size) && concrete.alignment.is_none_or(|alignment| alignment == align))
         .then(|| (image.clone(), types.clone(), ty))
 }
 
-/// The implementing type of `name`, a method `<T as Principal>::method`.
-fn impl_type(name: &str, principal: &str, types: &TypeTable) -> Option<TypeId>
+/// What the name of a function in a vtable says about it.
+#[derive(Clone, Copy)]
+enum Method<'a>
+{
+    /// A method `<T as Trait>::method`, with `T`.
+    Of(&'a str),
+    /// A resume function, with its name.
+    Resume(&'a str),
+}
+
+/// The type whose method the functions at `address` are, from their own debug info. The inner
+/// `None` when none of them has type information; the outer when they do not agree.
+fn self_type(image: &BinaryImage, address: Address, method: Method<'_>, types: &TypeTable) -> Option<Option<TypeId>>
+{
+    let receiver = match method {
+        Method::Of(_) => Receiver::Method,
+        Method::Resume(_) => Receiver::Resume,
+    };
+    let mut found = image
+        .function_offsets_at(address)
+        .map(|offset| types.self_type(DieOffset(offset as u64), receiver));
+    let Some(first) = found.next()? else {
+        return found.all(|other| other.is_none()).then_some(None);
+    };
+    if matches!(method, Method::Resume(_)) && !is_coroutine_type(first, types) {
+        return None;
+    }
+    found
+        .all(|other| other.is_some_and(|other| types.same_type(first, other)))
+        .then_some(Some(first))
+}
+
+/// The type whose method the functions at `address` are, when they were built without type
+/// information and only their names say so. Two versions of a crate can have types of one
+/// name, of which debug info may describe only the wrong one.
+fn type_by_name(
+    image: &BinaryImage,
+    address: Address,
+    method: Method<'_>,
+    types: &TypeTable,
+    size: u64,
+    align: u64,
+) -> Option<TypeId>
+{
+    let named = match method {
+        Method::Of(name) => types.type_named(name)?,
+        Method::Resume(name) => coroutine_for_resume(name, types)?,
+    };
+    let named = types.get(named)?;
+    let name = named.name.as_deref()?;
+    if is_standard(name) {
+        return types.sole_type_named(name, size, align);
+    }
+    let mut mangled: Vec<String> = image
+        .function_offsets_at(address)
+        .filter_map(|offset| types.linkage_name(DieOffset(offset as u64)))
+        .collect();
+    if mangled.is_empty() {
+        mangled = image.linker_names_at(address);
+    }
+    let mut owners = mangled.iter().map(|mangled| name_with_crate_ids(mangled));
+    let owner = owners.next()??;
+    if owners.any(|other| other.as_ref() != Some(&owner)) {
+        return None;
+    }
+    let owner = match method {
+        Method::Of(_) => implementation(&owner)?.0,
+        Method::Resume(_) => &owner,
+    };
+    types.type_of_crate(name, size, align, owner)
+}
+
+/// `T` of `name`, a method `<T as Principal>::method`.
+fn implementor<'a>(name: &'a str, principal: &str) -> Option<&'a str>
+{
+    let (ty, of) = implementation(name)?;
+    (of == principal).then_some(ty)
+}
+
+/// `T` and `Trait` of `name`, a method `<T as Trait>::method`.
+fn implementation(name: &str) -> Option<(&str, &str)>
 {
     let end = group_end(name)?;
     let qualifier = name
         .get(1..end)
         .filter(|_| name.starts_with('<') && name.get(end + 1..).is_some_and(|rest| rest.starts_with("::")))?;
     let separator = find_top(qualifier, " as ")?;
-    if qualifier.get(separator + " as ".len()..)? != principal {
-        return None;
-    }
-    types.type_named(qualifier.get(..separator)?)
-}
-
-/// The coroutine whose resume function `name` is, when the vtable is a `dyn Future`'s: an
-/// `async fn` or `async` block's vtable holds its resume function (`f::{closure#0}`), not
-/// a `<T as Future>::poll` method.
-fn resume_type(name: &str, principal: &str, types: &TypeTable) -> Option<TypeId>
-{
-    if trait_path(principal) != FUTURE_TRAIT {
-        return None;
-    }
-    coroutine_for_resume(name, types)
+    Some((qualifier.get(..separator)?, qualifier.get(separator + " as ".len()..)?))
 }
 
 /// The closure that every function of `shims` calls (see `BinaryImage::closure_shims_at`).

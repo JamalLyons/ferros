@@ -595,7 +595,14 @@ impl TaskReader<'_>
         let (future, scheduler) = (param("T")?, param("S")?);
         let name = |ty| self.types.get(ty).and_then(|ty| ty.name.clone());
         let cell = format!("{CELL}<{}, {}>", name(future)?, name(scheduler)?);
-        let cell = self.types.type_named(&cell)?;
+        // Two versions of a crate can have futures of one name: take the cell of this one.
+        let cell = self.types.types_named(&cell).find(|&cell| {
+            let held = self.types.get(cell).and_then(|cell| match &cell.kind {
+                TypeKind::Struct(cell) => cell.template_params.first()?.ty,
+                _ => None,
+            });
+            held.is_some_and(|held| self.types.same_type(held, future))
+        })?;
         let (stage_offset, stage) = member_where(self.types, cell, &|_, ty| {
             ty.name.as_deref().is_some_and(|name| name.starts_with(STAGE))
         })?;

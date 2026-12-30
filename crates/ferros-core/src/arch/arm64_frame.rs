@@ -559,11 +559,8 @@ pub(crate) fn epilogue(
             FrameOp::FpFromSp(delta) => {
                 state.x[usize::from(FP)] = state.sp.checked_add_signed(delta)?;
                 state.known |= bit(FP);
-                // The new value is as certain as `sp`.
+                // The new value is as certain as `sp`; when that is lost, no reload is trusted.
                 doubtful &= !bit(FP);
-                if stored.doubtful == usize::MAX {
-                    doubtful |= bit(FP);
-                }
             }
             FrameOp::SpAccess {
                 load,

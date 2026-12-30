@@ -736,6 +736,22 @@ fn epilogue_does_not_trust_a_stored_value_after_an_uncertain_store()
         // The walk keeps its frame record, stored or read.
         let record = run(&[&[STP_FP_LR_SP], *store, &[LDP_FP_LR_SP]].concat());
         assert_eq!((record.x[29], record.x[30]), (0x2000, 0x4444), "{store:x?}");
+        // It is certain again once it is set from `sp`, or reloaded from a word stored since.
+        let again = run(&[*store, &[LDP_FP_LR_SP, MOV_FP_SP, MOV_SP_FP, STR_X19_SP, LDR_X19_SP]].concat());
+        assert_eq!(shown(&again), certain, "{store:x?}");
+        let again = [
+            *store,
+            &[
+                LDP_FP_LR_SP,
+                MOV_FP_SP,
+                STP_FP_LR_SP,
+                LDP_FP_LR_SP,
+                MOV_SP_FP,
+                STR_X19_SP,
+                LDR_X19_SP,
+            ],
+        ];
+        assert_eq!(shown(&run(&again.concat())), certain, "{store:x?}");
         // But nothing is read from where such an `x29` points to.
         let moved = run(&[*store, &[LDP_FP_LR_SP, MOV_SP_FP, STR_X19_SP, LDR_X19_SP]].concat());
         assert_eq!(shown(&moved), [certain[0], None], "{store:x?}");
@@ -1159,7 +1175,7 @@ impl Random
             5 => Step::Word {
                 load: self.below(3) == 0,
                 simd: self.below(2) == 0,
-                register: self.pick(&[0, 8, 9]),
+                register: self.pick(&[0, 8, 9, 19]),
                 base,
                 offset: self.word(6) - 4,
             },

@@ -527,6 +527,26 @@ mod tests
         assert_eq!(flow.written, 0);
     }
 
+    /// Also what no path leads to, but nothing outside the range.
+    #[test]
+    fn written_registers_of_a_range_are_those_of_every_instruction()
+    {
+        const MOV_X19_1: u32 = 0xd280_0033;
+        const MOV_X20_1: u32 = 0xd280_0034;
+        const FADD_D8: u32 = 0x1e68_2928;
+        const LDR_D9: u32 = 0xfd40_0009; // ldr d9, [x0]
+        let code = [MOV_X20_1, RET, MOV_X19_1, FADD_D8, LDR_D9, MOV_X20_1];
+        let read = |address: u64| code.get(usize::try_from((address - START) / 4).ok()?).copied();
+        let between = |from: u64, to: u64| written_between(START + 4 * from, START + 4 * to, read);
+        assert_eq!(between(1, 5), Some((1 << 19, 0b11 << 8)));
+        assert_eq!(between(0, 6), Some((0b11 << 19, 0b11 << 8)));
+        assert_eq!(between(1, 7), None, "the last one cannot be read");
+        assert_eq!(between(2, 1), None);
+        let limit = INSTRUCTION_LIMIT as u64;
+        let nops = |count: u64| written_between(START, START + 4 * count, |_| Some(NOP));
+        assert_eq!((nops(limit), nops(limit + 1)), (Some((0, 0)), None));
+    }
+
     #[test]
     fn what_an_instruction_may_write_is_never_missed()
     {

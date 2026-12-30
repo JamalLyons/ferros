@@ -36,6 +36,11 @@ use crate::types::{Address, Architecture, Registers};
 ///
 /// All methods are pure computations over their arguments; implementations hold no
 /// target state, so one value can be shared across threads.
+///
+/// # Stability
+///
+/// This interface is unstable in v0.1: its methods and the types they use may change in any release, so pin an exact
+/// `ferros-core` version if you implement it.
 pub trait Arch: Send + Sync + std::fmt::Debug
 {
     /// The architecture this implementation describes.

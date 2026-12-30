@@ -35,6 +35,8 @@ All three were tested on macOS arm64: Zed and Neovim on 2026-12-09, VS Code agai
 | Hover, watch and Debug Console evaluation | Yes, for paths such as `point.x` or `numbers[1]`; no function calls or arithmetic |
 | Data breakpoints (watchpoints) | No. `setDataBreakpoints` is not implemented and the Debug Console does not run `watch`; the adapter would report a watchpoint stop with reason `data breakpoint`. Use the [REPL or terminal UI](/docs/breakpoints/#watchpoints) to watch memory. |
 | Program output in the Debug Console | Yes. A launched program's stdin is `/dev/null`. |
+| Restart request, changing a variable (`setVariable`), program input | No. |
+| Starting a Cargo target | No. `program` is the path of a built program. |
 
 Conditions and hit counts use the same syntax as the command line's `if` and `hits` clauses, described in [Breakpoints](/docs/breakpoints/#conditions-logpoints-and-panics). A condition Ferros cannot parse leaves the breakpoint unverified, with the error as its message.
 

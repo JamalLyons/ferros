@@ -3,7 +3,16 @@ title: Roadmap
 description: Phases shipped and ahead, what automated tests verify today, and the subsystem checklist.
 ---
 
-This page shows where Ferros is today and what comes next. Planned, not built: Linux and Windows, expressions with operators and calls, MIR debugging, and showing borrows. An item is ticked only once an automated test exercises it, so the checklist is a conservative picture of what works.
+This page shows where Ferros is today and what comes next. An item is ticked only once an automated test exercises it, so the checklist is a conservative picture of what works.
+
+## Next
+
+The next headline, after [v0.1](/docs/contract/):
+
+- **Linux**, on x86-64 and arm64.
+- **Expression operators** in `print`.
+
+Planned later, not built: Windows, function calls in expressions, MIR debugging, and showing borrows.
 
 ## Phases
 
@@ -64,7 +73,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 - [x] **Async-aware runtime:** Finds the tasks of programs on stable Tokio 1.23 or newer, on multi-thread and current-thread runtimes and in a `LocalSet`, with spawn locations under `--cfg tokio_unstable`. Reads coroutine state machines and logical async call chains, and makes `next`, `step`, and `finish` await-aware. See [Async debugging](/docs/async/); the tests are in the async row of [the table above](#verified-by-automated-tests-today).
 - [ ] **More async executors:** Task discovery for executors other than Tokio, such as `smol` or custom ones.
 - [ ] **Remote/recording support:** `RecordingBackend` (`FERROS_RECORD_TRACE`) and `ReplayBackend` record and replay backend traces as JSONL on any OS. Full remote transport (TCP/Unix socket) for `ferros-protocol` and rr-style deterministic record/replay remain future work.
-- [ ] **Cross-platform parity:** A Linux backend (`LinuxBackend`, with ptrace, `/proc` and ELF) and a Windows one (`WindowsBackend`, with DbgHelp/DbgEng and PE/COFF). Each has to implement three traits: `Backend`, `ObjectFormat`, and `TargetRuntime`.
+- [ ] **Cross-platform parity:** A Linux backend for x86-64 and arm64 (`LinuxBackend`, with ptrace, `/proc` and ELF), which comes next, and later a Windows one (`WindowsBackend`, with DbgHelp/DbgEng and PE/COFF). Each has to implement three traits: `Backend`, `ObjectFormat`, and `TargetRuntime`.
 - [ ] **Testing & safety:** Real-process integration tests on macOS arm64, scripted `MockBackend` tests on any OS (`tests/portable/backend_mock/`), and `cargo-fuzz` targets in `fuzz/` with corpus replay in `just test`. Linux and Windows integration suites remain planned.
 
 ### `ferros` (CLI experience)

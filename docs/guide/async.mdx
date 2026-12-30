@@ -25,7 +25,7 @@ You can:
 - **No supported runtime linked:** If the program does not link Tokio (or no thread is currently running a Tokio runtime), listing tasks is not an error: Ferros returns an empty list with a diagnostic explaining why. Future state-machine pretty-printing and await-aware stepping still work for any Rust `async fn`, `async` block, or `async` closure regardless of executor.
 
 <Aside type="note" title="Task names on Tokio">
-Tokio 1.x does not store task names in task memory (`tokio::task::Builder::name` records the name only in a `tracing` span). Ferros therefore omits `name` for Tokio tasks, even with `--cfg tokio_unstable`.
+Tokio does not store task names in task memory (`tokio::task::Builder::name` records the name only in a `tracing` span). Ferros therefore omits `name` for Tokio tasks, even with `--cfg tokio_unstable`.
 </Aside>
 
 ## Inspecting futures
@@ -148,3 +148,6 @@ See [Command reference](/docs/cli/) for framing details and [Coding agents](/doc
 - **Tokio 1.23 or newer only for task discovery:** Other async runtimes (`async-std`, `smol`, custom executors) are not yet discovered by `tasks`. Coroutine pretty-printing and await-aware stepping still work for any Rust `async fn` or `async` block.
 - **No Tokio task names:** Tokio does not keep task names in task memory, so task names are not reported.
 - **No stepping a parked task directly:** Only a task currently running on an OS thread can be stepped.
+- **Blocking tasks are not listed:** work started with `spawn_blocking` does not appear in `tasks` ([#1448](https://github.com/JamalLyons/ferros/issues/1448)).
+- **An await chain stops at `select!` and `join!`:** it does not show what their branches wait for ([#1455](https://github.com/JamalLyons/ferros/issues/1455)).
+- **Two Tokio versions in one binary:** with a Tokio older than 1.23 and a current one, `tasks` can list nothing ([#1547](https://github.com/JamalLyons/ferros/issues/1547)).

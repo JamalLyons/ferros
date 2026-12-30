@@ -28,7 +28,8 @@ Agents: build the program with `cargo build` (debug info is required), then run 
 - [Terminal UI keys and commands](https://ferros.jamallyons.com/docs/tui/keys/): every key and `:` command, by task and by pane
 - [Terminal UI launch and attach](https://ferros.jamallyons.com/docs/tui/launch/): flags and the `ferros tui` dialog
 - [Configuration](https://ferros.jamallyons.com/docs/configuration/): config.toml tables and environment variables
-- [Known issues](https://ferros.jamallyons.com/docs/known-issues/): what the beta does not support yet and how to report problems
+- [What v0.1 promises](https://ferros.jamallyons.com/docs/contract/): what "any Rust program" and "correct" mean, each promise, its holes, and the test that could prove it false
+- [Known issues](https://ferros.jamallyons.com/docs/known-issues/): everything v0.1 leaves out or can get wrong, and how to report problems
 - [Platform support](https://ferros.jamallyons.com/docs/platforms/): supported OS and architectures
 
 ## Optional

@@ -139,6 +139,7 @@ export default defineConfig({
             { label: 'Commands and flags', slug: 'docs/cli' },
             { label: 'Configuration', slug: 'docs/configuration' },
             { label: 'Error codes', slug: 'docs/error-codes' },
+            { label: 'What v0.1 promises', slug: 'docs/contract' },
             { label: 'Known issues', slug: 'docs/known-issues' },
             { label: 'Platform support', slug: 'docs/platforms' },
             { label: 'Common questions', slug: 'docs/faq' },

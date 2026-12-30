@@ -470,4 +470,37 @@ mod tests
         assert!(!session.late_steps.any(), "the step was abandoned");
         assert_eq!(mock.script_len(), 0);
     }
+    /// A step an interrupt ended before it ran owes no completion. The next step of that
+    /// thread, here over a watched access, is taken for what it is, not dropped as late.
+    #[test]
+    fn a_watchpoint_step_after_an_interrupted_step_is_not_taken_for_a_late_one()
+    {
+        const THREAD: ThreadId = ThreadId::new(1);
+        const ACCESS: Address = Address::new(0x1000);
+        let mut registers = arm64_registers();
+        registers.pc = ACCESS;
+        let mock = MockBackend::new()
+            .with_thread(THREAD, registers)
+            .with_region(ACCESS, "r-x", vec![0; 32]);
+        let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+        session.late_steps.abandon(THREAD);
+
+        let step = ResumeRequest::step(THREAD);
+        session.watches.step = Some(Step {
+            thread: THREAD,
+            id: WatchpointId(1),
+        });
+        mock.script(
+            MockStop::new(StopEvent::SingleStep { thread: THREAD })
+                .set_pc(THREAD, ACCESS + 4)
+                .expect_resume(step.clone()),
+        );
+        session.resume_backend(&step).expect("step over the access");
+        assert_eq!(
+            session.wait(Some(std::time::Duration::ZERO)).expect("wait"),
+            Some(StopEvent::SingleStep { thread: THREAD })
+        );
+        assert!(session.watches.step.is_none());
+    }
 }

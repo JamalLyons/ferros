@@ -338,6 +338,23 @@ fn a_step_of_a_branch_to_itself_is_reported_after_an_interrupted_step()
     assert_eq!(mock.script_len(), 0);
 }
 
+/// A new process owes nothing for the old one's steps.
+#[test]
+fn a_new_process_has_no_late_completions()
+{
+    let (mock, mut session, _files) = program();
+    interrupt_a_step(&mock, &mut session, "next", false);
+    session.kill().expect("kill");
+    session.launch(&LaunchSpec::new("/bin/prog")).expect("launch again");
+    session
+        .write_memory(LINES[1], &BRANCH_TO_SELF.to_le_bytes())
+        .expect("a branch to itself");
+    // One completion is enough, although the pc does not change.
+    mock.script(MockStop::new(STEPPED).expect_resume(ResumeRequest::step(THREAD)));
+    session.step_instruction(THREAD).expect("stepi");
+    assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), Some(STEPPED));
+}
+
 /// `stepi` ended by a signal that came with its completion: `wait` still returns that
 /// completion while stopped, as `thread_stop_reasons` lists it. A source step's is dropped.
 #[test]

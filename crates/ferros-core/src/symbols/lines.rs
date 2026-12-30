@@ -1173,9 +1173,7 @@ impl BinaryImage
         let mut matches = self.source_matches(&query)?;
         only_one_file(&query, [&mut matches])?;
         let mut names = self.addresses_in(&matches, line)?.into_iter();
-        let mut found = names
-            .next()
-            .ok_or_else(|| SourceLookupError::UnknownFile { query: query.given })?;
+        let mut found = names.next().ok_or(SourceLookupError::UnknownFile { query: query.given })?;
         for other in names {
             found.addresses.extend(other.addresses);
         }

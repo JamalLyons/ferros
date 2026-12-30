@@ -195,9 +195,11 @@ impl ParentPaths
             write(&directory.join(file), text);
         }
         fs::create_dir_all(directory.join("deep/directory")).expect("create a directory");
-        for (target, link) in [("deep/directory", "linked"), ("common", "alias")] {
-            os::unix::fs::symlink(target, directory.join(link)).expect("link to a directory");
-        }
+        let link = |target: &str, name: &str| {
+            os::unix::fs::symlink(target, directory.join(name)).expect("link to a directory");
+        };
+        link("deep/directory", "linked");
+        link("common", "alias");
 
         let app = directory.join("app");
         let remap = format!("--remap-path-prefix={}=.", directory.display());

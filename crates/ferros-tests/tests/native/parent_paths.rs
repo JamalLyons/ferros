@@ -132,13 +132,7 @@ fn absolute_paths_find_files_recorded_through_a_parent_directory()
             .iter()
             .filter_map(|file| file.path.strip_prefix(&built.path("")))
             .collect();
-        let others = [
-            "main.rs",
-            "alias/shared.rs",
-            "common/shared.rs",
-            "alias/twice.rs",
-            "common/twice.rs",
-        ];
+        let others = "main.rs alias/shared.rs common/shared.rs alias/twice.rs common/twice.rs".split(' ');
         let mut files: Vec<&str> = PLACES.iter().map(|place| place.0).chain(others).collect();
         files.sort_unstable();
         assert_eq!(own, files);
@@ -254,7 +248,7 @@ fn a_repointed_link_leads_to_its_new_file()
 {
     harness::run(|t| {
         let built = ParentPaths::build(t, false);
-        let link = |target: &str, name: &str| {
+        let point = |name: &str, target: &str| {
             let _ = std::fs::remove_file(built.path(name));
             std::os::unix::fs::symlink(built.path(target), built.path(name)).expect("link to a directory");
         };
@@ -262,14 +256,14 @@ fn a_repointed_link_leads_to_its_new_file()
         let (real, line) = built.location("deep/real.rs", "in_real");
         let decoy = built.path("real.rs");
         let typed = [built.path("current/real.rs"), built.path("inner/../real.rs")];
-        link("deep", "current");
-        link("deep/directory", "inner");
+        point("current", "deep");
+        point("inner", "deep/directory");
         for path in &typed {
             let site = (real.clone(), line, "app::real::real".to_owned());
             assert_eq!(preview(&mut d, path, line), Ok(vec![site]), "{path}");
         }
-        link("", "current");
-        link("app", "inner");
+        point("current", "");
+        point("inner", "app");
         for path in &typed {
             let site = (decoy.clone(), line, "app::decoy::decoy".to_owned());
             assert_eq!(preview(&mut d, path, line), Ok(vec![site]), "{path}");
@@ -297,12 +291,11 @@ fn a_file_with_two_names_is_one_file()
         let built = ParentPaths::build(t, false);
         let (twice, in_twice) = built.location("common/twice.rs", "in_twice");
         let (shared, in_shared) = built.location("common/shared.rs", "in_shared");
-        let names = [
-            "common/shared.rs",
-            "alias/shared.rs",
-            "app/../common/shared.rs",
-            "alias/../common/shared.rs",
-        ];
+        let names = || {
+            "common alias app/../common alias/../common"
+                .split(' ')
+                .map(|folder| format!("{folder}/shared.rs"))
+        };
         let in_main = Ok(vec![(
             built.path("alias/shared.rs"),
             in_shared,
@@ -310,8 +303,8 @@ fn a_file_with_two_names_is_one_file()
         )]);
 
         let mut d = t.launch(&built.fixture);
-        for name in names {
-            assert_eq!(preview(&mut d, &built.path(name), in_shared), in_main, "{name} at entry");
+        for name in names() {
+            assert_eq!(preview(&mut d, &built.path(&name), in_shared), in_main, "{name} at entry");
         }
         let id = d.set_breakpoint(line_of(shared, in_shared)).expect("set a breakpoint");
         let before = breakpoint(&d, id).sites.clone();
@@ -320,8 +313,8 @@ fn a_file_with_two_names_is_one_file()
             .expect("a breakpoint in main");
         assert_eq!(continue_to_hit(&mut d), main);
         assert_eq!(breakpoint(&d, id).sites, before);
-        for name in names {
-            assert_eq!(preview(&mut d, &built.path(name), in_shared), in_main, "{name} in main");
+        for name in names() {
+            assert_eq!(preview(&mut d, &built.path(&name), in_shared), in_main, "{name} in main");
         }
 
         for name in ["common/twice.rs", "alias/twice.rs"] {
@@ -330,7 +323,7 @@ fn a_file_with_two_names_is_one_file()
             let site = |file: &str, function: &str| (built.path(file), in_twice, function.to_owned());
             assert_eq!(
                 sites,
-                [
+                vec![
                     site("alias/twice.rs", "app::once::twice"),
                     site("common/twice.rs", "app::twice::twice")
                 ],
@@ -356,14 +349,13 @@ fn two_relative_paths_that_fit_equally_are_ambiguous()
         let module = "#[inline(never)]\npub fn f() -> u32\n{\n    std::hint::black_box(1)\n}\n";
         let main = "#[path = \"b/c/../x.rs\"]\nmod one;\n#[path = \"z/a/b/x.rs\"]\nmod two;\nfn main()\n{\n    \
                     println!(\"{}\", one::f() + two::f());\n}\n";
-        for (path, text) in [("main.rs", main), ("b/x.rs", module), ("z/a/b/x.rs", module)] {
-            let path = directory.join(path);
-            std::fs::create_dir_all(path.parent().expect("a parent")).expect("create a directory");
-            std::fs::write(path, text).expect("write a source");
-        }
         for path in ["b/c", "z/a/b/c"] {
             std::fs::create_dir_all(directory.join(path)).expect("create a directory");
         }
+        let write = |path: &str, text: &str| std::fs::write(directory.join(path), text).expect("write a source");
+        write("main.rs", main);
+        write("b/x.rs", module);
+        write("z/a/b/x.rs", module);
         let remap = format!("--remap-path-prefix={}=.", directory.display());
         rustc(&directory, "app", "main.rs", "bin", &[&remap]);
         let program = directory.join("app").to_str().expect("UTF-8 path").to_owned();

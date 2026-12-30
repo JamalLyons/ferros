@@ -45,7 +45,7 @@ Everything else is at **[ferros.jamallyons.com/docs](https://ferros.jamallyons.c
 
 ## Status
 
-Ferros is in beta and runs on macOS on Apple Silicon only. Linux, Windows and Intel Macs are not supported yet. See the [known issues](https://ferros.jamallyons.com/docs/known-issues/) and the [roadmap](https://ferros.jamallyons.com/docs/roadmap/).
+Ferros 0.1 is the first release that is not a beta. It is still a young debugger, and it runs on macOS on Apple Silicon only: Linux, Windows and Intel Macs are not supported yet. [What v0.1 promises](https://ferros.jamallyons.com/docs/contract/) says what you can rely on, the [known issues](https://ferros.jamallyons.com/docs/known-issues/) list what it leaves out or can get wrong, and the [roadmap](https://ferros.jamallyons.com/docs/roadmap/) says what comes next.
 
 ## Community
 

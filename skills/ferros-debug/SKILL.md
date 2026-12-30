@@ -17,8 +17,6 @@ Ferros is a Rust debugger for macOS on Apple Silicon. Every command below runs n
 2. `ferros --version` must print a version. If it is missing, install it with `brew install jamallyons/tap/ferros` (ask the user before installing).
 3. Build the program with debug info: `cargo build` (the dev profile has it). A release build needs `[profile.release] debug = true`.
 
-The recipes need `0.1.0-beta.3` or newer. If `continue --show ...` fails with `'continue' takes no arguments`, this ferros is older: ask the user to run `brew upgrade jamallyons/tap/ferros`.
-
 ## Read a stop in one call: `--show` and `--view agent`
 
 Every resume (`continue`, `next`, `step`, `finish`) takes `--show operands,locals,bt:<n>` and `--view agent`. The response is then one compact record that already holds what you would ask for next, so do not follow a stop with separate `locals` and `bt` calls:

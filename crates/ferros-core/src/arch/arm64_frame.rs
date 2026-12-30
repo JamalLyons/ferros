@@ -974,6 +974,12 @@ mod tests
             let state = machine.epilogue(0, &registers(0xff0, 0x2000, 0x4444)).expect("caller");
             assert_eq!(state.vectors, vectors(&[(9, 0x99), (10, 0xaa)]));
         }
+        // A store next to the slot does not touch it.
+        const STR_D8_SP_8: u32 = 0xFD00_07E8;
+        let mut machine = Machine::new(&[STR_D8_SP_8, LDR_D8_SP, RET]);
+        machine.stack.insert(0xff0, 0x8888);
+        let state = machine.epilogue(0, &registers(0xff0, 0x2000, 0x4444)).expect("caller");
+        assert_eq!(state.vectors.get(8), Some(0x8888));
     }
 
     #[test]

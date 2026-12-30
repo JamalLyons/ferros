@@ -145,8 +145,8 @@ fn other_names_of_a_file_recorded_through_a_parent_directory()
 {
     harness::run(|t| {
         let built = ParentPaths::build(t, false);
-        let link = built.directory.join("workspace");
-        std::os::unix::fs::symlink(&built.directory, &link).expect("link to the workspace");
+        let workspace = built.path("workspace");
+        std::os::unix::fs::symlink(&built.directory, &workspace).expect("link to the workspace");
         let folder = built.directory.file_name().and_then(|name| name.to_str()).expect("a name");
         let mut d = stopped_in_main(t, &built);
         for (file, marker, _) in PLACES {
@@ -155,7 +155,7 @@ fn other_names_of_a_file_recorded_through_a_parent_directory()
             let sites = by_path.as_ref().expect("resolved");
             assert!(sites.iter().all(|site| (&site.0, site.1) == (&path, line)), "{sites:?}");
             assert_eq!(preview(&mut d, &format!("{folder}/{file}"), line), by_path);
-            assert_eq!(preview(&mut d, &format!("{}/{file}", link.display()), line), by_path);
+            assert_eq!(preview(&mut d, &format!("{workspace}/{file}"), line), by_path);
             let upper = built.path(&file.to_uppercase());
             if Path::new(&upper).exists() {
                 assert_eq!(preview(&mut d, &upper, line), by_path);
@@ -163,13 +163,10 @@ fn other_names_of_a_file_recorded_through_a_parent_directory()
         }
         let (top, line) = built.location("top.rs", "in_top");
         let by_path = preview(&mut d, &top, line);
-        for spelling in [
-            &built.path("app/../app/src/../../top.rs"),
-            &built.path("app/src/../../top.rs"),
-            "src/../../top.rs",
-            "../top.rs",
-            "top.rs",
-        ] {
+        for spelling in ["app/../app/src/../../top.rs", "app/src/../../top.rs"] {
+            assert_eq!(preview(&mut d, &built.path(spelling), line), by_path, "{spelling}");
+        }
+        for spelling in ["src/../../top.rs", "../top.rs", "top.rs"] {
             assert_eq!(preview(&mut d, spelling, line), by_path, "{spelling}");
         }
 
@@ -348,7 +345,7 @@ fn dap_finds_files_recorded_through_a_parent_directory()
         }
         assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
         // The second module of `top.rs` runs after `real.rs`.
-        for at in [0, 1, 2, 3, 4, 1, 5, 6] {
+        for at in (0..=4).chain([1, 5, 6]) {
             let (path, line) = &places[at];
             let thread = dap.wait_event("stopped")["body"]["threadId"].clone();
             let stack = dap.request("stackTrace", json!({"threadId": thread}));

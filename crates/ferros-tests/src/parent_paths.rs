@@ -10,7 +10,7 @@ use crate::{Fixture, find_marker, scratch};
 
 /// The sources, by their path in the workspace. The compiler runs in `app/`, as it does for a
 /// package there with `[[bin]] path = "../main.rs"`.
-const SOURCES: [(&str, &str); 8] = [
+static SOURCES: [(&str, &str); 8] = [
     // Recorded as `app/../main.rs`.
     (
         "main.rs",
@@ -125,7 +125,7 @@ pub extern "C" fn member_add(value: u32) -> u32
 
 /// Each file of the program that `main` calls into, its marker, and the function the marker is
 /// in, in the order they run.
-pub const PLACES: [(&str, &str, &str); 7] = [
+pub static PLACES: [(&str, &str, &str); 7] = [
     ("beside.rs", "in_beside", "app::beside::beside"),
     ("top.rs", "in_top", "app::part::top::top"),
     ("app/included.rs", "in_included", "app::part::included"),
@@ -170,7 +170,7 @@ impl ParentPaths
         let remap: &[&str] = if trimmed { &[&remap] } else { &[] };
         let status = Command::new("cc")
             .current_dir(&app)
-            .args(["-arch", "arm64", "-g", "-O0", "-c", "../helper.c", "-o", "helper.o"])
+            .args("-arch arm64 -g -O0 -c ../helper.c -o helper.o".split(' '))
             .status()
             .expect("run cc");
         assert!(status.success(), "cc: {status}");

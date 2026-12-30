@@ -1735,7 +1735,7 @@ mod tests
         assert_eq!(find(&nested), Ok((nested.clone(), vec![0x3000])));
         assert!(
             matches!(find("lib.rs"), Err(SourceLookupError::AmbiguousFile { candidates, .. })
-            if candidates == [plain.clone(), nested.clone()])
+            if candidates == [plain, nested])
         );
 
         let recorded = "/no/such/directory/src/../gone.rs";

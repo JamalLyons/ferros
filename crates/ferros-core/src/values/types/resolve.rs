@@ -202,6 +202,14 @@ impl TypeTable
         self.arrays_named(name).next().map(|(_, id)| id)
     }
 
+    /// Every type whose qualified name is `name`: definitions in the order of the debug info,
+    /// then declarations. For a caller that can tell which one it means.
+    pub(crate) fn types_named(&self, name: &str) -> impl Iterator<Item = TypeId>
+    {
+        let entries = self.by_name.get(name).into_iter().flatten();
+        entries.map(|&offset| self.resolve(offset))
+    }
+
     /// The unnamed array entries spelled `[element; length]`, and the type of each.
     pub(super) fn arrays_named(&self, name: &str) -> impl Iterator<Item = (usize, TypeId)>
     {
@@ -691,7 +699,7 @@ pub(super) mod tests
             id
         }
 
-        fn set(&mut self, id: UnitEntryId, name: DwAt, value: W)
+        pub(in crate::values::types) fn set(&mut self, id: UnitEntryId, name: DwAt, value: W)
         {
             self.unit.get_mut(id).set(name, value);
         }

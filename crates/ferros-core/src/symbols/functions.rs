@@ -74,7 +74,7 @@
 //! - `---- FunctionIndex ----`: built by `FunctionIndex::build` from `by_last_segment`, `index_die`,
 //!   `resolve_name`, `complete_names`, `scoped_name`, `function_code`, `entry_base`, and `after_prologue`.
 //! - `---- Name normalization ----`: `normalized_path`, `normalize`, `normalize_type`, `split_top`, `strip_generics`.
-//! - `---- impl BinaryImage ----`: `function_name_at`, `closure_shims_at`, `function_index`, `function_addresses`, `function_containing`.
+//! - `---- impl BinaryImage ----`: `function_name_at`, `function_offsets_at`, `function_offsets`, `linker_names_at`, `closure_shims_at`, `function_index`, `function_addresses`, `function_containing`.
 //! - `---- Tests ----`: tests in `mod tests`.
 
 use std::collections::{BTreeSet, HashMap};
@@ -178,6 +178,8 @@ pub(crate) struct FunctionIndex
     /// The `.debug_info` offsets of the [`CLOSURE_SHIM`] functions at each entry: more than
     /// one when the linker folded them.
     closure_shims: HashMap<u64, Vec<usize>>,
+    /// The entry and `.debug_info` offset of every concrete function, sorted.
+    offsets: Vec<(u64, usize)>,
     by_last: HashMap<String, Vec<usize>>,
     /// Inlined copies with a path, by start, and their positions by last segment: searched
     /// only when no concrete function matches a query.
@@ -292,6 +294,8 @@ impl FunctionIndex
         let mut fragments: Vec<Range<u64>> = concrete.iter().flat_map(|(_, code)| code.ranges.iter().cloned()).collect();
         fragments.sort_by_key(|range| (range.start, range.end));
         fragments.dedup();
+        let mut offsets: Vec<(u64, usize)> = concrete.iter().map(|(offset, code)| (code.entry, *offset)).collect();
+        offsets.sort_unstable();
         let mut closure_shims = HashMap::<u64, Vec<usize>>::new();
         for (offset, code) in &concrete {
             if scoped_name(&names, *offset).is_some_and(|name| name.starts_with(CLOSURE_SHIM)) {
@@ -368,6 +372,7 @@ impl FunctionIndex
             by_address,
             ambiguous_entries,
             closure_shims,
+            offsets,
             by_last,
             inlined,
             inlined_by_last,
@@ -1028,6 +1033,35 @@ impl BinaryImage
         self.function_index().ok()?.name_at_entry(self.file_address(address)?)
     }
 
+    /// The `.debug_info` offsets of the functions starting at `address`: more than one when the
+    /// linker folded them.
+    pub(crate) fn function_offsets_at(&self, address: Address) -> impl Iterator<Item = usize>
+    {
+        let found = self.file_address(address).zip(self.function_index().ok());
+        found.into_iter().flat_map(|(entry, index)| {
+            let start = index.offsets.partition_point(|&(other, _)| other < entry);
+            let at_entry = index.offsets[start..].iter().take_while(move |&&(other, _)| other == entry);
+            at_entry.map(|&(_, offset)| offset)
+        })
+    }
+
+    /// The `.debug_info` offset of every concrete function.
+    pub(crate) fn function_offsets(&self) -> impl Iterator<Item = usize>
+    {
+        let index = self.function_index().ok();
+        index
+            .into_iter()
+            .flat_map(|index| index.offsets.iter().map(|&(_, offset)| offset))
+    }
+
+    /// The linker's mangled names of the functions starting at `address`.
+    pub(crate) fn linker_names_at(&self, address: Address) -> Vec<String>
+    {
+        self.file_address(address)
+            .zip(self.linker_names())
+            .map_or_else(Vec::new, |(entry, names)| names.names_at(entry))
+    }
+
     /// The `.debug_info` offsets of the functions starting at `address` that call a closure
     /// through `FnOnce`. Their type argument `Self` is the closure's.
     pub(crate) fn closure_shims_at(&self, address: Address) -> &[usize]
@@ -1548,6 +1582,7 @@ mod tests
             by_address: Vec::new(),
             ambiguous_entries: BTreeSet::new(),
             closure_shims: HashMap::new(),
+            offsets: Vec::new(),
             by_last,
             inlined: Vec::new(),
             inlined_by_last: HashMap::new(),

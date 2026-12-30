@@ -502,12 +502,22 @@ fn trait_objects_distinguish_exact_inferred_and_unknown_vtable_types()
     location.op_addr(DwarfAddress::Constant(table.value()));
     unit.get_mut(vtable).set(gimli::DW_AT_location, Attr::Exprloc(location));
 
+    // Two methods named alike. Only the first says what its `self` is.
     let method = Address::new(BASE + 0x200);
-    let implementation = unit.add(root, gimli::DW_TAG_subprogram);
-    let implementation = unit.get_mut(implementation);
-    implementation.set(gimli::DW_AT_name, Attr::String(b"<Reading as Shape>::area".to_vec()));
-    implementation.set(gimli::DW_AT_low_pc, Attr::Address(DwarfAddress::Constant(method.value())));
-    implementation.set(gimli::DW_AT_high_pc, Attr::Udata(8));
+    let unproven = Address::new(BASE + 0x210);
+    let receiver = unit.add(root, gimli::DW_TAG_pointer_type);
+    unit.get_mut(receiver).set(gimli::DW_AT_type, Attr::UnitRef(concrete));
+    for entry in [method, unproven] {
+        let function = unit.add(root, gimli::DW_TAG_subprogram);
+        let implementation = unit.get_mut(function);
+        implementation.set(gimli::DW_AT_name, Attr::String(b"<Reading as Shape>::area".to_vec()));
+        implementation.set(gimli::DW_AT_low_pc, Attr::Address(DwarfAddress::Constant(entry.value())));
+        implementation.set(gimli::DW_AT_high_pc, Attr::Udata(8));
+        if entry == method {
+            let name = Attr::String(b"self".to_vec());
+            variable(unit, function, gimli::DW_TAG_formal_parameter, name, receiver);
+        }
+    }
 
     let erased = unit.add(root, gimli::DW_TAG_structure_type);
     unit.get_mut(erased)
@@ -536,14 +546,15 @@ fn trait_objects_distinguish_exact_inferred_and_unknown_vtable_types()
     session.write_memory(data, &[42]).expect("store object data");
     let inferred = table + 0x20;
     let unknown = table + 0x40;
-    for (vtable, entry) in [(inferred, method), (unknown, method + 4)] {
+    let named_only = table + 0x60;
+    for (vtable, entry) in [(inferred, method), (unknown, method + 4), (named_only, unproven)] {
         let bytes = [0, 1, 1, entry.value()]
             .into_iter()
             .flat_map(u64::to_le_bytes)
             .collect::<Vec<_>>();
         session.write_memory(vtable, &bytes).expect("store mock vtable");
     }
-    let addresses = format!("dyn {{ data: {data}, vtable: {unknown} }}");
+    let addresses = |vtable| format!("dyn {{ data: {data}, vtable: {vtable} }}");
     let mut assert_rendered = |vtable: Address, expected: &str| {
         let bytes = [data.value().to_le_bytes(), vtable.value().to_le_bytes()].concat();
         session.write_memory(storage, &bytes).expect("store fat pointer");
@@ -552,7 +563,8 @@ fn trait_objects_distinguish_exact_inferred_and_unknown_vtable_types()
     };
     assert_rendered(table, "Reading { count: 42 }");
     assert_rendered(inferred, "Reading { count: 42 } (type inferred from vtable methods)");
-    assert_rendered(unknown, &addresses);
+    assert_rendered(unknown, &addresses(unknown));
+    assert_rendered(named_only, &addresses(named_only));
 }
 
 fn symbol_table_image(base: u64) -> Vec<u8>

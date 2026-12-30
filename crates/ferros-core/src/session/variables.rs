@@ -291,6 +291,7 @@ impl Session
         let Some(frames) = image.dwarf_frames(file_pc).map_err(debug_info_error)? else {
             return Ok(Vec::new());
         };
+        let function = frames.scope_debug_info_offset(frame.kind);
         let mut variables = frame_variables(
             frames,
             file_pc,
@@ -302,8 +303,9 @@ impl Session
         )
         .map_err(debug_info_error)?;
         variables.retain(|variable| !is_coroutine_resume_argument(&image, variable));
-        if let Some(function) = frame.symbol.as_ref().map(|symbol| symbol.display_name().to_owned()) {
-            variables = self.live_resume_variables(&image, &function, variables);
+        let name = frame.symbol.as_ref().map(|symbol| symbol.display_name().to_owned());
+        if let (Some(function), Some(name)) = (function, name) {
+            variables = self.live_resume_variables(&image, (DieOffset(function), &name), variables);
         }
         Ok(variables)
     }

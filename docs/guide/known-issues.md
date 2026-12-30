@@ -42,7 +42,6 @@ Questions are welcome on [Discord](https://discord.gg/THJnqmUSuC).
 
 - **A moved or dropped variable still prints its old memory.** Ferros cannot tell from the debug information that it is gone, so it can print freed memory as if it were the value.
 - **Debug information can be wrong**, and Ferros then shows the wrong value.
-- **A trait object can print as the wrong type** when two versions of a crate have a type of the same name and one was built with less debug information ([#1505](https://github.com/JamalLyons/ferros/issues/1505)).
 - **In an optimized build, a trait object marked `(type inferred from vtable methods)` can name another type** ([Trait objects](/docs/values/#trait-objects)).
 - **A source map for `.` can show another project's file** with no warning, when `--source-map .=` or `[source.map]` names a directory that has a file of the same path ([#1522](https://github.com/JamalLyons/ferros/issues/1522)).
 - **A watchpoint stop can come one instruction late** when another thread stops at the same moment ([#1516](https://github.com/JamalLyons/ferros/issues/1516)).
@@ -51,7 +50,7 @@ Questions are welcome on [Discord](https://discord.gg/THJnqmUSuC).
 ## Where Ferros does not say why
 
 - **`globals` says `No statics.`** in a build that records none, such as `debug = 1` or `"line-tables-only"` ([#1508](https://github.com/JamalLyons/ferros/issues/1508)).
-- **A trait object can print as two addresses**, with no reason ([Trait objects](/docs/values/#trait-objects), [#1502](https://github.com/JamalLyons/ferros/issues/1502), [#1551](https://github.com/JamalLyons/ferros/issues/1551)).
+- **A trait object can print as two addresses**, with no reason ([Trait objects](/docs/values/#trait-objects), [#1551](https://github.com/JamalLyons/ferros/issues/1551)).
 - **In a build with line tables only, some function names stay short**, and a breakpoint on the full name stays pending as if the name were wrong ([Function names with line tables only](/docs/object-files/#function-names-with-line-tables-only), [#1552](https://github.com/JamalLyons/ferros/issues/1552)).
 - **Selecting a caller's frame in an edited source file gives no warning** ([#1506](https://github.com/JamalLyons/ferros/issues/1506)).
 - **Debug information that cannot be read is skipped**, and a breakpoint there stays pending without saying so ([#1446](https://github.com/JamalLyons/ferros/issues/1446)).

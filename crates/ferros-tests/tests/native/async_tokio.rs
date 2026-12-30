@@ -485,3 +485,32 @@ fn tasks_chains_groups_tasks_at_the_same_await()
         assert_eq!(ids.len(), 5, "{chains:?}");
     });
 }
+
+/// Two futures with one name, laid out differently in their tasks (issue #1505): each task's
+/// future is found where its own type puts it.
+#[test]
+fn futures_of_one_name_are_read_with_their_own_layout()
+{
+    harness::run(|t| {
+        let (mut d, _) = stop_in_running_task(t, &fixture!("async_tokio"), &["twins"]);
+        let tasks = d.async_tasks().expect("async tasks").tasks;
+        let twins = tasks_running(&tasks, FIXTURE, "spawn_twins::same");
+        let mut arguments = Vec::new();
+        for twin in &twins {
+            let frames = d.async_backtrace(twin.id).expect("the task's chain");
+            let variables = d
+                .async_frame_variables(&frames[0], FormatOptions::default())
+                .expect("its variables");
+            let mut fields = variables.upvars.iter().chain(&variables.locals);
+            let argument = fields.next().expect("the argument");
+            arguments.push((frames[0].state, argument.name.clone(), argument.summary.clone()));
+        }
+        arguments.sort_by(|a, b| a.1.cmp(&b.1));
+        let expected = |name: &str, value: &str| (CoroutineState::Suspend(0), name.to_owned(), value.to_owned());
+        let expected = vec![
+            expected("narrow", "5"),
+            expected("wide", "ferros_fixture_async_tokio::spawn_twins::Wide(6)"),
+        ];
+        assert_eq!(arguments, expected, "{tasks:?}");
+    });
+}

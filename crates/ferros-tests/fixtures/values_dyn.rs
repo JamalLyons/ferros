@@ -178,8 +178,12 @@ fn main()
     let dangling: Weak<dyn Shape> = Weak::<Square>::new();
     let ref_multi: &(dyn Shape + Send) = &Square { side: 15 };
     let mut_multi: &mut (dyn Shape + Send) = &mut other;
+    let ref_vec: &dyn Debug = &vec![1, 2];
+    let box_vec: Box<dyn Debug> = Box::new(vec![3]);
+    let rc_vec: Rc<dyn Debug> = Rc::new(vec![4, 5]);
 
     black_box((&debug, &rectangle, &square)); // BREAK: inspect
+    black_box((&ref_vec, &box_vec, &rc_vec));
     black_box((&rc_clone, &rc_weak, &arc_weak, &dangling));
     black_box((reading.count, rectangle.area(), square.area()));
     black_box((box_multi.area(), box_callback(), arc_single.area(), arc_multi.area()));

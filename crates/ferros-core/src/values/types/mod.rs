@@ -50,6 +50,8 @@
 mod definitions;
 mod display;
 mod dwarf;
+mod mangled;
+mod methods;
 mod model;
 mod resolve;
 
@@ -63,6 +65,10 @@ pub(in crate::values) use self::display::shared_pointer_name;
 #[cfg(any(test, feature = "test-util"))]
 pub use self::display::{display_type_name, rust_type_name, rust_type_names};
 pub use self::display::{format_rust_type_name, format_rust_type_names};
+pub(in crate::values) use self::mangled::{
+    has_no_path, implementation, is_identifier, mentions_local_item, name_with_crate_ids,
+};
+pub(in crate::values) use self::methods::Receiver;
 #[cfg(any(test, feature = "test-util"))]
 pub use self::model::{
     ArrayType, Composite, DiscriminantRange, Enumeration, Enumerator, FunctionType, Qualifier, TemplateParam,

@@ -1321,7 +1321,7 @@ fn json_rpc_attach_marks_an_unverified_compiler_once()
     run(|t| {
         for newer in [Newer::Both, Newer::Neither] {
             let built = NewerCompiler::build(t, newer);
-            let target = t.spawn(&built.fixture, &["wait"]);
+            let target = built.spawn_waiting(t);
             let mut client = Client::attach(t, Framing::JsonRpc, target.pid().raw());
             let attached = client.expect_event("attached");
             assert!(attached.get("notices").is_none(), "nothing is read yet: {attached}");

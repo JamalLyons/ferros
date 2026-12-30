@@ -78,7 +78,7 @@ fn attach_notes_an_unverified_compiler_in_the_console()
 {
     run(|t| {
         let built = NewerCompiler::build(t, Newer::Both);
-        let target = t.spawn(&built.fixture, &["wait"]);
+        let target = built.spawn_waiting(t);
         let tag = t.tag();
         let mut tui = TuiScreen::attach(&tag, target.pid().raw());
         tui.wait_for(r"■ STOPPED  attached", TIMEOUT);

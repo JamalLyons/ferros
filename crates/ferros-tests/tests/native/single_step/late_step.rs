@@ -36,7 +36,7 @@ const ARRIVALS: [Arrival; 3] = [Arrival::Queued, Arrival::Refused, Arrival::Runn
 
 /// Start `step`, one instruction of `thread`, and interrupt it before its completion is
 /// published. Returns the pc after that instruction.
-fn interrupt_a_step(
+pub(super) fn interrupt_a_step(
     d: &mut Session,
     faults: &ReplyFaultInjector,
     thread: ThreadId,

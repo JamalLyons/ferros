@@ -49,6 +49,10 @@ fn w_on_a_loop_counter_then_c_stops_on_the_next_write_with_old_and_new()
         tui.wait_for(r"STOPPED +watchpoint 1: counter 1 -> 2", TIMEOUT);
         tui.wait_for(r"◉ +1  counter +write  u64 +1", TIMEOUT);
 
+        // The write is the last instruction before the breakpoint's line: that is hit next.
+        tui.send_keys(b"c");
+        tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
+
         // It stays armed: the next write stops too.
         tui.send_keys(b"c");
         tui.wait_for(r"STOPPED +watchpoint 1: counter 2 -> 3", TIMEOUT);

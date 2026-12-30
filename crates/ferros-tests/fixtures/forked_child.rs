@@ -16,6 +16,14 @@
 //!   line 200 ms later.
 //! - `pre-exec`: `std::process::Command` with a `pre_exec` closure that calls
 //!   `hit_me("pre_exec")`, starting this program again with `exec-child`.
+//! - `outlive <shape> <directory>`: children that go on after the parent. Each writes its pid
+//!   to `started-<name>`, waits for the file `go`, calls `hit_me` and writes `ended-<name>`.
+//!   The shape `family` starts `child-0`, `child-1` and `grandchild`, a child of `child-1`;
+//!   `daemon` forks twice with `setsid`, as daemons do, which leaves `daemon`; `storm` forks a
+//!   child every 2 ms, which append a byte to the files `started` and `ended` instead. The
+//!   parent writes `forked`, waits for the file `exit` and exits with 0. With `outlive-exec` it
+//!   starts this program again with `exec-child` instead of exiting. With `outlive-gated` it
+//!   first waits for the file `fork`, so that a debugger can attach.
 //! - `crash`: `std::process::Command` without a closure, starting this program again with
 //!   `crash-child`, which ends itself with a trap instruction.
 #[cfg(target_os = "macos")]
@@ -52,6 +60,16 @@ fn main()
             std::thread::sleep(std::time::Duration::from_millis(200));
             println!("own handler kept: {}", own_exception_port::current() == port);
         }
+        "outlive" | "outlive-gated" => {
+            outlive::run();
+            std::process::exit(0);
+        }
+        "outlive-exec" => {
+            use std::os::unix::process::CommandExt;
+            outlive::run();
+            let program = std::env::current_exe().expect("this program");
+            panic!("exec: {}", std::process::Command::new(program).arg("exec-child").exec());
+        }
         "pre-exec" => run_command("exec-child", true),
         "crash" => run_command("crash-child", false),
         other => panic!("unknown mode {other:?}"),
@@ -66,7 +84,9 @@ fn main() {}
 #[inline(never)]
 fn hit_me(who: &str)
 {
-    println!("hit_me: {who}"); // BREAK: in_hit_me
+    use std::io::Write;
+    // Nobody may be left to read the output of a child that outlives the parent.
+    let _ = writeln!(std::io::stdout(), "hit_me: {who}"); // BREAK: in_hit_me
 }
 
 /// Fork, run `child` in the child, which then exits with status 7, and print its status.
@@ -94,6 +114,109 @@ fn fork_and_wait(child: impl FnOnce())
         assert_eq!(error.kind(), std::io::ErrorKind::Interrupted, "waitpid: {error}");
     }
     println!("child status: {}", std::process::ExitStatus::from_raw(status));
+}
+
+/// Children that go on after the parent.
+#[cfg(target_os = "macos")]
+mod outlive
+{
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    /// Start the children of the shape in the second argument and wait for `exit`.
+    pub fn run()
+    {
+        let shape = std::env::args().nth(2).expect("a shape");
+        let directory = PathBuf::from(std::env::args().nth(3).expect("a directory"));
+        if std::env::args().nth(1).as_deref() == Some("outlive-gated") {
+            wait_for(&directory, "fork");
+        }
+        let started = match shape.as_str() {
+            "family" => {
+                fork(|| child(&directory, "child-0"));
+                fork(|| {
+                    fork(|| child(&directory, "grandchild"));
+                    child(&directory, "child-1");
+                });
+                &["child-0", "child-1", "grandchild"][..]
+            }
+            "daemon" => {
+                fork(|| {
+                    // SAFETY: takes no pointers.
+                    assert_ne!(unsafe { libc::setsid() }, -1, "setsid");
+                    fork(|| child(&directory, "daemon"));
+                });
+                &["daemon"]
+            }
+            "storm" => {
+                write(&directory, "forked");
+                while !directory.join("exit").exists() {
+                    fork(|| {
+                        append(&directory, "started");
+                        wait_for(&directory, "go");
+                        super::hit_me("storm");
+                        append(&directory, "ended");
+                    });
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                return;
+            }
+            other => panic!("unknown shape {other:?}"),
+        };
+        for name in started {
+            wait_for(&directory, &format!("started-{name}"));
+        }
+        write(&directory, "forked");
+        wait_for(&directory, "exit");
+    }
+
+    /// Run `body` in a child, which then ends.
+    fn fork(body: impl FnOnce())
+    {
+        // SAFETY: this program has one thread.
+        let pid = unsafe { libc::fork() };
+        assert_ne!(pid, -1, "fork: {}", std::io::Error::last_os_error());
+        if pid == 0 {
+            body();
+            // SAFETY: ends the child without running the parent's exit handlers.
+            unsafe { libc::_exit(0) }
+        }
+    }
+
+    fn child(directory: &Path, name: &str)
+    {
+        write(directory, &format!("started-{name}"));
+        wait_for(directory, "go");
+        super::hit_me(name);
+        write(directory, &format!("ended-{name}"));
+    }
+
+    /// Write this process's pid to `name`, which appears with its content.
+    fn write(directory: &Path, name: &str)
+    {
+        let pid = std::process::id().to_string();
+        let partial = directory.join(format!("{name}.partial"));
+        std::fs::write(&partial, pid).expect("write a file");
+        std::fs::rename(partial, directory.join(name)).expect("name the file");
+    }
+
+    fn append(directory: &Path, name: &str)
+    {
+        let mut options = std::fs::OpenOptions::new();
+        let mut file = options.create(true).append(true).open(directory.join(name)).expect("open");
+        file.write_all(b".").expect("append");
+    }
+
+    /// The limit ends a child that nobody will let go any more.
+    fn wait_for(directory: &Path, name: &str)
+    {
+        let start = Instant::now();
+        while !directory.join(name).exists() {
+            assert!(start.elapsed() < Duration::from_secs(60), "no file {name}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 /// Run `body` while another thread counts, then wait for it to count further.

@@ -97,6 +97,10 @@ impl MacOSBackend
         }
 
         *lock_shared(&self.exception_state) = ExceptionSharedState::new();
+        lock_shared(&self.exception_state).family = crate::processes::ForkFamily::start(
+            pid.raw() as libc::pid_t,
+            images::executable_address(self.task, pid.raw() as libc::pid_t),
+        );
         self.clear_stop_caches();
         self.mapped_uuids.clear();
         self.peeked.clear();
@@ -227,6 +231,7 @@ impl MacOSBackend
     /// exceptions go to their old handlers; without it (the process is being killed) the
     /// saved rights are only released. Held exceptions are then replied to, so their
     /// threads can continue once the task is resumed. Queued stop events are discarded.
+    /// Forked children that still have the traps are let go while the loop can answer them.
     pub(super) fn stop_exception_handler(&mut self, restore: bool) -> BackendResult<()>
     {
         // Test hook (#198): a real exception queued on the port just before teardown.
@@ -237,6 +242,7 @@ impl MacOSBackend
             if restore && self.task != MACH_PORT_NULL {
                 restored = saved.restore(self.task, &self.reply_faults);
             }
+            exception::release_children(&mut lock_shared(&self.exception_state), &saved, self.exception_port);
             drop(saved);
         }
 

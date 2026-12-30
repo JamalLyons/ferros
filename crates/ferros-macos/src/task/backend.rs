@@ -151,6 +151,11 @@ impl Backend for MacOSBackend
             }
         }
 
+        // The debugger may exit without another word to this backend.
+        if let Some(ports) = &self.saved_exception_ports {
+            exception::release_children(&mut lock_shared(&self.exception_state), ports, self.exception_port);
+        }
+
         // Keep the exception receive right and exit watcher alive. Normal backend Drop
         // can clean up once the target dies. If that cannot be observed, retain the
         // resources until debugger exit to avoid the ordinary detach path.
@@ -199,6 +204,7 @@ impl Backend for MacOSBackend
         // newborn is not released onto a `brk`.
         let _ = self.disarm_birth();
         self.undo_thread_actions();
+        let saved_ports = self.saved_exception_ports.clone();
         let _ = self.stop_exception_handler(false);
         self.release_suspends();
         let reaped = if let Some(watcher) = &self.exit_watcher {
@@ -219,6 +225,10 @@ impl Backend for MacOSBackend
             // by the harness/embedding cleanup handle rather than being forgotten.
             self.child_cleanup.detach(self.traced);
             let _ = self.child_cleanup.reap();
+        }
+        // A `fork` under way when the signal came still made its child, with the traps.
+        if let Some(ports) = saved_ports {
+            exception::release_children(&mut lock_shared(&self.exception_state), &ports, mach2::port::MACH_PORT_DEAD);
         }
         self.release_ports();
         reaped.map_err(|err| BackendError::KillCleanup(err.to_string()))

@@ -1,4 +1,5 @@
-//! Children of the debugged process run without the debugger (issue #1392).
+//! Children of the debugged process run without the debugger (issue #1392), also those that
+//! are still running when the session ends (issue #1470).
 //!
 //! A child inherits the traps ferros planted and its exception port. The exception loop
 //! lets such a child go: its original instructions and exception ports are put back, and
@@ -6,9 +7,10 @@
 //! `breakpoints::forked_child_ignores_parent_breakpoints`.
 #![cfg(target_os = "macos")]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ferros_core::{BreakpointLocation, ResumeRequest, Session, SessionState, StopEvent, ThreadAction};
+use ferros_core::{BreakpointLocation, ProcessId, ResumeRequest, Session, SessionState, StopEvent, ThreadAction};
+use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::control::ControlDir;
 use ferros_tests::harness::{self, Debuggee, TestContext};
 use ferros_tests::symbols::function_address;
@@ -215,6 +217,215 @@ fn a_thread_started_by_the_child_is_not_held()
         assert_eq!(end, Some(StopEvent::Exited { code: 0 }));
         for expected in ["hit_me: child thread", "child status: exit status: 7"] {
             assert!(d.wait_for_stdout(expected, STOP_TIMEOUT), "stdout: {}", d.stdout());
+        }
+    });
+}
+
+/// The names of the children that each shape of the fixture's `outlive` mode leaves.
+static SHAPES: [(&str, &[&str]); 2] = [("family", &["child-0", "child-1", "grandchild"]), ("daemon", &["daemon"])];
+
+/// The arguments of the fixture for `mode` with `shape`, whose files are in `control`.
+fn outlive_args<'a>(mode: &'a str, shape: &'a str, control: &'a ControlDir) -> [&'a str; 3]
+{
+    [mode, shape, control.path().to_str().expect("a UTF-8 path")]
+}
+
+/// Run the program until its children wait. The session waits meanwhile, or it would not pass
+/// on the `SIGCHLD` of a child that ends.
+fn run_until_forked(session: &mut Session, control: &ControlDir)
+{
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    session.resume().expect("resume");
+    while !control.path().join("forked").exists() {
+        assert!(Instant::now() < deadline, "the program did not start its children");
+        let stop = session.wait(Some(Duration::from_millis(5))).expect("wait");
+        assert_eq!(stop, None, "the program stopped");
+    }
+}
+
+/// Launch the fixture with a breakpoint in `hit_me` and run it until its children wait.
+fn launch_outlived(t: &TestContext, mode: &str, shape: &str, control: &ControlDir) -> Debuggee
+{
+    let fixture = fixture!("forked_child");
+    let mut d = t.launch_with_args(&fixture, &outlive_args(mode, shape, control));
+    let hit_me = function_address(&mut d, &fixture, "hit_me");
+    d.set_breakpoint(BreakpointLocation::Address(hit_me)).expect("breakpoint");
+    run_until_forked(&mut d, control);
+    d
+}
+
+/// Attach `session` to a fixture that has no children yet, set a breakpoint in `hit_me` and
+/// run it until its children wait. Also returns the exception ports it had before.
+fn attach_outlived(
+    t: &TestContext,
+    session: &mut Session,
+    shape: &str,
+    control: &ControlDir,
+) -> (harness::Spawned, diagnostics::ExceptionPorts)
+{
+    let fixture = fixture!("forked_child");
+    let target = t.spawn(&fixture, &outlive_args("outlive-gated", shape, control));
+    let ports = diagnostics::exception_ports(target.pid()).expect("the program's ports");
+    session.attach(target.pid()).expect("attach");
+    let hit_me = function_address(session, &fixture, "hit_me");
+    session
+        .set_breakpoint(BreakpointLocation::Address(hit_me))
+        .expect("breakpoint");
+    control.release("fork");
+    run_until_forked(session, control);
+    (target, ports)
+}
+
+/// The children are as without a debugger: not suspended, and with the exception `ports` the
+/// program had.
+fn expect_no_debugger(control: &ControlDir, names: &[&str], ports: &diagnostics::ExceptionPorts, what: &str)
+{
+    for name in names {
+        let pid = ProcessId::new(control.read(&format!("started-{name}")).parse().expect("a pid"));
+        let child = diagnostics::exception_ports(pid).expect("the child's ports");
+        assert_eq!(&child, ports, "{what}: {name}");
+        let counts = diagnostics::process_suspend_counts(pid).expect("suspend counts");
+        assert_eq!(counts.task.expect("task suspend count"), 0, "{what}: {name}");
+    }
+}
+
+/// Let the children go on into `hit_me`: each gets past it and ends by itself.
+fn expect_children_run_on(control: &ControlDir, names: &[&str], what: &str)
+{
+    control.release("go");
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    for name in names {
+        while !control.path().join(format!("ended-{name}")).exists() {
+            assert!(Instant::now() < deadline, "{what}: {name} did not get past the breakpoint");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// The debugged program exits while its children run (the first case of #1470).
+#[test]
+fn children_run_on_after_the_program_has_exited()
+{
+    harness::run(|t| {
+        for (shape, names) in SHAPES {
+            let control = ControlDir::new();
+            let mut d = launch_outlived(t, "outlive", shape, &control);
+            control.release("exit");
+            assert_eq!(next_stop(&mut d), StopEvent::Exited { code: 0 });
+            expect_children_run_on(&control, names, shape);
+        }
+    });
+}
+
+/// `kill` ends the program, not its children.
+#[test]
+fn children_run_on_after_a_kill()
+{
+    harness::run(|t| {
+        for (shape, names) in SHAPES {
+            let control = ControlDir::new();
+            let mut d = launch_outlived(t, "outlive", shape, &control);
+            d.kill().expect("kill");
+            expect_children_run_on(&control, names, shape);
+        }
+    });
+}
+
+/// A detach, and dropping the session of an attached program, let the children go as well.
+#[test]
+fn children_run_on_after_a_detach()
+{
+    harness::run(|t| {
+        for (shape, names) in SHAPES {
+            for detach in [true, false] {
+                let what = format!("{shape}, detach: {detach}");
+                let control = ControlDir::new();
+                let mut session = t.session();
+                let (mut target, ports) = attach_outlived(t, &mut session, shape, &control);
+                if detach {
+                    session.interrupt().expect("interrupt");
+                    assert!(matches!(next_stop(&mut session), StopEvent::Interrupted { .. }));
+                    session.detach().expect("detach");
+                }
+                drop(session);
+
+                expect_no_debugger(&control, names, &ports, &what);
+                expect_children_run_on(&control, names, &what);
+                assert_eq!(target.try_wait().expect("status"), None, "{what}: the program ended");
+                control.release("exit");
+            }
+        }
+    });
+}
+
+/// A session that cannot remove its traps on drop keeps the program stopped until the debugger
+/// exits, which can be at any moment. The children are let go at once.
+#[test]
+fn children_run_on_while_the_program_is_held()
+{
+    harness::run(|t| {
+        let control = ControlDir::new();
+        let backend = MacOSBackend::new().expect("backend");
+        let fail_write = backend.memory_write_fault_injector();
+        let mut session = ferros_macos::session_with(backend);
+        let (target, ports) = attach_outlived(t, &mut session, "family", &control);
+        session.interrupt().expect("interrupt");
+        assert!(matches!(next_stop(&mut session), StopEvent::Interrupted { .. }));
+        fail_write();
+        drop(session);
+        let counts = diagnostics::process_suspend_counts(target.pid()).expect("suspend counts");
+        assert!(counts.task.expect("task suspend count") > 0, "the program is not held");
+        expect_no_debugger(&control, SHAPES[0].1, &ports, "held");
+        expect_children_run_on(&control, SHAPES[0].1, "held");
+    });
+}
+
+/// The program replaces itself while its children, copies of the old program, still run. The
+/// session goes on with the new one.
+#[test]
+fn children_of_the_old_program_run_on_after_an_exec()
+{
+    harness::run(|t| {
+        for (shape, names) in SHAPES {
+            let control = ControlDir::new();
+            let mut d = launch_outlived(t, "outlive-exec", shape, &control);
+            control.release("exit");
+            let stop = next_stop(&mut d);
+            assert!(matches!(stop, StopEvent::Exec { .. }), "got {stop:?}");
+            expect_children_run_on(&control, names, shape);
+            d.resume().expect("resume");
+            assert_eq!(next_stop(&mut d), StopEvent::Exited { code: 7 });
+        }
+    });
+}
+
+/// The session ends while the program forks one child after the other. A child it was just
+/// making is let go as well.
+#[test]
+fn children_forked_while_the_session_ends_run_on()
+{
+    harness::run(|t| {
+        for kill in [true, false] {
+            let control = ControlDir::new();
+            let mut d = launch_outlived(t, "outlive", "storm", &control);
+            let count = |name: &str| std::fs::metadata(control.path().join(name)).map_or(0, |file| file.len());
+            let deadline = Instant::now() + STOP_TIMEOUT;
+            while count("started") < 10 {
+                assert!(Instant::now() < deadline, "the program does not fork");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if kill {
+                d.kill().expect("kill");
+            } else {
+                control.release("exit");
+                assert_eq!(next_stop(&mut d), StopEvent::Exited { code: 0 });
+            }
+            control.release("go");
+            while !harness::tagged_pids(d.tag()).is_empty() {
+                assert!(Instant::now() < deadline, "the children do not end");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(count("ended"), count("started"), "kill: {kill}: children were lost");
         }
     });
 }

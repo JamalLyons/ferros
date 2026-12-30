@@ -6,12 +6,38 @@
 //! debugged: [`release_child`] puts its original instructions and exception ports back and
 //! answers it, so it runs on as if there were no debugger. The debuggee is neither stopped
 //! nor changed.
+//!
+//! A child that raises nothing while the backend has the debuggee would reach a trap with
+//! nobody left to answer (#1470). [`release_children`] finds those when the debuggee is let
+//! go, has ended or replaces its program, and puts the same things back.
+//!
+//! The kernel does not report a new child's pid (`NOTE_TRACK` is not supported, `NOTE_FORK`
+//! only says that there was a fork), so they are looked for among all processes, which takes
+//! a fraction of a millisecond. A process is touched only if it is a copy of the debuggee's
+//! program that has not called `exec` and descends from the debuggee
+//! ([`ForkFamily`](crate::processes::ForkFamily)). When a parent in between has ended, as in a
+//! daemon that forked twice, the kernel's records do not reach that far; the child must then
+//! hold this backend's exception port, which only a descendant can have. Other runs of the
+//! program are ruled out before that by the address it is loaded at.
+//!
+//! Their tasks are asked for last: `task_for_pid` consults a system daemon, which takes about
+//! 15 ms for a program without the `get-task-allow` entitlement.
+//!
+//! A child that did call `exec` has none of the traps, and a dead exception port is to the
+//! kernel as none.
+//!
+//! Nothing runs when the debugger itself is ended by `SIGKILL`: children then keep the traps.
 
 use std::collections::BTreeMap;
 
 use super::*;
 use crate::birth::BRK;
 use crate::memory::{read_memory_into, write_memory_all_or_nothing};
+use crate::processes::FamilyMember;
+
+/// Most times [`release_children`] looks at all processes. The second look normally finds
+/// nothing new; more are needed only while children fork before they are let go.
+const MAX_PASSES: u32 = 50;
 
 /// The instruction under every trap planted in the debuggee, by address.
 ///
@@ -110,11 +136,7 @@ pub(super) fn release_child(
     // Its other threads must not run code on a page that is writable for a moment.
     // SAFETY: the message carries a send right to the child's task.
     let suspended = unsafe { task_suspend(child) } == KERN_SUCCESS;
-    for failure in ports.replace(child, port) {
-        debug!("could not restore the exception ports of a child process: {failure}");
-    }
-    state.planted.remove_from(child);
-    state.birth.planted().remove_from(child);
+    remove_debugger_from(child, state, ports, port);
     if suspended {
         // SAFETY: balances the suspend above; the right is released below.
         let kr = unsafe { task_resume(child) };
@@ -124,4 +146,110 @@ pub(super) fn release_child(
     }
     reply_to_request(request);
     true
+}
+
+/// Give `child`, which is suspended, the instructions and exception ports it would have
+/// without the debugger.
+fn remove_debugger_from(child: mach_port_t, state: &ExceptionSharedState, ports: &SavedExceptionPorts, port: mach_port_t)
+{
+    state.planted.remove_from(child);
+    state.birth.planted().remove_from(child);
+    for failure in ports.replace(child, port) {
+        debug!("could not restore the exception ports of a child process: {failure}");
+    }
+}
+
+/// A task of another process, held with a `task_suspend` that ends when this is dropped. The
+/// kernel ends it too if the debugger dies first.
+struct HeldTask(mach_port_t);
+
+impl HeldTask
+{
+    /// Hold the task of `member`, if it is one: proven by its parents, or by `port`.
+    fn of(member: &FamilyMember, port: mach_port_t) -> Option<Self>
+    {
+        if !member.proven && port == MACH_PORT_DEAD {
+            return None;
+        }
+        let pid = member.pid();
+        let mut task = MACH_PORT_NULL;
+        // SAFETY: `task` is a valid out-pointer; the call validates the pid.
+        let kr = unsafe { crate::ffi::task_for_pid(mach_task_self(), pid, &raw mut task) };
+        if kr != KERN_SUCCESS {
+            debug!("no access to process {pid}, which may be a child of the debugged process: {kr}");
+            return None;
+        }
+        // SAFETY: `task` is the send right just returned.
+        if !(member.proven || holds_port(task, port)) || unsafe { task_suspend(task) } != KERN_SUCCESS {
+            deallocate_right(task);
+            return None;
+        }
+        let held = Self(task);
+        // Until now the process could end, and its pid go to another one, or call `exec`.
+        let mut task_pid = -1;
+        // SAFETY: `task_pid` is a valid out-pointer; the call validates the port name.
+        let kr = unsafe { crate::ffi::pid_for_task(task, &raw mut task_pid) };
+        (kr == KERN_SUCCESS && task_pid == pid && member.is_unchanged()).then_some(held)
+    }
+}
+
+impl Drop for HeldTask
+{
+    fn drop(&mut self)
+    {
+        // SAFETY: balances the suspend of `of`; the right is released once, below.
+        let kr = unsafe { task_resume(self.0) };
+        if kr != KERN_SUCCESS {
+            debug!("task_resume of a child process failed: {kr}");
+        }
+        deallocate_right(self.0);
+    }
+}
+
+/// Whether `port`, of which this process has the receive right, handles an exception of `task`.
+fn holds_port(task: mach_port_t, port: mach_port_t) -> bool
+{
+    let entries = get_exception_ports(task, mach2::exception_types::EXC_MASK_ALL).unwrap_or_default();
+    entries.iter().fold(false, |holds, entry| {
+        deallocate_right(entry.handler);
+        holds || entry.handler == port
+    })
+}
+
+/// Let every forked child that can still have the debugger's traps or exception port run on
+/// without it, while `state` still says what those traps replaced (#1470).
+///
+/// Called when the debuggee can fork no more children with traps. One that is found may be
+/// forking itself, so this looks again until it finds no other.
+///
+/// `port` is the backend's, or [`MACH_PORT_DEAD`] once that was destroyed: then only children
+/// whose line of parents is complete are found.
+pub(crate) fn release_children(state: &mut ExceptionSharedState, ports: &SavedExceptionPorts, port: mach_port_t)
+{
+    let Some(mut family) = state.family.take() else {
+        return;
+    };
+    let mut released = 0;
+    for pass in 1.. {
+        let members = family.members();
+        if members.is_empty() {
+            break;
+        }
+        if pass > MAX_PASSES {
+            warn!("the children of the debugged process keep forking; some may still have its breakpoints");
+            break;
+        }
+        for member in members {
+            let task = HeldTask::of(&member, port);
+            family.note(&member, task.is_some());
+            if let Some(task) = task {
+                remove_debugger_from(task.0, state, ports, port);
+                released += 1;
+            }
+        }
+    }
+    if released > 0 {
+        debug!("let {released} child processes run on without the debugger");
+    }
+    state.family = Some(family);
 }

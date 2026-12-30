@@ -148,7 +148,7 @@ pub(super) struct ExceptionLoop
     pub(super) events: mpsc::Sender<LoopEvent>,
     pub(super) faults: ReplyFaultInjector,
     // The debuggee's own exception ports, for children that inherited the backend's.
-    saved_ports: Arc<SavedExceptionPorts>,
+    pub(super) saved_ports: Arc<SavedExceptionPorts>,
     // What is still to come of the last `exec` (`exec.rs`).
     pub(super) exec_trap: ExecTrap,
     pub(super) deferred: std::collections::VecDeque<(HeldException, StopEvent)>,

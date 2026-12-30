@@ -124,9 +124,9 @@
 //! traps, so its exceptions arrive here too. The loop compares the task each message
 //! carries with the debuggee and lets any other process go before the message can become a
 //! stop: its original instructions and exception ports are put back and its exception is
-//! answered (#1392, see `children.rs`). A child that raises nothing before the backend
-//! detaches, or before the debuggee exits, keeps the traps and the dead port
-//! (#1470).
+//! answered (#1392, see `children.rs`). Children that raise nothing before the debuggee is
+//! released, ends or replaces its program are looked for at that moment and let go the same
+//! way (#1470).
 //!
 //! ## A replaced program
 //!
@@ -231,6 +231,9 @@ pub(crate) struct ExceptionSharedState
     pub(crate) birth: crate::birth::BirthPolicy,
     /// What the engine's traps replaced, for children forked with them (#1392).
     pub(crate) planted: PlantedTraps,
+    /// The debuggee's forked children since the backend took it, or since its last `exec`
+    /// (#1470).
+    pub(crate) family: Option<crate::processes::ForkFamily>,
     /// The task the process has since an `exec`, until the backend takes it over with
     /// `StopEvent::Exec`. While set, `suspends` counts this task's suspends.
     pub(crate) new_task: Option<NewTask>,
@@ -296,8 +299,8 @@ mod run;
 mod stops;
 mod suspend;
 
-pub(crate) use children::PlantedTraps;
 use children::release_child;
+pub(crate) use children::{PlantedTraps, release_children};
 pub(crate) use event::{EXC_SOFT_SIGNAL, stop_event_from_exception, thread_state_flavor_for_arch};
 pub(crate) use exec::{ExecNotes, NewTask};
 use exec::{ExecTrap, release_dead};

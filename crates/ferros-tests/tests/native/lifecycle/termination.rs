@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use ferros_core::ProcessId;
 use ferros_macos::diagnostics;
+use ferros_tests::control::ControlDir;
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, Spawned, TestContext};
 use ferros_tests::transcript::{self, JsonSession, PROMPT};
@@ -296,6 +297,51 @@ fn launched_program_is_killed_by_sigterm_and_sighup_in_every_front_end()
                 assert_eq!(ferros.wait_exit().code(), Some(code), "{front_end:?}, {name}");
                 let left = harness::tagged_pids(tag.as_str());
                 assert!(left.is_empty(), "{front_end:?}, {name}: {left:?} outlived ferros");
+            }
+        }
+    });
+}
+
+/// The program has moved to the background, as daemons do: a forked copy of it with the
+/// breakpoint's trap runs on when a signal ends ferros, whether the program was attached to or
+/// launched (issue #1470).
+#[test]
+fn forked_children_survive_sigterm_and_sighup()
+{
+    run(|t| {
+        let fixture = fixture!("forked_child");
+        let location = format!("{}.rs:{}", fixture.name(), fixture.marker_line("in_hit_me"));
+        for (name, code) in SIGNALS {
+            for attach in [true, false] {
+                let what = format!("{name}, attach: {attach}");
+                let control = ControlDir::new();
+                let directory = control.path().to_str().expect("a UTF-8 path");
+                let args = ["outlive-gated", "daemon", directory];
+                // Kept until the end, as the session is: dropping it ends the program's copies.
+                let target = attach.then(|| t.spawn(&fixture, &args));
+                let mut session = match &target {
+                    Some(target) => JsonSession::attach(t.tag(), &["attach", "--json"], target.pid().raw()),
+                    None => JsonSession::launch(t.tag(), &fixture, &["launch", "--json"], &args),
+                };
+                session.send(&json!({"version": 1, "id": 1, "command": "break", "args": location}).to_string());
+                while !session.next_line().contains(r#""type":"breakpoint""#) {}
+                session.send(&json!({"version": 1, "id": 2, "command": "continue", "args": ""}).to_string());
+                while !session.next_line().contains("continued") {}
+                control.release("fork");
+                control.wait("forked");
+
+                signal(session.pid(), name);
+                let deadline = Instant::now() + TIMEOUT;
+                while !process_state(session.pid()).starts_with('Z') {
+                    assert!(Instant::now() < deadline, "{what}: ferros did not exit");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                control.release("go");
+                while !control.path().join("ended-daemon").exists() {
+                    assert!(Instant::now() < deadline, "{what}: the child did not get past the breakpoint");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert_eq!(session.wait_exit().0.code(), Some(code), "{what}");
             }
         }
     });

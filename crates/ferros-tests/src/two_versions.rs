@@ -9,7 +9,7 @@ use crate::{Fixture, find_marker, scratch};
 
 /// The program's `main.rs`. The types of `old` it has
 /// for itself are `Made`, the future of `wait` and the second `Local`.
-const MAIN: &str = r#"use std::future::Future;
+const MAIN: &str = r"use std::future::Future;
 use std::hint::black_box;
 use std::pin::pin;
 use std::task::{Context, Waker};
@@ -43,7 +43,7 @@ fn main()
     let _ = pin!(old::wait(47)).poll(context);
     let _ = pin!(new::wait(7.5)).poll(context);
 }
-"#;
+";
 
 /// The `lib.rs` of a version. `FIELD` and `TYPE` are what its types hold.
 const LIBRARY: &str = r"use std::future::Future;
@@ -189,7 +189,11 @@ impl TwoVersions
         t.remove_on_cleanup(directory.clone());
         let directory = directory.canonicalize().expect("resolve the scratch directory");
         write(&directory.join("main.rs"), MAIN);
-        for (version, level, field, ty) in [("old", old, "int", "u32"), ("new", "2", "float", "f32")] {
+        for version in ["old", "new"] {
+            let (level, field, ty) = match version {
+                "old" => (old, "int", "u32"),
+                _ => ("2", "float", "f32"),
+            };
             let source = format!("{version}/lib.rs");
             let text = LIBRARY.replace("FIELD", field).replace("TYPE", ty);
             write(&directory.join(&source), &text);

@@ -776,7 +776,15 @@ fn an_argument_is_listed_once_in_each_crate_version()
     harness::run(|t| {
         let built = TwoVersions::build(t, "2");
         let breaks = ["old/lib.rs", "new/lib.rs"].map(|file| format!("break {}", built.location(file, "in_wait")));
-        let commands = [&breaks[0], &breaks[1], "continue", "locals", "continue", "locals", "quit"];
+        let commands = vec![
+            breaks[0].as_str(),
+            &breaks[1],
+            "continue",
+            "locals",
+            "continue",
+            "locals",
+            "quit",
+        ];
         let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &commands);
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         for argument in ["int: u32 = 47", "float: f32 = 7.5"] {

@@ -277,8 +277,8 @@ pub(in crate::values) fn mentions_local_item(mangled: &str) -> bool
     let rest = mangled.strip_prefix("_RNv").or_else(|| mangled.strip_prefix("_RNCNv"));
     // `Nv` is a path to a value: a function that encloses what follows it.
     rest.is_none_or(|rest| {
-        rest.match_indices("Nv")
-            .any(|(at, _)| rest[at + 2..].starts_with(['C', 'N', 'M', 'X', 'Y', 'I', 'B', 's']))
+        let mut after = rest.split("Nv").skip(1);
+        after.any(|path| path.starts_with(['C', 'N', 'M', 'X', 'Y', 'I', 'B', 's']))
     })
 }
 
@@ -287,19 +287,17 @@ pub(in crate::values) fn mentions_local_item(mangled: &str) -> bool
 fn crate_ids(name: &str) -> Option<HashMap<&str, &str>>
 {
     let mut crates = HashMap::new();
-    for (open, _) in name.match_indices('[') {
-        let before = &name[..open];
-        let start = before
-            .rfind(|c| !is_identifier(c))
-            .map_or(0, |at| at + before[at..].chars().next().map_or(1, char::len_utf8));
-        let Some((id, rest)) = name[open + 1..].split_once(']') else {
-            continue;
-        };
+    let mut rest = name;
+    while let Some((before, after)) = rest.split_once('[') {
+        rest = after;
+        let krate = last_identifier(before);
         // An array or slice type has no name before its bracket and no path after it.
-        if start == open || !rest.starts_with("::") || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            continue;
-        }
-        if crates.insert(&before[start..], id).is_some_and(|other| other != id) {
+        if let Some((id, path)) = after.split_once(']')
+            && !krate.is_empty()
+            && path.starts_with("::")
+            && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && crates.insert(krate, id).is_some_and(|other| other != id)
+        {
             return None;
         }
     }
@@ -309,13 +307,14 @@ fn crate_ids(name: &str) -> Option<HashMap<&str, &str>>
 /// The crates whose items the type name `name` mentions: the first segment of each path.
 fn crate_roots(name: &str) -> impl Iterator<Item = &str>
 {
-    name.match_indices("::").filter_map(|(end, _)| {
-        let before = &name[..end];
-        let start = before
-            .rfind(|c| !is_identifier(c))
-            .map_or(0, |at| at + before[at..].chars().next().map_or(1, char::len_utf8));
-        // A later segment follows `::`, and `{impl#0}` or `Vec<T>` ends in a bracket.
-        (start < end && !before[..start].ends_with("::")).then(|| &before[start..])
+    // What follows the last `::` starts no path.
+    let paths = name.rsplit_once("::").map(|(paths, _)| paths);
+    let pieces = paths.into_iter().flat_map(|paths| paths.split("::").enumerate());
+    pieces.filter_map(|(index, piece)| {
+        let segment = last_identifier(piece);
+        // A later segment of a path is all there is between two `::`, and `{impl#0}` or
+        // `Vec<T>` ends in a bracket.
+        (!segment.is_empty() && (index == 0 || segment.len() < piece.len())).then_some(segment)
     })
 }
 
@@ -326,9 +325,12 @@ pub(in crate::values) fn is_standard(name: &str) -> bool
     crate_roots(name).all(|root| matches!(root, "core" | "alloc" | "std"))
 }
 
-fn is_identifier(c: char) -> bool
+/// The identifier `text` ends with, or nothing.
+fn last_identifier(text: &str) -> &str
 {
-    c == '_' || c.is_alphanumeric()
+    text.rsplit(|c: char| c != '_' && !c.is_alphanumeric())
+        .next()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

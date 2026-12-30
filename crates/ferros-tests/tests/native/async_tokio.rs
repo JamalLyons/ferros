@@ -506,9 +506,11 @@ fn futures_of_one_name_are_read_with_their_own_layout()
             arguments.push((frames[0].state, argument.name.clone(), argument.summary.clone()));
         }
         arguments.sort_by(|a, b| a.1.cmp(&b.1));
-        let suspended = CoroutineState::Suspend(0);
-        let expected = [("narrow", "5"), ("wide", "ferros_fixture_async_tokio::spawn_twins::Wide(6)")]
-            .map(|(name, value)| (suspended, name.to_owned(), value.to_owned()));
+        let expected = |name: &str, value: &str| (CoroutineState::Suspend(0), name.to_owned(), value.to_owned());
+        let expected = vec![
+            expected("narrow", "5"),
+            expected("wide", "ferros_fixture_async_tokio::spawn_twins::Wide(6)"),
+        ];
         assert_eq!(arguments, expected, "{tasks:?}");
     });
 }

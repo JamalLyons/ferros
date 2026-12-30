@@ -15,8 +15,10 @@
 //! - The last run stepped it, and at that run's first event the thread was still where the
 //!   run found it. It has not executed the instruction, so the completion is the earlier
 //!   step's. An instruction that branches to itself completes there too: then the event is
-//!   returned, as it is when the registers cannot be read.
-//! - The last run stepped it, and the completion of that step was returned already.
+//!   returned, as it is when the registers cannot be read. (A jump through a register to
+//!   itself is not recognized. Alone it is stepped once more; no real program holds one.)
+//! - The last run stepped it, and the completion of that step was returned already. A backend
+//!   can answer a completion before it publishes it, and then has two for one run.
 //!
 //! The thread is looked at once, when the run's first event is taken and before anyone can
 //! act on it, so what is queued behind that event is judged by the run that made it, not by

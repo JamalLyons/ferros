@@ -71,7 +71,8 @@
 //!
 //! One case is left to the engine: when the later `resume` steps the same thread again, a
 //! backend whose stops are published late may report the earlier step's completion as the
-//! new one's. The thread has not run, so its pc is still the one it was resumed at.
+//! new one's. At the first event of that resume the thread has not run, so its pc is still
+//! the one it was resumed at.
 //!
 //! ## Thread identity
 //!

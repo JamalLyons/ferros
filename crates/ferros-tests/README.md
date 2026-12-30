@@ -855,6 +855,8 @@ control and real kernel exception messages:
   before the next command, between its drain and its resume, or once it runs. That command
   (`continue`, a run to a location, `next`, `step`, `stepi`, `finish`) must run to its own
   stop, and a breakpoint set where the interrupted step ended is hit at the next arrival.
+  When the backend swallowed the late completion itself, the completion of the next `stepi`,
+  published behind an interrupt, is still returned.
 - `single_step::event_batched_with_real_internal_step_is_reported_before_resume` uses a
   narrowly armed hook: once a real step exception arrives, it queues SIGUSR1 to a peer,
   temporarily balances that peer's one thread suspension, receives its real signal

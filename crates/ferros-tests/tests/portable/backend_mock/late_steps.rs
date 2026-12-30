@@ -397,7 +397,7 @@ fn a_real_completion_behind_another_stop_is_returned()
                 registers.pc = LINES[1];
                 session.write_registers_for(THREAD, &registers).expect("move the thread");
             }
-            assert_eq!(queued(&mut session), [STEPPED], "{case}");
+            assert_eq!(queued(&mut session), vec![STEPPED], "{case}");
             assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), Some(STEPPED), "{case}");
             assert_eq!(session.wait(Some(Duration::ZERO)).expect("drained"), None, "{case}");
         }
@@ -444,7 +444,7 @@ fn a_real_completion_behind_a_consumed_stop_is_reported()
         let _ = mock.take_calls();
         session.step_instruction(THREAD).expect("stepi");
         assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), Some(STEPPED), "{ran_on}");
-        assert_eq!(resumes(&mock), [ResumeRequest::step(THREAD)], "{ran_on}");
+        assert_eq!(resumes(&mock), vec![ResumeRequest::step(THREAD)], "{ran_on}");
     }
 }
 
@@ -607,11 +607,11 @@ fn a_settled_step_costs_no_reads()
     let (mock, mut session, _files) = program();
     interrupt_a_step(&mock, &mut session, "next", true);
     assert_eq!(session.wait(Some(Duration::ZERO)).expect("dropped"), None);
-    for (event, line) in [(STEPPED, 2), (STEPPED, 3)] {
-        mock.script(MockStop::new(event.clone()).set_pc(THREAD, LINES[line]));
+    for line in [2, 3] {
+        mock.script(MockStop::new(STEPPED).set_pc(THREAD, LINES[line]));
         session.step_instruction(THREAD).expect("stepi");
         let _ = mock.take_calls();
-        assert_eq!(session.wait(None).expect("wait"), Some(event));
+        assert_eq!(session.wait(None).expect("wait"), Some(STEPPED));
         assert!(!mock.take_calls().iter().any(read), "line {line}");
     }
 

@@ -37,7 +37,8 @@ pub(super) struct Passing
     pub(super) taken: u64,
     /// The last resume the backend started, without its signals, until a stop ends it.
     run: Option<ResumeRequest>,
-    /// The last pc read for a thread about to resume, until a resume starts. Kept rather
+    /// The last pc read for a thread about to resume, until a resume starts or registers are
+    /// written. Kept rather
     /// than read again, so passing signals adds no backend call to a step.
     pub(super) known_pc: Option<(ThreadId, Address)>,
     /// The thread `run` steps and its pc before the step, when it was known.
@@ -223,11 +224,9 @@ impl Session
             .into_iter()
             .filter(|(thread, signal)| request.signal_for(*thread) != Some(*signal))
             .collect();
-        // Good for this resume only: after a refusal the caller may write the registers.
         let mut stepping = self
             .passing
             .known_pc
-            .take()
             .filter(|(thread, _)| request.action_for(*thread) == ThreadAction::Step);
         // A late completion of this thread is told from this step's by the pc.
         if stepping.is_none()
@@ -242,6 +241,7 @@ impl Session
         self.backend.resume(&request)?;
         self.passing.waiting = keep;
         self.passing.stepping = stepping;
+        self.passing.known_pc = None;
         self.late_steps.run_started(&request, stepping.map(|(_, pc)| pc));
         request.signals.clear();
         request.raised.clear();

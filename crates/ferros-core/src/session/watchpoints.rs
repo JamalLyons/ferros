@@ -541,4 +541,23 @@ mod tests
         assert_eq!(session.wait(None).expect("wait"), Some(stepped));
         assert_eq!(mock.script_len(), 0, "the late completion was taken for the step");
     }
+    /// The pc before the step could not be read, so nothing tells a late completion from the
+    /// step's own: it is returned.
+    #[test]
+    fn a_completion_is_returned_when_the_pc_before_the_step_is_unknown()
+    {
+        const THREAD: ThreadId = ThreadId::new(1);
+        let mock = MockBackend::new().with_thread(THREAD, arm64_registers());
+        let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+        session.late_steps.abandon(THREAD);
+        let stepped = StopEvent::SingleStep { thread: THREAD };
+        mock.script(MockStop::new(stepped.clone()));
+        mock.fail_next(
+            crate::backend::mock::MockCallKind::ReadRegisters,
+            crate::backend::BackendError::NotFound("no registers".into()),
+        );
+        session.resume_backend(&ResumeRequest::step(THREAD)).expect("step");
+        assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("wait"), Some(stepped));
+    }
 }

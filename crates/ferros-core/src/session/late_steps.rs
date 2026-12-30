@@ -259,3 +259,73 @@ impl Session
         Ok(ran)
     }
 }
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    const THREAD: ThreadId = ThreadId::new(1);
+    const START: Address = Address::new(0x1000);
+    const STEPPED: StopEvent = StopEvent::SingleStep { thread: THREAD };
+    const SIGNAL: StopEvent = StopEvent::Signal {
+        thread: THREAD,
+        signal: 30,
+    };
+
+    /// A step of `THREAD` that `event` ended.
+    fn stepped(requested: bool, event: &StopEvent) -> LateSteps
+    {
+        let mut late = LateSteps::default();
+        late.run_started(&ResumeRequest::step(THREAD), Some(START));
+        late.stop_returned(Some((THREAD, Some(START))), requested, event);
+        late
+    }
+
+    /// The stop was consumed and another run started: the completion is late, unless the
+    /// caller waits for it.
+    #[test]
+    fn a_step_cut_by_a_consumed_stop_is_over_when_another_run_starts()
+    {
+        for requested in [false, true] {
+            for request in [ResumeRequest::continue_all(), ResumeRequest::step(THREAD)] {
+                let mut late = stepped(requested, &SIGNAL);
+                late.run_started(&request, Some(START));
+                assert_eq!(late.take(THREAD), !requested, "{request:?}");
+                assert!(!late.take(THREAD), "one completion per step");
+            }
+        }
+    }
+
+    #[test]
+    fn a_completed_step_owes_nothing()
+    {
+        for requested in [false, true] {
+            let mut late = stepped(requested, &STEPPED);
+            late.command_ended();
+            late.command_started();
+            assert!(!late.any());
+        }
+        // Its completion was queued behind the stop, and `wait` returned it.
+        let mut late = stepped(true, &SIGNAL);
+        late.command_ended();
+        late.stop_returned(None, false, &STEPPED);
+        late.command_started();
+        assert!(!late.any());
+    }
+
+    #[test]
+    fn an_exited_thread_owes_nothing()
+    {
+        let mut judged = stepped(true, &SIGNAL);
+        judged.command_ended();
+        let mut late = stepped(false, &SIGNAL);
+        late.command_ended();
+        for mut state in [stepped(false, &SIGNAL), judged, late] {
+            state.retain_threads(&[]);
+            state.command_ended();
+            state.command_started();
+            assert!(!state.any(), "{state:?}");
+        }
+    }
+}

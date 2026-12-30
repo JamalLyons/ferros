@@ -567,6 +567,62 @@ fn a_completion_late_within_next_does_not_end_it()
     assert_eq!(mock.script_len(), 0);
 }
 
+/// `step` into a function without line information, with the completion queued behind a stop
+/// the session consumes: it runs to the return address, once, and does not step on inside.
+#[test]
+fn step_runs_out_of_a_call_it_entered_behind_a_consumed_stop()
+{
+    let (mock, mut session, _files) = leftover(false);
+    // `bl` to `RETURN`
+    session
+        .write_memory(LINES[1], &0x9400_003F_u32.to_le_bytes())
+        .expect("a call on the second line");
+    let consumed = unmet_breakpoint(&mut session);
+    mock.script_simultaneous(vec![consumed, MockStop::new(STEPPED).set_pc(THREAD, RETURN)]);
+    mock.script(
+        MockStop::new(StopEvent::SingleStep { thread: PEER })
+            .set_pc(PEER, LINES[3] + 4)
+            .expect_resume(ResumeRequest::step(PEER)),
+    );
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: LINES[2],
+        })
+        .set_pc(THREAD, LINES[2])
+        .expect_resume(ResumeRequest::continue_all()),
+    );
+    session.step_into().expect("step");
+    assert_eq!(session.wait(None).expect("wait"), Some(STEPPED));
+    assert_eq!(session.read_registers_for(THREAD).expect("registers").pc, LINES[2]);
+    assert_eq!(mock.script_len(), 0);
+}
+
+/// What is left over costs nothing once it is settled: no register is read for a completion
+/// that was dropped before, or after the program ended.
+#[test]
+fn a_settled_step_costs_no_reads()
+{
+    let read = |call: &MockCall| matches!(call, MockCall::ReadRegisters(_));
+    let (mock, mut session, _files) = program();
+    interrupt_a_step(&mock, &mut session, "next", true);
+    assert_eq!(session.wait(Some(Duration::ZERO)).expect("dropped"), None);
+    for (event, line) in [(STEPPED, 2), (STEPPED, 3)] {
+        mock.script(MockStop::new(event.clone()).set_pc(THREAD, LINES[line]));
+        session.step_instruction(THREAD).expect("stepi");
+        let _ = mock.take_calls();
+        assert_eq!(session.wait(None).expect("wait"), Some(event));
+        assert!(!mock.take_calls().iter().any(read), "line {line}");
+    }
+
+    let (mock, mut session, _files) = leftover(false);
+    mock.script(MockStop::new(StopEvent::Exited { code: 3 }));
+    session.step_instruction(THREAD).expect("stepi");
+    let _ = mock.take_calls();
+    assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::Exited { code: 3 }));
+    assert!(!mock.take_calls().iter().any(read));
+}
+
 /// The backend can answer a completion before it publishes it, so the thread may have run its
 /// next step by then and raised a second one. One step is reported once.
 #[test]

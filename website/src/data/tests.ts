@@ -54,7 +54,7 @@ const areas: { label: string; match: RegExp }[] = [
       'native/single_step/[a-z_]+',
       'native/(?:stepping|breakpoints|conditional_breakpoints|live_breakpoints|source_breakpoints)',
       'native/(?:dlopen_breakpoints|shared_lib_breakpoints|non_local_exits|watchpoints|panics)',
-      'native/hardware_breakpoints',
+      'native/(?:hardware_breakpoints|parent_paths)',
     ),
   },
   { label: 'Async tasks', match: files('native/async_[a-z_]+') },

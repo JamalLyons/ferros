@@ -664,8 +664,10 @@ fn closeness(wanted: &[&str], absolute: bool, path: &str) -> Option<Closeness>
 }
 
 /// Keep, in every image of `images`, the closest matches of `query` over them all, which must be
-/// one file. Of the program's own files and dependency sources, only the program's own count
-/// (issue #772): a short suffix (`src/lib.rs`) also matches every dependency's file.
+/// one file. For a relative query, of the program's own files and dependency sources only the
+/// program's own count (issue #772): a short suffix (`src/lib.rs`) also matches every
+/// dependency's file. A full path names one file, so there a dependency source is never dropped
+/// in favor of another file.
 ///
 /// # Errors
 ///
@@ -690,7 +692,7 @@ pub(crate) fn only_one_file<'a>(
         found.next().is_none_or(|first| found.all(|other| first.is_same_file(other)))
     };
     let own = |found: &SourceMatch| !is_dependency_source(&found.path);
-    if !is_one_file(&images) && images.iter().any(|image| image.iter().any(own)) {
+    if !query.absolute && !is_one_file(&images) && images.iter().any(|image| image.iter().any(own)) {
         for image in &mut images {
             image.retain(own);
         }
@@ -2036,6 +2038,32 @@ mod tests
             assert_eq!(resolve_file(&files, query, &sources), unknown, "{query}");
         }
         assert_eq!(resolve_file(&through_link, &cur, &built), Ok(0));
+    }
+
+    /// Issue #1545: a full path is not a short suffix, so the program's own files do not win over
+    /// a dependency's there (issue #772). After a recorded dependency source is replaced by a link
+    /// to one of the program's files, its path means both.
+    #[test]
+    fn a_full_path_of_a_dependency_source_is_not_taken_by_the_programs_own_file()
+    {
+        let scratch = Scratch::new("own");
+        let directory = ".cargo/registry/src/index.crates.io-1/a-1.0.0/src";
+        scratch.file(directory, "x.rs");
+        scratch.file("own", "x.rs");
+        let (dependency, own) = (scratch.path(&format!("{directory}/x.rs")), scratch.path("own/x.rs"));
+        let sources = SourcePaths::default();
+        let files = index(&[&dependency, &own]);
+        assert_eq!(resolve_file(&files, &dependency, &sources), Ok(0));
+        scratch.link("own/x.rs", &format!("{directory}/x.rs"));
+        assert_eq!(
+            resolve_file(&files, &dependency, &sources),
+            Err(SourceLookupError::AmbiguousFile {
+                query: dependency.clone(),
+                candidates: vec![dependency, own.clone()],
+            })
+        );
+        assert_eq!(resolve_file(&files, &own, &sources), Ok(1));
+        assert_eq!(resolve_file(&files, "x.rs", &sources), Ok(1));
     }
 
     /// Issue #1545: a query with `..` has two texts, and two relative paths can match them

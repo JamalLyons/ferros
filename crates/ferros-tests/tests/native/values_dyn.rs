@@ -1,6 +1,7 @@
 //! Render trait objects from a stopped Rust program (issue #390).
 #![cfg(target_os = "macos")]
 
+use ferros_tests::two_versions::TwoVersions;
 use ferros_tests::{fixture, harness, transcript};
 
 #[test]
@@ -58,9 +59,24 @@ fn shared_trait_objects_print()
         ("generic_u16", "constant::{closure_env#0}<u16> { value: 29 }"),
         ("same_int", "same_named_closures::same::{closure_env#0} { int: 41 }"),
         ("same_float", "same_named_closures::same::{closure_env#0} { float: 2.5 }"),
-        // The symbol of a named type's method does not say which type of that name it is.
-        ("twin_int", "Arc(strong: 1, weak: 0) dyn { DATA }"),
-        ("twin_float", "Arc(strong: 1, weak: 0) dyn { DATA }"),
+        ("twin_int", "Arc(strong: 1, weak: 0) same_named_structs::Twin { int: 42 }"),
+        (
+            "twin_float",
+            "Arc(strong: 1, weak: 0) same_named_structs::Twin { float: 3.5 }",
+        ),
+        // Its symbol leaves out the type parameter that has a default (issue #1502).
+        (
+            "ref_vec",
+            "alloc::vec::Vec<i32, alloc::alloc::Global> = [1, 2] (len: 2, capacity: 2)",
+        ),
+        (
+            "box_vec",
+            "alloc::vec::Vec<i32, alloc::alloc::Global> = [3] (len: 1, capacity: 1)",
+        ),
+        (
+            "rc_vec",
+            "Rc(strong: 1, weak: 0) alloc::vec::Vec<i32, alloc::alloc::Global> = [4, 5] (len: 2, capacity: 2)",
+        ),
         ("arc_single", "Arc(strong: 1, weak: 1) Square { side: 10 }"),
         ("arc_multi", "Arc(strong: 1, weak: 0) Square { side: 11 }"),
         ("arc_callback", "Arc(strong: 1, weak: 0) main::{closure_env#4} { base: 20 }"),
@@ -95,15 +111,73 @@ fn shared_trait_objects_print()
                 .find_map(|line| line.strip_prefix(&prefix)?.split_once(" = ").map(|(_, value)| value))
                 .unwrap_or_else(|| panic!("missing {name} in:\n{}", run.stdout));
             let inferred = value.strip_suffix(" (type inferred from vtable methods)");
-            let has_type = !expected.contains("dangling") && !expected.contains("DATA");
-            assert_eq!(inferred.is_some(), has_type, "{name}:\n{}", run.stdout);
-            let value = inferred.unwrap_or(value);
-            let value = match value.split_once("dyn { data: 0x") {
-                Some((counts, _)) => format!("{counts}dyn {{ DATA }}"),
-                None => value.to_owned(),
-            };
-            let value = value.replace("ferros_fixture_values_dyn::", "");
+            assert_eq!(inferred.is_some(), !expected.contains("dangling"), "{name}:\n{}", run.stdout);
+            let value = inferred.unwrap_or(value).replace("ferros_fixture_values_dyn::", "");
             assert_eq!(value, expected, "{name}:\n{}", run.stdout);
+        }
+    });
+}
+
+/// Two versions of a crate have types of one name and size, and only the debug info of one
+/// describes them (issue #1505): the other's values never print as this one's.
+#[test]
+fn a_type_of_another_crate_version_is_not_taken()
+{
+    const OLD: &[(&str, &str)] = &[
+        ("old_ref", "Q { int: 41 }"),
+        ("old_box", "Q { int: 41 }"),
+        ("old_rc", "Rc(strong: 1, weak: 0) Q { int: 42 }"),
+        ("old_arc", "Arc(strong: 1, weak: 1) Q { int: 43 }"),
+        ("old_weak", "Weak(strong: 1, weak: 1) Q { int: 43 }"),
+        ("old_default", "D { int: 44 }"),
+        ("old_future", "later::{async_fn_env#0} = Unresumed { int: 45 }"),
+    ];
+    const NEW: &[(&str, &str)] = &[
+        ("new_ref", "Q { float: 1.5 }"),
+        ("new_box", "Q { float: 1.5 }"),
+        ("new_rc", "Rc(strong: 1, weak: 0) Q { float: 2.5 }"),
+        ("new_arc", "Arc(strong: 1, weak: 1) Q { float: 3.5 }"),
+        ("new_weak", "Weak(strong: 1, weak: 1) Q { float: 3.5 }"),
+        ("new_default", "D { float: 4.5 }"),
+        ("new_future", "later::{async_fn_env#0} = Unresumed { float: 5.5 }"),
+        // The program describes this type of `old`, and its `Box::new` names the crate.
+        ("made_old", "Made { int: 46 }"),
+        ("made_new", "Made { float: 6.5 }"),
+    ];
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        for level in ["1", "line-tables-only", "2"] {
+            let built = TwoVersions::build(t, level);
+            let break_at = format!("break {}", built.location("main.rs", "made"));
+            let prints: Vec<_> = OLD.iter().chain(NEW).map(|(name, _)| format!("print {name}")).collect();
+            let mut commands = vec![break_at.as_str(), "continue"];
+            commands.extend(prints.iter().map(String::as_str));
+            commands.push("quit");
+            let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &commands).without_value_handles();
+            assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
+            let printed = |name: &str| {
+                let prefix = format!("{name}: ");
+                run.stdout
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&prefix)?.split_once(" = ").map(|(_, value)| value))
+                    .unwrap_or_else(|| panic!("missing {name} in:\n{}", run.stdout))
+                    .replace("quiet::", "")
+            };
+            for &(name, expected) in OLD {
+                let value = printed(name);
+                if level == "2" {
+                    assert_eq!(value, format!("{expected} (type inferred from vtable methods)"), "{name}");
+                } else {
+                    // The counts are known, the type is not.
+                    let counts = expected.find(") ").map_or("", |end| &expected[..end + 2]);
+                    let start = format!("{counts}dyn {{ data: 0x");
+                    assert!(value.starts_with(&start), "debuginfo={level}: {name} = {value}");
+                }
+            }
+            for &(name, expected) in NEW {
+                let expected = format!("{expected} (type inferred from vtable methods)");
+                assert_eq!(printed(name), expected, "debuginfo={level}: {name}");
+            }
         }
     });
 }

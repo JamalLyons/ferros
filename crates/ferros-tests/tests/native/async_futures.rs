@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use ferros_core::values::{ChildKind, FormatOptions, Path, ValueChildren, ValueNode, Variable};
 use ferros_core::{AsyncFrame, AsyncFrameVariables, CoroutineState, DebuggerError, Session, StopEvent};
-use ferros_tests::{fixture, harness};
+use ferros_tests::two_versions::TwoVersions;
+use ferros_tests::{fixture, harness, transcript};
 
 const FIXTURE: &str = "ferros_fixture_async_futures";
 const INFERRED: &str = " (type inferred from vtable methods)";
@@ -763,5 +764,24 @@ fn an_async_chain_continues_into_a_dyn_future_another_image_defines()
             read.awaitee.as_ref().map(|awaitee| awaitee.summary.as_str()),
             Some("async_dylib::YieldOnce { yielded: true }")
         );
+    });
+}
+
+/// Two versions of a crate have an `async fn` of one name with different arguments: each
+/// one's frame shows its argument once, by its own coroutine (issue #1505).
+#[test]
+fn an_argument_is_listed_once_in_each_crate_version()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let built = TwoVersions::build(t, "2");
+        let breaks = ["old/lib.rs", "new/lib.rs"].map(|file| format!("break {}", built.location(file, "in_wait")));
+        let commands = [&breaks[0], &breaks[1], "continue", "locals", "continue", "locals", "quit"];
+        let run = transcript::launch_batch(&t.tag(), &built.fixture, &[], &commands);
+        assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
+        for argument in ["int: u32 = 47", "float: f32 = 7.5"] {
+            let shown = run.stdout.lines().filter(|line| line.contains(argument)).count();
+            assert_eq!(shown, 1, "{argument}:\n{}", run.stdout);
+        }
     });
 }

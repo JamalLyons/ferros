@@ -66,12 +66,12 @@ Questions are welcome on [Discord](https://discord.gg/THJnqmUSuC).
 
 ## Running programs
 
-- **`SIGKILL` (`kill -9`) of Ferros ends the program it was debugging**, even one it only attached to ([Ending the session](/docs/processes/#ending-the-session)).
+- **`SIGKILL` (`kill -9`) of Ferros ends the program it was debugging**, even one it only attached to. A child the program forked while a breakpoint was set dies when it reaches that place ([Ending the session](/docs/processes/#ending-the-session)).
 - **`continue` does not pass `SIGINT` or `SIGTSTP` on**, so the program's handler does not run. `handle SIGINT pass` delivers it ([Signals](/docs/processes/#signals)).
 - **The program's `SIGSEGV`, `SIGBUS`, `SIGILL` and `SIGFPE` handlers do not run** for a crash that Ferros stops at, and its `SIGTRAP` handler does not run for a trap instruction of its own ([Crashes](/docs/processes/#crashes)).
 - **An `exec` from a second thread can rarely end in an `address ... is not mapped` error** instead of a stop. Seen once, on a CI runner ([#1550](https://github.com/JamalLyons/ferros/issues/1550)).
 - **Children are not followed.** They run without the debugger ([Processes](/docs/processes/#child-processes)).
-- **A forked child can die after the session ends** if it then reaches a place where a breakpoint was set when it was forked ([#1470](https://github.com/JamalLyons/ferros/issues/1470)).
+- **A few forked children can die after the session ends**, when they reach a place where a breakpoint was set when they were forked: one that changed to another user, one that another debugger has attached to, and those left after 3 seconds when there are hundreds ([Processes](/docs/processes/#child-processes)).
 
 ## Not available
 

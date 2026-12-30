@@ -148,7 +148,7 @@ pub(super) struct ExceptionLoop
     pub(super) events: mpsc::Sender<LoopEvent>,
     pub(super) faults: ReplyFaultInjector,
     // The debuggee's own exception ports, for children that inherited the backend's.
-    saved_ports: Arc<SavedExceptionPorts>,
+    pub(super) saved_ports: Arc<SavedExceptionPorts>,
     // What is still to come of the last `exec` (`exec.rs`).
     pub(super) exec_trap: ExecTrap,
     pub(super) deferred: std::collections::VecDeque<(HeldException, StopEvent)>,
@@ -249,8 +249,10 @@ impl ExceptionLoop
             }
             Ok(ExceptionLoopCommand::Shutdown) | Err(mpsc::TryRecvError::Disconnected) => {
                 release_held_exceptions(&mut lock_shared(&self.shared));
-                let state = lock_shared(&self.shared);
-                reply_to_queued_exceptions(self.exception_port, |request| self.release_child(request, &state));
+                let mut state = lock_shared(&self.shared);
+                reply_to_queued_exceptions(self.exception_port, self.pid, |request| {
+                    self.release_child(request, &mut state)
+                });
                 CommandAction::Shutdown
             }
             Err(mpsc::TryRecvError::Empty) => CommandAction::None,
@@ -264,7 +266,7 @@ impl ExceptionLoop
         self.release_child(request, state) || reply_to_requeued_signal(request, state, self.pid, &self.events, &self.faults)
     }
 
-    fn release_child(&self, request: &MachExceptionRaiseRequest, state: &ExceptionSharedState) -> bool
+    fn release_child(&self, request: &MachExceptionRaiseRequest, state: &mut ExceptionSharedState) -> bool
     {
         release_child(request, self.task, self.pid, state, &self.saved_ports, self.exception_port)
     }

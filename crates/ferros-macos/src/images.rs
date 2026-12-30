@@ -948,6 +948,24 @@ pub(crate) fn image_load_notifier(task: mach_port_t, pid: ProcessId) -> Result<O
     Ok(main_entry_address(task, pid).map(ImageLoadNotifier::Bootstrap))
 }
 
+/// Where the main executable of `task`, the process `pid`, is loaded, found without the dyld
+/// list, which a program that is just starting does not have yet.
+pub(crate) fn executable_address(task: mach_port_t, pid: libc::pid_t) -> Option<u64>
+{
+    /// The executable is among the first regions; more are looked at only when it is not.
+    const MOST_REGIONS: usize = 1000;
+
+    let mut next = 0;
+    for _ in 0..MOST_REGIONS {
+        let (start, end) = crate::fork_family::region_from(pid, next)?;
+        if is_executable_header(task, Address::from(start)) {
+            return Some(start);
+        }
+        next = end;
+    }
+    None
+}
+
 /// The main executable's `LC_MAIN` entry point address in `task`, if readable.
 fn main_entry_address(task: mach_port_t, pid: ProcessId) -> Option<Address>
 {

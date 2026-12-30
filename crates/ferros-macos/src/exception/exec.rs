@@ -13,9 +13,8 @@
 //! old port until `wait` returns the event, so a call made for the old program fails
 //! instead of reaching the new one.
 //!
-//! The instructions under the old program's traps are forgotten too. A child forked from it
-//! that is still running and reaches one afterwards ends with `SIGTRAP`, as one that outlives
-//! the session does (#1470).
+//! The instructions under the old program's traps are forgotten too, so the children forked
+//! from it that still have those traps are let go first (#1470, see `children.rs`).
 //!
 //! A program that blocked `SIGTRAP` keeps it blocked across `exec`: the new program runs on
 //! and may send nothing for long. When the exit watcher sees an `exec` that no message
@@ -220,7 +219,10 @@ impl ExceptionLoop
         }
         thaw_threads(&mut self.frozen);
         self.retry = SuspendRetry::default();
+        release_children(state, &self.saved_ports, self.exception_port, children_deadline());
         state.forget_task();
+        state.family =
+            crate::fork_family::ForkFamily::start(self.pid, crate::images::executable_address(new_task.port(), self.pid));
         self.task = new_task.port();
         self.architecture = crate::task::process_architecture(self.pid).unwrap_or(self.architecture);
         // Held until the resume after the stop: the backend may be stopped already, at a

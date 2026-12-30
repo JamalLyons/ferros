@@ -142,7 +142,14 @@ A signal that arrives while its thread runs a single instruction, as in `stepi` 
 
 Ferros debugs the one process you launched or attached to. A child it starts runs without the debugger, whether through `fork`, `std::process::Command` or a `pre_exec` closure: it does not stop at your breakpoints, a crash in it is not a stop of your program, and it ends with its own exit status. Your breakpoints stay set in the parent.
 
-A forked child that is still running when the session ends is the exception: if it then reaches a place where a breakpoint was set when it was forked, macOS ends it with `SIGTRAP` ([#1470](https://github.com/JamalLyons/ferros/issues/1470)). Programs that move to the background this way are affected.
+A forked child can also outlive your program or the session, as when a program moves to the background. When the session ends, Ferros removes its breakpoints from every such child, and the child runs on. This takes about 10 ms for each child that is still running, and a detached program does not wait for it.
+
+Some children keep the breakpoints, and end with `SIGTRAP` if they reach a place where one was set when they were forked:
+
+- all of them after `SIGKILL` of Ferros
+- those left after 3 seconds, when there are hundreds
+- a child that has changed to another user
+- a child that another debugger has attached to before it reached a breakpoint. Ferros does not touch it, because it cannot tell its own breakpoints from the other debugger's.
 
 ### Programs that call `exec`
 
@@ -200,7 +207,7 @@ Ending Ferros itself does the same as `quit`: on `SIGTERM` or `SIGHUP`, and when
 The [MCP server](/docs/agents/) follows the same rule: when `ferros-mcp` is ended by `SIGTERM`, the session it opened ends as at `quit`, so an attached process keeps running and a launched program is killed.
 
 <Aside type="caution">
-`SIGKILL` (`kill -9`) of Ferros cannot be handled, and macOS ends the program Ferros was debugging, even one it only attached to. Use a plain `kill <pid>` to stop Ferros.
+`SIGKILL` (`kill -9`) of Ferros cannot be handled, and macOS ends the program Ferros was debugging, even one it only attached to. Children it forked can die later, at a place where a breakpoint was set. Use a plain `kill <pid>` to stop Ferros.
 </Aside>
 
 ## How commands are read

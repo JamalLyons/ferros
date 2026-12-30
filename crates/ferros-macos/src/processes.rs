@@ -42,7 +42,10 @@ const P_SYSTEM: i32 = 0x0000_0200;
 /// `P_TRACED` (`<sys/proc.h>`): already being traced by a debugger.
 const P_TRACED: i32 = 0x0000_0800;
 /// `PROC_FLAG_TRACED` (`<sys/proc_info.h>`): [`P_TRACED`] as `proc_pidinfo` reports it.
-const PROC_FLAG_TRACED: u32 = 2;
+pub(crate) const PROC_FLAG_TRACED: u32 = 2;
+/// `PROC_FLAG_EXEC` (`<sys/proc_info.h>`): the process has replaced its program since it was
+/// forked. `posix_spawn` counts as well.
+pub(crate) const PROC_FLAG_EXEC: u32 = 0x4000;
 /// `P_TRANSLATED` (`<sys/proc.h>`): running under Rosetta 2 (x86-64 on arm64).
 const P_TRANSLATED: i32 = 0x0002_0000;
 
@@ -303,7 +306,7 @@ fn read_kinfo_procs() -> io::Result<Vec<u8>>
 
 /// Owner, parent and flags of one process, from the one `proc_pidinfo` flavor the kernel
 /// answers for every user's processes. `None` when the process is gone.
-fn short_info(pid: u32) -> Option<libc::proc_bsdshortinfo>
+pub(crate) fn short_info(pid: u32) -> Option<libc::proc_bsdshortinfo>
 {
     let raw = libc::pid_t::try_from(pid).ok()?;
     let mut info = MaybeUninit::<libc::proc_bsdshortinfo>::zeroed();

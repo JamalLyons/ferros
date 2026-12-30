@@ -551,7 +551,7 @@ impl MacOSBackend
         if expire_wait {
             self.send_detach_sigcont();
         }
-        let restored = self.stop_exception_handler(true);
+        let restored = self.stop_exception_loop(true);
         self.release_suspends();
         let mut stop_unconfirmed = Ok(());
         if leave_stopped && !self.traced {
@@ -620,6 +620,16 @@ impl MacOSBackend
                 });
             }
         }
+        // Only now, as it can take a while: if the debugger is ended meanwhile, the released
+        // process runs already, or is stopped as asked. Its instructions and exception ports
+        // are its own again, so what it forks from here on is clean.
+        #[cfg(any(test, feature = "test-util"))]
+        self.pause_child_search();
+        if let Some(family) = &mut lock_shared(&self.exception_state).family {
+            family.let_root_go();
+        }
+        self.release_children();
+        self.close_exception_port();
         self.release_ports();
         let failures: Vec<_> = [birth, traced, replayed, fallback, restored, stop_unconfirmed]
             .into_iter()
@@ -630,6 +640,22 @@ impl MacOSBackend
             Ok(())
         } else {
             Err(BackendError::DetachCleanup(failures.join("; ")))
+        }
+    }
+
+    /// Wait at an armed [`pause_next_child_search`](Self::pause_next_child_search).
+    #[cfg(any(test, feature = "test-util"))]
+    fn pause_child_search(&self)
+    {
+        let pause = self
+            .child_search_pause
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(pause) = pause {
+            let (go_on, wait) = mpsc::channel();
+            let _ = pause.send(go_on);
+            let _ = wait.recv_timeout(Duration::from_secs(5));
         }
     }
 

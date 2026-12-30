@@ -11,6 +11,7 @@ Open first: `src/lib.rs` (`new_session` pairs `MachOFormat` with `MacOSBackend`;
 - `birth/`: holds threads born during a resume (pthread entry traps). `mod.rs`: `BirthPolicy`, trap patches, `stp` emulation; `sites.rs`: trap site resolution and the `libsystem_pthread` slice and `LC_UUID`/`LC_MAIN` parsing; `tests.rs`: unit tests.
 - `memory/`: `mod.rs`: `read_memory`/`read_memory_into` (`mach_vm_read_overwrite`) and writes (`vm_write`, rollback, cache flush); `cache.rs`: `MemoryCache`; `protect.rs`: `MemoryProtectionGuard`, `mach_vm_protect`; `regions.rs`: `get_memory_regions` and region checks; `stack.rs`: whether a bad access is a stack overflow; `tests.rs`: unit tests.
 - `images.rs`: `Backend::images`, the dyld image list.
+- `fork_family.rs`: finds the forked copies of a process among all processes.
 - `macho/`: `MachOFormat`, the `ObjectFormat` implementor. `image.rs`: segment layout and slices; `symtab.rs`: `LC_SYMTAB` names; `debuginfo.rs`: DWARF discovery (embedded, `.dSYM`, cache, `dsymutil`); `object_record.rs`: object-file state kept in a cache entry; `compact_unwind.rs`: `__unwind_info`; `fuzz.rs`: `cargo-fuzz` checks and corpus replay (`cfg(any(test, fuzzing))`); `tests.rs`: through a `Session` on the mock backend.
 - `runtime.rs`: `MacOSRuntime` (libunwind, `__longjmp`, `_sigtramp` frame, `pthread_mutex_t` lock state).
 - `registers/`: thread-state access (`arm64.rs`, `debug.rs` for single-step, watchpoint and hardware breakpoint debug state).

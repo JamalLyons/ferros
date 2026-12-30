@@ -75,7 +75,7 @@ release_file() {
 new_repo check
 frag 5.added.md 'pr: 5' 'closes: 3, 4' -- 'New `thing`.'
 frag my-fix.fixed.md -- 'Fixed a crash.' 'Second line.'
-cl check >/dev/null || fail "good fragments rejected"
+[ "$(cl check)" = "changelog: 2 fragment(s) ok" ] || fail "good fragments: $(cl check 2>&1)"
 for bad in "6.feature.md:x" "6.md:x" "6.added.txt:x" "6 x.added.md:x" "7.added.md:# Heading" "8.added.md:- bullet" "9.added.md:" \
     "10.added.md:Old style ([#10]($U/issues/10))." "11.added.md:Old style ([#11](x))"; do
     name=${bad%%:*}

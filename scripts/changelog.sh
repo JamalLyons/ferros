@@ -136,9 +136,9 @@ check_one() {
             ;;
     esac
     check_header "$1" "pr closes part-of" || return 1
-    n=$(field "$1" pr | sed 's/[[:space:]]//g')
-    if [ -n "$n" ] && is_issue_of "$1" "$n"; then
-        echo "$1: 'pr: $n' is also listed as an issue; a number is one or the other" >&2
+    own_pr=$(field "$1" pr | sed 's/[[:space:]]//g')
+    if [ -n "$own_pr" ] && is_issue_of "$1" "$own_pr"; then
+        echo "$1: 'pr: $own_pr' is also listed as an issue; a number is one or the other" >&2
         return 1
     fi
     text=$(body "$1")

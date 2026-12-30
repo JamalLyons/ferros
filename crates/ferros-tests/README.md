@@ -857,6 +857,15 @@ control and real kernel exception messages:
   stop, and a breakpoint set where the interrupted step ended is hit at the next arrival.
   When the backend swallowed the late completion itself, the completion of the next `stepi`,
   published behind an interrupt, is still returned.
+- `single_step::arrival::` (#1515) interrupts the step that brings a thread to a software or
+  hardware breakpoint, before the trap there runs. The next command (`continue`, `next`,
+  `step`, `stepi`, `finish`) must report the hit once, and the `continue` after it must reach
+  the next breakpoint. On an empty loop, one instruction that branches to itself, every
+  second `stepi` must hit the breakpoint again, and `finish` must report a breakpoint at its
+  return address. `every_call_is_hit_once_while_another_breakpoint_is_edited` forces
+  nothing: four threads of `hot_loop` count their own calls after the breakpoint while the
+  program is interrupted and another breakpoint edited, so each hit shows whether one was
+  missed or reported twice.
 - `single_step::event_batched_with_real_internal_step_is_reported_before_resume` uses a
   narrowly armed hook: once a real step exception arrives, it queues SIGUSR1 to a peer,
   temporarily balances that peer's one thread suspension, receives its real signal

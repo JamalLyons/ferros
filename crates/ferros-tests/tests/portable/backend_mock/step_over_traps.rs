@@ -190,7 +190,8 @@ fn wait_uses_the_remaining_timeout_after_a_stale_single_step()
     let started = Instant::now();
     assert_eq!(session.wait(Some(timeout)).expect("wait after interrupt"), None);
     let elapsed = started.elapsed();
-    let calls = mock.take_calls();
+    let mut calls = mock.take_calls();
+    calls.retain(|call| matches!(call, MockCall::Wait(_)));
     let [MockCall::Wait(Some(first)), MockCall::Wait(Some(second))] = calls.as_slice() else {
         panic!("expected two timed backend waits, got {calls:?}");
     };

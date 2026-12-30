@@ -5,6 +5,7 @@
 //! scripted, in-memory backend. They therefore need no `harness::run`, no fixtures and no
 //! debugger entitlement, and they are not limited to macOS.
 
+mod arrivals;
 mod build_ids;
 mod carried_signals;
 mod controller;

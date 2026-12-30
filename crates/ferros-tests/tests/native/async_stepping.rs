@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use ferros_core::{FormatOptions, Session, StepFilter, StopEvent};
+use ferros_core::{BreakpointLocation, FormatOptions, Session, StepFilter, StopEvent};
 use ferros_tests::fixture::Fixture;
 use ferros_tests::{fixture, harness};
 
@@ -93,6 +93,42 @@ fn next_over_pending_await_stops_on_next_line()
             current_function(&mut d)
         );
         assert!(d.address_traps().is_empty(), "continuation trap leaked");
+    });
+}
+
+/// Issue #1515: the user's breakpoint on the poll function, where `next` waits for the task to
+/// be polled again, is that breakpoint's hit, software or hardware.
+#[test]
+fn next_over_pending_await_reports_a_user_breakpoint_on_the_poll()
+{
+    harness::run(|t| {
+        for (hardware, met) in [(false, true), (true, true), (false, false), (true, false)] {
+            let case = format!("hardware: {hardware}, condition met: {met}");
+            let fixture = fixture!("async_stepping");
+            let mut d = t.launch_with_args(&fixture, &["next"]);
+            advance_to_initial_await(&mut d, &fixture, "next_before", "next_await");
+            let location = BreakpointLocation::Function(current_function(&mut d));
+            let id = if hardware {
+                d.set_hardware_breakpoint(location, None)
+            } else {
+                d.set_breakpoint(location)
+            }
+            .expect("breakpoint on the poll function");
+            if !met {
+                d.set_breakpoint_hit_condition(id, Some(ferros_core::HitCondition::Equal(9)))
+                    .expect("condition");
+            }
+            d.step_over().expect("next over pending .await");
+            let event = stop(&mut d);
+            if met {
+                assert!(matches!(event, StopEvent::Breakpoint { .. }), "{case}, got {event:?}");
+                assert_eq!(d.breakpoint_hit().expect("hit").id, id, "{case}");
+            } else {
+                assert!(matches!(event, StopEvent::SingleStep { .. }), "{case}, got {event:?}");
+                assert_eq!(current_line(&mut d), fixture.marker_line("next_after"), "{case}");
+            }
+            assert_eq!(d.breakpoint(id).expect("listed").hit_count, 1, "{case}");
+        }
     });
 }
 

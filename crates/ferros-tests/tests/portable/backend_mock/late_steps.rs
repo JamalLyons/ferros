@@ -17,7 +17,7 @@ use crate::backend_mock::stale_return_traps::PEER;
 const BASE: Address = Address::new(0x6_0000_0000);
 
 /// Lines 7 to 10 of `steps.rs`, one `nop` each.
-const LINES: [Address; 4] = [
+pub(crate) const LINES: [Address; 4] = [
     Address::new(0x6_0000_1000),
     Address::new(0x6_0000_1004),
     Address::new(0x6_0000_1008),
@@ -25,7 +25,7 @@ const LINES: [Address; 4] = [
 ];
 
 /// Where the function returns to: code without line information.
-const RETURN: Address = Address::new(0x6_0000_1100);
+pub(crate) const RETURN: Address = Address::new(0x6_0000_1100);
 
 const NOP: u32 = 0xD503_201F;
 
@@ -35,9 +35,9 @@ const CALL_FOURTH: u32 = 0x9400_0002;
 /// `b .`
 const BRANCH_TO_SELF: u32 = 0x1400_0000;
 
-const STEPPED: StopEvent = StopEvent::SingleStep { thread: THREAD };
+pub(crate) const STEPPED: StopEvent = StopEvent::SingleStep { thread: THREAD };
 
-const INTERRUPTED: StopEvent = StopEvent::Interrupted { thread: Some(THREAD) };
+pub(crate) const INTERRUPTED: StopEvent = StopEvent::Interrupted { thread: Some(THREAD) };
 
 const SIGNAL: StopEvent = StopEvent::Signal {
     thread: THREAD,
@@ -45,7 +45,7 @@ const SIGNAL: StopEvent = StopEvent::Signal {
 };
 
 /// A launched program with `THREAD` on the first line and `PEER` elsewhere.
-fn program() -> (MockBackend, Session, RemoveOnDrop)
+pub(crate) fn program() -> (MockBackend, Session, RemoveOnDrop)
 {
     let lines: Vec<(u64, &[Address])> = (7..).zip(LINES.chunks(1)).collect();
     let (path, mut code) = line_table_image("ferros-mock-steps", BASE, "steps.rs", &lines);
@@ -67,7 +67,8 @@ fn program() -> (MockBackend, Session, RemoveOnDrop)
         .with_thread(PEER, peer)
         .with_region(BASE, "r-x", code)
         .with_region(STACK, "rw-", stack)
-        .with_image(listed_image(&path, BASE, ImageRole::MainExecutable));
+        .with_image(listed_image(&path, BASE, ImageRole::MainExecutable))
+        .with_debug_slots(4);
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
     session.select_thread(THREAD).expect("select the stepping thread");
@@ -641,6 +642,30 @@ fn two_completions_of_one_run_report_one_step()
     mock.script(MockStop::new(INTERRUPTED).expect_resume(ResumeRequest::continue_all()));
     session.resume().expect("continue");
     assert_eq!(session.wait(None).expect("wait"), Some(INTERRUPTED));
+}
+
+/// The interrupt ends the step of a `continue` off a breakpoint, and the trap cannot be put
+/// back. The step was not the caller's, so its completion is dropped all the same.
+#[test]
+fn a_completion_behind_a_failed_rearm_is_dropped()
+{
+    let (mock, mut session, _files) = program();
+    session
+        .set_breakpoint(BreakpointLocation::Address(LINES[0]))
+        .expect("breakpoint");
+    mock.script_simultaneous(vec![
+        MockStop::new(INTERRUPTED)
+            .set_pc(THREAD, LINES[1])
+            .expect_resume(ResumeRequest::step(THREAD)),
+        MockStop::new(STEPPED),
+    ]);
+    // The second write puts the trap back; the first lifts it.
+    mock.fail_on_nth(MockCallKind::WriteMemory, 2, BackendError::NotFound("no memory".into()));
+    let resumed = session.resume();
+    if resumed.is_ok() {
+        session.wait(None).expect_err("the trap cannot be put back");
+    }
+    assert_eq!(session.wait(Some(Duration::ZERO)).expect("wait"), None);
 }
 
 /// A new process owes nothing for the old one's steps.

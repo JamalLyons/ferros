@@ -304,6 +304,10 @@ impl Session
         if self.judged_hit(thread, address).0.is_some() {
             return false;
         }
+        // The same for one that does not stop, until the thread has left the breakpoint.
+        if self.arrivals.is_counted(thread, address) {
+            return true;
+        }
         if self.panic_trap_enabled_at(address) {
             return false;
         }
@@ -340,6 +344,7 @@ impl Session
         }
         self.breakpoints.record_hit(address);
         self.record_logical_hit(address);
+        self.arrivals.count(thread, address);
         true
     }
 

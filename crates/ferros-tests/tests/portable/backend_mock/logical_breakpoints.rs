@@ -289,7 +289,13 @@ fn reenabling_breakpoint_at_pending_line_cleanup_site_keeps_it_armed()
         }
 
         // Resuming runs `retry_line_cleanup`: because the site was claimed, cleanup must
-        // leave the trap armed and enabled so the program traps when it reaches BREAKPOINT.
+        // leave the trap armed and enabled so the program traps when it reaches BREAKPOINT
+        // again. It starts there, so it is stepped over the trap first.
+        mock.script(
+            MockStop::new(StopEvent::SingleStep { thread: THREAD })
+                .set_pc(THREAD, BREAKPOINT + 4)
+                .expect_resume(ResumeRequest::step(THREAD)),
+        );
         mock.script(
             MockStop::new(StopEvent::Breakpoint {
                 thread: THREAD,

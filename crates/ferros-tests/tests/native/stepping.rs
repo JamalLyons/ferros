@@ -221,6 +221,52 @@ fn step_enters_a_closure_called_from_the_standard_library()
     });
 }
 
+/// Issue #1515: the user's breakpoint where `step` traps that closure, software or hardware, is
+/// that breakpoint's hit.
+#[test]
+fn step_reports_a_user_breakpoint_where_it_enters_a_closure()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        // How far the closure's trap is from the call, the same in every process.
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_map");
+        let call = d.read_registers().expect("registers").pc;
+        d.step_into().expect("step");
+        stop(&mut d);
+        let entered = d.read_registers().expect("registers").pc;
+        d.kill().expect("kill");
+        for (hardware, met) in [(false, true), (true, true), (false, false), (true, false)] {
+            let case = format!("hardware: {hardware}, condition met: {met}");
+            let mut d = t.launch(&fixture);
+            start(&mut d, &fixture, "call_map");
+            let now = d.read_registers().expect("registers").pc;
+            let at = ferros_core::Address::new(now.value() + entered.value() - call.value());
+            let location = BreakpointLocation::Address(at);
+            let id = if hardware {
+                d.set_hardware_breakpoint(location, None)
+            } else {
+                d.set_breakpoint(location)
+            }
+            .expect("breakpoint in the closure");
+            if !met {
+                d.set_breakpoint_hit_condition(id, Some(ferros_core::HitCondition::Equal(9)))
+                    .expect("condition");
+            }
+            let thread = thread_before_step(&d);
+            d.step_into().expect("step");
+            let expected = if met {
+                StopEvent::Breakpoint { thread, pc: at }
+            } else {
+                StopEvent::SingleStep { thread }
+            };
+            assert_eq!(stop(&mut d), expected, "{case}");
+            assert_eq!(d.read_registers().expect("registers").pc, at, "{case}");
+            assert_eq!(d.breakpoint(id).expect("listed").hit_count, 1, "{case}");
+        }
+    });
+}
+
 /// Issue #875: a standard-library call that calls no closure is still run over, though
 /// the function defines one.
 #[test]

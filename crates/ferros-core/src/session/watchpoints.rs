@@ -128,6 +128,12 @@ pub(super) struct Watches
 
 impl Watches
 {
+    /// Whether a thread is being stepped over a watched access.
+    pub(super) fn is_stepping(&self) -> bool
+    {
+        self.step.is_some()
+    }
+
     fn hardware(&self) -> Vec<HardwareWatchpoint>
     {
         self.entries
@@ -559,5 +565,86 @@ mod tests
         );
         session.resume_backend(&ResumeRequest::step(THREAD)).expect("step");
         assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("wait"), Some(stepped));
+    }
+    /// A step over a watched access in the middle of a step over the breakpoint at the same
+    /// instruction: cut short, it leaves the reported hit reported (#1515).
+    #[test]
+    fn a_watchpoint_step_cut_short_does_not_bring_a_reported_hit_back()
+    {
+        const THREAD: ThreadId = ThreadId::new(1);
+        const ACCESS: Address = Address::new(0x1000);
+        let mut registers = arm64_registers();
+        registers.pc = ACCESS - 4;
+        let mock = MockBackend::new()
+            .with_thread(THREAD, registers)
+            .with_region(ACCESS - 4, "r-x", vec![0; 32]);
+        let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+        session
+            .set_breakpoint(crate::BreakpointLocation::Address(ACCESS))
+            .expect("breakpoint");
+        let hit = StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: ACCESS,
+        };
+        mock.script(MockStop::new(hit.clone()).set_pc(THREAD, ACCESS));
+        session.resume().expect("continue");
+        assert_eq!(session.wait(None).expect("hit"), Some(hit));
+
+        let step = ResumeRequest::step(THREAD);
+        mock.script(
+            MockStop::new(StopEvent::Watchpoint {
+                thread: THREAD,
+                address: ACCESS,
+            })
+            .expect_resume(step.clone()),
+        );
+        mock.hold_scripted_stops(1);
+        session.resume().expect("step over the breakpoint");
+        // What `finish_watchpoint` does with the access, for a watchpoint no table lists.
+        session.backend_wait(None).expect("the watched access");
+        session.watches.step = Some(Step {
+            thread: THREAD,
+            id: WatchpointId(1),
+        });
+        let interrupted = StopEvent::Interrupted { thread: Some(THREAD) };
+        mock.script(MockStop::new(interrupted.clone()).expect_resume(step.clone()));
+        session.resume_backend(&step).expect("step over the access");
+        assert_eq!(session.wait(None).expect("cut"), Some(interrupted.clone()));
+
+        mock.script(
+            MockStop::new(StopEvent::SingleStep { thread: THREAD })
+                .set_pc(THREAD, ACCESS + 4)
+                .expect_resume(step),
+        );
+        mock.script(MockStop::new(interrupted.clone()).expect_resume(ResumeRequest::continue_all()));
+        session.resume().expect("continue");
+        assert_eq!(session.wait(None).expect("run on"), Some(interrupted));
+    }
+
+    /// The step over a watched access is not the caller's: when its stop fails to be handled,
+    /// its completion is dropped, not reported.
+    #[test]
+    fn a_completion_behind_a_failed_watchpoint_stop_is_dropped()
+    {
+        const THREAD: ThreadId = ThreadId::new(1);
+        let mock = MockBackend::new().with_thread(THREAD, arm64_registers());
+        let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+        session.watches.step = Some(Step {
+            thread: THREAD,
+            id: WatchpointId(1),
+        });
+        mock.script_simultaneous([
+            MockStop::new(StopEvent::Interrupted { thread: Some(THREAD) }),
+            MockStop::new(StopEvent::SingleStep { thread: THREAD }),
+        ]);
+        session.resume_backend(&ResumeRequest::step(THREAD)).expect("step");
+        session.late_steps.command_started();
+        let event = session.backend_wait(None).expect("wait").expect("the interrupt");
+        assert_eq!(event, StopEvent::Interrupted { thread: Some(THREAD) });
+        // As `wait` does after an error.
+        session.late_steps.command_ended();
+        assert_eq!(session.backend_wait(Some(std::time::Duration::ZERO)).expect("wait"), None);
     }
 }

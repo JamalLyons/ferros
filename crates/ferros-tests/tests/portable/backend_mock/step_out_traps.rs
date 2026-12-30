@@ -76,6 +76,177 @@ fn resume_retries_failed_step_out_hook_cleanup()
     assert!(session.address_traps().is_empty(), "no trap remains armed");
 }
 
+const EXIT_BASE: u64 = 0x2_0000_0000;
+
+const FIRST: ferros_core::Address = ferros_core::Address::new(EXIT_BASE + 0x400);
+
+const SECOND: ferros_core::Address = ferros_core::Address::new(EXIT_BASE + 0x404);
+
+/// A process in a frame that returns to `BREAKPOINT`, with an exit image of two entries, `FIRST`
+/// and `SECOND`, next to each other.
+fn two_exit_entries() -> (MockBackend, Session)
+{
+    use ferros_core::backend::{ImageRole, LoadedImage};
+    use ferros_core::objfile::mock::MockObjectImage;
+    use ferros_core::runtime::ExitSource;
+    use ferros_core::runtime::mock::MockRuntime;
+    use ferros_core::types::Address;
+
+    const SECOND_ENTRY: &str = "second_leaf";
+    let symbols = MockObjectImage::new(FIRST.value()..FIRST.value() + 16, EXIT_BASE + 0x1000, EXIT_BASE + 0x1100)
+        .with_symbol(FIRST.value(), EXIT_ENTRY)
+        .with_symbol(SECOND.value(), SECOND_ENTRY);
+    let mut image = symbols.header_bytes();
+    image.resize(0x1000, 0);
+    image.extend(symbols.table_bytes());
+    image.resize(0x1100, 0);
+    image.extend(symbols.name_bytes());
+    let mock = returning_to_breakpoint()
+        .with_region(Address::new(EXIT_BASE), "r-x", image)
+        .with_image(LoadedImage {
+            path: format!("/usr/lib/{EXIT_IMAGE}").into(),
+            load_address: Address::new(EXIT_BASE),
+            build_id: ferros_core::BuildIdentity::Unknown,
+            role: ImageRole::Library,
+        })
+        .with_debug_slots(4);
+    let runtime = MockRuntime::new()
+        .with_exit_source(ExitSource::named(EXIT_IMAGE, &[EXIT_ENTRY, SECOND_ENTRY]))
+        .into_shared();
+    let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared()).with_runtime(runtime);
+    session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+    (mock, session)
+}
+
+/// `finish` whose thread reaches the first exit entry.
+fn at_first_entry(mock: &MockBackend)
+{
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: FIRST,
+        })
+        .set_pc(THREAD, FIRST)
+        .expect_resume(step_out_continue()),
+    );
+}
+
+/// `finish` follows a non-local exit from one exit entry through another: the steps go over the
+/// second one's private trap and are no hit of it (#1515).
+#[test]
+fn step_out_follows_an_exit_through_a_second_entry()
+{
+    let (mock, mut session) = two_exit_entries();
+    at_first_entry(&mock);
+    mock.script(
+        MockStop::new(StopEvent::SingleStep { thread: THREAD })
+            .set_pc(THREAD, SECOND)
+            .expect_resume(ResumeRequest::step(THREAD)),
+    );
+    session.step_out().expect("finish");
+    let trap = arch::Arm64::TRAP_INSTRUCTION.to_vec();
+    assert_eq!(mock.peek_memory(SECOND, 4), Ok(trap.clone()));
+    while mock.script_len() > 0 {
+        assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("wait"), None);
+    }
+    assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("still leaving"), None);
+    assert_ne!(mock.peek_memory(SECOND, 4), Ok(trap), "stepped over, with its trap out");
+}
+
+/// The user's hardware breakpoint on an exit entry is hit, not taken for the private trap there.
+#[test]
+fn step_out_hits_a_hardware_breakpoint_on_an_exit_entry()
+{
+    for at in [FIRST, SECOND] {
+        let (mock, mut session) = two_exit_entries();
+        let id = session
+            .set_hardware_breakpoint(ferros_core::BreakpointLocation::Address(at), None)
+            .expect("hardware breakpoint");
+        at_first_entry(&mock);
+        let hit = StopEvent::Breakpoint { thread: THREAD, pc: at };
+        if at == SECOND {
+            let step = ResumeRequest::step(THREAD);
+            mock.script(
+                MockStop::new(StopEvent::SingleStep { thread: THREAD })
+                    .set_pc(THREAD, SECOND)
+                    .expect_resume(step),
+            );
+            session.step_out().expect("finish");
+            while mock.script_len() > 0 {
+                assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("wait"), None);
+            }
+            assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("wait"), None);
+            let trap = arch::Arm64::TRAP_INSTRUCTION.to_vec();
+            assert_eq!(mock.peek_memory(SECOND, 4), Ok(trap), "it runs into the breakpoint");
+            mock.script(MockStop::new(hit.clone()));
+        } else {
+            session.step_out().expect("finish");
+        }
+        assert_eq!(session.wait(None).expect("wait"), Some(hit), "{at}");
+        assert_eq!(session.breakpoint(id).expect("listed").hit_count, 1, "{at}");
+    }
+}
+
+/// With its condition not met, the user's breakpoint on an exit entry is counted once and the
+/// exit is followed to where it lands, as without the breakpoint.
+#[test]
+fn step_out_follows_an_exit_through_a_breakpoint_that_does_not_stop()
+{
+    for hardware in [false, true] {
+        for at in [FIRST, SECOND] {
+            let case = format!("{at}, hardware: {hardware}");
+            let (mock, mut session) = two_exit_entries();
+            let location = ferros_core::BreakpointLocation::Address(at);
+            let condition = Some(ferros_core::HitCondition::Equal(9));
+            let id = if hardware {
+                session.set_hardware_breakpoint(location, condition)
+            } else {
+                session.set_breakpoint_with_condition(location, condition)
+            }
+            .expect("breakpoint");
+            let mut landed = session.read_registers_for(THREAD).expect("registers");
+            landed.pc = BREAKPOINT + 4;
+            landed.sp = session.stack_trace(8).expect("stack")[1].sp;
+            let step = ResumeRequest::step(THREAD);
+            let stepped = StopEvent::SingleStep { thread: THREAD };
+            at_first_entry(&mock);
+            if at == SECOND {
+                mock.script(
+                    MockStop::new(stepped.clone())
+                        .set_pc(THREAD, SECOND)
+                        .expect_resume(step.clone()),
+                );
+                let hit = StopEvent::Breakpoint { thread: THREAD, pc: at };
+                let mut deeper = landed.clone();
+                deeper.pc = at;
+                deeper.sp = STACK - 0x40;
+                mock.script(
+                    MockStop::new(hit)
+                        .set_registers(THREAD, deeper.clone())
+                        .expect_resume(step.clone()),
+                );
+                // Out of the image, but not above where the exit began: still on the way.
+                deeper.pc = CALLEE + 0x20;
+                deeper.sp = STACK - 0x20;
+                mock.script(
+                    MockStop::new(stepped.clone())
+                        .set_registers(THREAD, deeper)
+                        .expect_resume(step.clone()),
+                );
+            }
+            mock.script(
+                MockStop::new(stepped.clone())
+                    .set_registers(THREAD, landed)
+                    .expect_resume(step),
+            );
+            session.step_out().expect("finish");
+            assert_eq!(session.wait(None).expect("wait"), Some(stepped), "{case}");
+            assert_eq!(session.breakpoint(id).expect("listed").hit_count, 1, "{case}");
+            assert_eq!(mock.script_len(), 0, "{case}");
+        }
+    }
+}
+
 fn step_out_with_failed_return_restore(mock: &MockBackend, queued: Option<MockStop>) -> Session
 {
     use ferros_core::DebuggerError;

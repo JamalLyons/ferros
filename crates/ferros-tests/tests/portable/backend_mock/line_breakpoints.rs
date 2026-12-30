@@ -13,7 +13,7 @@ use crate::backend_mock::helpers::*;
 /// A synthetic image in the neutral `MockObjectFormat` mapped at `base` (no slide), whose
 /// DWARF has one compile unit for `file` with a line table: each `(line, addresses)` is a
 /// row per address, in one sequence per address so a line can have several disjoint
-/// sites. Returns the file to remove and the mapped bytes.
+/// sites (consecutive instructions share one row and sequence). Returns the file to remove and the mapped bytes.
 pub(crate) fn line_table_image(
     prefix: &str,
     base: Address,
@@ -42,14 +42,14 @@ pub(crate) fn line_table_image(
     let directory = program.default_directory();
     let file_id = program.add_file(LineString::String(file.as_bytes().to_vec()), directory, None);
     for &(line, addresses) in lines {
-        for address in addresses {
-            program.begin_sequence(Some(WriteAddress::Constant(address.value())));
+        for addresses in addresses.chunk_by(|previous, next| *next == *previous + 4) {
+            program.begin_sequence(Some(WriteAddress::Constant(addresses[0].value())));
             let row = program.row();
             row.file = file_id;
             row.line = line;
             row.is_statement = true;
             program.generate_row();
-            program.end_sequence(4);
+            program.end_sequence(4 * addresses.len() as u64);
         }
     }
     let mut unit = DwarfUnit::new(encoding);

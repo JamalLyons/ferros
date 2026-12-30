@@ -168,10 +168,14 @@ impl Session
     /// delivered all the same. Use
     /// [`resume_with_signal`](Self::resume_with_signal) to pass held signals on.
     ///
-    /// Every thread whose pc is at an enabled software breakpoint is stepped over,
-    /// one at a time in thread-list order, before continuing all threads. This also
-    /// applies when the thread did not hit the breakpoint (for example a breakpoint
-    /// added at its pc), matching GDB. Disabled and removed breakpoints are skipped.
+    /// Every thread that has hit the enabled breakpoint at its pc is stepped over it, one
+    /// at a time in thread-list order, before continuing all threads. So is a thread at a
+    /// breakpoint that was added, or armed again, at its pc, or whose pc was written to
+    /// it, matching GDB: that is no hit. A thread that ran to the breakpoint and was stopped
+    /// there by something else (an interrupt, another thread's stop, the end of an
+    /// instruction step) has not hit it yet. It runs into the breakpoint, and the next
+    /// [`wait`](Self::wait) reports the hit. The same holds for every kind of step.
+    /// Disabled and removed breakpoints are skipped.
     /// `resume` performs these steps itself, waiting at most
     /// [`STEP_OVER_TIMEOUT`](super::STEP_OVER_TIMEOUT) for each, and then continues, so
     /// the program runs whether or not the caller calls [`wait`](Self::wait). A step that
@@ -306,7 +310,8 @@ impl Session
                     || self.image_load_hook.is_some()
                     || self.passing.any()
                     || self.removed_traps.any()
-                    || self.late_steps.any();
+                    || self.late_steps.any()
+                    || self.arrivals.any();
                 Ok(())
             }
             SessionState::NotStarted | SessionState::Exited => Err(DebuggerError::NotAttached),
@@ -518,6 +523,10 @@ impl Session
         self.sync_threads(event.thread());
         if matches!(event, StopEvent::Exec { .. }) {
             self.begin_replaced_program();
+        }
+        // Also a hit the session made up (a source step that ended at a breakpoint).
+        if let StopEvent::Breakpoint { thread, pc } = event {
+            self.arrivals.hit(thread, pc);
         }
         let event = match event {
             StopEvent::Breakpoint { thread, pc } if self.panic_trap_enabled_at(pc) => {

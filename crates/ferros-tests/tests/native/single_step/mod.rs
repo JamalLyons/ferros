@@ -8,6 +8,7 @@
 //! the backend *Stopped* or the process gone, so the session's drop works.
 #![cfg(target_os = "macos")]
 
+mod arrival;
 mod basic_step;
 mod birth_policy;
 mod helpers;

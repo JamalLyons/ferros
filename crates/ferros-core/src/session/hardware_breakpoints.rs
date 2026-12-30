@@ -108,7 +108,20 @@ impl Session
                 }));
             }
         }
-        self.program_hardware(wanted)
+        self.program_hardware(wanted.clone())?;
+        for address in wanted {
+            self.note_armed(address);
+        }
+        Ok(())
+    }
+
+    /// A trap or hardware breakpoint was put at `address`, before the table says so. With
+    /// another one already armed there, threads at the address did run into a breakpoint.
+    pub(super) fn note_armed(&mut self, address: Address)
+    {
+        if !self.armed_site_at(address) {
+            self.arrivals.armed(address);
+        }
     }
 
     /// Program the hardware breakpoints again from the logical breakpoints, after one was

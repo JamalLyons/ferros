@@ -161,7 +161,12 @@ impl Session
             return Ok(());
         };
         // An enabled logical breakpoint, panic trap, or image-load hook can claim the still-armed site while cleanup is pending.
-        if self.breakpoint_at(address).is_some() || self.is_panic_trap(address) || self.is_image_load_trap(address) {
+        // A hardware breakpoint there has no use for the trap.
+        let claimed = self
+            .logical
+            .iter()
+            .any(|breakpoint| breakpoint.enabled && !breakpoint.hardware && breakpoint.site_at(address).is_some());
+        if claimed || self.is_panic_trap(address) || self.is_image_load_trap(address) {
             return Ok(());
         }
         match owner {
@@ -226,28 +231,34 @@ impl Session
         result
     }
 
-    /// The exit image index whose private hook `event` hit, if it is a breakpoint stop of
-    /// any thread at one of the hooks.
-    pub(super) fn exit_hook_hit(&self, exits: &ExitHooks, event: &StopEvent) -> Result<Option<(ThreadId, usize)>>
+    /// The exit image index whose hook `event` hit, if it is a breakpoint stop of any thread
+    /// at one of the hooks. A hit of the user's breakpoint there is that breakpoint's if it
+    /// stops (`None`). One that does not is counted, and the exit is followed.
+    pub(super) fn exit_hook_hit(&mut self, exits: &ExitHooks, event: &StopEvent) -> Result<Option<(ThreadId, usize)>>
     {
         let StopEvent::Breakpoint { thread, pc } = *event else {
             return Ok(None);
         };
         let address = self.arch()?.pc_after_trap(pc);
-        if !exits.private_hook_at(address) {
+        let Some(hook) = exits.hooks.iter().find(|hook| hook.address == address) else {
+            return Ok(None);
+        };
+        let private = !matches!(hook.owner, SiteOwner::User) && !self.hardware_site_at(address);
+        let image = hook.image;
+        if !private && !self.swallow_breakpoint_hit(thread, address) {
             return Ok(None);
         }
-        Ok(exits
-            .hooks
-            .iter()
-            .find(|hook| hook.address == address)
-            .map(|hook| (thread, hook.image)))
+        Ok(Some((thread, image)))
     }
 
     /// Start following an exit of the hooks' thread, which is stopped at an entry of
     /// image `image`. The caller single-steps the thread.
     pub(super) fn begin_exit(&mut self, exits: &mut ExitHooks, image: usize) -> Result<()>
     {
+        // Another entry on the way out, with a breakpoint of the user's: no new exit.
+        if exits.leaving() {
+            return Ok(());
+        }
         let sp = self.backend.read_registers(exits.thread)?.sp;
         exits.leaving = Some(Leaving { sp, image, steps: 0 });
         Ok(())
@@ -273,6 +284,10 @@ impl Session
         }
         if leaving.steps < MAX_EXIT_STEPS {
             leaving.steps += 1;
+            // Another entry on the way out is no new exit: the steps go over its trap.
+            if exits.private_hook_at(registers.pc) && !self.hardware_site_at(registers.pc) {
+                self.arrivals.pass(exits.thread, registers.pc);
+            }
             return Ok(ExitStep::Stepping);
         }
         tracing::debug!("no landing within {MAX_EXIT_STEPS} instructions of a non-local exit");

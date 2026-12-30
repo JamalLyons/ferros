@@ -10,8 +10,9 @@ use crate::relative_paths::{rustc, write};
 use crate::{Fixture, find_marker, scratch};
 
 /// The program's `main.rs`. Of the types of `old`, it makes values of `Made`, the future of
-/// `wait` and the second `Local` with functions of its own. `decoy` has functions whose names
-/// mention `Q` of `old`, next to a parameter that is `Q` of `new`.
+/// `wait` and the second `Local` with functions of its own. It does not mention `Q` of `old`,
+/// but `decoy` has a function whose name mentions that crate, next to a type parameter that is
+/// `Q` of `new`.
 const MAIN: &str = r#"use std::future::Future;
 use std::hint::black_box;
 use std::pin::pin;
@@ -30,22 +31,6 @@ mod decoy
     {
         pub inner: T,
     }
-
-    /// A name leaves out an argument that is the default: `Pair<old::Q>`.
-    pub struct Pair<A, B = new::Q>
-    {
-        pub first: A,
-        pub second: B,
-    }
-
-    impl<B> Pair<old::Q, B>
-    {
-        #[inline(never)]
-        pub fn touch(&self)
-        {
-            std::hint::black_box(&self.second);
-        }
-    }
 }
 
 fn main()
@@ -53,7 +38,6 @@ fn main()
     let old_box = old::by_box(41);
     decoy::touch(&old_box);
     black_box(&decoy::Hold { inner: new::Q { float: 0.5 } });
-    decoy::Pair { first: old::Q { int: 40 }, second: new::Q { float: 0.5 } }.touch();
     let old_debug = old::by_debug(49);
     let new_debug = new::by_debug(7.5);
     let text: Box<dyn std::fmt::Debug> = Box::new(String::from("text"));

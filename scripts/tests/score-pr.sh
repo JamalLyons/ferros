@@ -155,6 +155,10 @@ score 'Closes #1
 expect empty-fail-then-pass-heading R6 review
 score "Closes #1. Adds a thing. All tests pass."
 expect no-failing-before-evidence R6 review
+score 'Closes #1. All tests pass. `just mutants` was not run.'
+expect mutants-not-run R6 review
+score 'Closes #1. `just mutants` has 0 missed mutants.'
+expect mutants-run R6 pass
 score "Closes #1. Returns an error if validation fails; otherwise passes the value through."
 expect fail-pass-not-evidence R6 review
 score "Closes #1. Fixes a crash when reading fails. We also cleaned up docs before merging."

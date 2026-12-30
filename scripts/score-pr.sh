@@ -330,7 +330,7 @@ awk '
     /^#/ { next }
     {
         low = tolower($0)
-        if (low ~ /just mutants/) { print; next }
+        if (low ~ /just mutants/ && low !~ /(not|never|n.t)( been)? run/) { print; next }
         n = split(low, sents, /\.[ \t]+/)
         for (i = 1; i <= n; i++) {
             s = sents[i]

@@ -25,7 +25,7 @@ A test named `area::name` runs on an Apple Silicon Mac with a clone of the repos
 just test-integration 'test(=area::name)'
 ```
 
-The `area` is the file of that name in [`crates/ferros-tests/tests/native/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests/tests/native).
+The `area` is the file or directory (such as `lifecycle/`) of that name in [`crates/ferros-tests/tests/native/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests/tests/native).
 
 ## The promises
 
@@ -35,7 +35,7 @@ In a dev build from Rust 1.92 to 1.101, the newest release Ferros was verified w
 
 Hole: behind a trait object, some of them print as two addresses instead, such as a `Vec<i32>` behind `dyn Debug` ([Trait objects](/docs/values/#trait-objects)).
 
-Checked by `values_std::print_shows_standard_library_values` and `values_release::std_values_follow_the_debuggee_release`. For other compilers, `just test-values oldest`, `just test-values middle` and `just test-values stable` run the value tests on programs built by each.
+Checked by `values_std::print_shows_standard_library_values` and `values_release::std_values_follow_the_debuggee_release`. The other types on that list are covered by the other `values_*` areas and `async_futures`; `just test-integration 'test(/^(values|async_futures)/)'` runs them all. For other compilers, `just test-values oldest`, `just test-values middle` and `just test-values stable` run the value tests on programs built by each.
 
 ### 2. A newer compiler is announced, and Ferros does not guess
 
@@ -46,7 +46,7 @@ Holes:
 - A trait object can print as the wrong type, with a wrong value, when two versions of a crate have a type of the same name and one version was built with less debug information ([#1505](https://github.com/JamalLyons/ferros/issues/1505)).
 - A newer standard library could change a layout in a way Ferros cannot detect. That is why it tells you.
 
-Checked by `values::unverified_compiler_is_announced` and `values_release::query_needs_a_layout_the_printers_know`.
+Checked by `values::unverified_compiler_is_announced`, and `values::pretty::shared::tests::an_unknown_shared_layout_says_so_and_has_no_length` in `ferros-core` (`just test`) for a layout Ferros does not know. `values_release::query_needs_a_layout_the_printers_know` checks the same for a compiler older than 1.92, only when run as `just test-values older`.
 
 ### 3. Ferros never ends a program it only attached to, unless you tell it to
 
@@ -71,7 +71,7 @@ Child processes, `fork` and `exec` work as without a debugger. The signals that 
 Holes, where the program's result can differ:
 
 - `SIGINT` and `SIGTSTP` are **not** passed on by `continue`, so the program's handler does not run. `handle SIGINT pass` delivers it.
-- A crash stops in Ferros, and the program's own `SIGSEGV` or `SIGBUS` handler does not run for it ([Crashes](/docs/processes/#crashes)).
+- A crash stops in Ferros, and the program's own `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGFPE` handler does not run for it. Nor does a `SIGTRAP` handler for a trap instruction of the program's own ([Crashes](/docs/processes/#crashes)).
 - `exec` of a program macOS protects, such as `/bin/sh` or `/usr/bin/env`, ends the debugged program with signal 5. Without a debugger it would run on ([#1477](https://github.com/JamalLyons/ferros/issues/1477)).
 - A forked child that outlives the session can die at an old breakpoint ([#1470](https://github.com/JamalLyons/ferros/issues/1470)).
 - Once, on a CI runner, an `exec` from a second thread ended in an error instead of a stop ([#1550](https://github.com/JamalLyons/ferros/issues/1550)).
@@ -124,7 +124,7 @@ Checked by `cli_json::edited_source_is_marked_stale`, `values::line_tables_only_
 
 A running session's log stays at or under 16 MiB. When a session starts, the oldest unused logs past 64 files or 128 MiB are removed. The debug information cache stays within 2 GiB, except for entries in use. Logs of running sessions are never removed, so many sessions at once can pass the total. Re-signed copies (`--resign`) and recorded traces (`FERROS_RECORD_TRACE`) have no limit; `ferros clean` removes the copies.
 
-Checked by `logging::tests::prune_logs_removes_oldest_unused_files_past_count_and_byte_limits` and `logging::tests::running_session_log_stays_under_its_size_limit_and_stays_held` in `ferros-utils`, and `prune_cache_evicts_least_recently_used_and_keeps_held_and_fresh_entries` in `ferros-macos` (`just test`).
+Checked by `logging::tests::prune_logs_removes_oldest_unused_files_past_count_and_byte_limits` and `logging::tests::running_session_log_stays_under_its_size_limit_and_stays_held` in `ferros-utils`, and `macho::debuginfo::tests::prune_cache_evicts_least_recently_used_and_keeps_held_and_fresh_entries` in `ferros-macos` (`just test`).
 
 ### 12. Shortened source paths, floats in registers, and older Tokio work
 

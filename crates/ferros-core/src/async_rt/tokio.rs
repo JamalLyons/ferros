@@ -1,8 +1,10 @@
 //! Stable Tokio 1.x tasks, read from target memory with the program's DWARF types.
 //!
 //! Every task of a Tokio runtime is on one intrusive list its scheduler owns: an
-//! `OwnedTasks` (multi-thread and current-thread schedulers, sharded into several lists)
-//! or a `LocalOwnedTasks` (a `LocalSet`). Each list links task headers
+//! `OwnedTasks` (multi-thread and current-thread schedulers) or a `LocalOwnedTasks` (a
+//! `LocalSet`). From Tokio 1.35 an `OwnedTasks` is sharded into several lists; before, it
+//! is one list, as a `LocalOwnedTasks` still is. Which of the two a program has is decided
+//! by the fields its debug information names, never by a version. Each list links task headers
 //! (`tokio::runtime::task::core::Header`) through pointers in the task's trailer, which
 //! sits `Vtable::trailer_offset` bytes after the header. The header holds the state word
 //! and the vtable; the vtable also gives where the task id is (`id_offset`) and the
@@ -17,7 +19,9 @@
 //! task's header.
 //!
 //! Only names and offsets from DWARF are used, never Tokio's source layout, so the reader
-//! follows any Tokio 1.x whose types it can find; nothing here needs `tokio_unstable`.
+//! follows any Tokio from [`OLDEST_TOKIO`] whose types it can find; nothing here needs
+//! `tokio_unstable`. A task before it has no id in its memory (`Vtable::id_offset`), so
+//! such a program gets a diagnostic naming that version, and no tasks.
 //! When Tokio was built with it, each task also gets where it was spawned
 //! (`super::tokio_unstable`).
 
@@ -36,9 +40,13 @@ use crate::values::pretty::coroutine_function;
 use crate::values::tree::{self, ChildKind, MAX_PAGE};
 use crate::values::types::{TypeId, TypeKind, TypeTable};
 
-/// Stable Tokio 1.x: multi-thread and current-thread runtimes and `LocalSet`s.
+/// Stable Tokio 1.23 and newer 1.x: multi-thread and current-thread runtimes and `LocalSet`s.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Tokio;
+
+/// The oldest Tokio whose tasks are read: the first whose task vtable says where the task
+/// id is (`Vtable::id_offset`).
+const OLDEST_TOKIO: &str = "1.23";
 
 const HEADER: &str = "tokio::runtime::task::core::Header";
 const VTABLE: &str = "tokio::runtime::task::raw::Vtable";
@@ -67,8 +75,10 @@ const MAX_DEPTH: u8 = 12;
 const MAX_TASKS: usize = 1 << 20;
 /// The most shards of an `OwnedTasks`.
 const MAX_SHARDS: u64 = 1 << 16;
-/// How many structs deep a member is looked for by name.
-const MEMBER_DEPTH: usize = 6;
+/// How many structs deep a member is looked for by name. The deepest is the `head` of the one
+/// list of Tokio 1.29 to 1.34, seven down: `OwnedTasks`, a `Mutex` in two wrappers and an
+/// `UnsafeCell`, the counted list in it, and the list in that.
+const MEMBER_DEPTH: usize = 8;
 
 /// Type prefixes the search for task lists does not enter: they hold no list, and some
 /// (drivers, the blocking pool, synchronization primitives) are large.
@@ -111,7 +121,15 @@ impl AsyncRuntime for Tokio
         let mut tasks = Vec::new();
         let mut unreadable = 0usize;
         let mut lists = 0usize;
+        let mut too_old = false;
         for image in &linked {
+            let Ok(types) = image.types() else {
+                continue;
+            };
+            if predates_oldest(types) {
+                too_old = true;
+                continue;
+            }
             let roots: Vec<Place> = stacks
                 .roots
                 .iter()
@@ -121,9 +139,6 @@ impl AsyncRuntime for Tokio
             if roots.is_empty() {
                 continue;
             }
-            let Ok(types) = image.types() else {
-                continue;
-            };
             let found = find_task_lists(target, image, roots);
             lists += found.len();
             let Some(layout) = Layout::read(types) else {
@@ -156,7 +171,11 @@ impl AsyncRuntime for Tokio
         }
         let mut seen = HashSet::new();
         tasks.retain(|task: &AsyncTask| seen.insert(task.address));
-        let diagnostic = if lists == 0 {
+        let diagnostic = if too_old {
+            Some(format!(
+                "the program links a Tokio older than {OLDEST_TOKIO}, the oldest version whose tasks Ferros can read"
+            ))
+        } else if lists == 0 {
             Some("Tokio is linked into the program, but no thread's stack holds a running Tokio runtime".to_owned())
         } else if unreadable > 0 {
             Some(format!("{unreadable} Tokio task list(s) could not be read in full"))
@@ -224,21 +243,10 @@ fn place_word(place: &Place, image: &BinaryImage) -> Option<u64>
 }
 
 // ---- Finding task lists ----
-/// Which kind of task list a value is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ListKind
-{
-    /// `OwnedTasks`: sharded lists.
-    Sharded,
-    /// `LocalOwnedTasks`: one list.
-    Local,
-}
-
-/// A task list in target memory.
+/// A task list in target memory: an `OwnedTasks` or a `LocalOwnedTasks`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TaskList
 {
-    kind: ListKind,
     address: Address,
     ty: TypeId,
 }
@@ -276,18 +284,11 @@ fn search(roots: Vec<Place>, formatter: &mut ValueFormatter<'_>) -> Vec<TaskList
             continue;
         }
         let name = ty.name.as_deref().unwrap_or_default();
-        let kind = if name.starts_with(OWNED_TASKS) {
-            Some(ListKind::Sharded)
-        } else if name.starts_with(LOCAL_OWNED_TASKS) {
-            Some(ListKind::Local)
-        } else {
-            None
-        };
-        if let Some(kind) = kind {
+        if name.starts_with(OWNED_TASKS) || name.starts_with(LOCAL_OWNED_TASKS) {
             if let Some(address) = address
                 && !lists.iter().any(|list| list.address == address)
             {
-                lists.push(TaskList { kind, address, ty: id });
+                lists.push(TaskList { address, ty: id });
             }
             continue;
         }
@@ -312,6 +313,15 @@ fn search(roots: Vec<Place>, formatter: &mut ValueFormatter<'_>) -> Vec<TaskList
 }
 
 // ---- Layout ----
+/// Whether the image's Tokio is older than [`OLDEST_TOKIO`]: its task vtable is described,
+/// without the offset of the task id.
+fn predates_oldest(types: &TypeTable) -> bool
+{
+    types
+        .type_named(VTABLE)
+        .is_some_and(|vtable| member(types, vtable, "poll").is_some() && member(types, vtable, "id_offset").is_none())
+}
+
 /// Offsets of the task fields discovery reads, from the image's DWARF.
 #[derive(Debug, Clone, Copy)]
 struct Layout
@@ -453,36 +463,33 @@ impl TaskReader<'_>
     fn list_heads(&mut self, list: &TaskList) -> Option<Vec<u64>>
     {
         let base = list.address.value();
-        match list.kind {
-            ListKind::Local => {
-                let (head, _) = member(self.types, list.ty, "head")?;
-                Some(vec![self.read_word(base.checked_add(head)?)?])
-            }
-            ListKind::Sharded => {
-                let (lists, lists_ty) = member(self.types, list.ty, "lists")?;
-                // `Box<[Mutex<LinkedList>]>`: a fat pointer `{ data_ptr, length }`.
-                let (data, data_ty) = member(self.types, lists_ty, "data_ptr")?;
-                let (length, _) = member(self.types, lists_ty, "length")?;
-                let TypeKind::Pointer(pointer) = &self.types.get(self.types.strip_aliases(data_ty))?.kind else {
-                    return None;
-                };
-                let shard = pointer.pointee?;
-                let stride = self.types.get(shard)?.size?;
-                let (head, _) = member(self.types, shard, "head")?;
-                let start = base.checked_add(lists)?;
-                let data = self.read_word(start.checked_add(data)?)?;
-                let length = self.read_word(start.checked_add(length)?)?;
-                if length > MAX_SHARDS {
-                    return None;
-                }
-                (0..length)
-                    .map(|index| {
-                        let shard = data.checked_add(index.checked_mul(stride)?)?;
-                        self.read_word(shard.checked_add(head)?)
-                    })
-                    .collect()
-            }
+        // Every shard has a `head` of its own, so shards are looked for first: the one
+        // `head` of a sharded list would be one shard's.
+        let Some((lists, lists_ty)) = member(self.types, list.ty, "lists") else {
+            let (head, _) = member(self.types, list.ty, "head")?;
+            return Some(vec![self.read_word(base.checked_add(head)?)?]);
+        };
+        // `Box<[Mutex<LinkedList>]>`: a fat pointer `{ data_ptr, length }`.
+        let (data, data_ty) = member(self.types, lists_ty, "data_ptr")?;
+        let (length, _) = member(self.types, lists_ty, "length")?;
+        let TypeKind::Pointer(pointer) = &self.types.get(self.types.strip_aliases(data_ty))?.kind else {
+            return None;
+        };
+        let shard = pointer.pointee?;
+        let stride = self.types.get(shard)?.size?;
+        let (head, _) = member(self.types, shard, "head")?;
+        let start = base.checked_add(lists)?;
+        let data = self.read_word(start.checked_add(data)?)?;
+        let length = self.read_word(start.checked_add(length)?)?;
+        if length > MAX_SHARDS {
+            return None;
         }
+        (0..length)
+            .map(|index| {
+                let shard = data.checked_add(index.checked_mul(stride)?)?;
+                self.read_word(shard.checked_add(head)?)
+            })
+            .collect()
     }
 
     /// Append the tasks on the list starting at `head` to `tasks`, in list order; `false`

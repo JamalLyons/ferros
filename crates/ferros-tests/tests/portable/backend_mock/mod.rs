@@ -14,6 +14,7 @@ mod helpers;
 mod image_enumeration;
 mod injected_runtime;
 mod late_build_ids;
+mod late_steps;
 mod late_user_breakpoints;
 mod lifecycle;
 mod line_breakpoints;

@@ -3,8 +3,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use crate::harness::TestContext;
+use crate::harness::{Spawned, TestContext};
 use crate::relative_paths::{rustc, write};
 use crate::{Fixture, find_marker, scratch};
 
@@ -34,6 +35,7 @@ fn main()
     };
     let sum = plugin_add(2);
     if std::env::args().any(|arg| arg == "wait") {
+        std::fs::write(concat!(env!("PLUGIN"), ".loaded"), "").unwrap();
         std::thread::sleep(std::time::Duration::from_secs(600));
     }
     println!("sum {sum}"); // BREAK: after_load
@@ -104,6 +106,24 @@ impl NewerCompiler
         let program = directory.join("app").to_str().expect("UTF-8 path").to_owned();
         let fixture = Fixture::from_built("newer_compiler", Box::leak(program.into_boxed_str()));
         Self { directory, fixture }
+    }
+
+    /// Start the program on its own with `wait`, and return once it has loaded the library: an
+    /// attach before that can find the dynamic loader still starting it.
+    ///
+    /// # Panics
+    /// Panics if the program does not get there in time.
+    #[must_use]
+    pub fn spawn_waiting(&self, t: &TestContext) -> Spawned
+    {
+        let target = t.spawn(&self.fixture, &["wait"]);
+        let loaded = self.directory.join("libplugin.dylib.loaded");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !loaded.exists() {
+            assert!(Instant::now() < deadline, "the program never loaded its library");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        target
     }
 
     /// The absolute path of `file`.

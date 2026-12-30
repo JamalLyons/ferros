@@ -11,12 +11,14 @@
 //! continues its thread. A resume that only steps the thread leaves it waiting: delivered
 //! there, the step would land in the signal's handler instead of after the instruction.
 //!
-//! The late stop of a trap the session removed (`stale_traps`) cuts a run short the same way,
-//! and the run starts again the same way.
+//! The late stop of a trap the session removed (`stale_traps`) and the late completion of a
+//! step that is over (`late_steps`) cut a run short the same way, and the run starts again the
+//! same way.
 
 use std::time::{Duration, Instant};
 
 use super::Session;
+use super::late_steps::stepped_thread;
 use crate::backend::{BackendError, BackendResult, ResumeRequest, StopEvent, ThreadAction};
 use crate::error::Result;
 use crate::types::{Address, ThreadId};
@@ -30,18 +32,19 @@ pub(super) struct Passing
     /// Signals taken and not delivered yet. The same signal waits once per thread, as a
     /// pending signal does.
     pub(super) waiting: Vec<(ThreadId, i32)>,
-    /// How many stops were taken without returning them, those of removed traps included, so
-    /// a caller can tell that a wait took one.
+    /// How many stops were taken without returning them, those of removed traps and late
+    /// steps included, so a caller can tell that a wait took one.
     pub(super) taken: u64,
     /// The last resume the backend started, without its signals, until a stop ends it.
     run: Option<ResumeRequest>,
-    /// The last pc read for a thread about to resume, until a resume starts. Kept rather
+    /// The last pc read for a thread about to resume, until a resume starts or registers are
+    /// written. Kept rather
     /// than read again, so passing signals adds no backend call to a step.
     pub(super) known_pc: Option<(ThreadId, Address)>,
     /// The thread `run` steps and its pc before the step, when it was known.
     stepping: Option<(ThreadId, Address)>,
-    /// A stop that was taken (a passed signal, a removed trap) cut `run` short, which must be
-    /// started again.
+    /// A stop that was taken (a passed signal, a removed trap, a late step) cut `run` short,
+    /// which must be started again.
     pub(super) rerun: bool,
 }
 
@@ -117,11 +120,10 @@ impl Session
         &self.passing.signals
     }
 
-    /// `Backend::wait`, minus the `SingleStep` of an abandoned internal step (see
-    /// `stale_step`), which belongs to no request of the caller, minus the signals passed on
-    /// without a stop, and minus the late stops of removed traps (see `stale_traps`): the run
-    /// such a stop cut short goes on (see `passed_signals`). A finite timeout covers the
-    /// discarded stops and the next wait.
+    /// `Backend::wait`, minus the late completions of steps that are over (see `late_steps`),
+    /// minus the signals passed on without a stop, and minus the late stops of removed traps
+    /// (see `stale_traps`): the run such a stop cut short goes on (see `passed_signals`). A
+    /// finite timeout covers the discarded stops and the next wait.
     pub(super) fn backend_wait(&mut self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
     {
         let started = Instant::now();
@@ -137,14 +139,12 @@ impl Session
                 self.value_handles.clear();
                 self.note_replaced_program(event);
             }
-            match (&event, self.stale_step) {
-                (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {
-                    tracing::debug!(thread = thread.raw(), "dropping an abandoned step's completion");
-                    self.stale_step = None;
-                    remaining = left();
-                    continue;
-                }
-                _ => {}
+            if let Some(event) = &event
+                && self.take_late_step(event)
+            {
+                self.passing.note_taken();
+                remaining = if self.passing.rerun { Some(Duration::ZERO) } else { left() };
+                continue;
             }
             match event {
                 Some(StopEvent::Signal { thread, signal }) if self.passing.passes_signal(signal) => {
@@ -158,14 +158,16 @@ impl Session
                 }
                 None if self.passing.rerun => {
                     if let Some(thread) = self.finished_step()? {
-                        self.end_run();
+                        let event = StopEvent::SingleStep { thread };
+                        self.end_run(&event);
                         // Its own completion, should it still come, is this one.
-                        self.stale_step = Some(thread);
-                        return Ok(Some(StopEvent::SingleStep { thread }));
+                        self.late_steps.abandon(thread);
+                        return Ok(Some(event));
                     }
                     if self.interrupt_requested {
-                        self.end_run();
-                        return Ok(Some(StopEvent::Interrupted { thread: None }));
+                        let event = StopEvent::Interrupted { thread: None };
+                        self.end_run(&event);
+                        return Ok(Some(event));
                     }
                     let restarted = self.rerun_after_passed()?;
                     remaining = left();
@@ -174,8 +176,8 @@ impl Session
                     }
                 }
                 event => {
-                    if event.is_some() {
-                        self.end_run();
+                    if let Some(event) = &event {
+                        self.end_run(event);
                     }
                     return Ok(event);
                 }
@@ -183,9 +185,15 @@ impl Session
         }
     }
 
-    /// `backend_wait` returns a stop, the backend's or one it makes up: the run is over.
-    fn end_run(&mut self)
+    /// `backend_wait` returns `event`, the backend's or one it makes up: the run is over.
+    fn end_run(&mut self, event: &StopEvent)
     {
+        let stepped = self.passing.run.as_ref().and_then(stepped_thread).map(|thread| {
+            let start = self.passing.stepping.filter(|(stepping, _)| *stepping == thread);
+            (thread, start.map(|(_, pc)| pc))
+        });
+        let requested = self.step_is_requested();
+        self.late_steps.stop_returned(stepped, requested, event);
         self.passing.clear_run();
         self.removed_traps.stop_returned();
     }
@@ -216,14 +224,25 @@ impl Session
             .into_iter()
             .filter(|(thread, signal)| request.signal_for(*thread) != Some(*signal))
             .collect();
-        let stepping = self
+        let mut stepping = self
             .passing
             .known_pc
             .filter(|(thread, _)| request.action_for(*thread) == ThreadAction::Step);
+        // A late completion of this thread is told from this step's by the pc.
+        if stepping.is_none()
+            && let Some(thread) = stepped_thread(&request).filter(|thread| self.late_steps.owes(*thread))
+        {
+            stepping = self
+                .backend
+                .read_registers(thread)
+                .ok()
+                .map(|registers| (thread, registers.pc));
+        }
         self.backend.resume(&request)?;
         self.passing.waiting = keep;
         self.passing.stepping = stepping;
         self.passing.known_pc = None;
+        self.late_steps.run_started(&request, stepping.map(|(_, pc)| pc));
         request.signals.clear();
         request.raised.clear();
         self.passing.run = Some(request);

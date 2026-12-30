@@ -592,7 +592,7 @@ fn step_out_arms_the_replacement_exit_images_entry()
 /// #177: a stopped handler's thread sits on a breakpoint of its own, so the user's
 /// continue steps it over that breakpoint with the `EXIT_ENTRY` exit trap armed. The exit
 /// trap is reported instead of that step's completion, which abandons the step: its
-/// thread is named by `stale_step`. Following the exit single-steps that same thread, and
+/// completion can still come late. Following the exit single-steps that same thread, and
 /// the session must take that fresh `SingleStep` as the exit step's completion instead of
 /// dropping it as the abandoned step's.
 #[test]

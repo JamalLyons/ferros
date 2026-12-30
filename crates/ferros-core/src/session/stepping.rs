@@ -305,7 +305,6 @@ impl Session
                     }
                 }
                 started => {
-                    self.stale_step = None;
                     if started.is_err() {
                         self.release_handler_exits_after_error();
                     }
@@ -356,19 +355,18 @@ impl Session
     }
 
     /// Take the stop a resume was refused for. The backend has it queued, so a
-    /// zero-timeout wait returns it, except in these cases. It may be an abandoned step's
-    /// late completion, which `backend_wait` drops, or a signal it passes on without a
-    /// stop: `Retry`. Or the target died after the refusal: the macOS backend then drops
-    /// the dead task's nonterminal events and its terminal event may still be on its way,
-    /// so the wait goes on for at most `limit`, and `Pending` when nothing came.
+    /// zero-timeout wait returns it, except in these cases. It may be one `backend_wait`
+    /// takes itself (a late step's completion, a signal passed on without a stop): `Retry`.
+    /// Or the target died after the refusal: the macOS backend then drops the dead task's
+    /// nonterminal events and its terminal event may still be on its way, so the wait goes
+    /// on for at most `limit`, and `Pending` when nothing came.
     fn refused_wait(&mut self, limit: std::time::Duration) -> Result<Refusal>
     {
-        let stale = self.stale_step;
         let passed = self.passing.taken;
         if let Some(event) = self.backend_wait(Some(std::time::Duration::ZERO))? {
             return Ok(Refusal::Stop(event));
         }
-        if (stale.is_some() && self.stale_step.is_none()) || self.passing.taken != passed {
+        if self.passing.taken != passed {
             return Ok(Refusal::Retry);
         }
         if limit.is_zero() {
@@ -430,20 +428,11 @@ impl Session
     /// instead, unless it is one `pending_event` drops (see `refusal`): the rest of the
     /// queue is drained and the resume started again (#165). A refused start ran nothing
     /// and left the rendezvous, carried signals and exit traps as they were.
-    ///
-    /// A started resume clears `stale_step`, as in `continue_after_drain`: the backend
-    /// starts a resume only with no stop queued, and it clears every thread's step bit
-    /// first, so an abandoned step can no longer complete. The next `SingleStep` then
-    /// completes the new step, including a step over a breakpoint on the same thread
-    /// (#167).
     pub(super) fn retry_refused(&mut self, mut start: impl FnMut(&mut Self) -> Result<()>) -> Result<Option<StopEvent>>
     {
         loop {
             match start(self) {
-                Ok(()) => {
-                    self.stale_step = None;
-                    return Ok(None);
-                }
+                Ok(()) => return Ok(None),
                 Err(error) if is_stop_pending(&error) => match self.refusal()? {
                     Refusal::Stop(event) => return Ok(Some(event)),
                     Refusal::Retry => {
@@ -506,6 +495,7 @@ impl Session
         }
         self.carry_last_signal();
         self.interrupt_requested = false;
+        self.late_steps.command_started();
         // An instruction step reports a handler's return like any other stop.
         self.handler_return = None;
         loop {
@@ -536,7 +526,6 @@ impl Session
                     Refusal::Pending => return self.enter_running(),
                 },
                 started => {
-                    self.stale_step = None;
                     started?;
                     return self.enter_running();
                 }
@@ -611,6 +600,7 @@ impl Session
                     return Ok(());
                 }
                 Err(error) => {
+                    self.late_steps.command_ended();
                     self.state = SessionState::Stopped;
                     self.sync_threads(None);
                     self.last_stop = None;
@@ -954,7 +944,10 @@ impl Session
                 thread: plan.current.thread,
             })
         {
-            self.stale_step = Some(plan.current.thread);
+            // The caller's own step ends only with the stop that is reported.
+            if plan.final_request.is_some() {
+                self.late_steps.abandon(plan.current.thread);
+            }
             return Ok(Some(event));
         }
         // A step the caller asked for is reported as such, interrupt or not.

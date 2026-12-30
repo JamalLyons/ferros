@@ -58,8 +58,12 @@ pub(crate) fn line_table_image(
     let entry = unit.unit.get_mut(root);
     entry.set(gimli::DW_AT_name, AttributeValue::String(file.as_bytes().to_vec()));
     entry.set(gimli::DW_AT_comp_dir, AttributeValue::String(b"/src".to_vec()));
-    // A function around each row, so each site is positioned in a frame.
-    for (index, address) in lines.iter().flat_map(|(_, addresses)| addresses.iter()).enumerate() {
+    // A function around each row, so each site is positioned in a frame. Consecutive
+    // instructions of one line share one.
+    let functions = lines
+        .iter()
+        .flat_map(|(_, addresses)| addresses.chunk_by(|previous, next| *next == *previous + 4));
+    for (index, addresses) in functions.enumerate() {
         let function = unit.unit.add(root, gimli::DW_TAG_subprogram);
         let entry = unit.unit.get_mut(function);
         entry.set(
@@ -68,9 +72,9 @@ pub(crate) fn line_table_image(
         );
         entry.set(
             gimli::DW_AT_low_pc,
-            AttributeValue::Address(WriteAddress::Constant(address.value())),
+            AttributeValue::Address(WriteAddress::Constant(addresses[0].value())),
         );
-        entry.set(gimli::DW_AT_high_pc, AttributeValue::Udata(4));
+        entry.set(gimli::DW_AT_high_pc, AttributeValue::Udata(4 * addresses.len() as u64));
     }
     let mut sections = Sections::new(EndianVec::new(RunTimeEndian::Little));
     unit.write(&mut sections).expect("write synthetic DWARF");

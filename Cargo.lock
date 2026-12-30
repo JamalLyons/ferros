@@ -808,10 +808,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferros-mir"
-version = "0.1.0-beta.4"
-
-[[package]]
 name = "ferros-protocol"
 version = "0.1.0-beta.4"
 dependencies = [

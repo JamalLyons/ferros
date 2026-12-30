@@ -83,8 +83,7 @@ crates/
 ├── ferros-protocol/    JSON contract v1 and DAP message types
 ├── ferros-sdk/         one-call host setup for embedding Ferros in another tool
 ├── ferros-tests/       integration tests, test harness and the small fixture programs they debug
-├── ferros-utils/       shared logging (tracing), locks on a session's files
-└── ferros-mir/         empty, reserved for future compiler integration
+└── ferros-utils/       shared logging (tracing), locks on a session's files
 docs/
 ├── guide/              the published documentation (ferros.jamallyons.com/docs)
 ├── adr/                architecture decision records
@@ -613,11 +612,10 @@ Runs `cargo build -p ferros` (enabling the `test-util` engine features on debug 
 
 `.cargo/config.toml` sets `scripts/cargo-test-runner.sh` as the target runner for `aarch64-apple-darwin`, so Cargo calls it for every executable it runs (`cargo test`, `cargo nextest run`, `cargo run`, doctests). When `ferros-dev` is built and newer than every `tools/ferros-dev` source and `Package.swift`, the script hands off to `ferros-dev runner <executable> [args...]`; otherwise (before the first Swift build, or with stale sources) it does the same work itself. The runner ad-hoc signs a copy of the executable with `crates/ferros-macos/ferros.entitlements`, caches it under `<exe dir>/.ferros-runner/<exe>/{signed,unsigned}/` with a `.stamp` naming the file identities it was made from, and `execvp`s it so exit status and signals pass through. A warm cache hit runs no subprocess. `FERROS_TEST_UNSIGNED=1` runs without the debugger entitlement; `FERROS_RUNNER_SKIP=1` execs the executable unchanged. `just doctor`'s `runner-copies` check reads this cache.
 
-### Manual walkthroughs and demos
+### Manual demos
 
 These are manual tools outside `ferros-dev` and the Cargo workspace. None is a CI gate.
 
-- **[`tools/dx-walkthrough/`](tools/dx-walkthrough/README.md)**: the user-path walkthrough kit run before a release or after a batch of engine and front-end changes. `CHECKLIST.md` lists numbered checks per surface (install, REPL, `--json`, JSON-lines, `ferros rpc`, `ferros dap` in Zed, VS Code and nvim-dap, `ferros-sdk`, the `--tui` terminal matrix, async debugging), `demo/` and `async-demo/` are standalone programs to debug, `drive.swift` drives any GUI app with keystrokes, clicks and screenshots, and `results/` keeps per-run summaries. `ferros-logged` is a DAP-logging shim to set as any editor's adapter binary. Zed's request shapes are pinned by `crates/ferros-tests/tests/native/dap_zed.rs`.
 - **[`tools/demo/`](tools/demo/README.md)**: `shipyard`, the standalone demo program for the TUI and README recordings (`demo.tape`, checked against `demo.golden.txt`). It shows value inspection, rayon threads, inlined frames, conditional breakpoints and logpoints, and a breakpoint that resolves when a `dlopen`ed plugin loads. Build it with `cargo build --manifest-path tools/demo/Cargo.toml`.
 
 ### `ferros-debug` agent skill

@@ -158,6 +158,12 @@ impl LateSteps
         }
     }
 
+    /// The thread of a `step_instruction` that a stop which is not judged yet cut short.
+    pub(super) fn requested_cut(&self) -> Option<ThreadId>
+    {
+        self.cut.filter(|cut| cut.requested).map(|cut| cut.thread)
+    }
+
     /// The caller starts another command.
     pub(super) fn command_started(&mut self)
     {

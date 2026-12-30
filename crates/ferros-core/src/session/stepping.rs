@@ -103,10 +103,22 @@ pub(super) fn is_stop_pending(error: &DebuggerError) -> bool
 
 impl Session
 {
+    /// Whether `thread` runs a signal handler with the trap it was at armed, before the step
+    /// over it.
+    pub(super) fn runs_a_handler(&self, thread: ThreadId) -> bool
+    {
+        self.step_plan
+            .as_ref()
+            .is_some_and(|plan| plan.current.thread == thread && plan.signal_return_sp.is_some())
+    }
+
+    /// The breakpoint `thread` must be stepped over to go on from its pc. `None` when it is at
+    /// none, or has yet to hit the one it is at (see `arrivals`).
     fn breakpoint_at_pc(&mut self, thread: ThreadId) -> Result<Option<StepSite>>
     {
         let registers = self.backend.read_registers(thread)?;
-        let pc = self.arch()?.pc(&registers);
+        let arch = self.arch()?;
+        let pc = arch.pc(&registers);
         self.passing.known_pc = Some((thread, pc));
         let entry = self
             .breakpoints
@@ -115,7 +127,17 @@ impl Session
             .filter(|entry| entry.info.enabled)
             .cloned();
         let hardware = self.hardware_breakpoints_armed() && self.hardware_site_at(pc);
-        Ok((entry.is_some() || hardware).then_some(StepSite {
+        if entry.is_none() && !hardware {
+            return Ok(None);
+        }
+        if self.arrivals.is_ahead(thread, pc, arch.as_ref()) {
+            tracing::debug!(thread = thread.raw(), %pc, "a thread has yet to hit the breakpoint it is at");
+            return Ok(None);
+        }
+        if !self.arrivals.is_noted(thread, pc, arch.as_ref()) {
+            self.arrivals.pass(thread, pc);
+        }
+        Ok(Some(StepSite {
             thread,
             address: pc,
             entry,
@@ -134,8 +156,17 @@ impl Session
     /// the selection as they were.
     pub(super) fn resume_backend(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
+        // The step over a watched access can come in the middle of one over a breakpoint.
+        let over = self.step_plan.as_ref().map(|plan| plan.current.thread);
+        self.resume_backend_over(request, over)
+    }
+
+    /// `resume_backend`, with `over` the thread it takes over a breakpoint.
+    fn resume_backend_over(&mut self, request: &ResumeRequest, over: Option<ThreadId>) -> BackendResult<()>
+    {
         tracing::trace!(?request, "backend resume");
         self.resume_with_passed(request)?;
+        self.arrivals.resumed(request, over);
         self.carried_signals
             .retain(|(thread, _)| request.action_for(*thread) == ThreadAction::Suspend);
         self.state = SessionState::Running;
@@ -227,7 +258,7 @@ impl Session
                 return Err(error);
             }
         }
-        if let Err(error) = self.resume_backend(&request) {
+        if let Err(error) = self.resume_backend_over(&request, Some(site.thread)) {
             // The backend guarantees that a failed resume ran nothing: with the trap back,
             // the handler can still return to it.
             let rearmed = self.rearm(site);
@@ -685,9 +716,17 @@ impl Session
             // steps over traps only for the threads in `self.threads` (#585).
             let threads = self.backend.threads()?;
             self.update_threads(threads);
-            let resumed = self.retry_refused(|session| {
-                session.start_continue(session.prepare_signals(ResumeRequest::continue_all(), SignalPolicy::Forward))
-            })?;
+            // A `step_instruction` the stop cut short goes on as one (#1538).
+            let resumed = if let Some(stepping) = self.late_steps.requested_cut() {
+                if self.cut_step_ran(stepping)? {
+                    return Ok(Some(StopEvent::SingleStep { thread: stepping }));
+                }
+                self.retry_refused(|session| session.step_thread(stepping))?
+            } else {
+                self.retry_refused(|session| {
+                    session.start_continue(session.prepare_signals(ResumeRequest::continue_all(), SignalPolicy::Forward))
+                })?
+            };
             match resumed {
                 None => return Ok(None),
                 Some(other) => event = other,
@@ -950,6 +989,7 @@ impl Session
             }
             return Ok(Some(event));
         }
+        self.arrivals.left(plan.current.thread);
         // A step the caller asked for is reported as such, interrupt or not.
         if plan.final_request.is_none() {
             return Ok(Some(event));

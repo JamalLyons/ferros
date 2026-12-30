@@ -65,19 +65,19 @@ impl RemovedTraps
 
 impl Session
 {
-    /// Whether `event`, just taken from the backend, is the stop of a removed trap, to be
-    /// dropped. A target whose memory cannot be read says nothing about the trap: the stop
+    /// Whether `event`, just taken from the backend, is the stop of a removed trap, or a second
+    /// one for an arrival that is dealt with (see `arrivals`), to be dropped. A target whose memory cannot be read says nothing about the trap: the stop
     /// is then returned.
     pub(super) fn take_removed_trap_stop(&mut self, event: &StopEvent) -> bool
     {
-        let Some(stop) = self.removed_trap_stop(event) else {
+        let Some(stop) = self.removed_trap_stop(event).or_else(|| self.repeated_hit(event)) else {
             return false;
         };
         if self.removed_traps.taken.contains(&stop) {
             return false;
         }
         self.removed_traps.taken.push(stop);
-        tracing::debug!(thread = stop.0.raw(), address = %stop.1, "dropping the late stop of a removed trap");
+        tracing::debug!(thread = stop.0.raw(), address = %stop.1, "dropping the late or repeated stop of a trap");
         true
     }
 

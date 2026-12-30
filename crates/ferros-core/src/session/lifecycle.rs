@@ -306,7 +306,8 @@ impl Session
                     || self.image_load_hook.is_some()
                     || self.passing.any()
                     || self.removed_traps.any()
-                    || self.late_steps.any();
+                    || self.late_steps.any()
+                    || self.arrivals.any();
                 Ok(())
             }
             SessionState::NotStarted | SessionState::Exited => Err(DebuggerError::NotAttached),
@@ -518,6 +519,10 @@ impl Session
         self.sync_threads(event.thread());
         if matches!(event, StopEvent::Exec { .. }) {
             self.begin_replaced_program();
+        }
+        // Also a hit the session made up (a source step that ended at a breakpoint).
+        if let StopEvent::Breakpoint { thread, pc } = event {
+            self.arrivals.hit(thread, pc);
         }
         let event = match event {
             StopEvent::Breakpoint { thread, pc } if self.panic_trap_enabled_at(pc) => {

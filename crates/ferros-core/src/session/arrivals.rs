@@ -1,0 +1,256 @@
+//! Which threads at a breakpoint have hit it, and which have only got there.
+//!
+//! A thread whose pc is at an armed breakpoint is in one of two states. Either its arrival is
+//! dealt with: the trap ran and the hit was reported (or judged and passed over), or there
+//! was no arrival, because the breakpoint was armed, or the pc written, with the thread
+//! already there. Going on must then step over the breakpoint. Or another stop, an interrupt
+//! above all, got there first: the thread has not executed the trap (issue #1515). It must
+//! then run into the trap, not over it, so that the backend raises the hit as any other, and
+//! its count, conditions, log message and owner are looked at as always. Nothing is made up
+//! here.
+//!
+//! An arrival is dealt with when one of these holds. Otherwise the thread has not hit yet:
+//!
+//! - It is noted (`note`) for this thread and address: a breakpoint stop of the thread there
+//!   was taken from the backend, or the session itself reported or passed over the hit, or
+//!   goes over the breakpoint without one (the caller moved the thread there). The note lasts until the thread runs on: until the step over the breakpoint completes, or
+//!   the thread is resumed in any other way. A step over that is cut short keeps it, since the
+//!   thread may not have moved.
+//! - The thread has not run since the breakpoint was armed. Resumes are counted, and each
+//!   breakpoint and thread keeps the count at its arming and its last run, so nothing has to
+//!   be read when a breakpoint is set. A thread found like this is noted, so a step over that
+//!   is cut short does not turn it into an arrival.
+//!
+//! No arrival is reported twice, because a thread executes a trap only after its note is
+//! gone, and the note goes only when the thread runs on. That also tells a second stop for
+//! one arrival, which a backend that answers a stop before publishing it can raise: a thread
+//! noted for a hit cannot hit the same breakpoint again, so the stop is dropped
+//! (`repeated_hit`).
+
+use std::collections::HashMap;
+
+use super::Session;
+use crate::arch::Arch;
+use crate::backend::{ResumeRequest, StopEvent, ThreadAction};
+use crate::types::{Address, ThreadId};
+
+/// How the arrival of a thread at a breakpoint was dealt with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Note
+{
+    /// The backend raised the hit, with this pc, not mapped with `Arch::pc_after_trap` yet: to
+    /// ask for the architecture is a backend call.
+    Raised(Address),
+    /// The session reported or counted the hit at this address.
+    Hit(Address),
+    /// The thread was at this address before the breakpoint, or is to pass it: no hit.
+    Passed(Address),
+}
+
+impl Note
+{
+    fn is_at(self, address: Address, arch: &dyn Arch) -> bool
+    {
+        match self {
+            Self::Raised(pc) => arch.pc_after_trap(pc) == address,
+            Self::Hit(at) | Self::Passed(at) => at == address,
+        }
+    }
+}
+
+/// See the module documentation.
+#[derive(Debug, Default)]
+pub(super) struct Arrivals
+{
+    /// How many resumes the backend has started.
+    resumes: u64,
+    /// The last resume that let a thread run: `ran` for those in it, `others_ran` for the
+    /// rest.
+    ran: HashMap<ThreadId, u64>,
+    others_ran: u64,
+    /// How many resumes had started when the breakpoint at an address was armed.
+    armed: HashMap<Address, u64>,
+    /// Threads whose arrival at a breakpoint is dealt with.
+    noted: HashMap<ThreadId, Note>,
+}
+
+impl Arrivals
+{
+    /// A breakpoint was armed at `address`, where none was.
+    pub(super) fn armed(&mut self, address: Address)
+    {
+        self.armed.insert(address, self.resumes);
+    }
+
+    /// `event`, taken from the backend, is dealt with by whoever takes it.
+    pub(super) fn raised(&mut self, event: &StopEvent)
+    {
+        if let StopEvent::Breakpoint { thread, pc } = *event {
+            self.noted.insert(thread, Note::Raised(pc));
+        }
+    }
+
+    /// The hit of `thread` at `address` is reported or counted.
+    pub(super) fn hit(&mut self, thread: ThreadId, address: Address)
+    {
+        self.noted.insert(thread, Note::Hit(address));
+    }
+
+    /// `thread` is to go over the breakpoint at `address` without a hit.
+    pub(super) fn pass(&mut self, thread: ThreadId, address: Address)
+    {
+        self.noted.insert(thread, Note::Passed(address));
+    }
+
+    /// The step of `thread` over the breakpoint it was at completed.
+    pub(super) fn left(&mut self, thread: ThreadId)
+    {
+        self.noted.remove(&thread);
+    }
+
+    pub(super) fn is_noted(&self, thread: ThreadId, address: Address, arch: &dyn Arch) -> bool
+    {
+        self.noted.get(&thread).is_some_and(|note| note.is_at(address, arch))
+    }
+
+    /// Whether a hit of `thread` is noted.
+    fn has_hit(&self, thread: ThreadId) -> bool
+    {
+        matches!(self.noted.get(&thread), Some(Note::Raised(_) | Note::Hit(_)))
+    }
+
+    /// Whether any arrival is noted.
+    pub(super) fn any(&self) -> bool
+    {
+        !self.noted.is_empty()
+    }
+
+    /// Whether `thread`, at the armed breakpoint at `address`, has yet to hit it.
+    pub(super) fn is_ahead(&self, thread: ThreadId, address: Address, arch: &dyn Arch) -> bool
+    {
+        let ran = self.last_ran(thread);
+        !self.is_noted(thread, address, arch) && self.armed.get(&address).is_some_and(|armed| ran > *armed)
+    }
+
+    fn last_ran(&self, thread: ThreadId) -> u64
+    {
+        self.ran.get(&thread).copied().unwrap_or(self.others_ran)
+    }
+
+    /// The backend started `request`. `over` is the thread it takes over a breakpoint: that
+    /// one may not get to run.
+    pub(super) fn resumed(&mut self, request: &ResumeRequest, over: Option<ThreadId>)
+    {
+        self.resumes += 1;
+        if request.default_action == ThreadAction::Suspend {
+            for (thread, _) in &request.thread_actions {
+                if request.action_for(*thread) != ThreadAction::Suspend {
+                    self.ran.insert(*thread, self.resumes);
+                }
+            }
+        } else {
+            let suspended = request.thread_actions.iter().map(|(thread, _)| *thread);
+            self.ran = suspended
+                .filter(|thread| request.action_for(*thread) == ThreadAction::Suspend)
+                .map(|thread| (thread, self.last_ran(thread)))
+                .collect();
+            self.others_ran = self.resumes;
+        }
+        self.noted
+            .retain(|thread, _| over == Some(*thread) || request.action_for(*thread) == ThreadAction::Suspend);
+    }
+
+    /// Forget the threads that are not in `threads`: an id may name another thread later.
+    pub(super) fn retain_threads(&mut self, threads: &[ThreadId])
+    {
+        self.noted.retain(|thread, _| threads.contains(thread));
+        self.ran.retain(|thread, _| threads.contains(thread));
+    }
+
+    /// Forget the process.
+    pub(super) fn clear(&mut self)
+    {
+        *self = Self::default();
+    }
+}
+
+impl Session
+{
+    /// The thread and address of `event` when it is a second stop for one arrival: the thread
+    /// has not left the breakpoint since. Not while the thread runs a signal handler with the
+    /// trap armed, before it is stepped over: its return to the trap is waited for.
+    pub(super) fn repeated_hit(&self, event: &StopEvent) -> Option<(ThreadId, Address)>
+    {
+        let StopEvent::Breakpoint { thread, pc } = *event else {
+            return None;
+        };
+        if !self.arrivals.has_hit(thread) || self.runs_a_handler(thread) {
+            return None;
+        }
+        let arch = self.arch().ok()?;
+        let address = arch.pc_after_trap(pc);
+        self.arrivals
+            .is_noted(thread, address, arch.as_ref())
+            .then_some((thread, address))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    const T1: ThreadId = ThreadId::new(1);
+    const T2: ThreadId = ThreadId::new(2);
+    const AT: Address = Address::new(0x1000);
+
+    fn ahead(arrivals: &Arrivals, thread: ThreadId) -> bool
+    {
+        arrivals.is_ahead(thread, AT, &crate::arch::Arm64::default())
+    }
+
+    #[test]
+    fn a_thread_is_ahead_of_a_breakpoint_only_if_it_ran_since_it_was_armed()
+    {
+        let mut arrivals = Arrivals::default();
+        assert!(!ahead(&arrivals, T1), "nothing is armed");
+        arrivals.resumed(&ResumeRequest::continue_all(), None);
+        arrivals.armed(AT);
+        assert!(!ahead(&arrivals, T1), "armed with the thread there");
+        // Only T1 runs, so T2 is where it was.
+        arrivals.resumed(&ResumeRequest::step(T1), None);
+        assert!(ahead(&arrivals, T1));
+        assert!(!ahead(&arrivals, T2));
+        // T2 stays suspended by name.
+        let all_but_one = ResumeRequest::continue_all().with_thread(T2, ThreadAction::Suspend);
+        arrivals.resumed(&all_but_one, None);
+        assert!(ahead(&arrivals, T1));
+        assert!(!ahead(&arrivals, T2));
+        arrivals.resumed(&ResumeRequest::continue_all(), None);
+        assert!(ahead(&arrivals, T2));
+        arrivals.armed(AT);
+        assert!(!ahead(&arrivals, T1) && !ahead(&arrivals, T2), "armed again");
+    }
+
+    #[test]
+    fn a_note_lasts_until_the_thread_runs_on()
+    {
+        let mut arrivals = Arrivals::default();
+        arrivals.armed(AT);
+        arrivals.resumed(&ResumeRequest::continue_all(), None);
+        for thread in [T1, T2] {
+            arrivals.hit(thread, AT);
+        }
+        // T1's step over the breakpoint may not run it, and T2 is suspended.
+        arrivals.resumed(&ResumeRequest::step(T1), Some(T1));
+        assert!(!ahead(&arrivals, T1) && !ahead(&arrivals, T2));
+        arrivals.left(T1);
+        assert!(ahead(&arrivals, T1) && !ahead(&arrivals, T2));
+        arrivals.resumed(&ResumeRequest::continue_all(), None);
+        assert!(ahead(&arrivals, T2) && !arrivals.any());
+        // An exited thread's id can name another one.
+        arrivals.hit(T1, AT);
+        arrivals.retain_threads(&[T2]);
+        assert!(!arrivals.any());
+    }
+}

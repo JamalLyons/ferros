@@ -273,6 +273,10 @@ impl Session
         }
         if leaving.steps < MAX_EXIT_STEPS {
             leaving.steps += 1;
+            // Another entry on the way out is no new exit: the steps go over its trap.
+            if exits.private_hook_at(registers.pc) {
+                self.arrivals.pass(exits.thread, registers.pc);
+            }
             return Ok(ExitStep::Stepping);
         }
         tracing::debug!("no landing within {MAX_EXIT_STEPS} instructions of a non-local exit");

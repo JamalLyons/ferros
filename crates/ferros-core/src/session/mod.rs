@@ -81,6 +81,7 @@
 
 #![forbid(unsafe_code)]
 
+mod arrivals;
 mod async_frames;
 mod async_stepping;
 mod async_tasks;
@@ -219,6 +220,8 @@ pub struct Session
     /// Instruction steps another stop ended, whose completions may still come (see
     /// `late_steps`).
     late_steps: late_steps::LateSteps,
+    /// Which threads at a breakpoint have hit it (see `arrivals`).
+    arrivals: arrivals::Arrivals,
     /// Latest held signals carried over from reported stops. They remain available
     /// until their threads resume, a user request suppresses them, or their threads exit.
     carried_signals: Vec<(ThreadId, i32)>,
@@ -473,6 +476,7 @@ impl Session
             step_filter: StepFilter::Std,
             deferred_error: None,
             late_steps: late_steps::LateSteps::default(),
+            arrivals: arrivals::Arrivals::default(),
             removed_traps: stale_traps::RemovedTraps::default(),
             carried_signals: Vec::new(),
             passing: passed_signals::Passing::default(),
@@ -703,6 +707,7 @@ impl Session
         self.carried_signals.retain(|(thread, _)| threads.contains(thread));
         self.passing.waiting.retain(|(thread, _)| threads.contains(thread));
         self.late_steps.retain_threads(&threads);
+        self.arrivals.retain_threads(&threads);
         self.stack_cache.retain(|thread, _| threads.contains(thread));
         if let Some(StopEvent::Signal { thread, .. }) = self.last_stop
             && !threads.contains(&thread)
@@ -756,6 +761,7 @@ impl Session
         self.interrupt_requested = false;
         self.deferred_error = None;
         self.late_steps.clear();
+        self.arrivals.clear();
         self.carried_signals.clear();
         self.passing.clear_process();
         self.removed_traps.clear();
@@ -883,7 +889,14 @@ impl Session
         self.invalidate_stack_cache();
         self.value_handles.clear();
         self.passing.known_pc = None;
-        Ok(self.backend.write_registers(thread, registers)?)
+        let pc = registers.pc;
+        // Moved to a breakpoint by the caller, the thread did not run into it.
+        let moved = self.armed_site_at(pc) && self.backend.read_registers(thread)?.pc != pc;
+        self.backend.write_registers(thread, registers)?;
+        if moved {
+            self.arrivals.pass(thread, pc);
+        }
+        Ok(())
     }
 
     /// Read `len` bytes at `address`.

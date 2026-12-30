@@ -194,6 +194,7 @@ impl Session
         });
         let requested = self.step_is_requested();
         self.late_steps.stop_returned(stepped, requested, event);
+        self.arrivals.raised(event);
         self.passing.clear_run();
         self.removed_traps.stop_returned();
     }

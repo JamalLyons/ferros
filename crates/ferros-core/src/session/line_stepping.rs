@@ -955,15 +955,17 @@ impl Session
         // the site is still on the line being stepped, in the same frame: a call line
         // has a site before the call and one after it returns (#580), and stopping at
         // the second would end `next` on the line it started from.
-        if self.armed_site_at(registers.pc)
-            && !self.on_stepped_line(plan, registers.pc)
-            && !self.swallow_image_load_hit(plan.thread, registers.pc)
-            && !self.swallow_breakpoint_hit(plan.thread, registers.pc)
-        {
-            return Ok(Some(StopEvent::Breakpoint {
-                thread: plan.thread,
-                pc: registers.pc,
-            }));
+        if self.armed_site_at(registers.pc) {
+            if !self.on_stepped_line(plan, registers.pc)
+                && !self.swallow_image_load_hit(plan.thread, registers.pc)
+                && !self.swallow_breakpoint_hit(plan.thread, registers.pc)
+            {
+                return Ok(Some(StopEvent::Breakpoint {
+                    thread: plan.thread,
+                    pc: registers.pc,
+                }));
+            }
+            self.arrivals.pass(plan.thread, registers.pc);
         }
         if let Some((return_pc, sp)) = plan.call.take() {
             let position = self.position_at(registers.pc, None);

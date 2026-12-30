@@ -326,6 +326,7 @@ impl Session
             )));
         }
         self.write_backend_memory(address, trap)?;
+        self.note_armed(address);
 
         let mut info = BreakpointInfo::new(BreakpointId::new(0), address, BreakpointKind::Software);
         info.state = BreakpointState::Resolved;
@@ -381,6 +382,7 @@ impl Session
         let address = self.entry(id)?.info.address;
         let trap = self.arch()?.trap_instruction();
         self.write_backend_memory(address, trap)?;
+        self.note_armed(address);
         if let Some(entry) = self.breakpoints.get_mut(id) {
             entry.info.state = BreakpointState::Resolved;
             entry.info.enabled = true;

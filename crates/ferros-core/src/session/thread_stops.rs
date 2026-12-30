@@ -77,7 +77,7 @@ impl Session
                 continue;
             }
             // `backend_wait` drops it.
-            if self.removed_trap_stop(&event).is_some() {
+            if self.removed_trap_stop(&event).is_some() || self.repeated_hit(&event).is_some() {
                 continue;
             }
             let event = match event {

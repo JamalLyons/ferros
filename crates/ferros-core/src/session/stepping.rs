@@ -4,6 +4,25 @@
 //! without running. Each such thread is stepped alone first, with the trap's original
 //! instruction back in memory, or with the hardware breakpoints cleared (see
 //! `hardware_breakpoints`), and then the trap or the hardware breakpoints are put back.
+//!
+//! # Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Plans ----`: `StepSite`, `HandlerReturn`, `Follow`, `StepPlan`, `Refusal`,
+//!   `is_stop_pending`.
+//! - `---- Sites and starting ----`: `runs_a_handler`, `steps_over_to_continue`,
+//!   `breakpoint_at_pc`, `resume_backend`, `resume_backend_over`, `start_continue`,
+//!   `start_plan`, `put_back_rendezvous`, `continue_handler`, `continue_after_drain`.
+//! - `---- Refused resumes ----`: `refusal_limit`, `settle_refusal_cleanup`, `refused_wait`,
+//!   `refusal`, `note_refusal_cleanup`, `retry_refused`, `continue_plan`.
+//! - `---- Instruction steps ----`: `step_instruction`, `start_instruction_step`,
+//!   `step_thread`, `enter_running`, `pending_event`.
+//! - `---- Stops ----`: `drive_step_overs`, `finish_step`, `finish_breakpoint_condition`.
+//! - `---- Handler returns and exits ----`: `note_handler_continue`, `release_handler_exits`,
+//!   `retry_handler_cleanup`, `release_handler_exits_after_error`, `finish_handler_return`,
+//!   `handler_return_stop`, `handler_exit_stop`, `follow_handler_exit`.
+//! - `---- Completion ----`: `finish_breakpoint_step`.
 
 use std::collections::VecDeque;
 
@@ -14,6 +33,8 @@ use crate::backend::{BackendError, BackendResult, ResumeRequest, StopEvent, Thre
 use crate::breakpoints::{BreakpointEntry, BreakpointKind};
 use crate::error::{DebuggerError, Result};
 use crate::types::{Address, ThreadId};
+
+// ---- Plans ----
 
 #[derive(Clone)]
 pub(super) struct StepSite
@@ -103,6 +124,8 @@ pub(super) fn is_stop_pending(error: &DebuggerError) -> bool
 
 impl Session
 {
+    // ---- Sites and starting ----
+
     /// Whether `thread` runs a signal handler with the trap it was at armed, before the step
     /// over it.
     pub(super) fn runs_a_handler(&self, thread: ThreadId) -> bool
@@ -360,6 +383,8 @@ impl Session
         Ok(Some(deferred))
     }
 
+    // ---- Refused resumes ----
+
     /// How long a refused resume waits for its stop: `REFUSED_STOP_TIMEOUT`, and inside
     /// [`Session::wait`] no longer than the caller's remaining timeout.
     fn refusal_limit(&self) -> std::time::Duration
@@ -497,6 +522,8 @@ impl Session
         self.retry_refused(|session| session.start_plan(plan.clone()))
     }
 
+    // ---- Instruction steps ----
+
     /// Execute one instruction of `thread`, leaving every other thread suspended.
     ///
     /// Requires a stopped process. A pending event defers the step exactly as for
@@ -611,6 +638,8 @@ impl Session
         }
         Ok(None)
     }
+
+    // ---- Stops ----
 
     /// Drive the step-overs started by `resume` until the final continue is issued, so the
     /// program runs without the caller calling `wait`.
@@ -740,6 +769,8 @@ impl Session
             }
         }
     }
+
+    // ---- Handler returns and exits ----
 
     /// Note the continue `request` for a pending handler return (see `HandlerReturn`), and
     /// trap the non-local exits of its thread for the continue, so a handler that leaves
@@ -954,6 +985,8 @@ impl Session
             ExitStep::Lost => Ok(Follow::Continue),
         }
     }
+
+    // ---- Completion ----
 
     fn finish_breakpoint_step(&mut self, event: StopEvent) -> Result<Option<StopEvent>>
     {

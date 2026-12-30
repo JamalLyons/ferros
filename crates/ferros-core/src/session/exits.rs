@@ -161,7 +161,12 @@ impl Session
             return Ok(());
         };
         // An enabled logical breakpoint, panic trap, or image-load hook can claim the still-armed site while cleanup is pending.
-        if self.breakpoint_at(address).is_some() || self.is_panic_trap(address) || self.is_image_load_trap(address) {
+        // A hardware breakpoint there has no use for the trap.
+        let claimed = self
+            .logical
+            .iter()
+            .any(|breakpoint| breakpoint.enabled && !breakpoint.hardware && breakpoint.site_at(address).is_some());
+        if claimed || self.is_panic_trap(address) || self.is_image_load_trap(address) {
             return Ok(());
         }
         match owner {

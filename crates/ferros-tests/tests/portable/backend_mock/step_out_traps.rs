@@ -169,11 +169,19 @@ fn step_out_hits_a_hardware_breakpoint_on_an_exit_entry()
             mock.script(
                 MockStop::new(StopEvent::SingleStep { thread: THREAD })
                     .set_pc(THREAD, SECOND)
-                    .expect_resume(step.clone()),
+                    .expect_resume(step),
             );
-            mock.script(MockStop::new(hit.clone()).expect_resume(step));
+            session.step_out().expect("finish");
+            while mock.script_len() > 0 {
+                assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("wait"), None);
+            }
+            assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("wait"), None);
+            let trap = arch::Arm64::TRAP_INSTRUCTION.to_vec();
+            assert_eq!(mock.peek_memory(SECOND, 4), Ok(trap), "it runs into the breakpoint");
+            mock.script(MockStop::new(hit.clone()));
+        } else {
+            session.step_out().expect("finish");
         }
-        session.step_out().expect("finish");
         assert_eq!(session.wait(None).expect("wait"), Some(hit), "{at}");
         assert_eq!(session.breakpoint(id).expect("listed").hit_count, 1, "{at}");
     }

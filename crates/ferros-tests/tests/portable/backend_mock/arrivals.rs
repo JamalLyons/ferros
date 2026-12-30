@@ -900,6 +900,8 @@ fn finish_reports_a_breakpoint_at_its_return_address()
             let expected = if met { at_return } else { STEPPED };
             assert_eq!(session.wait(None).expect("wait"), Some(expected), "{case}");
             assert_eq!(hits(&session, id), 1, "{case}");
+            // The trap of the step itself is gone, whatever the user has at the address.
+            assert_eq!(session.address_traps().len(), usize::from(!hardware), "{case}");
             assert_runs_on(&mock, &mut session, id, &case);
         }
     }

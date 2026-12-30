@@ -185,7 +185,7 @@ fn finish_hits_a_breakpoint_at_its_return_address()
                 d.set_breakpoint(location)
             }
             .expect("breakpoint");
-            d.set_breakpoint(BreakpointLocation::Address(call)).expect("the call");
+            let around = d.set_breakpoint(BreakpointLocation::Address(call)).expect("the call");
             d.step_out().expect("finish");
             let hit = |pc| Some(StopEvent::Breakpoint { thread, pc });
             assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("wait"), hit(call + 4), "{case}");
@@ -193,6 +193,14 @@ fn finish_hits_a_breakpoint_at_its_return_address()
             d.resume().expect("continue");
             assert_eq!(d.wait(Some(STOP_TIMEOUT)).expect("wait"), hit(call), "{case}");
             assert_eq!(d.breakpoint(id).expect("listed").hit_count, 1, "{case}");
+            // With both deleted nothing is left to stop at, the trap of `finish` included.
+            for id in [id, around] {
+                d.delete_breakpoint(id).expect("delete");
+            }
+            assert!(d.address_traps().is_empty(), "{case}");
+            d.resume().expect("continue");
+            assert_eq!(d.wait(Some(Duration::from_millis(50))).expect("wait"), None, "{case}");
+            interrupt(&mut d);
         }
     });
 }

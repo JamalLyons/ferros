@@ -72,6 +72,11 @@ pub trait TargetMemory
 ///
 /// See the [module documentation](self). An implementor knows one format and is shared
 /// by the session (`Arc<dyn ObjectFormat>`), so it holds no per-process state.
+///
+/// # Stability
+///
+/// This interface is unstable in v0.1: its methods and the types they use may change in any release, so pin an exact
+/// `ferros-core` version if you implement it.
 pub trait ObjectFormat: Send + Sync
 {
     /// The symbol table of the image whose header is mapped at `load_address`.

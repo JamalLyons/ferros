@@ -148,6 +148,11 @@ use crate::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, Th
 /// division of labour with the engine. Fallible methods may also return [`BackendError::Os`] for an
 /// unexpected operating-system failure, and every method that names a process, thread or
 /// address may return [`BackendError::NotFound`] if the target vanished underneath it.
+///
+/// # Stability
+///
+/// This interface is unstable in v0.1: its methods and the types they use may change in any release, so pin an exact
+/// `ferros-core` version if you implement it.
 pub trait Backend: Send
 {
     /// Start `spec.program`, stopped before its first instruction.

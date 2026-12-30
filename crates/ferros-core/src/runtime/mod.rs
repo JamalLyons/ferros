@@ -81,6 +81,11 @@ pub trait MemoryAccess
 ///
 /// See the [module documentation](self). An implementor holds no per-process state and is
 /// shared by the session (`Arc<dyn TargetRuntime>`).
+///
+/// # Stability
+///
+/// This interface is unstable in v0.1: its methods and the types they use may change in any release, so pin an exact
+/// `ferros-core` version if you implement it.
 pub trait TargetRuntime: Send + Sync
 {
     /// Images through which a thread leaves frames without returning from them, and their

@@ -1,0 +1,24 @@
+# This file only stops Dependabot pull requests for two test programs. They are pinned to an
+# old Tokio on purpose (issue #1408): one version from before Tokio split its task list, and
+# one from before the oldest version whose tasks ferros reads. Raising either breaks the test.
+# Renovate is told the same in .github/renovate.json.
+#
+# - `ignore` with every name applies to security updates too, for these directories only.
+#   Do not add `update-types`: security updates do not look at it.
+# - `open-pull-requests-limit: 0` keeps this entry from starting routine version updates.
+# - Do not add `target-branch`: the entry would then stop applying to security updates.
+#
+# Directories that are not listed have no settings here, so Dependabot security updates work
+# for them as before (the workspace and `website/` included). Dependabot alerts for these two
+# directories still show.
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directories:
+      - "/crates/ferros-tests/fixtures/old_tokio"
+      - "/crates/ferros-tests/fixtures/old_tokio/v1_22"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"

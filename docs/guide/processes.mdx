@@ -113,7 +113,7 @@ stopped: stack overflow: the thread used all of its stack and cannot access addr
 
 Ferros says so only when it is sure: the address must be in the protected area at the end of that thread's own stack, and the thread must have been adding to the stack. A program that manages stacks of its own, as some coroutine libraries do, gets `memory access fault` instead.
 
-`continue` tries the same instruction again. It usually fails again, so the program stops at the same place, unless another thread has made the memory usable in the meantime. A handler the program has for `SIGSEGV` or `SIGBUS` does not run for a crash that Ferros stops at.
+`continue` tries the same instruction again. It usually fails again, so the program stops at the same place, unless another thread has made the memory usable in the meantime. A handler the program has for `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGFPE` does not run for a crash that Ferros stops at. The same goes for a `SIGTRAP` handler and a trap instruction of the program's own, such as `brk` in assembly: `continue` stops there again.
 
 ### Signals
 

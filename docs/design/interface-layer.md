@@ -705,6 +705,8 @@ Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` ho
 
 ### Capabilities Reported in `initialize`
 
+`capabilities()` in [`crates/ferros/src/dap/lifecycle.rs`](../../crates/ferros/src/dap/lifecycle.rs) is the source of this table. Every boolean is sent, the `false` ones too.
+
 | Capability | Value | Notes |
 |---|---|---|
 | `supportsConfigurationDoneRequest` | `true` | Client finishes initial breakpoints before execution begins. |
@@ -712,24 +714,24 @@ Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` ho
 | `supportsTerminateRequest` | `true` | Maps to `kill` (`SIGKILL`). Not a graceful shutdown. |
 | `supportsEvaluateForHovers` | `true` | Evaluates `values::Path` expressions in a frame ([#460](https://github.com/JamalLyons/ferros/issues/460)). |
 | `supportsSingleThreadExecutionRequests` | `false` | `continue` resumes all threads; `next`/`stepIn`/`stepOut` step the requested thread while suspending peers. |
-| `supportsConditionalBreakpoints` | `false` | Not in Phase 3. |
-| `supportsHitConditionalBreakpoints` | `false` | Not in Phase 3. |
-| `supportsLogPoints` | `false` | Not in Phase 3. |
-| `supportsDataBreakpoints` | `false` | Watchpoints are not on `Session`. |
-| `supportsSetVariable` | `false` | Read-only inspection in Phase 3. |
-| `supportsSetExpression` | `false` | Not in Phase 3. |
-| `supportsRestartRequest` | `false` | Not in Phase 3. |
+| `supportsConditionalBreakpoints` | `true` | A value condition, `<path> <op> <literal>`, on a source or function breakpoint. |
+| `supportsHitConditionalBreakpoints` | `true` | `<n>`, `== <n>`, `>= <n>` or `% <n>`. |
+| `supportsLogPoints` | `true` | `logMessage` on a source breakpoint; the program does not stop. |
+| `supportsDataBreakpoints` | `false` | `setDataBreakpoints` is not implemented. The engine has watchpoints (REPL and terminal UI `watch`). |
+| `supportsSetVariable` | `false` | Inspection is read-only. |
+| `supportsSetExpression` | `false` | Inspection is read-only. |
+| `supportsRestartRequest` | `false` | There is no `restart` request. |
 | `supportsStepBack` | `false` | No reverse debugging. |
 | `supportsDisassembleRequest` | `true` | Fixed-width backward decoding from `instructionOffset`; unreadable rows are `invalid` placeholders ([#1008](https://github.com/JamalLyons/ferros/issues/1008)). |
-| `supportsReadMemoryRequest` | `false` | Deferred past Phase 3 (available in JSON CLI). |
-| `supportsWriteMemoryRequest` | `false` | Deferred past Phase 3. |
-| `supportsSteppingGranularity` | `false` | Line-level DAP stepping in Phase 3 (`stepi` in CLI/JSON). |
+| `supportsReadMemoryRequest` | `false` | Not implemented (`memory` in the other front ends). |
+| `supportsWriteMemoryRequest` | `false` | Not implemented. |
+| `supportsSteppingGranularity` | `false` | DAP stepping is by source line (`stepi` in the other front ends). |
 | `supportsExceptionInfoRequest` | `true` | Describes the current stop's panic (`exceptionId: "rust-panic"`, `breakMode: "always"`), signal or fault (`"signal"`/`"fault"`, `breakMode: "unhandled"`), with the `stopped` event's `text` as `description` ([#592](https://github.com/JamalLyons/ferros/issues/592)). |
 | `supportSuspendDebuggee` | `true` | `disconnect` with `suspendDebuggee` detaches the process and leaves it job-control stopped ([#531](https://github.com/JamalLyons/ferros/issues/531)). A launched one too ([#535](https://github.com/JamalLyons/ferros/issues/535)): `launch` starts it in a session of its own (`ProcessGroup::NewSession`), so the adapter's exit does not orphan its group and the kernel sends it no `SIGHUP`. |
+| `exceptionBreakpointFilters` | `[{"filter": "rust-panic", "label": "Rust panic"}]` | Maps to `Controller::set_break_on_panic` ([#592](https://github.com/JamalLyons/ferros/issues/592)). |
+| `breakpointModes` | `[{"mode": "hardware", "label": "Hardware", "description": "...", "appliesTo": ["source"]}]` | A source or function breakpoint with `mode: "hardware"` is a hardware execution breakpoint (`Session::set_hardware_breakpoint`, [#1088](https://github.com/JamalLyons/ferros/issues/1088)); an unknown mode is reported unverified. |
 
 There is no adapter capability for paging `variables`: `supportsVariablePaging` is a client capability sent in `initialize`. The adapter always honours `start` and `count`, and an omitted or zero `count` returns every child, as the spec requires. Values with children, and the Statics scope, report their child count in `indexedVariables` or `namedVariables` so a client can page.
-| `exceptionBreakpointFilters` | `[{"filter": "rust-panic", "label": "Rust panic"}]` | Maps to `Controller::set_break_on_panic` ([#592](https://github.com/JamalLyons/ferros/issues/592)). |
-| `breakpointModes` | `[{"mode": "hardware", "label": "Hardware", "appliesTo": ["source"]}]` | A source or function breakpoint with `mode: "hardware"` is a hardware execution breakpoint (`Session::set_hardware_breakpoint`, [#1088](https://github.com/JamalLyons/ferros/issues/1088)); an unknown mode is reported unverified. |
 
 ### Requests and Events by Epic Task
 
@@ -773,13 +775,16 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#452](https:/
   - `StopEvent::Interrupted` → `"pause"`
   - `StopEvent::Signal` / `StopEvent::Fault` → `"exception"` (with `text` naming the signal, `"signal 11 (SIGSEGV)"`, or saying what the fault could not access or that the stack is used up)
   - `StopEvent::Panic` → `"exception"` (with `text` `"panic: <message>"`, or `"panic"` without a decoded message)
+  - `StopEvent::Watchpoint` → `"data breakpoint"` (an editor cannot set a watchpoint, so this server does not reach it)
+  - `StopEvent::Exec` → `"exec"` (with `text` `"new program <path>"` when the path is known)
   - Initial `stopOnEntry` stop → `"entry"`
   - `StopEvent::Other` → `"pause"`, with the raw reason string in `text`
+  - `StopEvent::Exited` and `StopEvent::Killed` send no `stopped` event (see Events above)
 
 As implemented ([#459](https://github.com/JamalLyons/ferros/issues/459)):
 
 - `crates/ferros/src/dap/breakpoints.rs` keeps a table of the client's breakpoints with stable DAP ids. Breakpoints set before `launch`/`attach` are reported unverified (`"the program has not started"`), then set on the new controller once the process is stopped at its start; each that changed is reported with a `breakpoint` event (`reason: "changed"`) after the `launch` response. A source line asked for again keeps its id and traps. At each stop, a breakpoint whose resolution changed is reported with a `breakpoint` event before `stopped`.
-- A breakpoint with a `condition`, `hitCondition` or `logMessage` is reported unverified with a message and never set.
+- A breakpoint whose `condition`, `hitCondition` or `logMessage` does not parse is reported unverified with a message and never set.
 - **Breakpoint edits during a step:** while a `next`, `stepIn` or `stepOut` the adapter started is still running, `setBreakpoints` and `setFunctionBreakpoints` fail at once (`success: false`, `"cannot 'setBreakpoints' while a step runs; wait for its stop or send 'pause' first"`). The reason is the rpc loop's (see Breakpoint edits during a step there): the adapter's controller uses `StepEditPolicy::Reject`, since a held edit would leave the server thread waiting, serving no `pause` or `disconnect`. The controller decides: the step ends at its stop, even one not yet forwarded; under `continue`, edits work while the program runs.
 - **A removal that fails:** the response still lists only the breakpoints asked for, and the edits that succeeded stay applied. The breakpoint whose trap could not be removed keeps its DAP id: the failure is written to the Debug Console (an `output` event) and the breakpoint is announced with a `breakpoint` event (`reason: "new"`), both after the response, so a later `hitBreakpointIds` names an id the client knows. If reading the breakpoints back after the edit fails, the response reports what the edit returned and the failure goes to the Debug Console.
 - `next`, `stepIn` and `stepOut` use `ResumeMode::StepOverThread`, `StepIntoThread` and `StepOutThread` (`Session::step_over_for` and relatives) for `arguments.threadId`; the selected thread is not changed first.
@@ -820,7 +825,7 @@ As implemented ([#460](https://github.com/JamalLyons/ferros/issues/460)):
 
 ## Out of Scope for Phase 3
 
-The following items are explicitly excluded from Phase 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)):
+The following items were excluded from Phase 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)). Several shipped later, among them the terminal UI, conditional breakpoints, logpoints, hardware breakpoints, watchpoints and async debugging. What v0.1 leaves out is in [Known issues](../guide/known-issues.md).
 
 - **Terminal UI:** Out of Phase 3. It is a later epic in `crates/ferros/src/tui/` ([`docs/design/tui.md`](tui.md)). The parked `crates/ferros-ui` crate is deleted.
 - **Custom desktop GUI:** Out of scope.

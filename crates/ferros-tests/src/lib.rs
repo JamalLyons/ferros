@@ -13,6 +13,8 @@ pub mod corpus;
 #[cfg(target_os = "macos")]
 pub mod dap_client;
 pub mod fixture;
+#[cfg(target_os = "macos")]
+pub mod float_registers;
 pub mod generated;
 pub mod golden;
 #[cfg(target_os = "macos")]

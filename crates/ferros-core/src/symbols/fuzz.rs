@@ -18,7 +18,7 @@ use crate::objfile::{
     UnwindHint, UnwindHints,
 };
 use crate::runtime::MemoryAccess;
-use crate::types::{Address, Architecture, BuildIdentity, Registers, ThreadId};
+use crate::types::{Address, Architecture, BuildIdentity, Registers, ThreadId, VectorRegisterValue};
 
 /// Link-time base address of synthetic fuzz images.
 pub(crate) const FILE_BASE: u64 = 0x1_0000_0000;
@@ -428,6 +428,7 @@ pub fn check_unwind_eh_frame(data: &[u8])
             let arg1 = cursor.take_u32();
             let saved = SavedRegisterSlots {
                 mask: arg1,
+                vector_mask: arg1.rotate_left(16),
                 first_offset: (arg0 as i32).clamp(-512, 512),
             };
             let hint = match kind {
@@ -497,6 +498,7 @@ pub fn check_unwind_eh_frame(data: &[u8])
     arch.set_fp(&mut registers, Address::new(fp));
     let _ = arch.set_link_register(&mut registers, Address::new(lr));
     registers.general[19] = x19;
+    registers.vector = vec![VectorRegisterValue::from_u128(u128::from(x19) << 32); 32];
     registers.general[20] = x20;
 
     let memory = FuzzMemory {

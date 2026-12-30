@@ -16,9 +16,9 @@
 
 use std::collections::HashMap;
 
-use super::Arm64;
 use super::arm64_branch::{Branch, branch};
 use super::arm64_frame::{FrameOp, Indexing, bits, decode, register, sign_extend};
+use super::{Arm64, arm64_vector};
 
 const FP: u8 = 29;
 const LR: u8 = 30;
@@ -124,6 +124,8 @@ pub(crate) struct Flow
     pub(crate) runs_into: Vec<u64>,
     /// Bit `n` set: some instruction may have changed `x<n>`.
     pub(crate) written: u32,
+    /// Bit `n` set: some instruction may have changed V`n`.
+    pub(crate) written_vectors: u32,
 }
 
 impl Flow
@@ -188,7 +190,9 @@ pub(crate) fn explore(start: u64, end: Option<u64>, read_code: impl Fn(u64) -> O
             if flow.states.len() > INSTRUCTION_LIMIT {
                 return None;
             }
-            let (state, next) = execute(read_code(at)?, state, &mut flow.written);
+            let insn = read_code(at)?;
+            flow.written_vectors |= arm64_vector::written(insn);
+            let (state, next) = execute(insn, state, &mut flow.written);
             if state.sp.is_some_and(|sp| sp > 0) {
                 return None;
             }
@@ -302,6 +306,7 @@ fn execute(insn: u32, state: State, written: &mut u32) -> (State, Next)
                 *written |= 1 << register;
             }
         }
+        Some(FrameOp::Store { writes, .. }) => *written |= writes.map_or(0, |register| 1 << register),
         Some(FrameOp::Return | FrameOp::Branch(_)) => {}
         None => change(&may_write(insn), &mut state, written),
     }
@@ -396,6 +401,22 @@ fn keeps_base(insn: u32) -> bool
 pub(crate) fn ends_flow(insn: u32) -> bool
 {
     matches!(control(insn), Some(Next::Jump(_) | Next::End)) || branch(insn).is_some()
+}
+
+/// The registers that some instruction from `start` to `end` may write, reached or not: bit `n`
+/// for `x<n>` and for V`n`. `None` when there are too many to read, or one cannot be read.
+pub(crate) fn written_between(start: u64, end: u64, read_code: impl Fn(u64) -> Option<u32>) -> Option<(u32, u32)>
+{
+    if end.checked_sub(start)? / 4 > INSTRUCTION_LIMIT as u64 {
+        return None;
+    }
+    let (mut general, mut vectors) = (0, 0);
+    for at in (start..end).step_by(4) {
+        let insn = read_code(at)?;
+        execute(insn, State::ENTRY, &mut general);
+        vectors |= arm64_vector::written(insn);
+    }
+    Some((general, vectors))
 }
 
 /// The registers a function leaves alone for its caller, as far as `written` shows.
@@ -494,6 +515,38 @@ mod tests
         assert!(run(&[LOAD, LDP_POP, RET]).is_none());
     }
 
+    /// #1407: on any path, also where the general registers are left alone.
+    #[test]
+    fn written_vector_registers_are_those_of_every_path()
+    {
+        const FADD_D8: u32 = 0x1e68_2928; // fadd d8, d9, d8
+        const LDR_D9: u32 = 0xfd40_0009; // ldr d9, [x0]
+        const CBZ_2: u32 = 0xb400_0040; // cbz x0, #8
+        let flow = run(&[CBZ_2, FADD_D8, LDR_D9, RET]).expect("flow");
+        assert_eq!(flow.written_vectors, 0b11 << 8);
+        assert_eq!(flow.written, 0);
+    }
+
+    /// Also what no path leads to, but nothing outside the range.
+    #[test]
+    fn written_registers_of_a_range_are_those_of_every_instruction()
+    {
+        const MOV_X19_1: u32 = 0xd280_0033;
+        const MOV_X20_1: u32 = 0xd280_0034;
+        const FADD_D8: u32 = 0x1e68_2928;
+        const LDR_D9: u32 = 0xfd40_0009; // ldr d9, [x0]
+        let code = [MOV_X20_1, RET, MOV_X19_1, FADD_D8, LDR_D9, MOV_X20_1];
+        let read = |address: u64| code.get(usize::try_from((address - START) / 4).ok()?).copied();
+        let between = |from: u64, to: u64| written_between(START + 4 * from, START + 4 * to, read);
+        assert_eq!(between(1, 5), Some((1 << 19, 0b11 << 8)));
+        assert_eq!(between(0, 6), Some((0b11 << 19, 0b11 << 8)));
+        assert_eq!(between(1, 7), None, "the last one cannot be read");
+        assert_eq!(between(2, 1), None);
+        let limit = INSTRUCTION_LIMIT as u64;
+        let nops = |count: u64| written_between(START, START + 4 * count, |_| Some(NOP));
+        assert_eq!((nops(limit), nops(limit + 1)), (Some((0, 0)), None));
+    }
+
     #[test]
     fn what_an_instruction_may_write_is_never_missed()
     {
@@ -511,6 +564,8 @@ mod tests
         for (insn, expected) in CASES {
             assert_eq!(may_write(*insn), *expected, "{insn:#010x}");
         }
+        // The base of a store that is written back: str x0, [x19], #8.
+        assert_eq!(run(&[0xf800_8660, RET]).expect("flow").written, 1 << 19);
         // An unknown instruction makes the state unknown.
         let after = states(&[0x043f_57ff, NOP, RET], 1);
         assert_eq!((after[0].sp, after[0].fp, after[0].lr), (None, FramePointer::Unknown, false));

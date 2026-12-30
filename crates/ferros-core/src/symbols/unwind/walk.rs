@@ -5,11 +5,12 @@ use gimli::Register;
 
 use super::{ALL_GENERAL, Cursor, FRAME_POINTER, Hinted, LINK_REGISTER, MemoryAccess, StackUnwinder, UnwindStep};
 use crate::arch::Arm64;
+use crate::arch::arm64_flow::preserved;
 use crate::arch::arm64_frame::{self, FrameRegisters as CodeRegisters};
 use crate::objfile::SavedRegisterSlots;
 use crate::runtime::{SignalContext, TrampolineFrame};
 use crate::symbols::BinaryImage;
-use crate::types::{Address, Architecture, FrameStatus};
+use crate::types::{Address, Architecture, FrameStatus, PreservedVectors};
 
 impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
 {
@@ -19,7 +20,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     /// calls, so it cannot be a caller frame with a valid return address: as a caller (or
     /// without `x30`) the walk stops here rather than guessing through the frame-pointer
     /// chain.
-    pub(super) fn frameless_step(&self, cursor: &Cursor, stack_size: u64, saved_mask: u32) -> Option<UnwindStep>
+    pub(super) fn frameless_step(&self, cursor: &Cursor, stack_size: u64, saved: SavedRegisterSlots) -> Option<UnwindStep>
     {
         if cursor.is_caller || cursor.known & LINK_REGISTER == 0 {
             return None;
@@ -30,14 +31,23 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         next.sp = Address::new(cursor.regs.sp.value().checked_add(stack_size)?);
         // The innermost PC may be between stack allocation and the spill instructions.
         // Preserve only registers the hint says the leaf leaves untouched.
-        let unchanged = FRAME_POINTER | (self.arch.callee_saved_register_mask() & !saved_mask);
+        let mut known = cursor.known & (FRAME_POINTER | (self.arch.callee_saved_register_mask() & !saved.mask));
+        let mut vectors = cursor.vectors.without(saved.vector_mask);
+        // A leaf can keep one of them in another register, which a hint cannot say, so what its
+        // instructions write is not the caller's either. When they are not known, neither is
+        // whether the leaf wrote one. `fp` stays: the walk goes by it.
+        let (written, changes_link) = self.writes_around(cursor.regs.pc);
+        let (general, vector) = written.unwrap_or((u32::MAX, u32::MAX));
+        known &= FRAME_POINTER | preserved(general);
+        vectors.forget(vector);
         Some(UnwindStep {
             next,
-            known: cursor.known & unchanged,
+            known,
+            vectors,
             status: FrameStatus::CfiFallback,
             // Before the allocation, on a path that code_step cannot follow, `sp` is wrong. And
             // the linker gives a `naked` function this hint whatever it does with `x30`.
-            certain: stack_size == 0 && !self.changes_link_register(cursor.regs.pc),
+            certain: stack_size == 0 && !changes_link,
         })
     }
 
@@ -54,6 +64,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         Some(UnwindStep {
             next,
             known: cursor.known & self.arch.callee_saved_register_mask(),
+            vectors: cursor.vectors,
             status: FrameStatus::CfiFallback,
             certain: true,
         })
@@ -138,6 +149,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             x,
             sp: regs.sp.value(),
             known: ALL_GENERAL,
+            vectors: cursor.vectors,
         };
         let read_code = |address| self.memory.read_u32(Address::new(address)).ok();
         let read_stack = |address| self.memory.read_u64(Address::new(address)).ok();
@@ -162,6 +174,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         Some(UnwindStep {
             next,
             known: caller.known & self.arch.callee_saved_register_mask(),
+            vectors: caller.vectors,
             status: FrameStatus::InstructionAnalysis,
             certain: true,
         })
@@ -192,10 +205,11 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         next.pc = self.arch.strip_pointer_auth(Address::new(saved_lr));
         // Registers saved below the frame record are not described, so only `fp` is known
         // beyond what the callee left untouched; a frame-record function may have saved and
-        // reused x19-x28, so they are unknown too.
+        // reused x19-x28 and the low halves of V8-V15, so they are unknown too.
         Some(UnwindStep {
             next,
             known: FRAME_POINTER,
+            vectors: PreservedVectors::default(),
             status: FrameStatus::CfiFallback,
             certain: false,
         })
@@ -214,6 +228,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     {
         let callee_saved = self.arch.callee_saved_register_mask() & !FRAME_POINTER;
         step.known |= cursor.known & callee_saved & !saved.mask;
+        step.vectors = cursor.vectors.without(saved.vector_mask);
 
         let mut offset = i64::from(saved.first_offset);
         let mut pending = saved.mask;
@@ -233,6 +248,16 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
                 )]
                 self.set_register_value(&mut step.next, Register(register as u16), value);
                 step.known |= bit;
+            }
+            offset -= 8;
+        }
+        for register in (0u8..32).filter(|register| saved.vector_mask & (1 << register) != 0) {
+            if PreservedVectors::contains(register)
+                && offset <= -8
+                && let Some(slot) = base.checked_add_signed(offset)
+                && slot >= cursor.regs.sp.value()
+            {
+                step.vectors.set(register, self.memory.read_u64(Address::new(slot)).ok());
             }
             offset -= 8;
         }
@@ -284,7 +309,9 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         next.general[Arm64::LINK_REGISTER_INDEX] = context.lr;
         next.sp = Address::new(sp);
         next.pc = self.arch.strip_pointer_auth(Address::new(context.pc));
+        next.vector.clone_from(&context.vector);
         let step = UnwindStep {
+            vectors: PreservedVectors::of(&next.vector),
             next,
             known: ALL_GENERAL,
             status: FrameStatus::Complete,
@@ -332,13 +359,16 @@ pub(super) fn hinted(image: &BinaryImage, lookup: Address) -> Hinted
 #[cfg(test)]
 pub(super) mod tests
 {
+    use std::collections::HashMap;
+
+    use super::super::FunctionRange;
     use super::super::test_support::{ARCH, FakeMemory, RUNTIME, innermost, regs};
     use super::*;
     use crate::arch::Arch;
     use crate::runtime::TargetRuntime;
     use crate::runtime::mock::MockRuntime;
     use crate::symbols::SymbolCache;
-    use crate::types::{Registers, ThreadId};
+    use crate::types::{Registers, ThreadId, VectorRegisterValue};
 
     fn pcs(memory: &FakeMemory, regs: &Registers) -> Vec<u64>
     {
@@ -427,14 +457,36 @@ pub(super) mod tests
         let mut memory = FakeMemory::default();
         memory.words.insert(0xf18, 190);
         let symbols = SymbolCache::new(crate::objfile::mock::MockObjectFormat::shared());
-        let unwinder = StackUnwinder::new(&ARCH, &symbols, &memory).with_runtime(&*RUNTIME);
+        // `nop`, `nop`, then `mov x20, #1` and `ret` from the pc on.
+        memory.words.insert(0x3fff_fff8, 0xd503_201f_d503_201f);
+        memory.words.insert(0x4000_0000, 0xd65f_03c0_d280_0034);
+        let functions = HashMap::from([(
+            Address::new(0x4000_0000),
+            FunctionRange {
+                start: Address::new(0x3fff_fff8),
+                end: Some(Address::new(0x4000_0008)),
+                before: None,
+                label: false,
+                confirmed: true,
+            },
+        )]);
+        let unknown_function = StackUnwinder::new(&ARCH, &symbols, &memory);
+        let unwinder = StackUnwinder::new(&ARCH, &symbols, &memory)
+            .with_runtime(&*RUNTIME)
+            .with_functions(&functions);
         let mut regs = regs(0x4000_0000, 0xf00, 0x1000, 0x8012_0000_4000_0abc);
         regs.general[3] = 33;
         regs.general[19] = 19;
         regs.general[20] = 20;
+        regs.vector = vectors();
         let saved_mask = (1 << 19) | (1 << 20);
+        let saved = SavedRegisterSlots {
+            mask: saved_mask,
+            vector_mask: 0b11 << 8,
+            first_offset: -8,
+        };
         let step = unwinder
-            .frameless_step(&innermost(regs.clone()), 32, saved_mask)
+            .frameless_step(&innermost(regs.clone()), 32, saved)
             .expect("innermost frameless");
         assert_eq!(step.next.pc, Address::new(0x4000_0abc), "PAC bits stripped");
         assert_eq!(step.next.sp, Address::new(0xf20));
@@ -443,7 +495,16 @@ pub(super) mod tests
         assert_eq!(step.known & saved_mask, 0, "saved slots may not have been written");
         assert_ne!(step.known & (1 << 21), 0, "the leaf leaves x21 alone");
         assert_eq!(step.known & LINK_REGISTER, 0);
+        assert_eq!([8, 9, 10].map(|v| step.vectors.get(v)), [None, None, Some(0x10a)]);
+        assert_eq!([7, 16].map(|v| step.vectors.get(v)), [None; 2], "caller-saved");
+        // Without the leaf's instructions nothing vouches for them; the walk goes on.
+        let step = unknown_function
+            .frameless_step(&innermost(regs.clone()), 32, saved)
+            .expect("innermost frameless");
+        assert_eq!((step.known, step.vectors), (FRAME_POINTER, PreservedVectors::default()));
+        assert_eq!(step.next.pc, Address::new(0x4000_0abc));
         let entry = unwinder.entry_step(&innermost(regs.clone())).expect("no allocation");
+        assert_eq!(entry.vectors.get(8), Some(0x108));
         assert_ne!(entry.known & (1 << 20), 0, "x20 is known before any allocation");
 
         let caller = Cursor {
@@ -451,9 +512,51 @@ pub(super) mod tests
             ..innermost(regs)
         };
         assert!(
-            unwinder.frameless_step(&caller, 32, saved_mask).is_none(),
+            unwinder.frameless_step(&caller, 32, saved).is_none(),
             "a leaf is never a caller"
         );
+    }
+
+    /// V0-V31 whose low halves are `0x100 + n` and whose high halves are `0x200 + n`.
+    fn vectors() -> Vec<VectorRegisterValue>
+    {
+        (0..32)
+            .map(|index| VectorRegisterValue::from_u128((0x200 + index) << 64 | (0x100 + index)))
+            .collect()
+    }
+
+    /// #1407: a frame-record hint gives the slots of the saved V registers after those of the
+    /// general ones. The bare chain knows of no slot, so it knows no value either.
+    #[test]
+    fn a_frame_record_hint_restores_saved_vector_registers()
+    {
+        let mut memory = chain();
+        memory.words.extend([(0xff8, 19), (0xff0, 20), (0xfe8, 0x88), (0xfe0, 0x99)]);
+        let symbols = SymbolCache::new(crate::objfile::mock::MockObjectFormat::shared());
+        let unwinder = StackUnwinder::new(&ARCH, &symbols, &memory);
+        let mut regs = regs(0x4000_0000, 0xf00, 0x1000, 0);
+        regs.vector = vectors();
+        let saved = SavedRegisterSlots {
+            mask: 0b11 << 19,
+            vector_mask: 0b111 << 8,
+            first_offset: -8,
+        };
+        let cursor = innermost(regs);
+        let step = unwinder.frame_record_step(&cursor, saved).expect("a frame record");
+        assert_eq!((step.next.general[19], step.next.general[20]), (19, 20));
+        let low = |step: &UnwindStep| [7, 8, 9, 10, 11, 16].map(|v| step.vectors.get(v));
+        // The slot of v10 (0xfd8) cannot be read; v11 is not said to be saved.
+        assert_eq!(low(&step), [None, Some(0x88), Some(0x99), None, Some(0x10b), None]);
+        // Slots above the frame record are the caller's, not saves.
+        let above = SavedRegisterSlots {
+            mask: 0,
+            vector_mask: 1 << 8,
+            first_offset: 8,
+        };
+        let step = unwinder.frame_record_step(&cursor, above).expect("a frame record");
+        assert_eq!(step.vectors.get(8), None);
+        let chain = unwinder.frame_pointer_step(&cursor).expect("the chain");
+        assert_eq!(low(&chain), [None; 6]);
     }
 
     /// A handler frame record at 0x1000 returning into the mock trampoline at 0x5000_0044
@@ -510,7 +613,13 @@ pub(super) mod tests
             ..innermost(regs(0x5000_0044, 0x10f0, 0x1100, 0))
         };
         trampoline.regs.general.clear();
+        trampoline.regs.vector = vectors();
         let step = unwinder.signal_frame_step(&trampoline).expect("a signal frame");
+        assert!(
+            step.next.vector.is_empty(),
+            "the trampoline's values are not the interrupted ones"
+        );
+        assert_eq!(step.vectors, PreservedVectors::default());
         assert_eq!(step.known, ALL_GENERAL);
         assert_eq!(step.next.general[0], 0x100);
         assert_eq!(step.next.general[28], 0x100 + 28);
@@ -520,9 +629,57 @@ pub(super) mod tests
         let interrupted = Cursor {
             regs: step.next,
             known: step.known,
+            vectors: step.vectors,
             is_caller: false,
         };
         assert_eq!(unwinder.lookup_address(&interrupted), Address::new(0x4000_0100));
+    }
+
+    /// #1407: V0-V31 of the interrupted frame are the saved ones, both halves; its caller has
+    /// only what a call preserves, and nothing past the bare chain.
+    #[test]
+    fn the_interrupted_frame_has_the_saved_vector_registers()
+    {
+        let mut memory = signal_stack();
+        let saved = 0x1110 + MockRuntime::VECTORS;
+        for (index, value) in (0..).zip(vectors()) {
+            let value = value.as_u128();
+            memory
+                .words
+                .insert(saved + 16 * index, u64::try_from(value & u128::from(u64::MAX)).expect("low"));
+            memory
+                .words
+                .insert(saved + 16 * index + 8, u64::try_from(value >> 64).expect("high"));
+        }
+        let mut regs = regs(0x4000_0000, 0xf00, 0x1000, 0);
+        regs.vector = vec![VectorRegisterValue::from_u128(7); 32];
+        let trace = |memory: &FakeMemory| {
+            let symbols = SymbolCache::new(crate::objfile::mock::MockObjectFormat::shared());
+            StackUnwinder::new(&ARCH, &symbols, memory)
+                .with_runtime(&*RUNTIME)
+                .unwind_stack(ThreadId::from(1), &regs, 64)
+                .expect("unwind")
+        };
+        let known = |trace: &crate::types::StackTrace, frame, vector: u16| {
+            let registers = trace.frame_registers(frame).expect("a frame");
+            registers.dwarf_vector_register(64 + vector).map(<[u8]>::to_vec)
+        };
+        let whole = trace(&memory);
+        for (vector, value) in (0..).zip(vectors()) {
+            assert_eq!(known(&whole, 2, vector), Some(value.bytes().to_vec()), "v{vector}");
+            assert_eq!(known(&whole, 3, vector), None, "v{vector}");
+        }
+        assert_eq!(
+            known(&whole, 0, 5),
+            Some(vec![7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        );
+        assert_eq!((known(&whole, 2, 32), known(&whole, 0, 32)), (None, None));
+
+        // One unreadable word: none of them, and the same frames.
+        memory.words.remove(&(saved + 16 * 9 + 8));
+        let partial = trace(&memory);
+        assert_eq!(partial.frames().len(), whole.frames().len());
+        assert!((0..32).all(|vector| known(&partial, 2, vector).is_none()));
     }
 
     #[test]
@@ -536,6 +693,7 @@ pub(super) mod tests
             {
                 Some(SignalContext {
                     general: vec![0; 28],
+                    vector: Vec::new(),
                     fp: 0x2100,
                     lr: 0x4000_0aa0,
                     sp: 0x2000,

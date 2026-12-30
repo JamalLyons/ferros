@@ -31,7 +31,8 @@
 //! | 160    | 816  | `__darwin_mcontext64`: `__es` (16: far, esr, exception), `__ss` at +16, `__ns` at +288 |
 //!
 //! `__ss` is the interrupted thread state: `x0`-`x28` at +0, `fp` at +232, `lr` at +240,
-//! `sp` at +248, `pc` at +256, `cpsr` at +264. The kernel passes the handler, `siginfo`
+//! `sp` at +248, `pc` at +256, `cpsr` at +264. `__ns` is the interrupted
+//! `arm_neon_state64_t`, with V0-V31 at +0, 16 bytes each. The kernel passes the handler, `siginfo`
 //! and `ucontext` pointers in `x0`, `x3` and `x4`, and leaves every other register,
 //! `x29` and `x30` included, as the interrupted code had them. `_sigtramp` (disassembled
 //! with `otool -tV`; a frame-record function) runs `stp x22, x21, [sp, #-0x30]!`,
@@ -85,7 +86,7 @@ use std::sync::{Arc, LazyLock};
 
 use ferros_core::arch::Arm64;
 use ferros_core::runtime::{ExitSource, LockState, MemoryAccess, SignalContext, TargetRuntime, TrampolineFrame};
-use ferros_core::types::{Address, Architecture, Registers};
+use ferros_core::types::{Address, Architecture, Registers, VectorRegisterValue};
 
 /// Functions through which the unwinder transfers control to a landing pad, without
 /// their leading underscores.
@@ -193,8 +194,17 @@ impl TargetRuntime for MacOSRuntime
         for index in 0..29 {
             general.push(at(mcontext, sigframe::SS_X + 8 * index)?);
         }
+        // The rest of the context is worth having without them.
+        let vector: Option<Vec<_>> = (0..32)
+            .map(|index| {
+                let low = at(mcontext, sigframe::NS_V + 16 * index)?;
+                let high = at(mcontext, sigframe::NS_V + 16 * index + 8)?;
+                Some(VectorRegisterValue::from_u128(u128::from(high) << 64 | u128::from(low)))
+            })
+            .collect();
         Some(SignalContext {
             general,
+            vector: vector.unwrap_or_default(),
             fp: at(mcontext, sigframe::SS_FP)?,
             lr: at(mcontext, sigframe::SS_LR)?,
             sp: at(mcontext, sigframe::SS_SP)?,
@@ -336,6 +346,8 @@ pub mod sigframe
     pub const SS_SP: u64 = SS_X + 248;
     /// `__ss.__pc`.
     pub const SS_PC: u64 = SS_X + 256;
+    /// `__ns.__v[0]`, after the 272-byte `__ss`.
+    pub const NS_V: u64 = SS_X + 272;
 }
 
 #[cfg(test)]
@@ -416,6 +428,27 @@ mod tests
         assert_eq!(context.sp, 0x2000);
         assert_eq!(context.pc, 0x8012_0000_4000_0100, "the raw pc, stripped by the engine");
         assert_eq!(context.frame_end, Address::new(MCONTEXT + sigframe::MCONTEXT_SIZE));
+        assert!(context.vector.is_empty(), "V0-V31 cannot be read here");
+    }
+
+    #[test]
+    fn a_sigtramp_frame_yields_the_saved_vector_registers()
+    {
+        // `offsetof` from the SDK: V0-V31, `fpsr`, `fpcr` and padding end the mcontext.
+        assert_eq!(sigframe::NS_V + 16 * 32 + 16, sigframe::MCONTEXT_SIZE);
+        let mut memory = signal_frame();
+        for word in 0..64 {
+            memory.words.insert(MCONTEXT + sigframe::NS_V + 8 * word, 0x500 + word);
+        }
+        let context = MacOSRuntime.signal_context(&memory, &trampoline()).expect("a signal frame");
+        assert_eq!(context.vector.len(), 32);
+        assert_eq!(context.vector[0].as_u128(), 0x501 << 64 | 0x500);
+        assert_eq!(context.vector[31].as_u128(), 0x53f << 64 | 0x53e);
+        // One of them missing: none, and the rest of the context as before.
+        memory.words.remove(&(MCONTEXT + sigframe::NS_V + 8 * 40));
+        let context = MacOSRuntime.signal_context(&memory, &trampoline()).expect("a signal frame");
+        assert!(context.vector.is_empty());
+        assert_eq!(context.general.len(), 29);
     }
 
     #[test]

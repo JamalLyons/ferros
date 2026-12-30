@@ -2,7 +2,7 @@
 
 use super::{Arch, DecodedInstruction, UndefinedReturnAddress};
 use crate::error::backend::{BackendError, BackendResult};
-use crate::types::{Address, Architecture, Registers};
+use crate::types::{Address, Architecture, Registers, vector_register};
 
 /// AArch64 architecture knowledge.
 ///
@@ -43,10 +43,10 @@ impl Arm64
     /// DWARF register number for the program counter.
     pub(crate) const PROGRAM_COUNTER_DWARF_REGISTER: usize = 32;
 
-    /// Name of AArch64 DWARF register `number`: `x0`–`x30`, then `sp` and `pc`.
+    /// Name of AArch64 DWARF register `number`: `x0`–`x30`, `sp`, `pc`, and `v0`–`v31`.
     ///
-    /// Numbers this engine does not name (vector registers, system registers, and
-    /// anything past the program counter) return `None`.
+    /// Numbers this engine does not name (system registers, predicate registers, and
+    /// anything past `v31`) return `None`.
     #[must_use]
     pub(crate) fn dwarf_register_name(number: u16) -> Option<&'static str>
     {
@@ -54,7 +54,14 @@ impl Arm64
             "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16",
             "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp", "pc",
         ];
-        NAMES.get(usize::from(number)).copied()
+        static VECTORS: [&str; 32] = [
+            "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16",
+            "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
+        ];
+        match vector_register(number) {
+            Some(register) => VECTORS.get(usize::from(register)).copied(),
+            None => NAMES.get(usize::from(number)).copied(),
+        }
     }
 
     /// X19, the first callee-saved general register.
@@ -476,7 +483,7 @@ mod tests
     }
 
     #[test]
-    fn dwarf_register_names_are_x0_through_x30_sp_and_pc()
+    fn dwarf_register_names_cover_general_and_vector_registers()
     {
         for number in 0..Arm64::GENERAL_REGISTER_COUNT {
             let number = u16::try_from(number).expect("general register index fits in u16");
@@ -500,7 +507,17 @@ mod tests
             gimli::AArch64::PC.0,
             u16::try_from(Arm64::PROGRAM_COUNTER_DWARF_REGISTER).expect("pc fits")
         );
-        assert_eq!(Arm64::dwarf_register_name(gimli::AArch64::V0.0), None);
+        for number in 0..32 {
+            let expected = format!("v{number}");
+            assert_eq!(
+                Arm64::dwarf_register_name(gimli::AArch64::V0.0 + number),
+                Some(expected.as_str())
+            );
+        }
+        // `ELR_mode`, the numbers next to the vector registers, and no register.
+        for number in [33, gimli::AArch64::V0.0 - 1, gimli::AArch64::V31.0 + 1] {
+            assert_eq!(Arm64::dwarf_register_name(number), None);
+        }
         assert_eq!(Arm64::dwarf_register_name(u16::MAX), None);
     }
 

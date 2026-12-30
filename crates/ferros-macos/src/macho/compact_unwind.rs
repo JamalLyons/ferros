@@ -237,7 +237,7 @@ pub(crate) enum Arm64Mode
     {
         /// Bytes allocated on the stack.
         stack_size: u64,
-        /// General register slots below the caller's stack pointer.
+        /// Register slots below the caller's stack pointer.
         saved: SavedRegisterSlots,
     },
     /// `UNWIND_ARM64_MODE_DWARF`: the function's FDE is at this offset in `__eh_frame`.
@@ -249,7 +249,7 @@ pub(crate) enum Arm64Mode
     /// `UNWIND_ARM64_MODE_FRAME`: a standard frame record at `x29`.
     Frame
     {
-        /// General register slots below the frame record.
+        /// Register slots below the frame record.
         saved: SavedRegisterSlots,
     },
 }
@@ -284,12 +284,23 @@ fn saved_register_slots(encoding: u32) -> SavedRegisterSlots
             mask |= 0b11 << (19 + 2 * pair);
         }
     }
-    if mask == 0 {
+    // UNWIND_ARM64_FRAME_D8_D9_PAIR through UNWIND_ARM64_FRAME_D14_D15_PAIR.
+    let mut vector_mask = 0;
+    for pair in 0..4 {
+        if encoding & (0x100 << pair) != 0 {
+            vector_mask |= 0b11 << (8 + 2 * pair);
+        }
+    }
+    if mask == 0 && vector_mask == 0 {
         return SavedRegisterSlots::default();
     }
-    // The first saved GPR is eight bytes below FP (frame mode) or the caller's SP
-    // (frameless mode). Each later GPR is eight bytes lower. Floating-point saves follow.
-    SavedRegisterSlots { mask, first_offset: -8 }
+    // The first saved register is eight bytes below FP (frame mode) or the caller's SP
+    // (frameless mode). Each later one is eight bytes lower: the general registers, then D8-D15.
+    SavedRegisterSlots {
+        mask,
+        vector_mask,
+        first_offset: -8,
+    }
 }
 
 #[cfg(test)]
@@ -447,6 +458,7 @@ pub(crate) mod tests
                 stack_size: 32,
                 saved: SavedRegisterSlots {
                     mask: 0b11 << 19,
+                    vector_mask: 0,
                     first_offset: -8,
                 },
             }
@@ -465,6 +477,19 @@ pub(crate) mod tests
             Arm64Mode::Frame {
                 saved: SavedRegisterSlots {
                     mask: (0b11 << 19) | (0b11 << 23),
+                    vector_mask: 0xff00,
+                    first_offset: -8,
+                },
+            }
+        );
+        // Only D8 and D9: the first slot is theirs.
+        assert_eq!(
+            Arm64Mode::decode(0x0200_2100),
+            Arm64Mode::Frameless {
+                stack_size: 32,
+                saved: SavedRegisterSlots {
+                    mask: 0,
+                    vector_mask: 0b11 << 8,
                     first_offset: -8,
                 },
             }

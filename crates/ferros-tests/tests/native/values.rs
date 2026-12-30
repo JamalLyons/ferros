@@ -3,8 +3,9 @@
 
 use std::time::Duration;
 
-use ferros_core::values::{Unavailable, ValueLocation, Variable};
-use ferros_core::{BreakpointLocation, FrameKind, NoVariableInfo, StackFrame, StopEvent};
+use ferros_core::values::{FormatOptions, Unavailable, ValueLocation, Variable};
+use ferros_core::{BreakpointLocation, FrameKind, NoVariableInfo, Session, StackFrame, StopEvent};
+use ferros_tests::float_registers::FloatRegisters;
 use ferros_tests::harness::TestContext;
 use ferros_tests::newer_compiler::{Newer, NewerCompiler};
 use ferros_tests::relative_paths::rustc;
@@ -107,6 +108,174 @@ fn reads_only_the_selected_inline_or_physical_scope()
         let owner = d.selected_frame_variables().expect("owner locals");
         assert_value(&owner, "owner_local", "u32", &31_u32.to_le_bytes());
         assert!(!owner.iter().any(|var| var.name.starts_with("inline_")), "{owner:?}");
+    });
+}
+
+/// The variables of the selected frame as `<name>: <type> = <value>` lines, as `locals` prints
+/// them.
+fn locals(d: &mut Session) -> Vec<String>
+{
+    let variables = d.selected_frame_variables().expect("locals");
+    variables
+        .iter()
+        .map(|variable| {
+            let formatted = d.format_variable(variable, FormatOptions::default());
+            let ty = formatted.type_name.unwrap_or_else(|| "?".to_owned());
+            format!("{}: {ty} = {}", variable.name, formatted.text)
+        })
+        .collect()
+}
+
+fn run_to_float_marker(d: &mut Session, program: &FloatRegisters, marker: &str)
+{
+    let (file, line) = program.location(marker);
+    let id = d
+        .set_breakpoint(BreakpointLocation::Line { file, line })
+        .expect("break at the marker");
+    d.resume().expect("resume");
+    let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+    assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "{marker}: got {stop:?}");
+    d.delete_breakpoint(id).expect("remove the breakpoint");
+}
+
+/// Issue #1407: in an optimized build `f32` and `f64` variables are in SIMD and floating-point
+/// registers. LLDB prints the same values. `a` is gone by then in both.
+#[test]
+fn float_locals_in_registers_are_read()
+{
+    harness::run(|t| {
+        let program = FloatRegisters::build(t);
+        let mut d = t.launch(&program.fixture);
+        run_to_float_marker(&mut d, &program, "mix");
+        let mix = locals(&mut d);
+        for expected in ["b: f32 = 2.0", "c: f64 = 3.125", "d: f32 = 1.0"] {
+            assert!(mix.iter().any(|line| line == expected), "no `{expected}`: {mix:#?}");
+        }
+
+        run_to_float_marker(&mut d, &program, "special");
+        let special = d.selected_frame_variables().expect("locals");
+        // Not a constant in the debug information: a real register.
+        let register = |name: &str| {
+            let variable = special.iter().find(|variable| variable.name == name);
+            matches!(
+                variable.and_then(|variable| variable.value.location),
+                Some(ValueLocation::Register(64..=95))
+            )
+        };
+        assert!(
+            ["not_a_number", "negative_zero", "positive_infinity"]
+                .into_iter()
+                .all(register),
+            "{special:#?}"
+        );
+        let special = locals(&mut d);
+        for expected in [
+            "not_a_number: f64 = NaN",
+            "negative_zero: f64 = -0.0",
+            "positive_infinity: f32 = inf",
+        ] {
+            assert!(special.iter().any(|line| line == expected), "no `{expected}`: {special:#?}");
+        }
+
+        // One register for each field.
+        run_to_float_marker(&mut d, &program, "point");
+        let variables = d.selected_frame_variables().expect("locals");
+        let q = variables.iter().find(|variable| variable.name == "q").expect("q");
+        assert_eq!(q.value.location, Some(ValueLocation::Pieces));
+        let bytes = [1.5_f32.to_le_bytes(), 3.5_f32.to_le_bytes()].concat();
+        assert_eq!(q.value.bytes.as_deref(), Ok(&bytes[..]));
+    });
+}
+
+/// Issue #1407: a call preserves the low half of V8-V15, so a caller's `f64` there is read from
+/// where the callee saved it. One in V0 is gone, and says so instead of showing the callee's.
+#[test]
+fn float_locals_of_a_caller_are_read_only_from_preserved_registers()
+{
+    harness::run(|t| {
+        let program = FloatRegisters::build(t);
+        let mut d = t.launch(&program.fixture);
+        run_to_float_marker(&mut d, &program, "busy");
+        let busy = locals(&mut d);
+        assert!(busy.iter().any(|line| line == "seed: f64 = 1.5"), "{busy:#?}");
+        let (_, line) = program.location("outer_call");
+        let caller = d.select_frame(1).expect("select the caller");
+        assert_eq!(caller.location.and_then(|location| location.line), Some(line));
+
+        let outer = d.selected_frame_variables().expect("locals");
+        let location = |name: &str| {
+            let variable = outer.iter().find(|variable| variable.name == name);
+            let Some(ValueLocation::Register(number)) = variable.and_then(|variable| variable.value.location) else {
+                panic!("`{name}` is not in a register: {outer:#?}");
+            };
+            number - 64
+        };
+        assert!((8..16).contains(&location("kept")), "{outer:#?}");
+        assert!(!(8..16).contains(&location("lost")), "{outer:#?}");
+        assert!(locals(&mut d).iter().any(|line| line == "kept: f64 = 3.0"), "{outer:#?}");
+        let lost = outer.iter().find(|variable| variable.name == "lost").expect("lost");
+        assert_eq!(lost.value.bytes, Err(Unavailable::RegisterUnknown(64 + location("lost"))));
+        let registers = d.frame_registers(1).expect("unwind").expect("the caller's registers");
+        assert_eq!(registers.dwarf_vector_register(64 + location("lost")), None);
+        assert_eq!(
+            registers.dwarf_vector_register(64 + location("kept")),
+            Some(&3.0_f64.to_le_bytes()[..]),
+            "the high half is not known"
+        );
+    });
+}
+
+/// Issue #1407: a signal can interrupt a function anywhere, so also the registers that a call
+/// may change are the interrupted function's. They are read from what the kernel saved.
+#[test]
+fn float_locals_of_a_signal_interrupted_frame_are_read()
+{
+    /// `SIGUSR1` on macOS; the test harness uses no raw FFI.
+    const SIGUSR1: i32 = 30;
+    harness::run(|t| {
+        let program = FloatRegisters::build(t);
+        let mut d = t.launch_with_args(&program.fixture, &["spin"]);
+        run_to_float_marker(&mut d, &program, "spin");
+        let (file, line) = program.location("handler");
+        d.set_breakpoint(BreakpointLocation::Line { file, line })
+            .expect("break in the handler");
+        // Sent while stopped; the spinning thread takes it once resumed.
+        let status = std::process::Command::new("/bin/kill")
+            .args(["-USR1", &d.pid().raw().to_string()])
+            .status()
+            .expect("run /bin/kill");
+        assert!(status.success());
+        d.resume().expect("resume into the signal");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait for the signal");
+        assert!(
+            matches!(stop, Some(StopEvent::Signal { signal: SIGUSR1, .. })),
+            "got {stop:?}"
+        );
+        let interrupted = d.read_registers().expect("registers at the signal");
+        let expected = locals(&mut d);
+        d.resume_with_signal().expect("deliver SIGUSR1");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait for the handler");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+
+        let frames = d.stack_trace(8).expect("stack trace");
+        let spin = frames
+            .iter()
+            .find(|frame| frame.pc == interrupted.pc && !frame.is_inlined())
+            .unwrap_or_else(|| panic!("no interrupted frame: {frames:#?}"));
+        let saved = d.frame_registers(spin.index).expect("unwind").expect("its registers");
+        for (number, value) in (64..).zip(&interrupted.vector) {
+            assert_eq!(
+                saved.dwarf_vector_register(number),
+                Some(&value.bytes()[..]),
+                "v{}",
+                number - 64
+            );
+        }
+        d.select_frame(spin.index).expect("select the interrupted frame");
+        let restored = locals(&mut d);
+        assert_eq!(restored, expected);
+        assert!(restored.iter().any(|line| line == "third: f64 = 3.0"), "{restored:#?}");
+        d.kill().expect("kill");
     });
 }
 

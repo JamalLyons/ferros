@@ -1276,6 +1276,108 @@ fn frame_hint_recovers_packed_register_saves()
     });
 }
 
+/// #1407: the low halves of V8-V15 in caller frames come from a compact hint's slots, from the
+/// followed prologue, or from a callee that left them alone, and are unknown when none of
+/// these is certain.
+#[test]
+fn preserved_vector_registers_are_recovered_in_caller_frames()
+{
+    harness::run(|t| {
+        let fixture = fixture!("frameless_stack");
+        let mut d = t.launch(&fixture);
+        let callee = raw_symbol_address(&mut d, &fixture, "_compact_vector_callee");
+        let child = raw_symbol_address(&mut d, &fixture, "_compact_vector_child");
+        let overwrite = find_instruction(&mut d, callee, |insn| insn == 0x1E66_5008); // fmov d8, #18.0
+        let call = find_instruction(&mut d, callee, is_branch_with_link);
+        let in_child = find_instruction(&mut d, child, |insn| insn == 0xD503_201F); // nop
+        // d0, d8, d9, d10 of frame `index`; a caller never has more than eight bytes.
+        let mut known = |stop: Address, index: usize| {
+            if d.read_registers().map(|registers| registers.pc).ok() != Some(stop) {
+                run_to(&mut d, stop);
+            }
+            let registers = d.frame_registers(index).expect("unwind").expect("a frame");
+            let read = |vector: u16| {
+                let bytes = registers.dwarf_vector_register(64 + vector)?;
+                assert_eq!(bytes.len(), if index == 0 { 16 } else { 8 }, "v{vector} of frame {index}");
+                Some(f64::from_le_bytes(bytes[..8].try_into().expect("eight bytes")))
+            };
+            [0, 8, 9, 10].into_iter().map(read).collect::<Vec<_>>()
+        };
+        let callers = vec![None, Some(8.0), Some(9.0), Some(10.0)];
+
+        // On the first instruction, and saved but not changed yet.
+        assert_eq!(known(callee, 1), callers);
+        assert_eq!(known(overwrite, 0), vec![Some(1.0), Some(8.0), Some(9.0), Some(10.0)]);
+        assert_eq!(known(overwrite, 1), callers);
+        // The prologue analysis does not model `fmov`, and the bare chain knows no slot.
+        assert_eq!(known(call, 0), vec![Some(1.0), Some(18.0), Some(19.0), Some(10.0)]);
+        assert_eq!(known(call, 1), vec![None; 4]);
+        // The child saved nothing. Its caller's hint has the slots of d8 and d9, but not d10.
+        assert_eq!(known(in_child, 1), vec![None, Some(18.0), Some(19.0), Some(10.0)]);
+        assert_eq!(known(in_child, 2), callers);
+    });
+}
+
+/// #1407: a function that reuses the slots it saved its caller's registers to, or keeps
+/// them where nothing says. The caller's values are the ones still in the registers, or unknown
+/// (`?`), and never what the function put in their place.
+#[test]
+fn a_reused_or_released_save_slot_gives_no_value_to_the_caller()
+{
+    harness::run(|t| {
+        let fixture = fixture!("frameless_stack");
+        let mut d = t.launch(&fixture);
+        let is_nop = |insn| insn == 0xD503_201F;
+        let reused = raw_symbol_address(&mut d, &fixture, "_reused_slots");
+        let untouched = find_instruction(&mut d, reused, is_nop);
+        let written = find_instruction(&mut d, untouched + 4, is_nop);
+        let released = raw_symbol_address(&mut d, &fixture, "_released_slots");
+        let tail_call = find_instruction(&mut d, released, |insn| insn == 0xD61F_0200); // br x16
+        let leaves = ["_kept_in_registers", "_kept_beside_stack", "_kept_behind_jump"].map(|name| {
+            let start = raw_symbol_address(&mut d, &fixture, name);
+            find_instruction(&mut d, start, is_nop)
+        });
+
+        let restored = raw_symbol_address(&mut d, &fixture, "_restored_by_store");
+        let first_store = find_instruction(&mut d, restored, |insn| insn == 0xF900_03F3); // str x19, [sp]
+
+        // d8, d9, x19 and x20 of the caller, and those of the function itself.
+        let mut at = |stop: Address| {
+            run_to(&mut d, stop);
+            let trace = d.stack_trace_with_registers(2).expect("stack trace");
+            assert_eq!(trace.frames().len(), 2);
+            [1, 0].map(|index| {
+                let registers = trace.frame_registers(index).expect("a frame");
+                let vector = |number: u16| {
+                    let bytes = registers.dwarf_vector_register(64 + number)?;
+                    Some(f64::from_le_bytes(bytes[..8].try_into().expect("eight bytes")).to_string())
+                };
+                let general = |number| registers.dwarf_register(number).map(|value| format!("{value:#x}"));
+                let values = vec![vector(8), vector(9), general(19), general(20)];
+                let shown = |value: Option<String>| value.unwrap_or_else(|| "?".to_owned());
+                values.into_iter().map(shown).collect::<Vec<_>>().join(" ")
+            })
+        };
+        assert_eq!(at(untouched)[0], "8 9 0x3131 0x4242", "still in the registers");
+        let [caller, stopped] = at(written);
+        assert!(stopped.ends_with("0x5151 0x6161"), "the function has written them: {stopped}");
+        assert_eq!(caller, "? ? ? ?", "the slots hold something else");
+        let [caller, stopped] = at(tail_call);
+        assert_eq!(stopped, "8 9 0x3131 0x4242");
+        assert_eq!(caller, "? ? 0x3131 0x4242", "the slots are released and reused");
+        // Leaves whose unwind entries say that they save nothing.
+        for leaf in leaves {
+            let [caller, stopped] = at(leaf);
+            assert_eq!(stopped, "-16 9 0x5151 0x4242");
+            assert_eq!(caller, "? 9 ? 0x4242", "what the leaf writes is not the caller's");
+        }
+        // The rest of the function stores x19 and then something else over it.
+        let [caller, stopped] = at(first_store);
+        assert_eq!(stopped, "8 9 0x5151 0x4242");
+        assert_eq!(caller, "8 9 ? 0x4242", "the first stored value is not the reloaded one");
+    });
+}
+
 #[test]
 fn unverified_frame_record_fallback_keeps_cfa_and_saved_registers_unknown()
 {

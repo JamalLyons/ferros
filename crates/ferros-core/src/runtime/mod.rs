@@ -38,7 +38,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::error::Result;
-use crate::types::{Address, Architecture, Registers};
+use crate::types::{Address, Architecture, Registers, VectorRegisterValue};
 
 // Defined here, below `symbols`, so the unwinder and `TargetRuntime` share it without
 // `runtime` naming `symbols` (#549).
@@ -277,6 +277,9 @@ pub struct SignalContext
     pub sp: u64,
     /// The interrupted pc, as saved (pointer authentication bits may be set).
     pub pc: u64,
+    /// All SIMD and floating-point registers in the architecture's order (V0-V31 on arm64), or
+    /// empty when they were not saved or cannot be read.
+    pub vector: Vec<VectorRegisterValue>,
     /// The first address above the saved state (the end of what the kernel pushed). An
     /// interrupted `sp` at or above it was on the same stack; one below the trampoline's
     /// `sp` was on another (an alternate signal stack); any other is rejected.

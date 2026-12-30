@@ -343,7 +343,7 @@ mod tests
     use crate::arch::{Arch, Arm64};
     use crate::runtime::mock::MockRuntime;
     use crate::symbols::SymbolCache;
-    use crate::types::ThreadId;
+    use crate::types::{ThreadId, VectorRegisterValue};
 
     #[test]
     fn unknown_registers_cannot_feed_a_rule()
@@ -521,7 +521,9 @@ mod tests
         let mut memory = FakeMemory::default();
         memory.words.extend([(0x20f8, 0x1234), (0x2100, 0), (0x2108, 0x4000_0100)]);
         let unwinder = StackUnwinder::new(&ARCH, &symbols, &memory);
-        let cursor = innermost(regs(CFI_FUNCTION + 4, 0x2000, 0x2100, 0));
+        let mut stopped = regs(CFI_FUNCTION + 4, 0x2000, 0x2100, 0);
+        stopped.vector = vec![VectorRegisterValue::from_u128(0x99 << 64 | 0x88); 32];
+        let cursor = innermost(stopped);
         let step = unwinder.step(&cursor, cursor.regs.pc, &mut None).expect("CFI step");
         assert_eq!(step.next.general[0], 0x1234);
         assert_eq!(step.known & 1, 1, "CFI restored x0 for subsequent unwind rules");
@@ -529,6 +531,12 @@ mod tests
         let trace = unwinder.unwind_stack(ThreadId::from(1), &cursor.regs, 2).expect("trace");
         let recovered = trace.frame_registers(1).expect("caller registers");
         assert_eq!(recovered.dwarf_register(0), None, "x0 is caller-saved");
+        // The row says nothing of v8, so the function has not changed what a call preserves.
+        let low = 0x88_u64.to_le_bytes();
+        assert_eq!(recovered.dwarf_vector_register(64 + 8), Some(&low[..]));
+        assert_eq!(recovered.dwarf_vector_register(64 + 7), None, "v7 is caller-saved");
+        let stopped = trace.frame_registers(0).expect("stopped registers");
+        assert_eq!(stopped.dwarf_vector_register(64 + 7).map(<[u8]>::len), Some(16));
     }
 
     #[test]

@@ -71,7 +71,7 @@ Questions are welcome on [Discord](https://discord.gg/THJnqmUSuC).
 - **The program's `SIGSEGV`, `SIGBUS`, `SIGILL` and `SIGFPE` handlers do not run** for a crash that Ferros stops at, and its `SIGTRAP` handler does not run for a trap instruction of its own ([Crashes](/docs/processes/#crashes)).
 - **An `exec` from a second thread can rarely end in an `address ... is not mapped` error** instead of a stop. Seen once, on a CI runner ([#1550](https://github.com/JamalLyons/ferros/issues/1550)).
 - **Children are not followed.** They run without the debugger ([Processes](/docs/processes/#child-processes)).
-- **A forked child that changed to another user can die after the session ends**, when it reaches a place where a breakpoint was set when it was forked. macOS does not let Ferros remove the breakpoint from it ([Processes](/docs/processes/#child-processes)).
+- **A few forked children can die after the session ends**, when they reach a place where a breakpoint was set when they were forked: one that changed to another user, one that another debugger has attached to, and those left after 3 seconds when there are hundreds ([Processes](/docs/processes/#child-processes)).
 
 ## Not available
 

@@ -19,6 +19,7 @@
 //! - `outlive <shape> <directory>`: children that go on after the parent. Each writes its pid
 //!   to `started-<name>`, waits for the file `go`, calls `hit_me` and writes `ended-<name>`.
 //!   The shape `family` starts `child-0`, `child-1` and `grandchild`, a child of `child-1`;
+//!   `visited` starts `child-0`, which calls `hit_me` once before it waits too;
 //!   `daemon` forks twice with `setsid`, as daemons do, which leaves `daemon`; `storm` forks a
 //!   child every 2 ms, which append a byte to the files `started` and `ended` instead. The
 //!   parent writes `forked`, waits for the file `exit` and exits with 0. With `outlive-exec` it
@@ -140,6 +141,13 @@ mod outlive
                     child(&directory, "child-1");
                 });
                 &["child-0", "child-1", "grandchild"][..]
+            }
+            "visited" => {
+                fork(|| {
+                    super::hit_me("first");
+                    child(&directory, "child-0");
+                });
+                &["child-0"]
             }
             "daemon" => {
                 fork(|| {

@@ -534,15 +534,49 @@ pub(super) fn deallocate_right(name: mach_port_t)
 /// are released. `release` first gets each request and returns whether it consumed it
 /// (see [`release_child`]).
 #[cfg(target_os = "macos")]
-pub(super) fn reply_to_queued_exceptions(exception_port: mach_port_t, release: impl Fn(&MachExceptionRaiseRequest) -> bool)
+pub(super) fn reply_to_queued_exceptions(
+    exception_port: mach_port_t,
+    pid: libc::pid_t,
+    mut release: impl FnMut(&MachExceptionRaiseRequest) -> bool,
+)
 {
     while let Ok(buffer) = receive_exception(exception_port, true) {
         let Some(request) = decode_request(&buffer) else {
             continue;
         };
         if !release(&request) {
+            mark_running(&request, pid);
             reply_to_request(&request);
         }
+    }
+}
+
+/// The exception of a signal marks the tracee `pid` as stopped until the signal is selected
+/// again. One that ends in that state, killed by this very signal, makes the kernel send
+/// `SIGHUP` and `SIGCONT` to its process group, children included, as if a stopped job had
+/// lost its shell. Fails, with nothing to do, once the process is not traced any more.
+#[cfg(target_os = "macos")]
+fn mark_running(request: &MachExceptionRaiseRequest, pid: libc::pid_t)
+{
+    let codes = request.code;
+    if request.exception != EXC_SOFTWARE as exception_type_t || codes[0] != EXC_SOFT_SIGNAL {
+        return;
+    }
+    let Ok(signal) = c_int::try_from(codes[1]) else {
+        return;
+    };
+    // SAFETY: the message carries a right to the thread; PT_THUPDATE takes its name as the
+    // address and touches no memory.
+    let result = unsafe {
+        crate::ffi::ptrace(
+            crate::ffi::ptrace_requests::PT_THUPDATE,
+            pid,
+            request.thread.name as usize as *mut libc::c_char,
+            signal,
+        )
+    };
+    if result != 0 {
+        debug!("select a signal at teardown: {}", std::io::Error::last_os_error());
     }
 }
 

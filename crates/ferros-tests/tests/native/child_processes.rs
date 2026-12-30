@@ -9,6 +9,8 @@
 
 use std::time::{Duration, Instant};
 
+use ferros_core::arch::Arm64;
+use ferros_core::backend::DetachMode;
 use ferros_core::{BreakpointLocation, ProcessId, ResumeRequest, Session, SessionState, StopEvent, ThreadAction};
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::control::ControlDir;
@@ -281,7 +283,7 @@ fn attach_outlived(
 fn expect_no_debugger(control: &ControlDir, names: &[&str], ports: &diagnostics::ExceptionPorts, what: &str)
 {
     for name in names {
-        let pid = ProcessId::new(control.read(&format!("started-{name}")).parse().expect("a pid"));
+        let pid = child_pid(control, name);
         let child = diagnostics::exception_ports(pid).expect("the child's ports");
         assert_eq!(&child, ports, "{what}: {name}");
         let counts = diagnostics::process_suspend_counts(pid).expect("suspend counts");
@@ -377,6 +379,115 @@ fn children_run_on_while_the_program_is_held()
         assert!(counts.task.expect("task suspend count") > 0, "the program is not held");
         expect_no_debugger(&control, SHAPES[0].1, &ports, "held");
         expect_children_run_on(&control, SHAPES[0].1, "held");
+    });
+}
+
+/// The pid that the child `name` wrote.
+fn child_pid(control: &ControlDir, name: &str) -> ProcessId
+{
+    ProcessId::new(control.read(&format!("started-{name}")).parse().expect("a pid"))
+}
+
+/// Another debugger has attached to a child that was let go. The end of the session neither
+/// suspends that child nor takes the other debugger's breakpoint out of it.
+#[test]
+fn a_released_child_of_another_debugger_is_left_alone()
+{
+    harness::run(|t| {
+        let fixture = fixture!("forked_child");
+        for running in [false, true] {
+            let what = format!("running: {running}");
+            let control = ControlDir::new();
+            let mut d = launch_outlived(t, "outlive", "visited", &control);
+            let pid = child_pid(&control, "child-0");
+            let mut other = t.session();
+            other.attach(pid).expect("attach to the child");
+            let hit_me = function_address(&mut other, &fixture, "hit_me");
+            other.set_breakpoint(BreakpointLocation::Address(hit_me)).expect("breakpoint");
+            if running {
+                other.resume().expect("resume the child");
+            }
+
+            control.release("exit");
+            assert_eq!(next_stop(&mut d), StopEvent::Exited { code: 0 });
+            let trap = diagnostics::raw_memory(pid, hit_me, Arm64::TRAP_INSTRUCTION.len()).expect("the child's memory");
+            assert_eq!(
+                trap,
+                Arm64::TRAP_INSTRUCTION,
+                "{what}: the other debugger's breakpoint is gone"
+            );
+
+            control.release("go");
+            if !running {
+                other.resume().expect("resume the child");
+            }
+            let stop = next_stop(&mut other);
+            assert!(matches!(stop, StopEvent::Breakpoint { .. }), "{what}: got {stop:?}");
+            other.resume().expect("resume from the breakpoint");
+            assert_eq!(next_stop(&mut other), StopEvent::Exited { code: 0 }, "{what}");
+        }
+    });
+}
+
+/// The same for a child that never reached a breakpoint: whose the traps in it are cannot be
+/// told, so it keeps those it was forked with. That is a documented limit.
+#[test]
+fn a_child_another_debugger_took_first_is_not_written_to()
+{
+    harness::run(|t| {
+        let fixture = fixture!("forked_child");
+        let control = ControlDir::new();
+        let mut d = launch_outlived(t, "outlive", "family", &control);
+        let pid = child_pid(&control, "child-0");
+        let mut other = t.session();
+        other.attach(pid).expect("attach to the child");
+        let hit_me = function_address(&mut other, &fixture, "hit_me");
+
+        control.release("exit");
+        assert_eq!(next_stop(&mut d), StopEvent::Exited { code: 0 });
+        let trap = diagnostics::raw_memory(pid, hit_me, Arm64::TRAP_INSTRUCTION.len()).expect("the child's memory");
+        assert_eq!(trap, Arm64::TRAP_INSTRUCTION);
+        other.kill().expect("kill the child");
+        expect_children_run_on(&control, &["child-1", "grandchild"], "the others");
+    });
+}
+
+/// Looking for children can take seconds. A detached program runs on before that, so it is not
+/// left stopped if ferros is ended meanwhile; one to be left suspended stays so.
+#[test]
+fn a_detached_program_runs_on_before_its_children_are_looked_for()
+{
+    harness::run(|t| {
+        for mode in [DetachMode::Resume, DetachMode::LeaveSuspended] {
+            let control = ControlDir::new();
+            let backend = MacOSBackend::new().expect("backend");
+            let paused = backend.pause_next_child_search();
+            let mut session = ferros_macos::session_with(backend);
+            let (mut target, _) = attach_outlived(t, &mut session, "family", &control);
+            session.interrupt().expect("interrupt");
+            assert!(matches!(next_stop(&mut session), StopEvent::Interrupted { .. }));
+            let detach = std::thread::spawn(move || session.detach_with(mode));
+
+            let go_on = paused.recv_timeout(STOP_TIMEOUT).expect("the detach looks for children");
+            control.release("exit");
+            if mode == DetachMode::Resume {
+                let deadline = Instant::now() + Duration::from_secs(4);
+                while target.try_wait().expect("status").is_none() {
+                    assert!(Instant::now() < deadline, "the program does not run yet");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            } else {
+                let state = harness::process_state(target.pid().raw());
+                assert!(state.starts_with('T'), "state {state}");
+            }
+            drop(go_on);
+            detach.join().expect("the detaching thread").expect("detach");
+            if mode == DetachMode::LeaveSuspended {
+                let state = harness::process_state(target.pid().raw());
+                assert!(state.starts_with('T'), "after the search: state {state}");
+            }
+            expect_children_run_on(&control, SHAPES[0].1, "detached");
+        }
     });
 }
 

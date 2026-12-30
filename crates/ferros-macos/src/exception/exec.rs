@@ -219,10 +219,10 @@ impl ExceptionLoop
         }
         thaw_threads(&mut self.frozen);
         self.retry = SuspendRetry::default();
-        release_children(state, &self.saved_ports, self.exception_port);
+        release_children(state, &self.saved_ports, self.exception_port, children_deadline());
         state.forget_task();
         state.family =
-            crate::processes::ForkFamily::start(self.pid, crate::images::executable_address(new_task.port(), self.pid));
+            crate::fork_family::ForkFamily::start(self.pid, crate::images::executable_address(new_task.port(), self.pid));
         self.task = new_task.port();
         self.architecture = crate::task::process_architecture(self.pid).unwrap_or(self.architecture);
         // Held until the resume after the stop: the backend may be stopped already, at a

@@ -233,7 +233,7 @@ pub(crate) struct ExceptionSharedState
     pub(crate) planted: PlantedTraps,
     /// The debuggee's forked children since the backend took it, or since its last `exec`
     /// (#1470).
-    pub(crate) family: Option<crate::processes::ForkFamily>,
+    pub(crate) family: Option<crate::fork_family::ForkFamily>,
     /// The task the process has since an `exec`, until the backend takes it over with
     /// `StopEvent::Exec`. While set, `suspends` counts this task's suspends.
     pub(crate) new_task: Option<NewTask>,
@@ -300,7 +300,7 @@ mod stops;
 mod suspend;
 
 use children::release_child;
-pub(crate) use children::{PlantedTraps, release_children};
+pub(crate) use children::{PlantedTraps, answer_queued_children, children_deadline, release_children};
 pub(crate) use event::{EXC_SOFT_SIGNAL, stop_event_from_exception, thread_state_flavor_for_arch};
 pub(crate) use exec::{ExecNotes, NewTask};
 use exec::{ExecTrap, release_dead};

@@ -5,7 +5,7 @@
 //! which refuses other users' processes when unprivileged). Executable paths come from
 //! `proc_pidpath`, and code-signing protection flags come from `csops(CS_OPS_STATUS)`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::{CStr, OsStr};
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
@@ -42,10 +42,10 @@ const P_SYSTEM: i32 = 0x0000_0200;
 /// `P_TRACED` (`<sys/proc.h>`): already being traced by a debugger.
 const P_TRACED: i32 = 0x0000_0800;
 /// `PROC_FLAG_TRACED` (`<sys/proc_info.h>`): [`P_TRACED`] as `proc_pidinfo` reports it.
-const PROC_FLAG_TRACED: u32 = 2;
+pub(crate) const PROC_FLAG_TRACED: u32 = 2;
 /// `PROC_FLAG_EXEC` (`<sys/proc_info.h>`): the process has replaced its program since it was
 /// forked. `posix_spawn` counts as well.
-const PROC_FLAG_EXEC: u32 = 0x4000;
+pub(crate) const PROC_FLAG_EXEC: u32 = 0x4000;
 /// `P_TRANSLATED` (`<sys/proc.h>`): running under Rosetta 2 (x86-64 on arm64).
 const P_TRANSLATED: i32 = 0x0002_0000;
 
@@ -306,7 +306,7 @@ fn read_kinfo_procs() -> io::Result<Vec<u8>>
 
 /// Owner, parent and flags of one process, from the one `proc_pidinfo` flavor the kernel
 /// answers for every user's processes. `None` when the process is gone.
-fn short_info(pid: u32) -> Option<libc::proc_bsdshortinfo>
+pub(crate) fn short_info(pid: u32) -> Option<libc::proc_bsdshortinfo>
 {
     let raw = libc::pid_t::try_from(pid).ok()?;
     let mut info = MaybeUninit::<libc::proc_bsdshortinfo>::zeroed();
@@ -332,221 +332,6 @@ pub(crate) fn other_user_message(pid: ProcessId) -> Option<String>
             resolve_username(me)
         )
     })
-}
-
-/// What the kernel records of a process's birth and program, for every user's processes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ProcessIdentity
-{
-    pid: libc::pid_t,
-    /// The build id of the program it runs.
-    program: [u8; 16],
-    /// Higher for every new process and never used again. An `exec` keeps it.
-    unique_id: u64,
-    /// The `unique_id` of the process that forked it, also after that one has ended.
-    parent: u64,
-}
-
-impl ProcessIdentity
-{
-    /// The identity of `pid`, or `None` when there is no such process.
-    fn of(pid: libc::pid_t) -> Option<Self>
-    {
-        /// `PROC_PIDUNIQIDENTIFIERINFO` and `struct proc_uniqidentifierinfo` of XNU's
-        /// `bsd/sys/proc_info_private.h`.
-        const PROC_PIDUNIQIDENTIFIERINFO: libc::c_int = 17;
-        #[repr(C)]
-        struct UniqueIdentifierInfo
-        {
-            uuid: [u8; 16],
-            unique_id: u64,
-            parent_unique_id: u64,
-            versions: [u32; 2],
-            reserved: [u64; 2],
-        }
-
-        let mut info = MaybeUninit::<UniqueIdentifierInfo>::zeroed();
-        let size = crate::conv::size_of_c_int::<UniqueIdentifierInfo>();
-        // SAFETY: `info` is aligned and writable for `size` bytes.
-        let written = unsafe { libc::proc_pidinfo(pid, PROC_PIDUNIQIDENTIFIERINFO, 0, info.as_mut_ptr().cast(), size) };
-        if written != size {
-            return None;
-        }
-        // SAFETY: the struct holds only integers, for which the zeroed bytes are valid too.
-        let info = unsafe { info.assume_init() };
-        Some(Self {
-            pid,
-            program: info.uuid,
-            unique_id: info.unique_id,
-            parent: info.parent_unique_id,
-        })
-    }
-
-    /// Whether the process has not replaced its program since it was forked.
-    fn is_copy_of_its_parent(&self) -> bool
-    {
-        short_info(self.pid.cast_unsigned()).is_some_and(|info| info.pbsi_flags & PROC_FLAG_EXEC == 0)
-    }
-}
-
-/// Start and end of the first memory region of `pid` that ends after `address`, or `None` when
-/// the kernel does not tell. Needs no right to the task, only the same user.
-pub(crate) fn region_from(pid: libc::pid_t, address: u64) -> Option<(u64, u64)>
-{
-    /// `struct proc_regioninfo` of `<sys/proc_info.h>`, which ends with the address and size.
-    #[repr(C)]
-    struct RegionInfo
-    {
-        words: [u32; 20],
-        address: u64,
-        size: u64,
-    }
-    const PROC_PIDREGIONINFO: libc::c_int = 7;
-
-    let mut info = MaybeUninit::<RegionInfo>::zeroed();
-    let size = crate::conv::size_of_c_int::<RegionInfo>();
-    // SAFETY: `info` is aligned and writable for `size` bytes.
-    let written = unsafe { libc::proc_pidinfo(pid, PROC_PIDREGIONINFO, address, info.as_mut_ptr().cast(), size) };
-    // SAFETY: the struct holds only integers, for which the zeroed bytes are valid too.
-    let info = (written == size).then(|| unsafe { info.assume_init() })?;
-    Some((info.address, info.address.checked_add(info.size)?))
-}
-
-/// The identities of all processes.
-fn identities() -> impl Iterator<Item = ProcessIdentity>
-{
-    // SAFETY: a null buffer asks for the number of processes.
-    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-    // Room for processes started since the count.
-    let mut pids: Vec<libc::pid_t> = vec![0; usize::try_from(count).unwrap_or(0) + 256];
-    let size = libc::c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(0);
-    // SAFETY: `pids` is writable for `size` bytes.
-    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
-    pids.truncate(usize::try_from(count).unwrap_or(0));
-    pids.into_iter().filter_map(ProcessIdentity::of)
-}
-
-/// The processes that descend from one process, by `fork`, since a point in time, and still
-/// run its program: those that can have what a debugger put into its memory.
-///
-/// Found by the ids the kernel gives each process at its birth. Those are never used twice
-/// and stay when a parent ends, unlike pids and `ppid`.
-#[derive(Debug)]
-pub(crate) struct ForkFamily
-{
-    program: [u8; 16],
-    /// Where the program is loaded, if known. A fork has it at the same address, another run of
-    /// the program at an address of its own.
-    load_address: Option<u64>,
-    /// No member is this old: the youngest process when the family was started.
-    since: u64,
-    /// The process itself and the members noted already, which may have ended.
-    known: HashSet<u64>,
-    /// Processes that turned out not to be members. What they fork is none either, unless
-    /// something else tells.
-    strangers: HashSet<u64>,
-}
-
-/// A process that is, or can be, one of a [`ForkFamily`].
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct FamilyMember
-{
-    identity: ProcessIdentity,
-    /// Its line of parents leads to the process. Otherwise a parent in between has ended, and
-    /// only something else can tell.
-    pub(crate) proven: bool,
-}
-
-impl FamilyMember
-{
-    pub(crate) fn pid(&self) -> libc::pid_t
-    {
-        self.identity.pid
-    }
-
-    /// Whether the pid still names this process, and it still runs the copied program.
-    pub(crate) fn is_unchanged(&self) -> bool
-    {
-        ProcessIdentity::of(self.identity.pid) == Some(self.identity) && self.identity.is_copy_of_its_parent()
-    }
-}
-
-impl ForkFamily
-{
-    /// Start with what `pid`, whose program is at `load_address`, forks from now on. `None`
-    /// when there is no such process.
-    pub(crate) fn start(pid: libc::pid_t, load_address: Option<u64>) -> Option<Self>
-    {
-        let identity = ProcessIdentity::of(pid)?;
-        Some(Self {
-            program: identity.program,
-            load_address,
-            since: identities().map(|process| process.unique_id).max()?,
-            known: HashSet::from([identity.unique_id]),
-            strangers: HashSet::new(),
-        })
-    }
-
-    /// The members, and those that can be, that [`note`](Self::note) was not told of.
-    pub(crate) fn members(&self) -> Vec<FamilyMember>
-    {
-        let processes: HashMap<u64, ProcessIdentity> = identities().map(|process| (process.unique_id, process)).collect();
-        processes
-            .values()
-            .filter(|process| {
-                let id = &process.unique_id;
-                process.program == self.program && !self.known.contains(id) && !self.strangers.contains(id)
-            })
-            .filter_map(|&identity| {
-                let proven = self.descends(&identity, |id| processes.get(&id).map(|process| process.parent))?;
-                let possible = identity.is_copy_of_its_parent() && (proven || self.has_the_layout(identity.pid));
-                possible.then_some(FamilyMember { identity, proven })
-            })
-            .collect()
-    }
-
-    /// Whether `pid` can be a copy of the process: `false` only if its program is elsewhere.
-    fn has_the_layout(&self, pid: libc::pid_t) -> bool
-    {
-        self.load_address
-            .is_none_or(|address| region_from(pid, address).is_none_or(|(start, _)| start == address))
-    }
-
-    /// Leave `member` out from now on. What it forks belongs to the family if it does itself:
-    /// it is proven, or `confirmed` by something else.
-    pub(crate) fn note(&mut self, member: &FamilyMember, confirmed: bool)
-    {
-        let ids = if member.proven || confirmed {
-            &mut self.known
-        } else {
-            &mut self.strangers
-        };
-        ids.insert(member.identity.unique_id);
-    }
-
-    /// Whether `process` descends from the family: `Some(true)` if so, `None` if not, and
-    /// `Some(false)` when an ancestor `parent_of` does not know hides it.
-    fn descends(&self, process: &ProcessIdentity, parent_of: impl Fn(u64) -> Option<u64>) -> Option<bool>
-    {
-        if process.unique_id <= self.since {
-            return None;
-        }
-        let (mut id, mut parent) = (process.unique_id, process.parent);
-        loop {
-            if self.known.contains(&parent) {
-                return Some(true);
-            }
-            // Forked by a process from before the family, or not a line of ever older ones.
-            if parent <= self.since || parent >= id {
-                return None;
-            }
-            id = parent;
-            match parent_of(id) {
-                Some(next) => parent = next,
-                None => return Some(false),
-            }
-        }
-    }
 }
 
 /// Whether a debugger already traces `pid`.
@@ -861,83 +646,5 @@ mod tests
         assert_eq!(start_time_from_timeval(-1, 0), None);
         assert_eq!(start_time_from_timeval(100, -1), None);
         assert_eq!(start_time_from_timeval(100, 1_000_000), None);
-    }
-
-    /// A family of process 10, started when 20 was the youngest process.
-    fn family() -> ForkFamily
-    {
-        ForkFamily {
-            program: [1; 16],
-            load_address: None,
-            since: 20,
-            known: HashSet::from([10]),
-            strangers: HashSet::new(),
-        }
-    }
-
-    /// What `family` says of a process whose line of `(id, parent)` pairs starts with itself.
-    fn descends(family: &ForkFamily, line: &[(u64, u64)]) -> Option<bool>
-    {
-        let (unique_id, parent) = line[0];
-        let process = ProcessIdentity {
-            pid: 1,
-            program: [1; 16],
-            unique_id,
-            parent,
-        };
-        family.descends(&process, |id| line.iter().find(|entry| entry.0 == id).map(|entry| entry.1))
-    }
-
-    #[test]
-    fn a_fork_family_is_known_by_its_line_of_parents()
-    {
-        let family = family();
-        assert_eq!(descends(&family, &[(21, 10)]), Some(true), "a child");
-        assert_eq!(descends(&family, &[(23, 22), (22, 10)]), Some(true), "a grandchild");
-        assert_eq!(descends(&family, &[(23, 22)]), Some(false), "its parent has ended");
-        assert_eq!(
-            descends(&family, &[(24, 23), (23, 22)]),
-            Some(false),
-            "a parent of its parent has"
-        );
-        assert_eq!(descends(&family, &[(19, 10)]), None, "forked before the start");
-        assert_eq!(descends(&family, &[(21, 19)]), None, "its parent was");
-        assert_eq!(descends(&family, &[(23, 22), (22, 5)]), None, "of another process");
-        assert_eq!(descends(&family, &[(23, 23)]), None, "no line at all");
-    }
-
-    /// A member that was let go and has ended still proves the ones it forked. One that only
-    /// looked like a member never does: its children can be another debugger's.
-    #[test]
-    fn only_a_noted_member_proves_its_children()
-    {
-        let identity = ProcessIdentity {
-            pid: 1,
-            program: [1; 16],
-            unique_id: 22,
-            parent: 10,
-        };
-        for (proven, confirmed, child) in [(true, false, true), (false, true, true), (false, false, false)] {
-            let mut family = family();
-            family.note(&FamilyMember { identity, proven }, confirmed);
-            assert_eq!(descends(&family, &[(23, 22)]), Some(child), "{proven}, {confirmed}");
-        }
-    }
-
-    /// This process was not forked into anything, and none of its own kind counts as a child.
-    #[test]
-    fn this_process_has_no_members_and_a_known_layout()
-    {
-        let pid = std::process::id().cast_signed();
-        let task = {
-            // SAFETY: returns this process's own task name.
-            unsafe { mach2::traps::mach_task_self() }
-        };
-        let address = crate::images::executable_address(task, pid).expect("this program's load address");
-        let family = ForkFamily::start(pid, Some(address)).expect("this process");
-        assert!(family.has_the_layout(pid));
-        assert!(!family.known.is_empty() && family.members().is_empty());
-        let elsewhere = ForkFamily::start(pid, Some(address + 0x4000)).expect("this process");
-        assert!(!elsewhere.has_the_layout(pid));
     }
 }

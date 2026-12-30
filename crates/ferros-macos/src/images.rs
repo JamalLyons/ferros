@@ -957,7 +957,7 @@ pub(crate) fn executable_address(task: mach_port_t, pid: libc::pid_t) -> Option<
 
     let mut next = 0;
     for _ in 0..MOST_REGIONS {
-        let (start, end) = crate::processes::region_from(pid, next)?;
+        let (start, end) = crate::fork_family::region_from(pid, next)?;
         if is_executable_header(task, Address::from(start)) {
             return Some(start);
         }

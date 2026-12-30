@@ -97,7 +97,7 @@ impl MacOSBackend
         }
 
         *lock_shared(&self.exception_state) = ExceptionSharedState::new();
-        lock_shared(&self.exception_state).family = crate::processes::ForkFamily::start(
+        lock_shared(&self.exception_state).family = crate::fork_family::ForkFamily::start(
             pid.raw() as libc::pid_t,
             images::executable_address(self.task, pid.raw() as libc::pid_t),
         );
@@ -225,29 +225,45 @@ impl MacOSBackend
         Ok(())
     }
 
-    /// Stop the exception handler thread.
+    /// Stop the exception handler: let forked children that still have the traps go, stop the
+    /// loop and destroy the port. See [`stop_exception_loop`](Self::stop_exception_loop) for
+    /// `restore`.
+    ///
+    /// The loop runs until the children are gone. A program being killed can still raise the
+    /// exception of that signal, and one answered without the loop leaves it marked as stopped:
+    /// its end then sends `SIGHUP` to its process group, children included.
+    pub(super) fn stop_exception_handler(&mut self, restore: bool) -> BackendResult<()>
+    {
+        if !restore {
+            self.release_children();
+        }
+        let restored = self.stop_exception_loop(restore);
+        self.close_exception_port();
+        restored
+    }
+
+    /// Stop the exception handler thread. Its port stays, for children that still have it, until
+    /// [`close_exception_port`](Self::close_exception_port).
     ///
     /// With `restore`, the target's saved exception ports are put back first, so new
     /// exceptions go to their old handlers; without it (the process is being killed) the
-    /// saved rights are only released. Held exceptions are then replied to, so their
+    /// saved rights are only released later. Held exceptions are then replied to, so their
     /// threads can continue once the task is resumed. Queued stop events are discarded.
-    /// Forked children that still have the traps are let go while the loop can answer them.
-    pub(super) fn stop_exception_handler(&mut self, restore: bool) -> BackendResult<()>
+    pub(super) fn stop_exception_loop(&mut self, restore: bool) -> BackendResult<()>
     {
         // Test hook (#198): a real exception queued on the port just before teardown.
         let parked =
             self.exception_thread.is_some() && self.reply_faults.queue_teardown_exception(self.task, self.exception_port);
         let mut restored = Ok(());
-        if let Some(saved) = self.saved_exception_ports.take() {
-            if restore && self.task != MACH_PORT_NULL {
-                restored = saved.restore(self.task, &self.reply_faults);
-            }
-            exception::release_children(&mut lock_shared(&self.exception_state), &saved, self.exception_port);
-            drop(saved);
+        if restore
+            && self.task != MACH_PORT_NULL
+            && let Some(saved) = &self.saved_exception_ports
+        {
+            restored = saved.restore(self.task, &self.reply_faults);
         }
 
         // Always let the loop see `Shutdown`, reply to held exceptions, and drain any
-        // exceptions still queued on the port before destroying it: a message destroyed
+        // exceptions still queued on the port before it is destroyed: a message destroyed
         // with the port is an unhandled exception, which can kill a released target.
         // Only fall back to destroying the port first if sending `Shutdown` or waking
         // the loop failed.
@@ -258,20 +274,9 @@ impl MacOSBackend
         if parked {
             self.reply_faults.unpark_loop();
         }
-        if woke && let Some(handle) = self.exception_thread.take() {
-            let _ = handle.join();
+        if !woke {
+            self.close_exception_port();
         }
-
-        lock_shared(&self.exception_state).wake_port = MACH_PORT_NULL;
-        if self.exception_port != MACH_PORT_NULL {
-            // SAFETY: `self.exception_port` was allocated in `mach_task_self()` by
-            // `start_exception_handler` and is cleared immediately after destruction.
-            unsafe {
-                let _ = mach_port_destroy(mach_task_self(), self.exception_port);
-            }
-            self.exception_port = MACH_PORT_NULL;
-        }
-
         if let Some(handle) = self.exception_thread.take() {
             let _ = handle.join();
         }
@@ -286,5 +291,35 @@ impl MacOSBackend
             tracing::warn!("{err}");
         }
         restored
+    }
+
+    /// Let forked children that still have the traps go (see [`exception::release_children`]).
+    pub(super) fn release_children(&self)
+    {
+        if let Some(saved) = &self.saved_exception_ports {
+            let mut state = lock_shared(&self.exception_state);
+            exception::release_children(&mut state, saved, self.exception_port, exception::children_deadline());
+        }
+    }
+
+    /// Destroy the exception port, answering what children still raised on it. Does nothing when
+    /// that is done already.
+    pub(super) fn close_exception_port(&mut self)
+    {
+        let mut state = lock_shared(&self.exception_state);
+        if let Some(saved) = self.saved_exception_ports.take() {
+            let pid = self.pid.raw() as libc::pid_t;
+            exception::answer_queued_children(&mut state, self.task, pid, &saved, self.exception_port);
+        }
+        state.wake_port = MACH_PORT_NULL;
+        drop(state);
+        if self.exception_port != MACH_PORT_NULL {
+            // SAFETY: `self.exception_port` was allocated in `mach_task_self()` by
+            // `start_exception_handler` and is cleared immediately after destruction.
+            unsafe {
+                let _ = mach_port_destroy(mach_task_self(), self.exception_port);
+            }
+            self.exception_port = MACH_PORT_NULL;
+        }
     }
 }

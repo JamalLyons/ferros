@@ -49,7 +49,7 @@ Checked by `values::unverified_compiler_is_announced`, `values_dyn::a_type_of_an
 
 Quitting, ending Ferros with `SIGTERM` or `SIGHUP`, and closing its terminal all leave an attached program running ([Ending the session](/docs/processes/#ending-the-session)).
 
-Holes: `SIGKILL` (`kill -9`) of Ferros ends the program, and its forked children can die at an old breakpoint. The program's own `exec` of a program [macOS protects](/docs/processes/#programs-that-call-exec) ends it too.
+Holes: `SIGKILL` (`kill -9`) of Ferros ends the program, and its forked children can die at an old breakpoint. So can [a few children](/docs/processes/#child-processes) after any other end of the session, such as one that changed to another user. The program's own `exec` of a program [macOS protects](/docs/processes/#programs-that-call-exec) ends it too.
 
 Checked by `lifecycle::termination::attached_program_survives_sigterm_and_sighup_in_the_repl` (and its siblings for the other front ends), `lifecycle::termination::attached_program_survives_a_closed_terminal_in_the_repl` and `lifecycle::attached_drop::controller_drop_releases_a_running_attached_target`. For its children: `lifecycle::termination::forked_children_survive_sigterm_and_sighup` and `child_processes::children_run_on_after_a_detach`.
 
@@ -70,7 +70,7 @@ Holes, where the program's result can differ:
 - `SIGINT` and `SIGTSTP` are **not** passed on by `continue`, so the program's handler does not run. `handle SIGINT pass` delivers it.
 - A crash stops in Ferros, and the program's own `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGFPE` handler does not run for it. Nor does a `SIGTRAP` handler for a trap instruction of the program's own ([Crashes](/docs/processes/#crashes)).
 - `exec` of a program macOS protects, such as `/bin/sh` or `/usr/bin/env`, ends the debugged program with signal 5. Without a debugger it would run on ([#1477](https://github.com/JamalLyons/ferros/issues/1477)).
-- A forked child can die at an old breakpoint after `SIGKILL` of Ferros, or when it runs as another user by the time the session ends.
+- A forked child can die at an old breakpoint after `SIGKILL` of Ferros, or when Ferros cannot remove its breakpoints from it at the end of the session: it runs as another user, another debugger has it, or there are hundreds of children ([Child processes](/docs/processes/#child-processes)).
 - Once, on a CI runner, an `exec` from a second thread ended in an error instead of a stop ([#1550](https://github.com/JamalLyons/ferros/issues/1550)).
 
 Checked by `child_processes::a_crash_of_a_spawned_child_is_not_a_stop_of_the_parent`, `child_processes::children_run_on_after_the_program_has_exited`, `lifecycle::exec::breakpoints_resolve_again_in_the_new_program`, `lifecycle::passed_signals::child_exit_does_not_stop_the_debugger` and `lifecycle::passed_signals::passed_signals_reach_the_programs_handlers`. The `exec` hole has its own test, `lifecycle::exec::a_protected_program_ends_with_an_explanation`.

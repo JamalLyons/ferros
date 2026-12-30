@@ -471,6 +471,10 @@ pub struct MacOSBackend
     /// for the state of `MACH_PORT_NULL`, so the real call fails.
     #[cfg(any(test, feature = "test-util"))]
     fail_register_read: Arc<AtomicBool>,
+    /// Integration test pause: the next detach hands over a sender before it looks for children,
+    /// and goes on once that is dropped.
+    #[cfg(any(test, feature = "test-util"))]
+    child_search_pause: Arc<Mutex<Option<mpsc::Sender<mpsc::Sender<()>>>>>,
     /// One-shot integration test fault: the next launch fails to take the spawned
     /// child's task port. `0` unarmed, `-1` armed, otherwise the pid of the child that
     /// launch discarded.
@@ -644,6 +648,8 @@ impl MacOSBackend
             #[cfg(any(test, feature = "test-util"))]
             fail_register_read: Arc::default(),
             #[cfg(any(test, feature = "test-util"))]
+            child_search_pause: Arc::default(),
+            #[cfg(any(test, feature = "test-util"))]
             fail_launch_task: Arc::default(),
             #[cfg(any(test, feature = "test-util"))]
             fail_task_for_pid: false,
@@ -789,6 +795,22 @@ impl MacOSBackend
     {
         let fail = Arc::clone(&self.fail_register_read);
         move || fail.store(true, Ordering::Relaxed)
+    }
+
+    /// Test hook: the next detach pauses before it looks for the target's children, which can
+    /// take seconds (#1470). It sends a sender then and goes on once that is dropped, or after
+    /// 5 s. Tests only.
+    #[cfg(any(test, feature = "test-util"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pause_next_child_search(&self) -> mpsc::Receiver<mpsc::Sender<()>>
+    {
+        let (pause, paused) = mpsc::channel();
+        *self
+            .child_search_pause
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pause);
+        paused
     }
 
     /// Test hook: make the next [`Backend::launch`] fail with `PermissionDenied` after

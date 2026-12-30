@@ -302,9 +302,10 @@ fn launched_program_is_killed_by_sigterm_and_sighup_in_every_front_end()
     });
 }
 
-/// The program has moved to the background, as daemons do: a forked copy of it with the
-/// breakpoint's trap runs on when a signal ends ferros, whether the program was attached to or
-/// launched (issue #1470).
+/// Forked copies of the program with the breakpoint's trap run on when a signal ends ferros
+/// (issue #1470): of an attached program one that has moved to the background, as daemons do;
+/// of a launched one, which is killed, children in its own process group, which the kernel must
+/// not send a `SIGHUP`.
 #[test]
 fn forked_children_survive_sigterm_and_sighup()
 {
@@ -316,7 +317,8 @@ fn forked_children_survive_sigterm_and_sighup()
                 let what = format!("{name}, attach: {attach}");
                 let control = ControlDir::new();
                 let directory = control.path().to_str().expect("a UTF-8 path");
-                let args = ["outlive-gated", "daemon", directory];
+                let (shape, child) = if attach { ("daemon", "daemon") } else { ("family", "child-0") };
+                let args = ["outlive-gated", shape, directory];
                 // Kept until the end, as the session is: dropping it ends the program's copies.
                 let target = attach.then(|| t.spawn(&fixture, &args));
                 let mut session = match &target {
@@ -337,7 +339,7 @@ fn forked_children_survive_sigterm_and_sighup()
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 control.release("go");
-                while !control.path().join("ended-daemon").exists() {
+                while !control.path().join(format!("ended-{child}")).exists() {
                     assert!(Instant::now() < deadline, "{what}: the child did not get past the breakpoint");
                     std::thread::sleep(Duration::from_millis(5));
                 }

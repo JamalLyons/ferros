@@ -249,8 +249,10 @@ impl ExceptionLoop
             }
             Ok(ExceptionLoopCommand::Shutdown) | Err(mpsc::TryRecvError::Disconnected) => {
                 release_held_exceptions(&mut lock_shared(&self.shared));
-                let state = lock_shared(&self.shared);
-                reply_to_queued_exceptions(self.exception_port, |request| self.release_child(request, &state));
+                let mut state = lock_shared(&self.shared);
+                reply_to_queued_exceptions(self.exception_port, self.pid, |request| {
+                    self.release_child(request, &mut state)
+                });
                 CommandAction::Shutdown
             }
             Err(mpsc::TryRecvError::Empty) => CommandAction::None,
@@ -264,7 +266,7 @@ impl ExceptionLoop
         self.release_child(request, state) || reply_to_requeued_signal(request, state, self.pid, &self.events, &self.faults)
     }
 
-    fn release_child(&self, request: &MachExceptionRaiseRequest, state: &ExceptionSharedState) -> bool
+    fn release_child(&self, request: &MachExceptionRaiseRequest, state: &mut ExceptionSharedState) -> bool
     {
         release_child(request, self.task, self.pid, state, &self.saved_ports, self.exception_port)
     }

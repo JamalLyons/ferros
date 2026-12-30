@@ -22,7 +22,6 @@ Ferros is a Cargo workspace with one purpose per crate (generated from [`Cargo.t
 | [`ferros-lints`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-lints) | member | Workspace platform-boundary and layering lints for Ferros. |
 | [`ferros-mcp`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mcp) | member | Model Context Protocol server for Ferros: MCP clients launch, break, step and read state through `ferros rpc`. |
 | [`ferros-macos`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-macos) | member | macOS (Mach) debugger implementation for Ferros. |
-| [`ferros-mir`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir) | member | Reserved, empty crate for a future compiler-IR layer. Not published. |
 | [`ferros-protocol`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-protocol) | member | JSON contract v1 serde types and hand-written DAP types for Ferros (no I/O). |
 | [`ferros-sdk`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-sdk) | member | Host-native facade for embedding Ferros: one call to spawn a Controller for the current OS. |
 | [`ferros-test-affected`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-test-affected) | member | Chooses the tests a change can affect, for `just test-affected`. |
@@ -31,7 +30,7 @@ Ferros is a Cargo workspace with one purpose per crate (generated from [`Cargo.t
 | [`ferros-utils`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-utils) | member | Shared structured logging (tracing) utilities for Ferros. |
 <!-- END GENERATED: workspace-crates -->
 
-There is no `ferros-linux` or `ferros-windows` crate. Ownership, lifetimes, and MIR are project goals, not current behavior: `ferros-mir` is empty and the engine does not track borrows or lifetimes.
+There is no `ferros-linux` or `ferros-windows` crate. The engine debugs from DWARF and machine state and does not track borrows or lifetimes.
 
 ## Layers
 
@@ -306,10 +305,9 @@ The macOS arm64 platform crate, and the only workspace crate permitted to use `u
 | `MachOFormat` | `ObjectFormat` | `macho/` |
 | `MacOSRuntime` | `TargetRuntime` | `runtime.rs` |
 
-### `ferros-utils` and `ferros-mir`
+### `ferros-utils`
 
 - **`ferros-utils`** ([`crates/ferros-utils/src/logging.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-utils/src/logging.rs)): structured `tracing` logging that goes only to a file. `start_file_logging` starts it and returns a `LoggingSession` whose flush is bounded. `log_directory()` returns `~/.ferros`, or the OS temp dir. [`session_files.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-utils/src/session_files.rs) has the cache directory and the file locks that mark what a running session needs: check `claim_unused` before removing a log or a cache work directory. `ferros-macos` uses only that module (`default-features = false`).
-- **`ferros-mir`** ([`crates/ferros-mir/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir)): empty placeholder reserved for future MIR integration.
 
 ## Data flow
 
@@ -400,5 +398,6 @@ Every engine change lands with an integration test in `crates/ferros-tests` that
 
 ## Future architecture
 
-- **MIR integration (`ferros-mir`):** correlating machine state with Rust MIR (drops, pattern matches, borrow/lifetime visualization, async state machines).
+- **Linux backend (`ferros-linux`):** `ptrace` + ELF implementation behind `Backend`, `ObjectFormat`, and `TargetRuntime`.
+- **Native expression evaluation:** operators and comparisons over DWARF values in `ferros-core`.
 - **Remote debugging:** TCP or Unix socket transport for `ferros-protocol` beyond local stdio.

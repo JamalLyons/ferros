@@ -6,7 +6,6 @@ members = [
     "crates/ferros-lints",
     "crates/ferros-mcp",
     "crates/ferros-macos",
-    "crates/ferros-mir",
     "crates/ferros-protocol",
     "crates/ferros-sdk",
     "crates/ferros-test-affected",

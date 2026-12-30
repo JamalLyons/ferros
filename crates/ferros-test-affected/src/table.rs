@@ -148,20 +148,16 @@ fn beside_the_code(path: &str) -> Option<Row>
         return Some(Row::Tests(Vec::new()));
     }
     // Shell scripts that no Cargo test runs; scripts/tests covers them.
-    if under(&[
-        "scripts/tests",
-        "tools/agent-eval",
-        "tools/demo",
-        "tools/dx-walkthrough",
-        "packaging",
-    ]) || is(&[
-        "scripts/test-affected-map.sh",
-        "scripts/value-fixtures.sh",
-        "scripts/values-watch.sh",
-        "scripts/score-pr.sh",
-        "scripts/changelog.sh",
-        "scripts/docs-drift.sh",
-    ]) {
+    if under(&["scripts/tests", "tools/agent-eval", "tools/demo", "packaging"])
+        || is(&[
+            "scripts/test-affected-map.sh",
+            "scripts/value-fixtures.sh",
+            "scripts/values-watch.sh",
+            "scripts/score-pr.sh",
+            "scripts/changelog.sh",
+            "scripts/docs-drift.sh",
+        ])
+    {
         return Some(Row::Scripts);
     }
     // Docs: link and structure lints, the generated pages, the error-code page.
@@ -237,7 +233,7 @@ fn code(path: &str) -> Row
     if under(&["crates/ferros-mcp/src"]) {
         return Row::Tests(vec![package("ferros-mcp"), areas(&["mcp"])]);
     }
-    for name in ["ferros-lints", "ferros-mir", "ferros-test-affected"] {
+    for name in ["ferros-lints", "ferros-test-affected"] {
         if under(&[
             &format!("crates/{name}/src"),
             &format!("crates/{name}/tests"),

@@ -20,7 +20,6 @@ Cargo workspace members under `crates/`, one purpose each:
 - `ferros-utils`: shared logging (`tracing`), the cache directory, and the locks on files a running session needs (`src/session_files.rs`).
 - `ferros-protocol`: JSON contract v1 (envelopes, `stop`, `error`, payloads) and hand-written DAP types (`src/dap/`). Depends only on `ferros-core`, `ferros-controller`, `serde`, `serde_json`.
 - `ferros-sdk`: thin host-native embedder facade (ADR 0002). Re-exports `ferros_controller::*` and provides one-call host `Controller`/`Session`/`StdioCapture` constructors; selects the host platform crate via `cfg(target_os)` with `unsafe_code = "forbid"`.
-- `ferros-mir`: empty member, reserved for a future compiler-IR crate.
 
 There is no `ferros-linux` or `ferros-windows` crate.
 
@@ -35,7 +34,7 @@ Read the module docs before changing engine behavior; they carry the contracts. 
 - `MacOSBackend` (`crates/ferros-macos/src/task/`): the one real `Backend`.
 
 ## Architecture decisions
-[`docs/adr/README.md`](docs/adr/README.md) indexes the records. An accepted record is an owner decision, restated in Conventions when it binds day-to-day work; a proposed record is not a rule. [ADR 0001](docs/adr/0001-object-file-boundary.md), [ADR 0002](docs/adr/0002-host-controller-facade.md), [ADR 0003](docs/adr/0003-disassembler.md), and [ADR 0004](docs/adr/0004-delta-identity.md) are accepted.
+[`docs/adr/README.md`](docs/adr/README.md) indexes the records. An accepted record is an owner decision, restated in Conventions when it binds day-to-day work; a proposed record is not a rule. [ADR 0001](docs/adr/0001-object-file-boundary.md), [ADR 0002](docs/adr/0002-host-controller-facade.md), [ADR 0003](docs/adr/0003-disassembler.md), [ADR 0004](docs/adr/0004-delta-identity.md), and [ADR 0005](docs/adr/0005-failure-report-and-catch-err.md) are accepted.
 
 ## Toolchain
 Rust/Cargo 1.100.0 with `clippy` and `rust-analyzer`, pinned by `rust-toolchain.toml`. Claude Code sessions get rust-analyzer diagnostics and navigation through the repo-local plugin `.claude/skills/ferros-rust-analyzer`, enabled in `.claude/settings.json`; it builds in `target/rust-analyzer` and does not run `cargo check` on save, so compile errors come from your own build. Formatting: `just fmt` (nightly rustfmt, for the unstable options in `rustfmt.toml`); not `cargo +nightly fmt`, which fails when a Homebrew `cargo` comes first in `PATH`. In Claude Code a hook formats the `.rs` files each Edit, Write or Bash call changes, so re-read a file before an exact-match edit of lines you just wrote. Task runner: `just`. Recipes that build or test select that pinned toolchain themselves (its `bin` first in `PATH`, `RUSTUP_TOOLCHAIN` exported), even when Homebrew's `cargo`, which ignores `rust-toolchain.toml`, comes first (`scripts/toolchain.sh`; if that toolchain is not installed or there is no rustup it prints a `toolchain:` line and uses whichever `cargo` is first in `PATH`); `FERROS_TOOLCHAIN=<rustup toolchain> just <recipe>` is the one way to use another ([Which Rust the recipes use](CONTRIBUTING.md#which-rust-the-recipes-use)).

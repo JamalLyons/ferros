@@ -513,6 +513,14 @@ pub(super) mod tests
         let low = |step: &UnwindStep| [7, 8, 9, 10, 11, 16].map(|v| step.vectors.get(v));
         // The slot of v10 (0xfd8) cannot be read; v11 is not said to be saved.
         assert_eq!(low(&step), [None, Some(0x88), Some(0x99), None, Some(0x10b), None]);
+        // Slots above the frame record are the caller's, not saves.
+        let above = SavedRegisterSlots {
+            mask: 0,
+            vector_mask: 1 << 8,
+            first_offset: 8,
+        };
+        let step = unwinder.frame_record_step(&cursor, above).expect("a frame record");
+        assert_eq!(step.vectors.get(8), None);
         let chain = unwinder.frame_pointer_step(&cursor).expect("the chain");
         assert_eq!(low(&chain), [None; 6]);
     }

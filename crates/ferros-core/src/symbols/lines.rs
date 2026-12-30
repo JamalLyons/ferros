@@ -13,12 +13,12 @@
 //! (`/w/./src/lib.rs` and `/w/src/lib.rs`) share one entry, and [`LineAddresses::file`] /
 //! [`AddressLine::file`] report the normalized spelling. For the usual paths, which have no
 //! empty or `.` components, that is exactly the path [`BinaryImage::symbolicate`] reports;
-//! otherwise it can differ from it in those components only. `..` components are kept as
-//! they are: resolving them without the file system is unsound when a directory is a
-//! symbolic link.
+//! otherwise it can differ from it in those components only.
 //!
-//! A path whose prefix the image's source map replaces is the local file's
-//! (`crate::symbols::source_map`).
+//! A path whose prefix the image's source map replaces is the local file's, and `..` components
+//! are resolved by the file system, both by `crate::symbols::source_map`. A path through a
+//! directory that is not on this machine keeps its `..`: resolving it as text is unsound when a
+//! directory is a symbolic link. The spelling with `..` still finds a file whose path lost it.
 //!
 //! # Unreadable debug info
 //!
@@ -44,8 +44,8 @@
 //! - `---- Errors and skips ----`: `SkippedDebugInfo` (`SourceLookupError` is defined in
 //!   `crate::error` and re-exported by `symbols`).
 //! - `---- Results ----`: `LineAddresses`, `AddressLine`.
-//! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build`; `row_at`;
-//!   `absolute_match` (`AbsoluteMatch`).
+//! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build` (`FileTable`); `row_at`;
+//!   `resolve_file`; `absolute_match` (`AbsoluteMatch`).
 //! - `---- Path rendering and normalization ----`: `render_file`, `unit_file_path` (path normalization and the
 //!   dependency-source test are in `crate::types::origin`).
 //! - `---- impl BinaryImage ----`: `line_index`, `skipped_debug_info`, `line_addresses`,
@@ -187,8 +187,21 @@ pub(crate) struct LineIndex
     /// line-table sequence can hold several functions back to back, so runs and line ranges
     /// stop at these.
     boundaries: Vec<u64>,
+    /// The recorded spelling, normalized, of each path that lost its `..` components, and its
+    /// index into `files`. Several spellings can be one file.
+    parent_spellings: BTreeMap<String, u32>,
     /// Units (or parts of them) that could not be parsed and were left out.
     skipped: Vec<SkippedDebugInfo>,
+}
+
+/// The files of an index while it is built.
+#[derive(Debug, Default)]
+struct FileTable
+{
+    /// [`LineIndex::files`], by path.
+    paths: HashMap<String, u32>,
+    /// [`LineIndex::parent_spellings`].
+    parent_spellings: BTreeMap<String, u32>,
 }
 
 impl LineIndex
@@ -199,7 +212,7 @@ impl LineIndex
     pub(crate) fn build(dwarf: &OwnedDwarf, fragments: &[Range<u64>], sources: &SourcePaths) -> Self
     {
         let mut index = Self::with_fragments(fragments);
-        let mut paths = HashMap::<String, u32>::new();
+        let mut files = FileTable::default();
         let mut inlined_calls = Vec::new();
         let mut inlined_scopes = Vec::new();
         let mut block_scopes = Vec::new();
@@ -227,18 +240,18 @@ impl LineIndex
                 sources,
                 &unit,
                 offset,
-                &mut paths,
+                &mut files,
                 &mut inlined_calls,
                 &mut inlined_scopes,
                 &mut block_scopes,
             );
         }
 
-        let mut files = vec![String::new(); paths.len()];
-        for (path, file) in paths {
-            files[file as usize] = path;
+        index.files = vec![String::new(); files.paths.len()];
+        for (path, file) in files.paths {
+            index.files[file as usize] = path;
         }
-        index.files = files;
+        index.parent_spellings = files.parent_spellings;
         index.sequences.sort_by_key(|sequence| (sequence.start, sequence.end));
         index.max_ends = index
             .sequences
@@ -285,7 +298,7 @@ impl LineIndex
         sources: &SourcePaths,
         unit: &Unit<OwnedReader>,
         offset: Option<u64>,
-        paths: &mut HashMap<String, u32>,
+        files: &mut FileTable,
         inlined_calls: &mut Vec<InlinedCall>,
         inlined_scopes: &mut Vec<(Range<u64>, u64)>,
         block_scopes: &mut Vec<(Range<u64>, u64)>,
@@ -294,7 +307,7 @@ impl LineIndex
         // DWARF file index -> index into files, for this unit.
         let mut unit_files = HashMap::<u64, u32>::new();
         let (header, result) = read_sequences(unit, &mut self.sequences, |header, file_index| {
-            resolve_unit_file(dwarf, sources, unit, header, file_index, &mut unit_files, paths)
+            resolve_unit_file(dwarf, sources, unit, header, file_index, &mut unit_files, files)
         });
         if let Err(error) = result {
             self.skipped.push(SkippedDebugInfo::new(offset, "line program", error));
@@ -306,7 +319,7 @@ impl LineIndex
                 unit,
                 &header,
                 &mut unit_files,
-                paths,
+                files,
                 inlined_calls,
                 inlined_scopes,
                 block_scopes,
@@ -409,26 +422,38 @@ impl LineIndex
         self.first_lines.get(&(file, address)).is_none_or(|&first| first <= line)
     }
 
-    /// Resolve a user-supplied path to one file index: an absolute path by its closest
-    /// [`absolute_match`], any other by its trailing components.
-    fn resolve_file(&self, query: &str) -> Result<u32, SourceLookupError>
+    /// The files with statement lines, and their indices.
+    fn files_with_indices(&self) -> impl Iterator<Item = (u32, &str)>
     {
         // File indices are `u32`: a file past `u32::MAX` has no index to return.
-        let files = || {
-            (0_u32..)
-                .zip(self.files.iter().zip(&self.lines))
-                .filter(|(_, (_, lines))| !lines.is_empty())
-        };
+        (0_u32..)
+            .zip(self.files.iter().zip(&self.lines))
+            .filter(|(_, (_, lines))| !lines.is_empty())
+            .map(|(index, (path, _))| (index, path.as_str()))
+    }
+
+    /// The recorded spellings of `parent_spellings` whose file has statement lines.
+    fn spellings_with_indices(&self) -> impl Iterator<Item = (u32, &str)>
+    {
+        self.parent_spellings
+            .iter()
+            .filter(|&(_, &file)| !self.lines[file as usize].is_empty())
+            .map(|(path, &file)| (file, path.as_str()))
+    }
+
+    /// Resolve a user-supplied path to one file index: an absolute path by its closest
+    /// [`AbsoluteMatch`], any other by its trailing components. `sources` are the image's.
+    fn resolve_file(&self, query: &str, sources: &SourcePaths) -> Result<u32, SourceLookupError>
+    {
         if query.starts_with('/') {
-            return files()
-                .filter_map(|(index, (path, _))| Some((absolute_match(query, path)?, index)))
-                .max()
-                .map(|(_, index)| index)
-                .ok_or_else(|| SourceLookupError::UnknownFile { query: query.to_owned() });
+            return self.resolve_absolute(query, sources);
         }
         let wanted = components(query);
-        let mut candidates: BTreeSet<u32> = files()
-            .filter(|(_, (path, _))| !wanted.is_empty() && components(path).ends_with(&wanted))
+        let matches = |&(_, path): &(u32, &str)| !wanted.is_empty() && components(path).ends_with(&wanted);
+        let mut candidates: BTreeSet<u32> = self
+            .files_with_indices()
+            .chain(self.spellings_with_indices())
+            .filter(matches)
             .map(|(index, _)| index)
             .collect();
         // Issue #772: a short suffix (`src/lib.rs`) also matches every dependency's file;
@@ -439,6 +464,45 @@ impl LineIndex
         {
             candidates.retain(|&file| !is_dependency_source(&self.files[file as usize]));
         }
+        self.only_one(query, candidates)
+    }
+
+    /// [`resolve_file`](Self::resolve_file) of an absolute path. The file system is asked only
+    /// when no path is equal, and then only about files with the name of the one asked for.
+    fn resolve_absolute(&self, query: &str, sources: &SourcePaths) -> Result<u32, SourceLookupError>
+    {
+        let resolved = sources.resolved(query.to_owned());
+        let closest = self
+            .files_with_indices()
+            .chain(self.spellings_with_indices())
+            .filter_map(|(index, path)| {
+                let closeness = absolute_match(query, path).max(absolute_match(&resolved, path))?;
+                Some((closeness, index))
+            })
+            .max();
+        if let Some((AbsoluteMatch::Exact, index)) = closest {
+            return Ok(index);
+        }
+        if let Some(file) = sources.canonical(query) {
+            let name = file.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default();
+            let same: BTreeSet<u32> = self
+                .files_with_indices()
+                .filter(|(_, path)| file_name(path).eq_ignore_ascii_case(name))
+                .filter(|(_, path)| sources.canonical(path).as_ref() == Some(&file))
+                .map(|(index, _)| index)
+                .collect();
+            if !same.is_empty() {
+                return self.only_one(query, same);
+            }
+        }
+        closest
+            .map(|(_, index)| index)
+            .ok_or_else(|| SourceLookupError::UnknownFile { query: query.to_owned() })
+    }
+
+    /// The one file of `candidates`, the files `query` matches.
+    fn only_one(&self, query: &str, candidates: BTreeSet<u32>) -> Result<u32, SourceLookupError>
+    {
         let mut found = candidates.iter();
         match (found.next(), found.next()) {
             (Some(&file), None) => Ok(file),
@@ -452,6 +516,16 @@ impl LineIndex
                 })
             }
         }
+    }
+
+    /// A program's own file with the name of `query` whose path kept its `..`, because a
+    /// directory in it is unknown here: `query` may be that file.
+    fn unresolved_like(&self, query: &str) -> Option<&str>
+    {
+        let name = file_name(query);
+        self.files_with_indices()
+            .map(|(_, path)| path)
+            .find(|path| file_name(path) == name && components(path).contains(&"..") && !is_dependency_source(path))
     }
 
     /// The statement of row `at` of `sequence` as a line step sees it: its `(file, line)`
@@ -494,6 +568,12 @@ impl LineIndex
     }
 }
 
+/// The last component of a normalized path.
+fn file_name(path: &str) -> &str
+{
+    path.rsplit(['/', '\\']).next().unwrap_or_default()
+}
+
 /// How closely a debug-info path matches an absolute query ([`absolute_match`]). Greater is
 /// closer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -501,8 +581,7 @@ pub(crate) enum AbsoluteMatch
 {
     /// `path` is relative and `query` ends in its components, of which there are this many.
     Relative(usize),
-    /// `path` is another name of the file `query`, which a source map led to
-    /// ([`SourcePaths::same_file`]).
+    /// `path` is another name of the file `query` ([`SourcePaths::canonical`]).
     SameFile,
     /// `path` is `query`.
     Exact,
@@ -510,7 +589,8 @@ pub(crate) enum AbsoluteMatch
 
 /// How closely the debug-info path `path` matches the absolute path `query`, `None` when it
 /// does not (issue #1451). A build with remapped paths, such as Cargo's `trim-paths`, records
-/// `src/main.rs` where an editor asks for `/w/src/main.rs`. An absolute `path` matches only when it is equal. Two different
+/// `src/main.rs` where an editor asks for `/w/src/main.rs`. An absolute `path` matches here only when it is equal; the file system
+/// says whether it is the same file ([`AbsoluteMatch::SameFile`]). Two different
 /// normalized paths never match equally closely, so the greatest match is one path.
 pub(crate) fn absolute_match(query: &str, path: &str) -> Option<AbsoluteMatch>
 {
@@ -522,7 +602,7 @@ pub(crate) fn absolute_match(query: &str, path: &str) -> Option<AbsoluteMatch>
     }
 }
 
-/// Resolve a unit's DWARF file index to an index in `paths`, caching per unit.
+/// Resolve a unit's DWARF file index to an index in `files`, caching per unit.
 fn resolve_unit_file(
     dwarf: &OwnedDwarf,
     sources: &SourcePaths,
@@ -530,7 +610,7 @@ fn resolve_unit_file(
     header: &LineProgramHeader<OwnedReader>,
     file_index: u64,
     unit_files: &mut HashMap<u64, u32>,
-    paths: &mut HashMap<String, u32>,
+    files: &mut FileTable,
 ) -> gimli::Result<u32>
 {
     if let Some(&file) = unit_files.get(&file_index) {
@@ -540,10 +620,15 @@ fn resolve_unit_file(
         .file(file_index)
         .map(|entry| render_file(dwarf, unit, entry, header))
         .transpose()?
-        .map(|path| sources.local(normalize_path(&path)))
+        .map(|path| sources.mapped(normalize_path(&path)))
         .unwrap_or_default();
-    let next = u32::try_from(paths.len()).unwrap_or(u32::MAX);
-    let file = *paths.entry(path).or_insert(next);
+    let resolved = sources.resolved(path.clone());
+    let recorded = (resolved != path).then_some(path);
+    let next = u32::try_from(files.paths.len()).unwrap_or(u32::MAX);
+    let file = *files.paths.entry(resolved).or_insert(next);
+    if let Some(recorded) = recorded {
+        files.parent_spellings.insert(recorded, file);
+    }
     unit_files.insert(file_index, file);
     Ok(file)
 }
@@ -584,7 +669,7 @@ fn read_inlined_calls(
     unit: &Unit<OwnedReader>,
     header: &LineProgramHeader<OwnedReader>,
     unit_files: &mut HashMap<u64, u32>,
-    paths: &mut HashMap<String, u32>,
+    files: &mut FileTable,
     out: &mut Vec<InlinedCall>,
     scopes: &mut Vec<(Range<u64>, u64)>,
     blocks: &mut Vec<(Range<u64>, u64)>,
@@ -650,7 +735,7 @@ fn read_inlined_calls(
                         .unwrap_or_else(|| ranges[0].clone()),
                     None => ranges[0].clone(),
                 };
-                let file = resolve_unit_file(dwarf, sources, unit, header, file_index, unit_files, paths)?;
+                let file = resolve_unit_file(dwarf, sources, unit, header, file_index, unit_files, files)?;
                 out.push(InlinedCall {
                     file,
                     line: call_line,
@@ -931,11 +1016,15 @@ impl BinaryImage
     ///
     /// `file` matches a DWARF source path on path-component boundaries: `symbols.rs`,
     /// `fixtures/symbols.rs` and `src/main.rs` match any path ending in those components,
-    /// and `os.rs` does not match `macos.rs`. An absolute `file` matches the equal path, or
-    /// else the longest relative path it ends in (`/w/src/main.rs` matches `src/main.rs`,
-    /// as a build with remapped paths records it); it never matches another absolute path. A
-    /// file that the image's source map leads to is absolute here, so a file of the same name
-    /// in another project does not match it, and a symbolic link to it does.
+    /// and `os.rs` does not match `macos.rs`. An absolute `file` matches the equal path, else
+    /// another name of the same file on this machine (through a symbolic link, or in another
+    /// letter case where the file system ignores it), else the longest relative path it ends
+    /// in (`/w/src/main.rs` matches `src/main.rs`, as a build with remapped paths records it).
+    /// It never matches the absolute path of another file. A file that the image's source map
+    /// leads to is absolute here, so a file of the same name in another project does not match
+    /// it. `..` components are resolved by the file system, in `file` and in the debug info
+    /// (`/w/src/../x.rs` is `/w/x.rs` unless `src` is a symbolic link); the recorded spelling
+    /// matches too.
     /// When a suffix matches both the program's own files and dependency sources (Cargo
     /// registry and git checkouts, the standard library), only the program's own count. If
     /// more than one distinct path is left, the lookup fails with
@@ -968,8 +1057,7 @@ impl BinaryImage
             return Err(SourceLookupError::InvalidLine { line });
         }
         let index = self.line_index()?;
-        let same = file.starts_with('/').then(|| self.sources().same_file(file)).flatten();
-        let id = index.resolve_file(same.as_deref().unwrap_or(file))?;
+        let id = index.resolve_file(file, self.sources())?;
         let path = &index.files[id as usize];
         let lines = &index.lines[id as usize];
         let last_line = lines.keys().next_back().copied().unwrap_or(0);
@@ -1004,6 +1092,13 @@ impl BinaryImage
             line: used,
             addresses,
         })
+    }
+
+    /// The path of a file that `file`, which matches none, may name: one of the program's own,
+    /// with the same file name, recorded through `..` in a directory that is unknown here.
+    pub(crate) fn unresolved_source_like(&self, file: &str) -> Option<&str>
+    {
+        self.line_index().ok()?.unresolved_like(file)
     }
 
     /// The source line containing `address`, from the line-table row that covers it, and
@@ -1451,11 +1546,11 @@ mod tests
     {
         let (dwarf, bad_offset) = super::synthetic::corrupt_then_good();
         let lines = LineIndex::build(&dwarf, &[], &SourcePaths::default());
-        let file = lines.resolve_file("good.rs").expect("good.rs");
+        let file = lines.resolve_file("good.rs", &SourcePaths::default()).expect("good.rs");
         assert_eq!(lines.files[file as usize], "/w/src/good.rs");
         assert_eq!(lines.lines[file as usize].get(&8), Some(&vec![0x2008]));
         assert!(matches!(
-            lines.resolve_file("bad.rs"),
+            lines.resolve_file("bad.rs", &SourcePaths::default()),
             Err(SourceLookupError::UnknownFile { .. })
         ));
         assert_eq!(lines.skipped().len(), 1, "{:?}", lines.skipped());
@@ -1489,7 +1584,7 @@ mod tests
                 .collect::<Vec<_>>(),
             vec![0x1000..0x1010]
         );
-        let file = lines.resolve_file("lib.rs").expect("lib.rs");
+        let file = lines.resolve_file("lib.rs", &SourcePaths::default()).expect("lib.rs");
         assert_eq!(lines.lines[file as usize].get(&4), Some(&vec![0x1008]));
         assert_eq!(lines.lines[file as usize].get(&8), None);
         assert_eq!(lines.skipped().len(), 1, "{:?}", lines.skipped());
@@ -1541,7 +1636,9 @@ mod tests
         let dwarf = write(&[first, second]).load();
         let lines = LineIndex::build(&dwarf, &[], &SourcePaths::default());
         for query in ["/w/src/lib.rs", "/w/./src/lib.rs", "src/lib.rs", "lib.rs"] {
-            let file = lines.resolve_file(query).unwrap_or_else(|error| panic!("{query}: {error}"));
+            let file = lines
+                .resolve_file(query, &SourcePaths::default())
+                .unwrap_or_else(|error| panic!("{query}: {error}"));
             assert_eq!(lines.files[file as usize], "/w/src/lib.rs", "{query}");
             assert_eq!(lines.lines[file as usize].get(&5), Some(&vec![0x1000, 0x2000]), "{query}");
         }
@@ -1556,6 +1653,7 @@ mod tests
             lines: paths.iter().map(|_| BTreeMap::from([(1, vec![0x1000])])).collect(),
             first_lines: HashMap::new(),
             boundaries: Vec::new(),
+            parent_spellings: BTreeMap::new(),
             skipped: Vec::new(),
         }
     }
@@ -1564,28 +1662,93 @@ mod tests
     fn suffix_matching_respects_component_boundaries()
     {
         let index = index(&["/w/src/macos.rs", "/w/src/os.rs", "/w/a/src/main.rs", "/w/b/src/main.rs"]);
-        assert_eq!(index.resolve_file("os.rs"), Ok(1));
-        assert_eq!(index.resolve_file("macos.rs"), Ok(0));
-        assert_eq!(index.resolve_file("src/os.rs"), Ok(1));
-        assert_eq!(index.resolve_file("a/src/main.rs"), Ok(2));
-        assert_eq!(index.resolve_file("/w/b/src/main.rs"), Ok(3));
+        assert_eq!(index.resolve_file("os.rs", &SourcePaths::default()), Ok(1));
+        assert_eq!(index.resolve_file("macos.rs", &SourcePaths::default()), Ok(0));
+        assert_eq!(index.resolve_file("src/os.rs", &SourcePaths::default()), Ok(1));
+        assert_eq!(index.resolve_file("a/src/main.rs", &SourcePaths::default()), Ok(2));
+        assert_eq!(index.resolve_file("/w/b/src/main.rs", &SourcePaths::default()), Ok(3));
         assert_eq!(
-            index.resolve_file("s.rs"),
+            index.resolve_file("s.rs", &SourcePaths::default()),
             Err(SourceLookupError::UnknownFile { query: "s.rs".into() })
         );
         assert_eq!(
-            index.resolve_file("/src/os.rs"),
+            index.resolve_file("/src/os.rs", &SourcePaths::default()),
             Err(SourceLookupError::UnknownFile {
                 query: "/src/os.rs".into()
             })
         );
         assert_eq!(
-            index.resolve_file("src/main.rs"),
+            index.resolve_file("src/main.rs", &SourcePaths::default()),
             Err(SourceLookupError::AmbiguousFile {
                 query: "src/main.rs".into(),
                 candidates: vec!["/w/a/src/main.rs".into(), "/w/b/src/main.rs".into()],
             })
         );
+    }
+
+    /// Issue #1545: a file recorded through `..` is found by its plain path, and by the recorded
+    /// spelling, whole or its end. Two spellings are one file, and another file of the same
+    /// name is not mixed up with it. A path through a directory that is not here stays as
+    /// recorded, and only its spelling finds it.
+    #[test]
+    fn a_path_recorded_through_a_parent_directory_is_the_file_it_leads_to()
+    {
+        let here = env!("CARGO_MANIFEST_DIR");
+        let units = [
+            ("src/symbols/../lib.rs", 0x1000),
+            ("src/session/../lib.rs", 0x2000),
+            ("src/symbols/lib.rs", 0x3000),
+        ];
+        let mut units: Vec<TestUnit> = units
+            .into_iter()
+            .map(|(file, address)| {
+                let mut unit = TestUnit::new(here, file);
+                unit.rows = vec![(address, 5)];
+                unit.end = address + 4;
+                unit
+            })
+            .collect();
+        let mut gone = TestUnit::new("/no/such/directory", "src/../gone.rs");
+        gone.rows = vec![(0x4000, 5)];
+        gone.end = 0x4004;
+        units.push(gone);
+        let sources = SourcePaths::default();
+        let lines = LineIndex::build(&write(&units).load(), &[], &sources);
+        let find = |query: &str| {
+            let file = lines.resolve_file(query, &sources)? as usize;
+            Ok((lines.files[file].clone(), lines.lines[file][&5].clone()))
+        };
+        let plain = format!("{here}/src/lib.rs");
+        for query in [
+            &plain,
+            &format!("{here}/src/symbols/../lib.rs"),
+            &format!("{here}/src/values/../lib.rs"),
+            "ferros-core/src/lib.rs",
+            "src/lib.rs",
+            "symbols/../lib.rs",
+            "../lib.rs",
+        ] {
+            assert_eq!(find(query), Ok((plain.clone(), vec![0x1000, 0x2000])), "{query}");
+        }
+        let nested = format!("{here}/src/symbols/lib.rs");
+        assert_eq!(find(&nested), Ok((nested.clone(), vec![0x3000])));
+        assert!(
+            matches!(find("lib.rs"), Err(SourceLookupError::AmbiguousFile { candidates, .. })
+            if candidates == [plain.clone(), nested.clone()])
+        );
+
+        let recorded = "/no/such/directory/src/../gone.rs";
+        for query in [recorded, "gone.rs", "src/../gone.rs"] {
+            assert_eq!(find(query), Ok((recorded.to_owned(), vec![0x4000])), "{query}");
+        }
+        let plain = "/no/such/directory/gone.rs";
+        assert_eq!(
+            find(plain),
+            Err(SourceLookupError::UnknownFile { query: plain.into() }),
+            "nobody can tell without the directories"
+        );
+        assert_eq!(lines.unresolved_like(plain), Some(recorded));
+        assert_eq!(lines.unresolved_like("/no/such/directory/lib.rs"), None);
     }
 
     /// Issue #1451: an absolute path matches the relative path a remapped build records.
@@ -1594,24 +1757,27 @@ mod tests
     fn an_absolute_path_matches_the_longest_relative_path()
     {
         let relative = index(&["src/main.rs", "b/src/main.rs", "/other/w/src/main.rs", ""]);
-        assert_eq!(relative.resolve_file("/w/src/main.rs"), Ok(0));
-        assert_eq!(relative.resolve_file("/w/./b//src/main.rs"), Ok(1));
-        assert_eq!(relative.resolve_file("/other/w/src/main.rs"), Ok(2));
+        assert_eq!(relative.resolve_file("/w/src/main.rs", &SourcePaths::default()), Ok(0));
+        assert_eq!(relative.resolve_file("/w/./b//src/main.rs", &SourcePaths::default()), Ok(1));
+        assert_eq!(relative.resolve_file("/other/w/src/main.rs", &SourcePaths::default()), Ok(2));
         // Whole components only, and the relative path must fit whole.
         for query in ["/w/b/xsrc/main.rs", "/main.rs", "/w/src/lib.rs", "/"] {
             assert_eq!(
-                relative.resolve_file(query),
+                relative.resolve_file(query, &SourcePaths::default()),
                 Err(SourceLookupError::UnknownFile { query: query.into() })
             );
         }
         // A relative query still matches by its own components.
         assert!(matches!(
-            relative.resolve_file("src/main.rs"),
+            relative.resolve_file("src/main.rs", &SourcePaths::default()),
             Err(SourceLookupError::AmbiguousFile { .. })
         ));
 
         let dependency = "/Users/me/.cargo/registry/src/index.crates.io-1/a-1.0.0/src/lib.rs";
-        assert_eq!(index(&["src/lib.rs", dependency]).resolve_file(dependency), Ok(1));
+        assert_eq!(
+            index(&["src/lib.rs", dependency]).resolve_file(dependency, &SourcePaths::default()),
+            Ok(1)
+        );
     }
 
     /// Issue #772: a suffix matching the program's own file and dependency sources picks
@@ -1627,11 +1793,14 @@ mod tests
             "/Users/me/.cargo/registry/src/index.crates.io-1/a-1.0.0/src/mod.rs",
             "/Users/me/.cargo/git/checkouts/b-123/src/mod.rs",
         ]);
-        assert_eq!(index.resolve_file("src/lib.rs"), Ok(3));
-        assert_eq!(index.resolve_file("lib.rs"), Ok(3));
-        assert_eq!(index.resolve_file("hashbrown-0.17.1/src/lib.rs"), Ok(0));
+        assert_eq!(index.resolve_file("src/lib.rs", &SourcePaths::default()), Ok(3));
+        assert_eq!(index.resolve_file("lib.rs", &SourcePaths::default()), Ok(3));
+        assert_eq!(
+            index.resolve_file("hashbrown-0.17.1/src/lib.rs", &SourcePaths::default()),
+            Ok(0)
+        );
         assert!(
-            matches!(index.resolve_file("mod.rs"), Err(SourceLookupError::AmbiguousFile { ref candidates, .. }) if candidates.len() == 2)
+            matches!(index.resolve_file("mod.rs", &SourcePaths::default()), Err(SourceLookupError::AmbiguousFile { ref candidates, .. }) if candidates.len() == 2)
         );
     }
 
@@ -1945,7 +2114,7 @@ mod tests
     fn adjacent_cold_fragments_each_get_an_address()
     {
         let lines = split_functions();
-        let file = lines.resolve_file("lib.rs").expect("lib.rs");
+        let file = lines.resolve_file("lib.rs", &SourcePaths::default()).expect("lib.rs");
         assert_eq!(lines.lines[file as usize].get(&9), Some(&vec![0x1000, 0x1010]));
         // `h` follows `F.cold` with another line, and `g`'s hot part repeats line 3.
         assert_eq!(lines.lines[file as usize].get(&3), Some(&vec![0x1020, 0x1030]));
@@ -2056,11 +2225,11 @@ mod tests
         let index = LineIndex::build(&dwarf, functions.fragments(), &SourcePaths::default());
         assert!(index.skipped().is_empty(), "{:?}", index.skipped());
 
-        let main_id = index.resolve_file("main.rs").expect("main.rs");
+        let main_id = index.resolve_file("main.rs", &SourcePaths::default()).expect("main.rs");
         assert_eq!(index.lines[main_id as usize].get(&12), Some(&vec![0x1004]));
         assert_eq!(index.lines[main_id as usize].get(&10), Some(&vec![0x1000]));
 
-        let helper_id = index.resolve_file("helper.rs").expect("helper.rs");
+        let helper_id = index.resolve_file("helper.rs", &SourcePaths::default()).expect("helper.rs");
         assert_eq!(index.lines[helper_id as usize].get(&5), Some(&vec![0x100c, 0x1014]));
 
         // Issue #785: each instance records its first line of the file; an inlined call

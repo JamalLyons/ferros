@@ -79,8 +79,9 @@ use crate::types::origin::{is_dependency_source, normalize_path};
 pub enum BreakpointLocation
 {
     /// A source line. `file` is a full path or a path suffix matched on component
-    /// boundaries (`main.rs`, `src/main.rs`); `line` is 1-based. A full path also finds a
-    /// file the debug info records under a relative path the full path ends in.
+    /// boundaries (`main.rs`, `src/main.rs`); `line` is 1-based. A full path also finds the
+    /// same file under another name, such as through a symbolic link, and a file the debug info
+    /// records under a relative path the full path ends in.
     Line
     {
         /// The file, as given.
@@ -293,7 +294,9 @@ impl Session
     /// the breakpoint is kept pending and resolved on load. `None` for any other error.
     ///
     /// When some code of the main executable is known to lack its debug information, the
-    /// reason adds that and how to build with it (issue #1402): the location may be there.
+    /// reason adds that and how to build with it (issue #1402): the location may be there. It
+    /// also names a file that may be the one asked for, where ferros cannot tell because the
+    /// debug info names it through `..` in a directory that is not here (issue #1545).
     pub(super) fn pending_until_load(&self, error: &DebuggerError) -> Option<String>
     {
         // After advice to rebuild, the library is the other possibility, not a second answer.
@@ -301,12 +304,19 @@ impl Session
         const OR_LIBRARY: &str = "; or, if the code is in a library, it may resolve when that loads";
         match error {
             DebuggerError::SourceLookup(
-                SourceLookupError::UnknownFile { .. } | SourceLookupError::UnknownFunction { .. },
+                lookup @ (SourceLookupError::UnknownFile { .. } | SourceLookupError::UnknownFunction { .. }),
             ) => {
                 let missing = self
                     .main_image_path()
                     .and_then(|(load_address, _)| self.symbols.image_for_address(load_address))
-                    .and_then(|image| image.missing_debug_info());
+                    .and_then(|image| {
+                        image.missing_debug_info().or_else(|| match lookup {
+                            SourceLookupError::UnknownFile { query } => {
+                                image.unresolved_source_like(query).map(unresolved_source)
+                            }
+                            _ => None,
+                        })
+                    });
                 Some(match missing {
                     Some(missing) => format!("{error} in the loaded images: {missing}{OR_LIBRARY}"),
                     None => format!("{error} in the loaded images; it may resolve when a library loads"),
@@ -456,6 +466,15 @@ impl Session
     }
 }
 
+/// What a pending reason says of `path`, which may be the file asked for.
+fn unresolved_source(path: &str) -> String
+{
+    format!(
+        "`{path}` has, but a directory in it is unknown on this machine, so ferros cannot tell whether that is the same \
+         file; if it is, use that path"
+    )
+}
+
 /// The function addresses one image search found: the address, the library holding it, and
 /// for an inlined copy (issue #923), the inlined function's name.
 type FoundFunction = (Address, Option<PathBuf>, Option<String>);
@@ -470,8 +489,8 @@ type FoundLine = (Arc<BinaryImage>, Option<PathBuf>, LineAddresses);
 ///
 /// The images are one search: `file` must name one source path across them all; two
 /// different paths are [`SourceLookupError::AmbiguousFile`], like two in one image, except
-/// that an absolute `file` keeps only its closest match (the equal path, else the longest
-/// relative one), and that dependency sources drop out when one of the paths is the
+/// that an absolute `file` keeps only its closest match (the equal path, else another name of
+/// the same file, else the longest relative path), and that dependency sources drop out when one of the paths is the
 /// program's own. The path's sites are the main executable's when it has the path, else
 /// those of every library that has it. An image where `file` names no path is skipped, and so is a library whose debug info cannot
 /// be read. When no image has code for `line`, the first such image's
@@ -508,10 +527,10 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
     }
     // Issue #1451: across images too, an absolute path takes its closest match.
     if file.starts_with('/') {
-        // An image matches a path that does not match by its text through its source map.
-        let closeness = |path: &&String| absolute_match(file, path).unwrap_or(AbsoluteMatch::SameFile);
-        let closest = paths.iter().max_by_key(closeness).cloned();
-        paths.retain(|path| Some(path) == closest.as_ref());
+        // An image that matched a path of another text asked the file system.
+        let closeness = |path: &String| absolute_match(file, path).unwrap_or(AbsoluteMatch::SameFile);
+        let closest = paths.iter().map(closeness).max();
+        paths.retain(|path| Some(closeness(path)) == closest);
     }
     // Issue #772: across images too, the program's own files win over dependency sources.
     if paths.iter().any(|path| !is_dependency_source(path)) {

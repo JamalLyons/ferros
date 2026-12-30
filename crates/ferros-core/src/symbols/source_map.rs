@@ -10,6 +10,16 @@
 //! A path is replaced only when the file it leads to exists. Otherwise it stays as recorded: a
 //! map from another machine, or of a directory that has moved, changes nothing but
 //! [`MissingSource::tried`]. An image without a map has the paths its debug info records.
+//!
+//! # `..` components
+//!
+//! A module loaded with `#[path = "../x.rs"]` is recorded as `/w/app/src/../x.rs` (issue
+//! #1545). An editor asks for `/w/app/x.rs`, and would open a second copy of a file it is told
+//! about under the other name. Dropping `src/..` from the text is wrong when `src` is a symbolic
+//! link: `..` is then the parent of the directory the link leads to. So the file system says
+//! what each `..` is, here too where the path leaves the debug info ([`SourcePaths::resolved`]).
+//! Without the directories on this machine nobody can say, and the path stays as recorded. The
+//! file itself need not exist.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -138,6 +148,43 @@ pub(crate) struct SourcePaths
     /// By recorded path, normalized: the file it leads to. Asked once, so that the indexes
     /// built at different times name a file the same way.
     found: Mutex<HashMap<String, Option<String>>>,
+    /// By the start of a path up to its last `..`: the directory that is, without `..`. `None`
+    /// when the file system cannot say. Asked once, as `found` is.
+    parents: Mutex<HashMap<String, Option<String>>>,
+    /// By path: the file it names, for the paths that name one. Kept, so that a symbolic link
+    /// that changes during the session still means what it did.
+    canonical: Mutex<HashMap<String, PathBuf>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T>
+{
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The directory `path` names, as an absolute path without `..`. `path` is absolute,
+/// normalized and ends in `..`. `None` when a directory in it does not exist.
+///
+/// Only the parts that `..` leaves are dropped, so that the rest is spelled as in the paths of
+/// the files beside it; behind a symbolic link the path is the canonical one.
+fn without_parents(path: &str) -> Option<String>
+{
+    let canonical = |path: &str| std::fs::canonicalize(if path.is_empty() { "/" } else { path }).ok();
+    let mut directory = String::new();
+    for part in components(path) {
+        if part != ".." {
+            directory.push('/');
+            directory.push_str(part);
+            continue;
+        }
+        let parent = canonical(&format!("{directory}/.."))?;
+        let kept = directory.rsplit_once('/').map_or("", |(kept, _)| kept);
+        if canonical(kept).as_ref() == Some(&parent) {
+            directory.truncate(kept.len());
+        } else {
+            directory = normalize_path(parent.to_str().filter(|parent| parent.starts_with('/'))?);
+        }
+    }
+    Some(directory.trim_end_matches('/').to_owned())
 }
 
 impl SourcePaths
@@ -159,18 +206,20 @@ impl SourcePaths
         })
     }
 
-    fn found(&self) -> MutexGuard<'_, HashMap<String, Option<String>>>
+    /// The name of the file `recorded` everywhere outside the debug info: the local file a map
+    /// leads to, else `recorded` itself, [`resolved`](Self::resolved).
+    pub(crate) fn local(&self, recorded: String) -> String
     {
-        self.found.lock().unwrap_or_else(PoisonError::into_inner)
+        self.resolved(self.mapped(recorded))
     }
 
-    /// The local file `recorded` leads to; `recorded` itself without one.
-    pub(crate) fn local(&self, recorded: String) -> String
+    /// The local file a map leads to from `recorded`; `recorded` itself without one.
+    pub(crate) fn mapped(&self, recorded: String) -> String
     {
         if self.finder.is_none() || self.map().is_empty() {
             return recorded;
         }
-        self.found()
+        lock(&self.found)
             .entry(normalize_path(&recorded))
             .or_insert_with_key(|path| {
                 let candidates = self.map().candidates(path);
@@ -180,23 +229,41 @@ impl SourcePaths
             .unwrap_or(recorded)
     }
 
-    /// The file a map leads to that is `query` under another name: through a symbolic link,
-    /// or in another letter case where the file system ignores it. Before the map, the
-    /// recorded relative path matched `query` by its last components (issue #1451).
-    pub(crate) fn same_file(&self, query: &str) -> Option<String>
+    /// The absolute path `path` without its `..` components, as the file system resolves them;
+    /// `path` itself when it has none, is relative, or leads through a directory that does not
+    /// exist (see the module documentation).
+    pub(crate) fn resolved(&self, path: String) -> String
     {
-        if self.finder.is_none() || self.map().is_empty() {
+        if !path.starts_with('/') || !path.contains("..") {
+            return path;
+        }
+        let normalized = normalize_path(&path);
+        let parts = components(&normalized);
+        let Some(last) = parts.iter().rposition(|part| *part == "..") else {
+            return path;
+        };
+        let (start, rest) = parts.split_at(last + 1);
+        let directory = lock(&self.parents)
+            .entry(format!("/{}", start.join("/")))
+            .or_insert_with_key(|start| without_parents(start))
+            .clone();
+        directory.map_or(path, |directory| format!("{directory}/{}", rest.join("/")))
+    }
+
+    /// The file `path` names, whatever the name: through a symbolic link, or in another letter
+    /// case where the file system ignores it. `None` when there is none, and for a relative
+    /// path: it is relative to the build, not to ferros.
+    pub(crate) fn canonical(&self, path: &str) -> Option<PathBuf>
+    {
+        if !path.starts_with('/') {
             return None;
         }
-        let file = std::fs::canonicalize(query).ok()?;
-        self.found()
-            .values()
-            .flatten()
-            .find(|local| {
-                let name = |path: &Path| path.file_name().map(std::ffi::OsStr::to_ascii_lowercase);
-                name(Path::new(local)) == name(&file) && std::fs::canonicalize(local).is_ok_and(|local| local == file)
-            })
-            .cloned()
+        if let Some(file) = lock(&self.canonical).get(path) {
+            return Some(file.clone());
+        }
+        let file = std::fs::canonicalize(path).ok()?;
+        lock(&self.canonical).insert(path.to_owned(), file.clone());
+        Some(file)
     }
 
     /// Why `file`, as [`local`](Self::local) returned it, is not there. `None` when it is, and
@@ -310,5 +377,67 @@ mod tests
         assert_eq!(text("/rustc/0123/library/core/src/lib.rs"), None);
         // Without a finder nobody could answer with a map.
         assert_eq!(SourcePaths::default().missing("src/main.rs"), None);
+    }
+
+    /// A new directory under the system's temporary one, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch
+    {
+        fn new(name: &str) -> Self
+        {
+            let path = std::env::temp_dir().join(format!("ferros-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&path).expect("create a scratch directory");
+            Self(path.canonicalize().expect("resolve it"))
+        }
+
+        fn directory(&self, name: &str) -> String
+        {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(&path).expect("create a directory");
+            path.to_str().expect("UTF-8 path").to_owned()
+        }
+    }
+
+    impl Drop for Scratch
+    {
+        fn drop(&mut self)
+        {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Issue #1545: each `..` is dropped with the directory before it when that is a directory.
+    /// The rest of the path need not exist, and what cannot be asked about stays.
+    #[test]
+    fn parent_components_are_resolved_where_their_directories_exist()
+    {
+        let scratch = Scratch::new("parents");
+        let (root, _) = (scratch.directory(""), scratch.directory("app/src/deep"));
+        let root = root.trim_end_matches('/');
+        let paths = SourcePaths::default();
+        let resolved = |path: &str| paths.resolved(path.to_owned());
+        for (recorded, expected) in [
+            ("app/src/../x.rs", "app/x.rs"),
+            ("app/./src//../x.rs", "app/x.rs"),
+            ("app/src/../../x.rs", "x.rs"),
+            ("app/../app/src/deep/../y/x.rs", "app/src/y/x.rs"),
+        ] {
+            assert_eq!(
+                resolved(&format!("{root}/{recorded}")),
+                format!("{root}/{expected}"),
+                "{recorded}"
+            );
+        }
+        for path in [
+            "/no/such/directory/src/../x.rs",
+            "src/../x.rs",
+            "../x.rs",
+            "/w/./src/a..b/x.rs",
+            "C:/w/src/../x.rs",
+        ] {
+            assert_eq!(resolved(path), path);
+        }
+        assert_eq!(resolved("/../x.rs"), "/x.rs");
     }
 }

@@ -16,7 +16,7 @@ use ferros_tests::{fixture, harness};
 use super::helpers::*;
 
 /// Release a paused exception loop even if an assertion unwinds.
-struct Release(ReplyFaultInjector);
+pub(super) struct Release(pub(super) ReplyFaultInjector);
 impl Drop for Release
 {
     fn drop(&mut self)
@@ -25,7 +25,7 @@ impl Drop for Release
     }
 }
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool)
+pub(super) fn wait_until(what: &str, mut done: impl FnMut() -> bool)
 {
     let deadline = Instant::now() + STOP_TIMEOUT;
     while !done() {
@@ -35,7 +35,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool)
 }
 
 /// Run to `address`, with a breakpoint that is removed again.
-fn run_to(d: &mut Session, location: BreakpointLocation) -> (ThreadId, Address)
+pub(super) fn run_to(d: &mut Session, location: BreakpointLocation) -> (ThreadId, Address)
 {
     let id = d.set_breakpoint(location).expect("breakpoint");
     d.resume().expect("continue");
@@ -46,7 +46,7 @@ fn run_to(d: &mut Session, location: BreakpointLocation) -> (ThreadId, Address)
     (thread, pc)
 }
 
-fn interrupt(d: &mut Session)
+pub(super) fn interrupt(d: &mut Session)
 {
     d.interrupt().expect("interrupt");
     let event = d.wait(Some(STOP_TIMEOUT)).expect("wait");
@@ -54,7 +54,7 @@ fn interrupt(d: &mut Session)
 }
 
 /// The address of the first of two calls in a row on the endless line of `hot_loop`.
-fn first_of_two_calls(d: &mut Session, line: BreakpointLocation) -> Address
+pub(super) fn first_of_two_calls(d: &mut Session, line: BreakpointLocation) -> Address
 {
     let (_, pc) = run_to(d, line);
     let code = d.disassemble(pc, 16).expect("the endless line's code");

@@ -1,0 +1,73 @@
+carnage daemon pid=62068 up=0.2s edits=0 clif_cache=0 (hits=0 miss=0) hot_runner=false driver=missing rss=77.42 MB
+driver: missing (run `carnage install-driver` for 15-30 ms RAM checks + compiler call graph)
+== check priv
+{'mode': 'fallback-full', 'elapsed_ms': 2378.1, 'gate_ms': 8.3, 'rustc_ms': 1787.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'workspace uses dynamic or missing include!(...)', 'ok': True, 'skipped_rdeps': 0}
+== check pub
+{'mode': 'fallback-full', 'elapsed_ms': 2357.0, 'gate_ms': 8.3, 'rustc_ms': 1762.5, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'workspace uses dynamic or missing include!(...)', 'ok': True, 'skipped_rdeps': 0}
+== check mcp
+{'mode': 'fallback-full', 'elapsed_ms': 931.6, 'gate_ms': 3.4, 'rustc_ms': 322.3, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'workspace uses dynamic or missing include!(...)', 'ok': True, 'skipped_rdeps': 0}
+== check bin
+{'mode': 'fallback-full', 'elapsed_ms': 1223.2, 'gate_ms': 7.4, 'rustc_ms': 628.7, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'workspace uses dynamic or missing include!(...)', 'ok': True, 'skipped_rdeps': 0}
+== check testonly
+{'mode': 'fallback-full', 'elapsed_ms': 2412.9, 'gate_ms': 8.5, 'rustc_ms': 1820.5, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'both production and test bodies changed', 'ok': True, 'skipped_rdeps': 0}
+== check trait
+{'mode': 'fallback-full', 'elapsed_ms': 2451.5, 'gate_ms': 4.7, 'rustc_ms': 1873.6, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'interface hash changed (signature, pub item, RPIT, const, generic, macro, or module edit)', 'ok': True, 'skipped_rdeps': 0}
+== check api
+{'mode': 'fallback-full', 'elapsed_ms': 2445.9, 'gate_ms': 8.3, 'rustc_ms': 1860.2, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'interface hash changed (signature, pub item, RPIT, const, generic, macro, or module edit)', 'ok': True, 'skipped_rdeps': 0}
+== test -p ferros-core baseline
+{'mode': 'fallback-full-test', 'elapsed_ms': 68947.5, 'gate_ms': 0.7, 'rustc_ms': 66078.6, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'initial test baseline not verified', 'ok': True, 'run': 425, 'failed': [], 'skip': 0}
+== test -p ferros-mcp baseline
+{'mode': 'fallback-full-test', 'elapsed_ms': 2851.9, 'gate_ms': 1.2, 'rustc_ms': 2849.7, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'initial test baseline not verified', 'ok': True, 'run': 12, 'failed': [], 'skip': 0}
+== test -p ferros baseline
+{'mode': 'fallback-full-test', 'elapsed_ms': 49119.6, 'gate_ms': 1.4, 'rustc_ms': 49117.5, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'crate contains dynamic or missing include!(...)', 'ok': False, 'run': 778, 'failed': ['tui::driver::tests::a_toggle_while_running_applies_the_edit_and_confirms_it', 'tui::driver::tests::notices_reach_the_console_once_and_every_command_line_that_asks'], 'skip': 0}
+STDERR… macro v0.24.1
+   Compiling darling v0.24.1
+   Compiling instability v0.3.14
+   Compiling ratatui-widgets v0.3.2
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui-macros v0.7.2
+   Compiling ratatui v0.30.2
+   Compiling ferros-controller v0.1.0-beta.4 ($EV/ws/fs/crates/ferros-controller)
+   Compiling ferros-protocol v0.1.0-beta.4 ($EV/ws/fs/crates/ferros-protocol)
+   Compiling ferros-sdk v0.1.0-beta.4 ($EV/ws/fs/crates/ferros-sdk)
+warning: `ferros-core` (lib) generated 1 warning
+   Compiling ferros v0.1.0-beta.4 ($EV/ws/fs/crates/ferros)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 45.81s
+     Running unittests src/main.rs (target/debug/build/ferros/c21994e679c572a9/out/ferros-c21994e679c572a9)
+error: test failed, to rerun pass `-p ferros --bin ferros`
+
+== test -p ferros-core after priv
+{'mode': 'fallback-full-test', 'elapsed_ms': 18279.9, 'gate_ms': 8.2, 'rustc_ms': 18269.3, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'interface hash changed (signature, pub item, RPIT, const, generic, macro, or module edit)', 'ok': True, 'run': 425, 'failed': [], 'skip': 0}
+== test -p ferros-core after pub
+{'mode': 'fallback-full-test', 'elapsed_ms': 14737.5, 'gate_ms': 8.8, 'rustc_ms': 14727.6, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'interface hash changed (signature, pub item, RPIT, const, generic, macro, or module edit)', 'ok': True, 'run': 425, 'failed': [], 'skip': 0}
+== test -p ferros-mcp after mcp
+{'mode': 'fallback-full-test', 'elapsed_ms': 1495.3, 'gate_ms': 5.6, 'rustc_ms': 572.9, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'crate contains unresolved custom macro in test/proptest scope', 'ok': True, 'run': 12, 'failed': [], 'skip': 0}
+== test -p ferros after bin
+{'mode': 'fallback-full-test', 'elapsed_ms': 10616.7, 'gate_ms': 42.6, 'rustc_ms': 10573.5, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'interface hash changed (signature, pub item, RPIT, const, generic, macro, or module edit)', 'ok': False, 'run': 778, 'failed': ['notices::tests::json_answers_carry_the_notices', 'tui::driver::tests::an_expansion_read_before_a_resume_carries_the_old_generation'], 'skip': 0}
+STDERR…  failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+
+
+   Compiling ferros-core v0.1.0-beta.4 ($EV/ws/fs/crates/ferros-core)
+   Compiling ferros-controller v0.1.0-beta.4 ($EV/ws/fs/crates/ferros-controller)
+   Compiling ferros-macos v0.1.0-beta.4 ($EV/ws/fs/crates/ferros-macos)
+   Compiling ferros-protocol v0.1.0-beta.4 ($EV/ws/fs/crates/ferros-protocol)
+   Compiling ferros-sdk v0.1.0-beta.4 ($EV/ws/fs/crates/ferros-sdk)
+   Compiling ferros v0.1.0-beta.4 ($EV/ws/fs/crates/ferros)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.18s
+     Running unittests src/main.rs (target/debug/build/ferros/c21994e679c572a9/out/ferros-c21994e679c572a9)
+error: test failed, to rerun pass `-p ferros --bin ferros`
+
+== test -p ferros-core after testonly
+{'mode': 'fallback-full-test', 'elapsed_ms': 12648.1, 'gate_ms': 7.7, 'rustc_ms': 12639.7, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'interface hash changed (signature, pub item, RPIT, const, generic, macro, or module edit)', 'ok': True, 'run': 425, 'failed': [], 'skip': 0}
+{"binary_id":"9613616:1798591091","clif_cache_entries":0,"clif_cache_hits":0,"clif_cache_misses":0,"crates":13,"driver_issue":null,"driver_path":null,"driver_ready":false,"driver_status":"driver: missing (run `carnage install-driver` for 15-30 ms RAM checks + compiler call graph)","edits_handled":0,"hot_runner_error":null,"hot_runner_ready":false,"pid":62068,"rss_mb":243.203125,"tracked_files":675,"uptime_secs":193.618427833}
+carnage daemon listening on /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/carnage-4b84d6c3c616eead.sock (pid=62068, hot_runner=lazy)
+carnage daemon: hot_runner disabled: hot_runner build failed:
+error: failed to load manifest for workspace member `$EV/carnage-cache/4b84d6c3c616eead/hot_runner/crates/ferros-controller`
+referenced by workspace at `$EV/carnage-cache/4b84d6c3c616eead/hot_runner/Cargo.toml`
+
+Caused by:
+
+Caused by:
+
+Caused by:
+

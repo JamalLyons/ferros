@@ -1,0 +1,103 @@
+   Compiling unicode-ident v1.0.22
+   Compiling aho-corasick v1.1.4
+   Compiling regex-syntax v0.8.12
+   Compiling rustc-hash v2.1.1
+   Compiling ferros-macos v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-macos)
+   Compiling nix v0.30.1
+   Compiling terminal_size v0.4.4
+   Compiling anyhow v1.0.104
+   Compiling cfg_aliases v0.1.1
+   Compiling arrayvec v0.7.9
+   Compiling proc-macro2 v1.0.103
+   Compiling bit-vec v0.8.0
+   Compiling nix v0.28.0
+   Compiling clap_builder v4.5.53
+   Compiling bit-set v0.8.0
+   Compiling vte v0.15.0
+   Compiling serial2 v0.2.39
+   Compiling shell-words v1.1.1
+   Compiling quote v1.0.42
+   Compiling syn v2.0.110
+   Compiling syn v3.0.10
+   Compiling ferros-tests v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-tests)
+   Compiling downcast-rs v1.2.1
+   Compiling vt100 v0.18.1
+   Compiling regex-automata v0.4.19
+   Compiling ctrlc v3.5.1
+   Compiling rustyline v17.0.2
+   Compiling base64 v0.22.1
+   Compiling ferros-lints v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-lints)
+   Compiling ferros-fixtures v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-tests/fixtures)
+   Compiling bindgen v0.72.1
+   Compiling darling_core v0.24.1
+   Compiling matchers v0.2.0
+   Compiling regex v1.13.2
+   Compiling bstr v1.14.0
+   Compiling fancy-regex v0.19.2
+   Compiling tokio v1.54.1
+   Compiling tiktoken-rs v0.12.1
+   Compiling ferros-mir v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-mir)
+   Compiling ferros-mcp v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-mcp)
+   Compiling thiserror-impl v2.0.17
+   Compiling serde_derive v1.0.228
+   Compiling thiserror v2.0.17
+   Compiling tracing-attributes v0.1.30
+   Compiling tracing v0.1.41
+   Compiling thiserror-impl v1.0.69
+   Compiling thiserror v1.0.69
+   Compiling serde v1.0.228
+   Compiling libproc v0.14.11
+   Compiling ferros-core v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-core)
+   Compiling tracing-serde v0.2.0
+   Compiling tracing-subscriber v0.3.20
+   Compiling strum_macros v0.28.0
+   Compiling kasuari v0.4.13
+   Compiling derive_more-impl v2.1.1
+   Compiling clap_derive v4.5.49
+   Compiling filedescriptor v0.8.3
+   Compiling divan-macros v0.1.21
+   Compiling portable-pty v0.9.0
+   Compiling tracing-appender v0.2.3
+   Compiling derive_more v2.1.1
+   Compiling ferros-utils v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-utils)
+   Compiling crossterm v0.29.0
+   Compiling darling_macro v0.24.1
+   Compiling ferros-test-affected v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-test-affected)
+   Compiling darling v0.24.1
+   Compiling strum v0.28.0
+   Compiling instability v0.3.14
+   Compiling ratatui-core v0.1.2
+   Compiling clap v4.5.53
+   Compiling divan v0.1.21
+   Compiling ratatui-widgets v0.3.2
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ansi-to-tui v9.0.0
+   Compiling ratatui-macros v0.7.2
+   Compiling ratatui v0.30.2
+   Compiling ferros-controller v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-controller)
+   Compiling ferros-sdk v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-sdk)
+   Compiling ferros-protocol v0.1.0-beta.4 ($EV/ws/fc/crates/ferros-protocol)
+   Compiling ferros v0.1.0-beta.4 ($EV/ws/fc/crates/ferros)
+error: unused dependency `dispatch2`
+  --> crates/ferros-tests/fixtures/Cargo.toml:21:1
+   |
+21 | dispatch2 = { version = "0.3.0", default-features = false, features = ["std"] }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `deny` in `[lints]`
+help: consider removing the dependency on `dispatch2`
+error: unused dependency `rustc-demangle`
+  --> crates/ferros-tests/fixtures/Cargo.toml:28:1
+   |
+28 | rustc-demangle = "0.1"
+   | ^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: consider removing the dependency on `rustc-demangle`
+error: unused dependency `tokio`
+  --> crates/ferros-tests/fixtures/Cargo.toml:32:1
+   |
+32 | tokio = { version = "1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "sync"] }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: consider removing the dependency on `tokio`
+error: could not finalize `ferros-fixtures` (manifest) due to 3 previous errors

@@ -1,0 +1,665 @@
+test-affected-map: building and testing d6bdcc51 with coverage
+info: using target runner `$EV/ferros/target/coverage-map/runner` defined by environment variable `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER`
+────────────
+ Nextest run ID 02c7dc90-aa91-4012-a9f5-94e53b79a7c9 with nextest profile: quiet
+    Starting 1581 tests across 15 binaries (6 binaries skipped)
+────────────
+     Summary [   7.089s] 1581 tests run: 1581 passed, 0 skipped
+info: using target runner `$EV/ferros/target/coverage-map/runner` defined by environment variable `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER`
+────────────
+ Nextest run ID 0f00ed08-32d6-4908-8516-63a891be6877 with nextest profile: quiet
+    Starting 1361 tests across 5 binaries (1 test skipped)
+        FAIL [   0.730s] ( 132/1361) ferros-tests::native async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch
+        FAIL [   0.734s] ( 133/1361) ferros-tests::native async_stepping::step_into_over_pending_await_follows_work_stealing_thread
+        FAIL [   0.428s] ( 179/1361) ferros-tests::native backtrace::frame_origin_marks_a_cargo_registry_frame_dependency
+        FAIL [   0.758s] ( 842/1361) ferros-tests::native stepping::step_filter_deps_runs_over_dependency_callees
+        FAIL [  15.895s] (1361/1361) ferros-tests::native tui::attach::attach_notes_an_unverified_compiler_in_the_console
+────────────
+     Summary [  54.359s] 1361 tests run: 1356 passed, 5 failed, 1 skipped
+        FAIL [   0.730s] ( 132/1361) ferros-tests::native async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch
+  stdout ───
+
+    running 1 test
+    test async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch ... FAILED
+
+    failures:
+
+    failures:
+        async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 0.69s
+
+  stderr ───
+
+    thread 'async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch' (1000542) panicked at crates/ferros-tests/tests/native/async_stepping.rs:296:9:
+    assertion `left == right` failed
+      left: 1272
+     right: 95
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/async_stepping__step_into_across_pending_await_skips_executor_poll_dispatch-0.jsonl
+    --- engine events (74) ---
+    2026-12-30T00:44:59.957278Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-async_stepping-8d09e700b9ce32b9bb1488220567cf12-1cceb66832016fee/ferros-fixture-async_stepping with args: ["step", "--ferros-test-id=77181-0-1798591499957018000"]
+    2026-12-30T00:44:59.957382Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:44:59.957386Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:44:59.957611Z  INFO ferros_macos::launch: Successfully spawned process with PID: 77185
+    2026-12-30T00:44:59.957621Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:44:59.957627Z  INFO ferros_macos::task::handler: Attaching to process 77185
+    2026-12-30T00:44:59.957629Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 77185
+    2026-12-30T00:44:59.973606Z  INFO ferros_macos::task::handler: Spawning Mach exception handler thread
+    2026-12-30T00:44:59.973756Z  INFO ferros_macos::task::backend: Successfully launched and attached to process 77185
+    2026-12-30T00:45:00.443202Z  INFO ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.446093Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=Breakpoint { thread: ThreadId(8195), pc: Address(4364346080) }
+    2026-12-30T00:45:00.537301Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::step_oneshot::{closure#0} coroutine_ptr=0x0000007bc4c00338 after_prologue=0x000000010422a278
+    2026-12-30T00:45:00.537320Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x000000010422a2e0 line=Some(92) ranges=3
+    2026-12-30T00:45:00.538116Z  INFO line_step{mode=Over frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.538725Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.539226Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.539708Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.540215Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.540709Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.541143Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.541673Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.542874Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.544041Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.544347Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.545093Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:45:00.549174Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::step_oneshot::{closure#0} coroutine_ptr=0x0000007bc4c00338 after_prologue=0x000000010422a278
+    2026-12-30T00:45:00.549194Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x000000010422a330 line=Some(93) ranges=2
+    2026-12-30T00:45:00.549584Z  INFO line_step{mode=Over frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.564949Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x000000010422a338 sp=0x000000016c02d120}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.565811Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4364346168) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.566353Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.567525Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.568646Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.569117Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.570719Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x000000010422a384 sp=0x000000016c02d120}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.571177Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4364346244) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.571437Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.572351Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:45:00.574509Z DEBUG line_step{mode=Into frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::step_oneshot::{closure#0} coroutine_ptr=0x0000007bc4c00338 after_prologue=0x000000010422a278
+    2026-12-30T00:45:00.574516Z DEBUG line_step{mode=Into frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x000000010422a38c line=Some(94) ranges=3
+    2026-12-30T00:45:00.574958Z  INFO line_step{mode=Into frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.575483Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.575967Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.579406Z DEBUG wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:run_line_to{address=0x000000010422a398 sp=0x000000016c02d120}: ferros_core::session::step_closures: closure traps for step function=ferros_fixture_async_stepping::step_oneshot::{closure#0} closures=0
+    2026-12-30T00:45:00.579848Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:run_line_to{address=0x000000010422a398 sp=0x000000016c02d120}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.580635Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4364346264) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.581221Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.581690Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.582153Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.582625Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.583101Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.583571Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.584044Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.584514Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.584974Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.586115Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.586596Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.587080Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.587568Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.588746Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.589229Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.589694Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.590153Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.590619Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.591104Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.591575Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.592048Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.592509Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.592965Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77185
+    2026-12-30T00:45:00.593169Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:45:00.597360Z DEBUG ferros_macos::task::ptrace: Deallocating 3 thread ports
+    2026-12-30T00:45:00.597374Z DEBUG ferros_macos::task::ptrace: Deallocating task port
+    2026-12-30T00:45:00.597419Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    2026-12-30T00:45:00.645370Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    --- end engine events ---
+
+        FAIL [   0.734s] ( 133/1361) ferros-tests::native async_stepping::step_into_over_pending_await_follows_work_stealing_thread
+  stdout ───
+
+    running 1 test
+    test async_stepping::step_into_over_pending_await_follows_work_stealing_thread ... FAILED
+
+    failures:
+
+    failures:
+        async_stepping::step_into_over_pending_await_follows_work_stealing_thread
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 0.69s
+
+  stderr ───
+
+    thread 'async_stepping::step_into_over_pending_await_follows_work_stealing_thread' (1000581) panicked at crates/ferros-tests/tests/native/async_stepping.rs:142:9:
+    assertion `left == right` failed
+      left: 1272
+     right: 111
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/async_stepping__step_into_over_pending_await_follows_work_stealing_thread-0.jsonl
+    --- engine events (74) ---
+    2026-12-30T00:45:00.072645Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-async_stepping-8d09e700b9ce32b9bb1488220567cf12-1cceb66832016fee/ferros-fixture-async_stepping with args: ["work_steal", "--ferros-test-id=77191-0-1798591500072177000"]
+    2026-12-30T00:45:00.072838Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:45:00.072846Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:45:00.073226Z  INFO ferros_macos::launch: Successfully spawned process with PID: 77197
+    2026-12-30T00:45:00.073248Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:45:00.073261Z  INFO ferros_macos::task::handler: Attaching to process 77197
+    2026-12-30T00:45:00.073267Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 77197
+    2026-12-30T00:45:00.089347Z  INFO ferros_macos::task::handler: Spawning Mach exception handler thread
+    2026-12-30T00:45:00.089475Z  INFO ferros_macos::task::backend: Successfully launched and attached to process 77197
+    2026-12-30T00:45:00.559978Z  INFO ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.563330Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=Breakpoint { thread: ThreadId(8195), pc: Address(4342225024) }
+    2026-12-30T00:45:00.661698Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::steal_task::{closure#0} coroutine_ptr=0x000000010375f5b8 after_prologue=0x0000000102d117b4
+    2026-12-30T00:45:00.661713Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x0000000102d11880 line=Some(109) ranges=4
+    2026-12-30T00:45:00.662505Z  INFO line_step{mode=Over frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.663084Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.663589Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.664092Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.664582Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.680083Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000102d11898 sp=0x000000016d544f20}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.680874Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4342225048) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.681351Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.681825Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.682308Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.682798Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.684415Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000102d11900 sp=0x000000016d544f20}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.685160Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4342225152) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.685641Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.686162Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.686664Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.687139Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.688723Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000102d11934 sp=0x000000016d544f20}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.689520Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4342225204) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.689999Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.690487Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.691418Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000102d11944 sp=0x000000016d544f20}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.691812Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4342225220) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.692324Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.692996Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:45:00.694895Z DEBUG line_step{mode=Into frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::steal_task::{closure#0} coroutine_ptr=0x000000010375f5b8 after_prologue=0x0000000102d117b4
+    2026-12-30T00:45:00.694901Z DEBUG line_step{mode=Into frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x0000000102d1194c line=Some(110) ranges=3
+    2026-12-30T00:45:00.695349Z  INFO line_step{mode=Into frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.695596Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.695845Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.697471Z DEBUG wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:run_line_to{address=0x0000000102d11958 sp=0x000000016d544f20}: ferros_core::session::step_closures: closure traps for step function=ferros_fixture_async_stepping::steal_task::{closure#0} closures=0
+    2026-12-30T00:45:00.697680Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:run_line_to{address=0x0000000102d11958 sp=0x000000016d544f20}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.698501Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4342225240) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.699026Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.699523Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.700008Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.700484Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.700950Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.701419Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.701889Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.702364Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.702830Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.704142Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.704428Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.704817Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.705077Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.706424Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.706937Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.707458Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.707971Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.708572Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.709198Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.709596Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.709825Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.710577Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.711179Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 77197
+    2026-12-30T00:45:00.711411Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:45:00.713415Z DEBUG ferros_macos::task::ptrace: Deallocating 3 thread ports
+    2026-12-30T00:45:00.713435Z DEBUG ferros_macos::task::ptrace: Deallocating task port
+    2026-12-30T00:45:00.713464Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    2026-12-30T00:45:00.765296Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    --- end engine events ---
+
+        FAIL [   0.428s] ( 179/1361) ferros-tests::native backtrace::frame_origin_marks_a_cargo_registry_frame_dependency
+  stdout ───
+
+    running 1 test
+    test backtrace::frame_origin_marks_a_cargo_registry_frame_dependency ... FAILED
+
+    failures:
+
+    failures:
+        backtrace::frame_origin_marks_a_cargo_registry_frame_dependency
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 0.37s
+
+  stderr ───
+
+    thread 'backtrace::frame_origin_marks_a_cargo_registry_frame_dependency' (1001616) panicked at crates/ferros-tests/tests/native/backtrace.rs:362:32:
+    no frame from a .cargo/registry source: [
+        StackFrame {
+            id: FrameId(
+                228707299802694570235774947392468590539,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 0,
+            kind: Physical,
+            pc: Address(
+                4377653284,
+            ),
+            sp: Address(
+                6089878960,
+            ),
+            fp: Address(
+                6089879040,
+            ),
+            return_address: Some(
+                Address(
+                    4377572936,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_RNCNvCsiwQlAbJsXG0_24ferros_fixture_workqueue4main0B3_",
+                    demangled: Some(
+                        "ferros_fixture_workqueue::main::{closure#0}",
+                    ),
+                    language: Rust,
+                    source: DebugInfo,
+                },
+            ),
+            location: Some(
+                SourceLocation {
+                    file: "$EV/ferros/crates/ferros-tests/fixtures/workqueue.rs",
+                    line: Some(
+                        44,
+                    ),
+                    column: Some(
+                        9,
+                    ),
+                },
+            ),
+            parameters: [],
+            status: Complete,
+        },
+        StackFrame {
+            id: FrameId(
+                316970615824055664825463759878222217066,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 1,
+            kind: Physical,
+            pc: Address(
+                4377572936,
+            ),
+            sp: Address(
+                6089879056,
+            ),
+            fp: Address(
+                6089879136,
+            ),
+            return_address: Some(
+                Address(
+                    6583821728,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_RINvNtCs1I3JW4DJ5vK_9dispatch25utils16function_wrapperNCNvCsiwQlAbJsXG0_24ferros_fixture_workqueue4main0EBU_",
+                    demangled: Some(
+                        "dispatch2::utils::function_wrapper::<ferros_fixture_workqueue::main::{closure#0}>",
+                    ),
+                    language: Rust,
+                    source: DebugInfo,
+                },
+            ),
+            location: Some(
+                SourceLocation {
+                    file: "$EV/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/dispatch2-0.3.0/src/utils.rs",
+                    line: Some(
+                        11,
+                    ),
+                    column: Some(
+                        5,
+                    ),
+                },
+            ),
+            parameters: [],
+            status: Complete,
+        },
+        StackFrame {
+            id: FrameId(
+                168835576232187413080671184507290145296,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 2,
+            kind: Physical,
+            pc: Address(
+                6583821728,
+            ),
+            sp: Address(
+                6089879152,
+            ),
+            fp: Address(
+                6089879152,
+            ),
+            return_address: Some(
+                Address(
+                    6583940640,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_client_callout",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: Complete,
+        },
+        StackFrame {
+            id: FrameId(
+                15917361835316923975926858858518723393,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 3,
+            kind: Physical,
+            pc: Address(
+                6583940640,
+            ),
+            sp: Address(
+                6089879168,
+            ),
+            fp: Address(
+                6089879200,
+            ),
+            return_address: Some(
+                Address(
+                    6583733836,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_queue_override_invoke.cold.3",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                91651651181938311090184392084393828862,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 4,
+            kind: Physical,
+            pc: Address(
+                6583733836,
+            ),
+            sp: Address(
+                6089879216,
+            ),
+            fp: Address(
+                6089879296,
+            ),
+            return_address: Some(
+                Address(
+                    6583790252,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_queue_override_invoke",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                61187884024640198192858172723133560866,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 5,
+            kind: Physical,
+            pc: Address(
+                6583790252,
+            ),
+            sp: Address(
+                6089879312,
+            ),
+            fp: Address(
+                6089879424,
+            ),
+            return_address: Some(
+                Address(
+                    6583792200,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_root_queue_drain",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                334332084145483250556409037267547052269,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 6,
+            kind: Physical,
+            pc: Address(
+                6583792200,
+            ),
+            sp: Address(
+                6089879440,
+            ),
+            fp: Address(
+                6089879472,
+            ),
+            return_address: Some(
+                Address(
+                    6500339524,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_worker_thread2",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                64977790510674252229429224851764960464,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 7,
+            kind: Physical,
+            pc: Address(
+                6500339524,
+            ),
+            sp: Address(
+                6089879488,
+            ),
+            fp: Address(
+                6089879520,
+            ),
+            return_address: Some(
+                Address(
+                    6500334788,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_pthread_wqthread",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                73226423111064908057070697197658520866,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 8,
+            kind: Physical,
+            pc: Address(
+                6500334788,
+            ),
+            sp: Address(
+                6089879536,
+            ),
+            fp: Address(
+                0,
+            ),
+            return_address: None,
+            symbol: Some(
+                SymbolName {
+                    raw: "start_wqthread",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+    ]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/backtrace__frame_origin_marks_a_cargo_registry_frame_dependency-0.jsonl
+    --- engine events (15) ---
+    2026-12-30T00:45:01.978454Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-workqueue-09987f578f273580a3d46494287ebf53-af15df72e8710c96/ferros-fixture-workqueue with args: ["--ferros-test-id=77505-0-1798591501978171000"]
+    2026-12-30T00:45:01.978572Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:45:01.978576Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:45:01.978983Z  INFO ferros_macos::launch: Successfully spawned process with PID: 77523
+    2026-12-30T00:45:01.978997Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:45:01.979003Z  INFO ferros_macos::task::handler: Attaching to process 77523
+    2026-12-30T00:45:01.979005Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 77523
+    2026-12-30T00:45:01.995262Z  INFO ferros_macos::task::handler: Spawning Mach exception handler thread
+    2026-12-30T00:45:01.995444Z  INFO ferros_macos::task::backend: Successfully launched and attached to process 77523
+    2026-12-30T00:45:02.231446Z  INFO ferros_macos::task::backend: Resumed process 77523
+    2026-12-30T00:45:02.234404Z DEBUG wait{timeout=Some(5s)}: ferros_core::session::lifecycle: reporting stop event=Breakpoint { thread: ThreadId(8195), pc: Address(4377653284) }
+    2026-12-30T00:45:02.286286Z DEBUG ferros_macos::task::ptrace: Deallocating 2 thread ports
+    2026-12-30T00:45:02.286310Z DEBUG ferros_macos::task::ptrace: Deallocating task port
+    2026-12-30T00:45:02.286342Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    2026-12-30T00:45:02.330723Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    --- end engine events ---
+
+        FAIL [   0.758s] ( 842/1361) ferros-tests::native stepping::step_filter_deps_runs_over_dependency_callees
+  stdout ───
+
+    running 1 test
+    test stepping::step_filter_deps_runs_over_dependency_callees ... FAILED
+
+    failures:
+
+    failures:
+        stepping::step_filter_deps_runs_over_dependency_callees
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 0.71s
+
+  stderr ───
+
+    thread 'stepping::step_filter_deps_runs_over_dependency_callees' (1030820) panicked at crates/ferros-tests/tests/native/stepping.rs:1584:9:
+    "  rustc_demangle::demangle at $EV/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-demangle-0.1.26/src/lib.rs:96"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [  15.895s] (1361/1361) ferros-tests::native tui::attach::attach_notes_an_unverified_compiler_in_the_console
+  stdout ───
+
+    running 1 test
+    test tui::attach::attach_notes_an_unverified_compiler_in_the_console ... FAILED
+
+    failures:
+
+    failures:
+        tui::attach::attach_notes_an_unverified_compiler_in_the_console
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 15.85s
+
+  stderr ───
+
+    thread 'tui::attach::attach_notes_an_unverified_compiler_in_the_console' (1032976) panicked at crates/ferros-tests/src/tui_screen.rs:635:17:
+    no row matched /note: / in time (waited up to 15s)
+    screen (34x120):
+        +------------------------------------------------------------------------------------------------------------------------+
+      0 | ferros  app · pid 87497 · attached   ■ STOPPED  attached   thread 1   #0 _dyld_start                                   |
+      1 |┌ 1 Source _dyld_start (disassembly) ──────────────────────────────────┐┌ 2 Variables ─────────────────────────────────┐|
+      2 |│ ▶ 0x104be4bf0  +0    mov     x0, sp                                  ││     (no arguments or locals in this frame)   │|
+      3 |│   0x104be4bf4  +4    and     sp, x0, #0xfffffffffffffff0             ││▸ Statics                                     │|
+      4 |│   0x104be4bf8  +8    mov     x29, #0x0                               ││                                              │|
+      5 |│   0x104be4bfc  +12   mov     x30, #0x0                               ││                                              │|
+      6 |│   0x104be4c00  +16   b       0x104c10380                             ││                                              │|
+      7 |│   0x104be4c04  +0    mov     sp, x0  ; _ZN5dyld422restartWithDyldInCa││                                              │|
+      8 |│   0x104be4c08  +4    br      x4                                      ││                                              │|
+      9 |│   0x104be4c0c  +0    pacibsp  ; mach_init                            ││                                              │|
+     10 |│   0x104be4c10  +4    stp     x20, x19, [sp, #-0x20]!                 ││                                              │|
+     11 |│   0x104be4c14  +8    stp     x29, x30, [sp, #0x10]                   │└──────────────────────────────────────────────┘|
+     12 |│   0x104be4c18  +12   add     x29, sp, #0x10                          │┌ [3 Stack] 4 Threads• ────────────────────────┐|
+     13 |│   0x104be4c1c  +16   adrp    x19, 0x104cb3000                        ││▶ 0  _dyld_start                              │|
+     14 |│   0x104be4c20  +20   ldrb    w8, [x19, #0x77c]                       ││                                              │|
+     15 |│   0x104be4c24  +24   tbnz    w8, #0x0, 0x104be4ca8                   ││                                              │|
+     16 |│   0x104be4c28  +28   bl      0x104be164c                             ││                                              │|
+     17 |│   0x104be4c2c  +32   adrp    x8, 0x104cb3000                         ││                                              │|
+     18 |│   0x104be4c30  +36   str     w0, [x8, #0x720]                        ││                                              │|
+     19 |│   0x104be4c34  +40   bl      0x104be1634                             ││                                              │|
+     20 |│   0x104be4c38  +44   adrp    x8, 0x104cb3000                         ││                                              │|
+     21 |│   0x104be4c3c  +48   str     w0, [x8, #0x758]                        ││                                              │|
+     22 |└─────────────────────────────────────────────────────────────── 1/192 ┘└──────────────────────────────────────────────┘|
+     23 |┏ 5 Breakpoints 6 Output [7 Console] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓|
+     24 |┃(press : to run a command)                                                                                            ┃|
+     25 |┃                                                                                                                      ┃|
+     26 |┃                                                                                                                      ┃|
+     27 |┃                                                                                                                      ┃|
+     28 |┃                                                                                                                      ┃|
+     29 |┃                                                                                                                      ┃|
+     30 |┃                                                                                                                      ┃|
+     31 |┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ follow ┛|
+     32 |                                                                                                                        |
+     33 | c/F5 continue  n/F10 next  s/F11 step  f/S-F11 finish  ↑↓/jk scroll  g/G top / follow  b/F9 breakpoint  ? help  q quit |
+        +------------------------------------------------------------------------------------------------------------------------+
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+error: test run failed
+error: recipe `test-integration` failed with exit code 100
+error: recipe `test-affected-map` failed on line 293 with exit code 100

@@ -1,0 +1,52 @@
+### tested $EV/root 
+[A] control, no build script
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+scripts/repro.sh: line 10: /bin/carnage: No such file or directory
+[A] b has build.rs = fn main() {}, edit a
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+scripts/repro.sh: line 11: /bin/carnage: No such file or directory
+[A] same, build.rs prints rerun-if-changed=build.rs
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+scripts/repro.sh: line 12: /bin/carnage: No such file or directory
+[B] failing hot-patched test, cranelift component installed
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+NO REPORT []
+scripts/repro.sh: line 14: /bin/carnage: No such file or directory
+scripts/repro.sh: line 14: /bin/carnage: No such file or directory
+grep: $EV/ws/repro-tested: Is a directory
+grep: $EV/root/B.log: No such file or directory
+[C] method, impl in the type's module / in another module
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+NO REPORT []
+scripts/repro.sh: line 16: /bin/carnage: No such file or directory
+### newest $EV/root-new 
+[A] control, no build script
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+scripts/repro.sh: line 10: /bin/carnage: No such file or directory
+[A] b has build.rs = fn main() {}, edit a
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+scripts/repro.sh: line 11: /bin/carnage: No such file or directory
+[A] same, build.rs prints rerun-if-changed=build.rs
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+scripts/repro.sh: line 12: /bin/carnage: No such file or directory
+[B] failing hot-patched test, cranelift component installed
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+NO REPORT []
+scripts/repro.sh: line 14: /bin/carnage: No such file or directory
+scripts/repro.sh: line 14: /bin/carnage: No such file or directory
+grep: $EV/ws/repro-newest: Is a directory
+grep: $EV/root-new/B.log: No such file or directory
+[C] method, impl in the type's module / in another module
+scripts/repro.sh: line 4: $B/$1.log: ambiguous redirect
+NO REPORT []
+NO REPORT []
+scripts/repro.sh: line 16: /bin/carnage: No such file or directory

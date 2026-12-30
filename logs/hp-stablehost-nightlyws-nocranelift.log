@@ -1,0 +1,41 @@
+carnage daemon listening on /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/carnage-14b0d815847c9863.sock (pid=45940, hot_runner=lazy)
+carnage daemon: hot_runner ready (patchable=12, tests=11)
+
+thread '<unnamed>' (887104) panicked at crates/bench-api/src/lib.rs:21:155:
+assertion `left == right` failed
+  left: "count=1 total=42 max=42"
+ right: "count=1 total=41 max=41"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (887104) panicked at crates/bench-app/src/lib.rs:17:59:
+assertion failed: out.contains("count=2 total=108 max=67")
+
+thread '<unnamed>' (887104) panicked at crates/bench-core/src/lib.rs:71:260:
+assertion `left == right` failed
+  left: 104
+ right: 102
+
+thread '<unnamed>' (887104) panicked at crates/bench-core/src/lib.rs:70:42:
+assertion `left == right` failed
+  left: 42
+ right: 41
+
+thread '<unnamed>' (887104) panicked at crates/bench-engine/src/lib.rs:18:192:
+assertion `left == right` failed
+  left: 42
+ right: 41
+
+thread '<unnamed>' (887104) panicked at crates/bench-engine/src/lib.rs:17:71:
+assertion `left == right` failed
+  left: 84
+ right: 82
+
+thread '<unnamed>' (887104) panicked at crates/bench-query/src/lib.rs:20:350:
+assertion `left == right` failed
+  left: 42
+ right: 41
+
+thread '<unnamed>' (887104) panicked at crates/bench-render/src/lib.rs:40:154:
+assertion `left == right` failed
+  left: "count=1 total=42 max=42"
+ right: "count=1 total=41 max=41"

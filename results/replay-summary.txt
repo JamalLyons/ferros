@@ -1,0 +1,34 @@
+hunks 40 compile 20 do not compile alone 20
+carnage-check disagrees with check --workspace on pass/fail: 0 modes {'fallback-full': 19, 'daemon-body-only-error': 10, 'daemon-body-only': 8, 'daemon-symbol-direct': 2, 'daemon-test-only': 1}
+carnage-check-n disagrees with check --workspace on pass/fail: 0 modes {'fallback-full': 19, 'daemon-driver-error': 5, 'daemon-driver-targeted': 5, 'daemon-body-only-error': 5, 'daemon-symbol-direct': 2, 'daemon-body-only': 3, 'daemon-test-only': 1}
+check -p passes where --workspace fails: 2
+
+ all 40
+  check-ws         wall median 0.59 mean 0.68 total   27.4 | cpu median 0.56 total   29.1 | range 0.16-1.77
+  check-p          wall median 0.47 mean 0.54 total   21.6 | cpu median 0.44 total   20.5 | range 0.09-1.76
+  carnage-check    wall median 0.89 mean 1.18 total   47.2 | cpu median 0.83 total   48.0 | range 0.09-3.50
+  check-p-n        wall median 0.44 mean 0.51 total   20.3 | cpu median 0.41 total   20.2 | range 0.09-1.71
+  carnage-check-n  wall median 1.07 mean 1.21 total   48.6 | cpu median 1.24 total   54.8 | range 0.03-3.59
+
+ compiling 20
+  check-ws         wall median 0.65 mean 0.80 total   15.9 | cpu median 0.71 total   18.0 | range 0.16-1.77
+  check-p          wall median 0.47 mean 0.50 total   10.1 | cpu median 0.46 total    9.7 | range 0.09-1.66
+  carnage-check    wall median 1.60 mean 1.63 total   32.6 | cpu median 1.63 total   33.8 | range 0.09-3.50
+  check-p-n        wall median 0.47 mean 0.49 total    9.7 | cpu median 0.47 total    9.7 | range 0.09-1.66
+  carnage-check-n  wall median 1.86 mean 1.65 total   33.1 | cpu median 2.01 total   37.1 | range 0.03-3.59
+
+ not compiling 20
+  check-ws         wall median 0.59 mean 0.57 total   11.5 | cpu median 0.56 total   11.1 | range 0.22-1.38
+  check-p          wall median 0.46 mean 0.57 total   11.5 | cpu median 0.43 total   10.7 | range 0.10-1.76
+  carnage-check    wall median 0.52 mean 0.73 total   14.7 | cpu median 0.46 total   14.2 | range 0.24-1.59
+  check-p-n        wall median 0.41 mean 0.53 total   10.6 | cpu median 0.40 total   10.4 | range 0.09-1.71
+  carnage-check-n  wall median 0.93 mean 0.78 total   15.5 | cpu median 1.03 total   17.7 | range 0.11-1.52
+
+ compiling ferros-core 8
+  check-ws         wall median 1.51 mean 1.23 total    9.8 | cpu median 1.89 total   11.8 | range 0.16-1.77
+  check-p          wall median 0.48 mean 0.39 total    3.2 | cpu median 0.47 total    3.1 | range 0.09-0.53
+  carnage-check    wall median 2.01 mean 1.87 total   14.9 | cpu median 2.15 total   15.8 | range 0.50-3.50
+  check-p-n        wall median 0.47 mean 0.38 total    3.1 | cpu median 0.48 total    3.1 | range 0.09-0.50
+  carnage-check-n  wall median 1.99 mean 1.86 total   14.9 | cpu median 2.36 total   16.4 | range 0.17-3.59
+carnage-check faster than check-ws in 13 of 40 ; faster than check-p in 8
+carnage-check-n faster than check-ws in 10 of 40 ; faster than check-p in 11

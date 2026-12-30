@@ -1,0 +1,13 @@
+diff --git a/crates/carnage/src/hot_runner.rs b/crates/carnage/src/hot_runner.rs
+index ffd8c9c..5ead933 100644
+--- a/crates/carnage/src/hot_runner.rs
++++ b/crates/carnage/src/hot_runner.rs
+@@ -773,7 +773,7 @@ fn sanitize_member_manifest_with_dev_deps(raw: &str, cyclic_deps: &BTreeSet<Stri
+                 }
+                 continue;
+             }
+-            skip_section = matches!(
++            skip_section = trimmed == "[lints]" || trimmed.starts_with("[lints.") || matches!(
+                 trimmed,
+                 "[[example]]"
+                     | "[[bench]]"

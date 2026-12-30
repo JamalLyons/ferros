@@ -1,0 +1,47 @@
+commits (all files): 314
+  body/test-only          12  3.8%
+  fallback               302  96.2%
+files in a commit: 2674
+  body-only              234  8.8%
+  fallback              1933  72.3%
+  file added/removed     342  12.8%
+  no-change                3  0.1%
+  test-only              162  6.1%
+single hunks (git diff -U0), applied alone: 9155
+  body-only             2518  27.5%
+  does not parse         127  1.4%
+  fallback              5519  60.3%
+  no-change              116  1.3%
+  test-only              875  9.6%
+functions in the most-edited src files: eligible bodies + isolated tests / all fns
+   38 edits   35/39  crates/ferros/src/main.rs
+   32 edits   28/32  crates/ferros/src/tui/state/mod.rs
+   29 edits   16/20  crates/ferros/src/tui/mod.rs
+   28 edits   45/45  crates/ferros-controller/src/worker.rs
+   28 edits   29/31  crates/ferros/src/tui/driver.rs
+   27 edits   59/64  crates/ferros/src/repl/output.rs
+   24 edits   11/28  crates/ferros-controller/src/types.rs
+   24 edits   37/39  crates/ferros-core/src/session/mod.rs
+   23 edits  124/133 crates/ferros-controller/src/handle.rs
+   21 edits    0/1   crates/ferros/src/tui/msg.rs
+   20 edits   25/26  crates/ferros-controller/src/inspect.rs
+   20 edits    0/0   crates/ferros-controller/src/lib.rs
+   20 edits    0/0   crates/ferros-core/src/lib.rs
+   16 edits    5/30  crates/ferros-macos/src/task/backend.rs
+   16 edits   23/51  crates/ferros-protocol/src/payloads.rs
+   16 edits   25/36  crates/ferros/src/platform.rs
+   16 edits   36/44  crates/ferros/src/repl/mod.rs
+   16 edits   21/37  crates/ferros/src/tui/panes/variables.rs
+   15 edits   33/37  crates/ferros-core/src/session/line_stepping.rs
+   15 edits   32/51  crates/ferros/src/tui/panes/source.rs
+   14 edits    5/22  crates/ferros-protocol/src/params.rs
+   14 edits    6/6   crates/ferros/src/tui/state/render.rs
+   13 edits   20/31  crates/ferros-macos/src/macho/debuginfo.rs
+   13 edits   20/30  crates/ferros-macos/src/task/mod.rs
+   12 edits   30/45  crates/ferros-core/src/values/pretty/futures.rs
+   12 edits    8/18  crates/ferros-protocol/src/envelope.rs
+   11 edits   41/53  crates/ferros-core/src/symbols/functions.rs
+   11 edits    3/3   crates/ferros-macos/src/task/handler.rs
+   11 edits   16/16  crates/ferros-macos/src/task/ptrace.rs
+   11 edits   22/22  crates/ferros-macos/src/task/state.rs
+  total 755/990 = 76.3%

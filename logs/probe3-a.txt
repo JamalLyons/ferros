@@ -1,0 +1,16 @@
+== ferros-core baseline (crates/ferros-core/src/arch/arm64_flow.rs)
+{'mode': 'fallback-full-test', 'elapsed_ms': 3154.4, 'gate_ms': 0.8, 'rustc_ms': 307.1, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'initial test baseline not verified', 'ok': True, 'run': 425, 'failed': [], 'skip': 0}
+-- ferros-core after body edit
+{'mode': 'fallback-full-test', 'elapsed_ms': 9033.7, 'gate_ms': 3.1, 'rustc_ms': 9029.7, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'crate contains unresolved custom macro in test/proptest scope', 'ok': True, 'run': 425, 'failed': [], 'skip': 0}
+== ferros-controller baseline (crates/ferros-controller/src/breakpoints.rs)
+{'mode': 'fallback-full-test', 'elapsed_ms': 8165.3, 'gate_ms': 5.5, 'rustc_ms': 8158.2, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'initial test baseline not verified', 'ok': True, 'run': 16, 'failed': [], 'skip': 0}
+-- ferros-controller after body edit
+{'mode': 'fallback-full-test', 'elapsed_ms': 743.2, 'gate_ms': 10.1, 'rustc_ms': 732.9, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'crate contains unresolved custom macro in test/proptest scope', 'ok': True, 'run': 16, 'failed': [], 'skip': 0}
+== ferros-macos baseline (crates/ferros-macos/src/birth/sites.rs)
+{'mode': 'fallback-full-test', 'elapsed_ms': 9752.2, 'gate_ms': 4.6, 'rustc_ms': 9746.8, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'initial test baseline not verified', 'ok': True, 'run': 211, 'failed': [], 'skip': 0}
+-- ferros-macos after body edit
+{'mode': 'fallback-full-test', 'elapsed_ms': 1213.3, 'gate_ms': 3.8, 'rustc_ms': 1209.2, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'crate contains unresolved custom macro in test/proptest scope', 'ok': True, 'run': 211, 'failed': [], 'skip': 0}
+== ferros-protocol baseline (crates/ferros-protocol/src/agent.rs)
+{'mode': 'fallback-full-test', 'elapsed_ms': 4641.0, 'gate_ms': 3.9, 'rustc_ms': 4636.4, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'initial test baseline not verified', 'ok': True, 'run': 83, 'failed': [], 'skip': 0}
+-- ferros-protocol after body edit
+{'mode': 'fallback-full-test', 'elapsed_ms': 1157.9, 'gate_ms': 11.8, 'rustc_ms': 1145.7, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'crate contains unresolved custom macro in test/proptest scope', 'ok': True, 'run': 83, 'failed': [], 'skip': 0}

@@ -1,0 +1,12 @@
+#### stock, -p scoped
+== priv -p ferros-core
+{'mode': 'daemon-driver-targeted', 'elapsed_ms': 328.3, 'gate_ms': 7.5, 'rustc_ms': 320.7, 'edited_crates': ['ferros-core'], 'changed_fns': ['ferros-core::push_path'], 'fallback_reason': None, 'ok': True, 'skipped_rdeps': 6}
+{'mode': 'daemon-driver-targeted', 'elapsed_ms': 167.1, 'gate_ms': 7.6, 'rustc_ms': 159.5, 'edited_crates': ['ferros-core'], 'changed_fns': ['ferros-core::push_path'], 'fallback_reason': None, 'ok': True, 'skipped_rdeps': 6}
+== bin -p ferros
+{'mode': 'fallback-full', 'elapsed_ms': 3402.2, 'gate_ms': 9.8, 'rustc_ms': 3392.4, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'workspace uses dynamic or missing include!(...)', 'ok': True, 'skipped_rdeps': 0}
+{'mode': 'fallback-full', 'elapsed_ms': 643.6, 'gate_ms': 7.0, 'rustc_ms': 636.6, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'workspace uses dynamic or missing include!(...)', 'ok': True, 'skipped_rdeps': 0}
+#### workaround A: rerun-if-changed in ferros-macos/build.rs
+== priv workspace
+{'mode': 'daemon-driver-targeted', 'elapsed_ms': 309.2, 'gate_ms': 8.3, 'rustc_ms': 300.8, 'edited_crates': ['ferros-core'], 'changed_fns': ['ferros-core::push_path'], 'fallback_reason': None, 'ok': True, 'skipped_rdeps': 6}
+== mcp workspace
+{'mode': 'daemon-driver-targeted', 'elapsed_ms': 188.5, 'gate_ms': 10.4, 'rustc_ms': 178.1, 'edited_crates': ['ferros-core', 'ferros-mcp'], 'changed_fns': ['ferros-core::push_path', 'ferros-mcp::compact_json'], 'fallback_reason': None, 'ok': True, 'skipped_rdeps': 6}

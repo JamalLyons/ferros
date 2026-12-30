@@ -1,0 +1,8 @@
+[package]
+name = "gatestat"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+carnage = { path = "../carnage/crates/carnage" }
+syn = { version = "2", features = ["full", "visit"] }
+[workspace]

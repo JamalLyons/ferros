@@ -1,0 +1,26 @@
+== ferros-utils baseline ()
+{'mode': 'fallback-full-test', 'elapsed_ms': 10244.1, 'gate_ms': 1.0, 'rustc_ms': 2742.4, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'initial test baseline not verified', 'ok': True, 'run': 32, 'failed': [], 'skip': 0}
+Traceback (most recent call last):
+  File "<string>", line 2, in <module>
+    s=open('').read(); open('','w').write(s[:]+'    std::hint::black_box(7u32);\n'+s[:])
+      ~~~~^^^^
+FileNotFoundError: [Errno 2] No such file or directory: ''
+-- ferros-utils after body edit
+{'mode': 'daemon-no-change', 'elapsed_ms': 0.5, 'gate_ms': 0.5, 'rustc_ms': 0.0, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': None, 'ok': True, 'run': 0, 'failed': [], 'skip': 32}
+== ferros-test-affected baseline ()
+{'mode': 'fallback-full-test', 'elapsed_ms': 14433.2, 'gate_ms': 0.6, 'rustc_ms': 14432.0, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'initial test baseline not verified', 'ok': True, 'run': 86, 'failed': [], 'skip': 0}
+Traceback (most recent call last):
+  File "<string>", line 2, in <module>
+    s=open('').read(); open('','w').write(s[:]+'    std::hint::black_box(7u32);\n'+s[:])
+      ~~~~^^^^
+FileNotFoundError: [Errno 2] No such file or directory: ''
+-- ferros-test-affected after body edit
+{'mode': 'daemon-no-change', 'elapsed_ms': 0.8, 'gate_ms': 0.8, 'rustc_ms': 0.0, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': None, 'ok': True, 'run': 0, 'failed': [], 'skip': 86}
+== ferros-mcp baseline (crates/ferros-mcp/src/server.rs)
+{'mode': 'fallback-full-test', 'elapsed_ms': 1341.7, 'gate_ms': 2.6, 'rustc_ms': 601.9, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'crate contains unresolved custom macro in test/proptest scope', 'ok': True, 'run': 12, 'failed': [], 'skip': 0}
+-- ferros-mcp after body edit
+{'mode': 'fallback-full-test', 'elapsed_ms': 10866.9, 'gate_ms': 1.4, 'rustc_ms': 346.4, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'crate contains unresolved custom macro in test/proptest scope', 'ok': True, 'run': 12, 'failed': [], 'skip': 0}
+== ferros-core baseline (crates/ferros-core/src/arch/arm64_flow.rs)
+{'mode': 'fallback-full-test', 'elapsed_ms': 19566.9, 'gate_ms': 0.8, 'rustc_ms': 10971.4, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'initial test baseline not verified', 'ok': True, 'run': 425, 'failed': [], 'skip': 0}
+-- ferros-core after body edit
+{'mode': 'fallback-full-test', 'elapsed_ms': 5584.8, 'gate_ms': 3.1, 'rustc_ms': 5581.3, 'cranelift_ms': 0.0, 'run_ms': 0.0, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'crate contains unresolved custom macro in test/proptest scope', 'ok': True, 'run': 425, 'failed': [], 'skip': 0}

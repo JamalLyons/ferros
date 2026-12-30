@@ -1,0 +1,17 @@
+### tested carnage 0.2.0
+[A] control, no build script
+{'mode': 'daemon-body-only', 'elapsed_ms': 39.5, 'gate_ms': 0.3, 'rustc_ms': 39.2, 'edited_crates': ['a'], 'changed_fns': ['a::add'], 'fallback_reason': None, 'ok': True, 'skipped_rdeps': 1}
+[A] b has build.rs = fn main() {}, edit a
+{'mode': 'fallback-full', 'elapsed_ms': 213.7, 'gate_ms': 0.3, 'rustc_ms': 212.9, 'edited_crates': [], 'changed_fns': [], 'fallback_reason': 'workspace uses dynamic or missing include!(...)', 'ok': True, 'skipped_rdeps': 0}
+[A] same, build.rs prints rerun-if-changed=build.rs
+{'mode': 'daemon-body-only', 'elapsed_ms': 36.0, 'gate_ms': 0.2, 'rustc_ms': 35.8, 'edited_crates': ['a'], 'changed_fns': ['a::add'], 'fallback_reason': None, 'ok': True, 'skipped_rdeps': 1}
+[B] failing hot-patched test, cranelift component installed
+{'mode': 'fallback-full-test', 'elapsed_ms': 478.3, 'gate_ms
+{'mode': 'daemon-hot-patch', 'elapsed_ms': 4.0, 'gate_ms': 0
+carnage test requires running daemon (`carnage daemon -w <dir>`): unexpected EOF from daemon before final response
+scripts/repro.sh: line 14: 20829 Abort trap: 6           nohup $C daemon -w . > $B/$1.log 2>&1
+carnage state: 2 crates, 2 tracked files (daemon stopped)
+fatal runtime error: Rust cannot catch foreign exceptions, aborting
+[C] method, impl in the type's module / in another module
+{'mode': 'daemon-driver-targeted', 'elapsed_ms': 7.0, 'gate_ms': 0.2, 'rustc_ms': 6.7, 'edited_crates': ['a'], 'changed_fns': ['a::T::here'], 'fallback_reason': None, 'ok': True, 'skipped_rdeps': 1}
+{'mode': 'daemon-body-only', 'elapsed_ms': 42.6, 'gate_ms': 0.2, 'rustc_ms': 42.4, 'edited_crates': ['a'], 'changed_fns': ['a::T::there'], 'fallback_reason': None, 'ok': True, 'skipped_rdeps': 1}

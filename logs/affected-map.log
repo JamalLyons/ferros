@@ -1,0 +1,1356 @@
+test-affected-map: building and testing d6bdcc51 with coverage
+ferros-dev: building (swift build -c release)
+info: using target runner `$EV/ferros/target/coverage-map/runner` defined by environment variable `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER`
+────────────
+ Nextest run ID 48882d5f-478b-44d2-9c21-1d0c4e82ad99 with nextest profile: quiet
+    Starting 1581 tests across 15 binaries (6 binaries skipped)
+────────────
+     Summary [   7.324s] 1581 tests run: 1581 passed, 0 skipped
+info: using target runner `$EV/ferros/target/coverage-map/runner` defined by environment variable `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER`
+────────────
+ Nextest run ID 38c58c34-ac05-4580-a17e-aa6de0cf963a with nextest profile: quiet
+    Starting 1361 tests across 5 binaries (1 test skipped)
+        FAIL [   7.103s] (  73/1361) ferros-tests::exceptions access_fault_continue_is_not_rejected_as_a_signal
+        FAIL [   7.079s] (  74/1361) ferros-tests::exceptions deferred_signal_survives_a_failed_exception_suspend
+        FAIL [   5.104s] (  75/1361) ferros-tests::exceptions external_kill_ends_a_target_whose_exception_suspend_keeps_failing
+        FAIL [   7.051s] (  76/1361) ferros-tests::exceptions external_kill_after_a_signal_arrives_at_a_breakpoint_is_reported
+        FAIL [   5.094s] (  77/1361) ferros-tests::exceptions external_kill_while_a_breakpoint_stop_is_held_is_reported
+        FAIL [   7.060s] (  78/1361) ferros-tests::exceptions failed_exception_reply_is_reported_by_wait_and_later_stops_still_are
+        FAIL [   5.086s] (  79/1361) ferros-tests::exceptions failed_exception_suspend_is_reported_by_wait_not_as_a_stop
+        FAIL [   7.052s] (  80/1361) ferros-tests::exceptions failed_thread_freeze_leaves_the_exception_unanswered_until_a_retry_holds_it
+        FAIL [   5.098s] (  81/1361) ferros-tests::exceptions failing_signal_suppression_holds_its_thread_once
+        FAIL [   7.061s] (  82/1361) ferros-tests::exceptions forwarded_soft_signal_runs_its_handler_once
+        FAIL [  30.106s] (  83/1361) ferros-tests::exceptions detach_after_a_suspend_give_up_completes_its_handshake
+        FAIL [  30.098s] (  84/1361) ferros-tests::exceptions detach_during_a_suspend_retry_still_receives_its_private_stop
+        FAIL [  30.114s] (  85/1361) ferros-tests::exceptions detach_armed_before_a_suspend_retry_takes_no_fresh_suspend
+        FAIL [  30.070s] (  86/1361) ferros-tests::exceptions detach_restores_the_exception_ports_from_before_attach
+        FAIL [  30.068s] (  87/1361) ferros-tests::exceptions exception_queued_before_teardown_without_held_exception_is_answered
+        FAIL [   5.105s] (  88/1361) ferros-tests::exceptions kept_exception_rights_do_not_grow_during_steps
+        FAIL [   5.083s] (  89/1361) ferros-tests::exceptions null_store_fault_continue_is_not_rejected_as_a_signal
+        FAIL [   5.082s] (  90/1361) ferros-tests::exceptions resume_with_signal_from_breakpoint_then_passes_pending_signal
+        FAIL [   7.061s] (  91/1361) ferros-tests::exceptions ordinary_signals_do_not_release_a_breakpoint_stop
+        FAIL [   7.059s] (  92/1361) ferros-tests::exceptions repeated_stops_do_not_grow_the_debuggers_ports
+        FAIL [  30.084s] (  93/1361) ferros-tests::exceptions failed_exception_suspend_during_attach_fails_attach_promptly
+        FAIL [  30.079s] (  94/1361) ferros-tests::exceptions failed_exception_suspend_during_detach_fails_detach_promptly
+        FAIL [   7.069s] (  95/1361) ferros-tests::exceptions simultaneous_breakpoints_on_two_threads_are_both_reported
+        FAIL [   6.657s] (  96/1361) ferros-tests::exceptions software_exception_that_is_not_a_signal_is_continued_with_signal_forwarding
+        FAIL [   0.702s] ( 132/1361) ferros-tests::native async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch
+        FAIL [   0.722s] ( 133/1361) ferros-tests::native async_stepping::step_into_over_pending_await_follows_work_stealing_thread
+        FAIL [   0.441s] ( 175/1361) ferros-tests::native backtrace::frame_origin_marks_a_cargo_registry_frame_dependency
+        FAIL [   0.730s] ( 842/1361) ferros-tests::native stepping::step_filter_deps_runs_over_dependency_callees
+────────────
+     Summary [  93.286s] 1361 tests run: 1333 passed, 28 failed, 1 skipped
+        FAIL [   7.103s] (  73/1361) ferros-tests::exceptions access_fault_continue_is_not_rejected_as_a_signal
+  stdout ───
+
+    running 1 test
+    test access_fault_continue_is_not_rejected_as_a_signal ... FAILED
+
+    failures:
+
+    failures:
+        access_fault_continue_is_not_rejected_as_a_signal
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.05s
+
+  stderr ───
+    ferros-tests: process cleanup did not finish within 2s
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/access_fault_continue_is_not_rejected_as_a_signal-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:41:49.356360Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["--ferros-test-id=47567-0-1798591309355785000"]
+    2026-12-30T00:41:49.356571Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:41:49.356576Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:41:49.357980Z  INFO ferros_macos::launch: Successfully spawned process with PID: 47608
+    2026-12-30T00:41:49.358012Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:41:49.358029Z  INFO ferros_macos::task::handler: Attaching to process 47608
+    2026-12-30T00:41:49.358035Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 47608
+    --- end engine events ---
+
+    thread 'access_fault_continue_is_not_rejected_as_a_signal' (896985) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   7.079s] (  74/1361) ferros-tests::exceptions deferred_signal_survives_a_failed_exception_suspend
+  stdout ───
+
+    running 1 test
+    test deferred_signal_survives_a_failed_exception_suspend ... FAILED
+
+    failures:
+
+    failures:
+        deferred_signal_survives_a_failed_exception_suspend
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.03s
+
+  stderr ───
+    ferros-tests: process cleanup did not finish within 2s
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/deferred_signal_survives_a_failed_exception_suspend-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:41:49.356631Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--ferros-test-id=47583-0-1798591309356431000"]
+    2026-12-30T00:41:49.356730Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:41:49.356734Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:41:49.356970Z  INFO ferros_macos::launch: Successfully spawned process with PID: 47609
+    2026-12-30T00:41:49.356980Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:41:49.357005Z  INFO ferros_macos::task::handler: Attaching to process 47609
+    2026-12-30T00:41:49.357007Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 47609
+    --- end engine events ---
+
+    thread 'deferred_signal_survives_a_failed_exception_suspend' (897010) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   5.104s] (  75/1361) ferros-tests::exceptions external_kill_ends_a_target_whose_exception_suspend_keeps_failing
+  stdout ───
+
+    running 1 test
+    test external_kill_ends_a_target_whose_exception_suspend_keeps_failing ... FAILED
+
+    failures:
+
+    failures:
+        external_kill_ends_a_target_whose_exception_suspend_keeps_failing
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 5.07s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/external_kill_ends_a_target_whose_exception_suspend_keeps_failing-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:41:52.371570Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--ferros-test-id=48040-0-1798591312371345000"]
+    2026-12-30T00:41:52.371670Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:41:52.371675Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:41:52.371845Z  INFO ferros_macos::launch: Successfully spawned process with PID: 48048
+    2026-12-30T00:41:52.371855Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:41:52.371861Z  INFO ferros_macos::task::handler: Attaching to process 48048
+    2026-12-30T00:41:52.371863Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48048
+    --- end engine events ---
+
+    thread 'external_kill_ends_a_target_whose_exception_suspend_keeps_failing' (897933) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   7.051s] (  76/1361) ferros-tests::exceptions external_kill_after_a_signal_arrives_at_a_breakpoint_is_reported
+  stdout ───
+
+    running 1 test
+    test external_kill_after_a_signal_arrives_at_a_breakpoint_is_reported ... FAILED
+
+    failures:
+
+    failures:
+        external_kill_after_a_signal_arrives_at_a_breakpoint_is_reported
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.02s
+
+  stderr ───
+    ferros-tests: process cleanup did not finish within 2s
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/external_kill_after_a_signal_arrives_at_a_breakpoint_is_reported-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:41:52.363521Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--progress", "--ferros-test-id=48039-0-1798591312363088000"]
+    2026-12-30T00:41:52.363727Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:41:52.363737Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:41:52.364159Z  INFO ferros_macos::launch: Successfully spawned process with PID: 48047
+    2026-12-30T00:41:52.364186Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:41:52.364198Z  INFO ferros_macos::task::handler: Attaching to process 48047
+    2026-12-30T00:41:52.364204Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48047
+    --- end engine events ---
+
+    thread 'external_kill_after_a_signal_arrives_at_a_breakpoint_is_reported' (897928) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   5.094s] (  77/1361) ferros-tests::exceptions external_kill_while_a_breakpoint_stop_is_held_is_reported
+  stdout ───
+
+    running 1 test
+    test external_kill_while_a_breakpoint_stop_is_held_is_reported ... FAILED
+
+    failures:
+
+    failures:
+        external_kill_while_a_breakpoint_stop_is_held_is_reported
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 5.06s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/external_kill_while_a_breakpoint_stop_is_held_is_reported-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:41:56.414959Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--ferros-test-id=48339-0-1798591316414703000"]
+    2026-12-30T00:41:56.415067Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:41:56.415071Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:41:56.415240Z  INFO ferros_macos::launch: Successfully spawned process with PID: 48348
+    2026-12-30T00:41:56.415250Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:41:56.415255Z  INFO ferros_macos::task::handler: Attaching to process 48348
+    2026-12-30T00:41:56.415257Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48348
+    --- end engine events ---
+
+    thread 'external_kill_while_a_breakpoint_stop_is_held_is_reported' (898828) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   7.060s] (  78/1361) ferros-tests::exceptions failed_exception_reply_is_reported_by_wait_and_later_stops_still_are
+  stdout ───
+
+    running 1 test
+    test failed_exception_reply_is_reported_by_wait_and_later_stops_still_are ... FAILED
+
+    failures:
+
+    failures:
+        failed_exception_reply_is_reported_by_wait_and_later_stops_still_are
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.03s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/failed_exception_reply_is_reported_by_wait_and_later_stops_still_are-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:41:56.414058Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--ferros-test-id=48340-0-1798591316413797000"]
+    2026-12-30T00:41:56.414173Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:41:56.414177Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:41:56.414392Z  INFO ferros_macos::launch: Successfully spawned process with PID: 48347
+    2026-12-30T00:41:56.414403Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:41:56.414409Z  INFO ferros_macos::task::handler: Attaching to process 48347
+    2026-12-30T00:41:56.414413Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48347
+    --- end engine events ---
+
+    thread 'failed_exception_reply_is_reported_by_wait_and_later_stops_still_are' (898824) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   5.086s] (  79/1361) ferros-tests::exceptions failed_exception_suspend_is_reported_by_wait_not_as_a_stop
+  stdout ───
+
+    running 1 test
+    test failed_exception_suspend_is_reported_by_wait_not_as_a_stop ... FAILED
+
+    failures:
+
+    failures:
+        failed_exception_suspend_is_reported_by_wait_not_as_a_stop
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 5.05s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/failed_exception_suspend_is_reported_by_wait_not_as_a_stop-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:01.506344Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--ferros-test-id=48461-0-1798591321505854000"]
+    2026-12-30T00:42:01.506524Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:01.506533Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:01.507020Z  INFO ferros_macos::launch: Successfully spawned process with PID: 48466
+    2026-12-30T00:42:01.507046Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:01.507059Z  INFO ferros_macos::task::handler: Attaching to process 48466
+    2026-12-30T00:42:01.507065Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48466
+    --- end engine events ---
+
+    thread 'failed_exception_suspend_is_reported_by_wait_not_as_a_stop' (899345) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   7.052s] (  80/1361) ferros-tests::exceptions failed_thread_freeze_leaves_the_exception_unanswered_until_a_retry_holds_it
+  stdout ───
+
+    running 1 test
+    test failed_thread_freeze_leaves_the_exception_unanswered_until_a_retry_holds_it ... FAILED
+
+    failures:
+
+    failures:
+        failed_thread_freeze_leaves_the_exception_unanswered_until_a_retry_holds_it
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.02s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/failed_thread_freeze_leaves_the_exception_unanswered_until_a_retry_holds_it-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:03.475443Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--progress", "--ferros-test-id=48547-0-1798591323474996000"]
+    2026-12-30T00:42:03.475640Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:03.475649Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:03.476058Z  INFO ferros_macos::launch: Successfully spawned process with PID: 48551
+    2026-12-30T00:42:03.476089Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:03.476102Z  INFO ferros_macos::task::handler: Attaching to process 48551
+    2026-12-30T00:42:03.476109Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48551
+    --- end engine events ---
+
+    thread 'failed_thread_freeze_leaves_the_exception_unanswered_until_a_retry_holds_it' (899594) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   5.098s] (  81/1361) ferros-tests::exceptions failing_signal_suppression_holds_its_thread_once
+  stdout ───
+
+    running 1 test
+    test failing_signal_suppression_holds_its_thread_once ... FAILED
+
+    failures:
+
+    failures:
+        failing_signal_suppression_holds_its_thread_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 5.06s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/failing_signal_suppression_holds_its_thread_once-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:06.599525Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--ferros-test-id=48562-0-1798591326599222000"]
+    2026-12-30T00:42:06.599631Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:06.599635Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:06.601094Z  INFO ferros_macos::launch: Successfully spawned process with PID: 48566
+    2026-12-30T00:42:06.601129Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:06.601143Z  INFO ferros_macos::task::handler: Attaching to process 48566
+    2026-12-30T00:42:06.601150Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48566
+    --- end engine events ---
+
+    thread 'failing_signal_suppression_holds_its_thread_once' (899900) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   7.061s] (  82/1361) ferros-tests::exceptions forwarded_soft_signal_runs_its_handler_once
+  stdout ───
+
+    running 1 test
+    test forwarded_soft_signal_runs_its_handler_once ... FAILED
+
+    failures:
+
+    failures:
+        forwarded_soft_signal_runs_its_handler_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.03s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/forwarded_soft_signal_runs_its_handler_once-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:10.527655Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-soft_faults-64367a9a0e4c3547bf00884aac32e330-6b9ec0f94ea83f4c/ferros-fixture-soft_faults with args: ["--handler-once", "--ferros-test-id=48854-0-1798591330527422000"]
+    2026-12-30T00:42:10.527761Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:10.527765Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:10.528007Z  INFO ferros_macos::launch: Successfully spawned process with PID: 48858
+    2026-12-30T00:42:10.528017Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:10.528024Z  INFO ferros_macos::task::handler: Attaching to process 48858
+    2026-12-30T00:42:10.528026Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48858
+    --- end engine events ---
+
+    thread 'forwarded_soft_signal_runs_its_handler_once' (900639) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [  30.106s] (  83/1361) ferros-tests::exceptions detach_after_a_suspend_give_up_completes_its_handshake
+  stdout ───
+
+    running 1 test
+    test detach_after_a_suspend_give_up_completes_its_handshake ... FAILED
+
+    failures:
+
+    failures:
+        detach_after_a_suspend_give_up_completes_its_handshake
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 30.07s
+
+  stderr ───
+    --- engine events (2) ---
+    2026-12-30T00:41:49.360268Z  INFO ferros_macos::task::handler: Attaching to process 47610
+    2026-12-30T00:41:49.360290Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 47610
+    --- end engine events ---
+
+    thread 'detach_after_a_suspend_give_up_completes_its_handshake' (897008) panicked at crates/ferros-tests/src/harness/run.rs:171:13:
+    ferros-tests: test timed out after 30s; killed its debuggee processes [47610]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [  30.098s] (  84/1361) ferros-tests::exceptions detach_during_a_suspend_retry_still_receives_its_private_stop
+  stdout ───
+
+    running 1 test
+    test detach_during_a_suspend_retry_still_receives_its_private_stop ... FAILED
+
+    failures:
+
+    failures:
+        detach_during_a_suspend_retry_still_receives_its_private_stop
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 30.05s
+
+  stderr ───
+    --- engine events (2) ---
+    2026-12-30T00:41:49.368178Z  INFO ferros_macos::task::handler: Attaching to process 47616
+    2026-12-30T00:41:49.368198Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 47616
+    --- end engine events ---
+
+    thread 'detach_during_a_suspend_retry_still_receives_its_private_stop' (897032) panicked at crates/ferros-tests/src/harness/run.rs:171:13:
+    ferros-tests: test timed out after 30s; killed its debuggee processes [47616]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [  30.114s] (  85/1361) ferros-tests::exceptions detach_armed_before_a_suspend_retry_takes_no_fresh_suspend
+  stdout ───
+
+    running 1 test
+    test detach_armed_before_a_suspend_retry_takes_no_fresh_suspend ... FAILED
+
+    failures:
+
+    failures:
+        detach_armed_before_a_suspend_retry_takes_no_fresh_suspend
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 30.07s
+
+  stderr ───
+    --- engine events (2) ---
+    2026-12-30T00:41:49.361340Z  INFO ferros_macos::task::handler: Attaching to process 47612
+    2026-12-30T00:41:49.361354Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 47612
+    --- end engine events ---
+
+    thread 'detach_armed_before_a_suspend_retry_takes_no_fresh_suspend' (897025) panicked at crates/ferros-tests/src/harness/run.rs:171:13:
+    ferros-tests: test timed out after 30s; killed its debuggee processes [47612]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [  30.070s] (  86/1361) ferros-tests::exceptions detach_restores_the_exception_ports_from_before_attach
+  stdout ───
+
+    running 1 test
+    test detach_restores_the_exception_ports_from_before_attach ... FAILED
+
+    failures:
+
+    failures:
+        detach_restores_the_exception_ports_from_before_attach
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 30.05s
+
+  stderr ───
+
+    thread 'detach_restores_the_exception_ports_from_before_attach' (897057) panicked at crates/ferros-tests/src/harness/run.rs:171:13:
+    ferros-tests: test timed out after 30s; killed its debuggee processes [47627]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [  30.068s] (  87/1361) ferros-tests::exceptions exception_queued_before_teardown_without_held_exception_is_answered
+  stdout ───
+
+    running 1 test
+    test exception_queued_before_teardown_without_held_exception_is_answered ... FAILED
+
+    failures:
+
+    failures:
+        exception_queued_before_teardown_without_held_exception_is_answered
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 30.04s
+
+  stderr ───
+    --- engine events (2) ---
+    2026-12-30T00:41:50.218776Z  INFO ferros_macos::task::handler: Attaching to process 47778
+    2026-12-30T00:41:50.218812Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 47778
+    --- end engine events ---
+
+    thread 'exception_queued_before_teardown_without_held_exception_is_answered' (897386) panicked at crates/ferros-tests/src/harness/run.rs:171:13:
+    ferros-tests: test timed out after 30s; killed its debuggee processes [47778]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   5.105s] (  88/1361) ferros-tests::exceptions kept_exception_rights_do_not_grow_during_steps
+  stdout ───
+
+    running 1 test
+    test kept_exception_rights_do_not_grow_during_steps ... FAILED
+
+    failures:
+
+    failures:
+        kept_exception_rights_do_not_grow_during_steps
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 5.08s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/kept_exception_rights_do_not_grow_during_steps-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:17.601013Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-step_races-0db4a47b2d0739dfbe9d1bfab5d625c0-e8c3a6c3069892e8/ferros-fixture-step_races with args: ["/var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-step-49032-0", "--ferros-test-id=49032-0-1798591337600787000"]
+    2026-12-30T00:42:17.601156Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:17.601161Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:17.601437Z  INFO ferros_macos::launch: Successfully spawned process with PID: 49036
+    2026-12-30T00:42:17.601446Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:17.601454Z  INFO ferros_macos::task::handler: Attaching to process 49036
+    2026-12-30T00:42:17.601456Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 49036
+    --- end engine events ---
+
+    thread 'kept_exception_rights_do_not_grow_during_steps' (901040) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   5.083s] (  89/1361) ferros-tests::exceptions null_store_fault_continue_is_not_rejected_as_a_signal
+  stdout ───
+
+    running 1 test
+    test null_store_fault_continue_is_not_rejected_as_a_signal ... FAILED
+
+    failures:
+
+    failures:
+        null_store_fault_continue_is_not_rejected_as_a_signal
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 5.05s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/null_store_fault_continue_is_not_rejected_as_a_signal-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:19.443016Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-soft_faults-64367a9a0e4c3547bf00884aac32e330-6b9ec0f94ea83f4c/ferros-fixture-soft_faults with args: ["--null-store", "--ferros-test-id=49043-0-1798591339442796000"]
+    2026-12-30T00:42:19.443116Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:19.443120Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:19.443433Z  INFO ferros_macos::launch: Successfully spawned process with PID: 49054
+    2026-12-30T00:42:19.443472Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:19.443479Z  INFO ferros_macos::task::handler: Attaching to process 49054
+    2026-12-30T00:42:19.443482Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 49054
+    --- end engine events ---
+
+    thread 'null_store_fault_continue_is_not_rejected_as_a_signal' (901336) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   5.082s] (  90/1361) ferros-tests::exceptions resume_with_signal_from_breakpoint_then_passes_pending_signal
+  stdout ───
+
+    running 1 test
+    test resume_with_signal_from_breakpoint_then_passes_pending_signal ... FAILED
+
+    failures:
+
+    failures:
+        resume_with_signal_from_breakpoint_then_passes_pending_signal
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 5.05s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/resume_with_signal_from_breakpoint_then_passes_pending_signal-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:19.497844Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--ferros-test-id=49059-0-1798591339497423000"]
+    2026-12-30T00:42:19.498024Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:19.498033Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:19.498381Z  INFO ferros_macos::launch: Successfully spawned process with PID: 49063
+    2026-12-30T00:42:19.498404Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:19.498415Z  INFO ferros_macos::task::handler: Attaching to process 49063
+    2026-12-30T00:42:19.498421Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 49063
+    --- end engine events ---
+
+    thread 'resume_with_signal_from_breakpoint_then_passes_pending_signal' (901372) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   7.061s] (  91/1361) ferros-tests::exceptions ordinary_signals_do_not_release_a_breakpoint_stop
+  stdout ───
+
+    running 1 test
+    test ordinary_signals_do_not_release_a_breakpoint_stop ... FAILED
+
+    failures:
+
+    failures:
+        ordinary_signals_do_not_release_a_breakpoint_stop
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.02s
+
+  stderr ───
+    ferros-tests: process cleanup did not finish within 2s
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/ordinary_signals_do_not_release_a_breakpoint_stop-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:19.463738Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["25", "--progress", "--ferros-test-id=49044-0-1798591339463483000"]
+    2026-12-30T00:42:19.463848Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:19.463853Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:19.464041Z  INFO ferros_macos::launch: Successfully spawned process with PID: 49057
+    2026-12-30T00:42:19.464052Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:19.464058Z  INFO ferros_macos::task::handler: Attaching to process 49057
+    2026-12-30T00:42:19.464061Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 49057
+    --- end engine events ---
+
+    thread 'ordinary_signals_do_not_release_a_breakpoint_stop' (901351) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   7.059s] (  92/1361) ferros-tests::exceptions repeated_stops_do_not_grow_the_debuggers_ports
+  stdout ───
+
+    running 1 test
+    test repeated_stops_do_not_grow_the_debuggers_ports ... FAILED
+
+    failures:
+
+    failures:
+        repeated_stops_do_not_grow_the_debuggers_ports
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.02s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/repeated_stops_do_not_grow_the_debuggers_ports-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:19.467764Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-loop_counter-a3f2fb539763312ab06008b70e2e082d-aafc650e9549b929/ferros-fixture-loop_counter with args: ["100000", "--ferros-test-id=49048-0-1798591339467546000"]
+    2026-12-30T00:42:19.467862Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:19.467866Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:19.468055Z  INFO ferros_macos::launch: Successfully spawned process with PID: 49058
+    2026-12-30T00:42:19.468066Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:19.468071Z  INFO ferros_macos::task::handler: Attaching to process 49058
+    2026-12-30T00:42:19.468074Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 49058
+    --- end engine events ---
+
+    thread 'repeated_stops_do_not_grow_the_debuggers_ports' (901355) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [  30.084s] (  93/1361) ferros-tests::exceptions failed_exception_suspend_during_attach_fails_attach_promptly
+  stdout ───
+
+    running 1 test
+    test failed_exception_suspend_during_attach_fails_attach_promptly ... FAILED
+
+    failures:
+
+    failures:
+        failed_exception_suspend_during_attach_fails_attach_promptly
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 30.04s
+
+  stderr ───
+    --- engine events (2) ---
+    2026-12-30T00:41:57.477939Z  INFO ferros_macos::task::handler: Attaching to process 48364
+    2026-12-30T00:41:57.477957Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48364
+    --- end engine events ---
+
+    thread 'failed_exception_suspend_during_attach_fails_attach_promptly' (898933) panicked at crates/ferros-tests/src/harness/run.rs:171:13:
+    ferros-tests: test timed out after 30s; killed its debuggee processes [48364]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [  30.079s] (  94/1361) ferros-tests::exceptions failed_exception_suspend_during_detach_fails_detach_promptly
+  stdout ───
+
+    running 1 test
+    test failed_exception_suspend_during_detach_fails_detach_promptly ... FAILED
+
+    failures:
+
+    failures:
+        failed_exception_suspend_during_detach_fails_detach_promptly
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 30.04s
+
+  stderr ───
+    --- engine events (2) ---
+    2026-12-30T00:41:59.422098Z  INFO ferros_macos::task::handler: Attaching to process 48448
+    2026-12-30T00:41:59.422116Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 48448
+    --- end engine events ---
+
+    thread 'failed_exception_suspend_during_detach_fails_detach_promptly' (899160) panicked at crates/ferros-tests/src/harness/run.rs:171:13:
+    ferros-tests: test timed out after 30s; killed its debuggee processes [48448]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   7.069s] (  95/1361) ferros-tests::exceptions simultaneous_breakpoints_on_two_threads_are_both_reported
+  stdout ───
+
+    running 1 test
+    test simultaneous_breakpoints_on_two_threads_are_both_reported ... FAILED
+
+    failures:
+
+    failures:
+        simultaneous_breakpoints_on_two_threads_are_both_reported
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.04s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/simultaneous_breakpoints_on_two_threads_are_both_reported-0.jsonl
+    --- engine events (7) ---
+    2026-12-30T00:42:22.709253Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-threads-1732358be55f341daf7d9dfef25ca28e-1f3d2d9e402ad605/ferros-fixture-threads with args: ["--gate=/var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-step-49080-0", "--ferros-test-id=49080-0-1798591342709010000"]
+    2026-12-30T00:42:22.709371Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:22.709376Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:22.709665Z  INFO ferros_macos::launch: Successfully spawned process with PID: 49084
+    2026-12-30T00:42:22.709675Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:22.709682Z  INFO ferros_macos::task::handler: Attaching to process 49084
+    2026-12-30T00:42:22.709685Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 49084
+    --- end engine events ---
+
+    thread 'simultaneous_breakpoints_on_two_threads_are_both_reported' (901814) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   6.657s] (  96/1361) ferros-tests::exceptions software_exception_that_is_not_a_signal_is_continued_with_signal_forwarding
+  stdout ───
+
+    running 1 test
+    test software_exception_that_is_not_a_signal_is_continued_with_signal_forwarding ... FAILED
+
+    failures:
+
+    failures:
+        software_exception_that_is_not_a_signal_is_continued_with_signal_forwarding
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 6.62s
+
+  stderr ───
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/software_exception_that_is_not_a_signal_is_continued_with_signal_forwarding-0.jsonl
+    --- engine events (8) ---
+    2026-12-30T00:42:24.532694Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-soft_faults-64367a9a0e4c3547bf00884aac32e330-6b9ec0f94ea83f4c/ferros-fixture-soft_faults with args: ["--software-exception", "--ferros-test-id=49098-0-1798591344532463000"]
+    2026-12-30T00:42:24.532801Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:24.532806Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:24.533029Z  INFO ferros_macos::launch: Successfully spawned process with PID: 49110
+    2026-12-30T00:42:24.533040Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:24.533047Z  INFO ferros_macos::task::handler: Attaching to process 49110
+    2026-12-30T00:42:24.533049Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 49110
+    2026-12-30T00:42:31.121140Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    --- end engine events ---
+
+    thread 'software_exception_that_is_not_a_signal_is_continued_with_signal_forwarding' (901918) panicked at crates/ferros-tests/src/harness/run.rs:166:13:
+    ferros-tests: cannot debug the fixture process: task_for_pid was denied.
+
+    The test executable is signed with the `com.apple.security.cs.debugger` entitlement, so signing is not the problem.
+    Authorization step: check `DevToolsSecurity -status` (developer mode must be enabled) and that macOS is not waiting on a "Developer Tools Access" dialog. A machine with nobody at the screen cannot answer that dialog: see the setup step of the integration job in .github/workflows/rust.yml.
+    Detail: Session::launch did not return within 5s; the system is probably waiting on an authorization dialog for task_for_pid
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.702s] ( 132/1361) ferros-tests::native async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch
+  stdout ───
+
+    running 1 test
+    test async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch ... FAILED
+
+    failures:
+
+    failures:
+        async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 0.66s
+
+  stderr ───
+
+    thread 'async_stepping::step_into_across_pending_await_skips_executor_poll_dispatch' (903808) panicked at crates/ferros-tests/tests/native/async_stepping.rs:296:9:
+    assertion `left == right` failed
+      left: 1272
+     right: 95
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/async_stepping__step_into_across_pending_await_skips_executor_poll_dispatch-0.jsonl
+    --- engine events (74) ---
+    2026-12-30T00:42:32.773168Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-async_stepping-8d09e700b9ce32b9bb1488220567cf12-1cceb66832016fee/ferros-fixture-async_stepping with args: ["step", "--ferros-test-id=49888-0-1798591352772686000"]
+    2026-12-30T00:42:32.773372Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:32.773406Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:32.774781Z  INFO ferros_macos::launch: Successfully spawned process with PID: 49893
+    2026-12-30T00:42:32.774815Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:32.774829Z  INFO ferros_macos::task::handler: Attaching to process 49893
+    2026-12-30T00:42:32.774834Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 49893
+    2026-12-30T00:42:32.791173Z  INFO ferros_macos::task::handler: Spawning Mach exception handler thread
+    2026-12-30T00:42:32.791359Z  INFO ferros_macos::task::backend: Successfully launched and attached to process 49893
+    2026-12-30T00:42:33.217138Z  INFO ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.219892Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=Breakpoint { thread: ThreadId(8195), pc: Address(4378239712) }
+    2026-12-30T00:42:33.316002Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::step_oneshot::{closure#0} coroutine_ptr=0x0000007684c00338 after_prologue=0x0000000104f6a278
+    2026-12-30T00:42:33.316034Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x0000000104f6a2e0 line=Some(92) ranges=3
+    2026-12-30T00:42:33.317535Z  INFO line_step{mode=Over frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.318098Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.318569Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.319053Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.319536Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.320033Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.320509Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.320995Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.322168Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.323355Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.323892Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.324800Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:42:33.328861Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::step_oneshot::{closure#0} coroutine_ptr=0x0000007684c00338 after_prologue=0x0000000104f6a278
+    2026-12-30T00:42:33.328881Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x0000000104f6a330 line=Some(93) ranges=2
+    2026-12-30T00:42:33.329230Z  INFO line_step{mode=Over frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.344210Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000104f6a338 sp=0x000000016b0e1120}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.345123Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4378239800) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.345610Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.346809Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.347957Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.348436Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.350052Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000104f6a384 sp=0x000000016b0e1120}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.350832Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4378239876) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.351327Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.352221Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:42:33.356338Z DEBUG line_step{mode=Into frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::step_oneshot::{closure#0} coroutine_ptr=0x0000007684c00338 after_prologue=0x0000000104f6a278
+    2026-12-30T00:42:33.356358Z DEBUG line_step{mode=Into frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x0000000104f6a38c line=Some(94) ranges=3
+    2026-12-30T00:42:33.357354Z  INFO line_step{mode=Into frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.357877Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.358362Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.361899Z DEBUG wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:run_line_to{address=0x0000000104f6a398 sp=0x000000016b0e1120}: ferros_core::session::step_closures: closure traps for step function=ferros_fixture_async_stepping::step_oneshot::{closure#0} closures=0
+    2026-12-30T00:42:33.362381Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:run_line_to{address=0x0000000104f6a398 sp=0x000000016b0e1120}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.363228Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4378239896) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.363722Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.364205Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.364691Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.365171Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.365671Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.366171Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.366657Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.367138Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.367646Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.368736Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.369278Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.369764Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.370233Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.371490Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.372020Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.372551Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.373057Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.373611Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.374164Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.374684Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.375209Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.375700Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.376213Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49893
+    2026-12-30T00:42:33.376424Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:42:33.379995Z DEBUG ferros_macos::task::ptrace: Deallocating 3 thread ports
+    2026-12-30T00:42:33.380013Z DEBUG ferros_macos::task::ptrace: Deallocating task port
+    2026-12-30T00:42:33.380043Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    2026-12-30T00:42:33.429114Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    --- end engine events ---
+
+        FAIL [   0.722s] ( 133/1361) ferros-tests::native async_stepping::step_into_over_pending_await_follows_work_stealing_thread
+  stdout ───
+
+    running 1 test
+    test async_stepping::step_into_over_pending_await_follows_work_stealing_thread ... FAILED
+
+    failures:
+
+    failures:
+        async_stepping::step_into_over_pending_await_follows_work_stealing_thread
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 0.68s
+
+  stderr ───
+
+    thread 'async_stepping::step_into_over_pending_await_follows_work_stealing_thread' (903880) panicked at crates/ferros-tests/tests/native/async_stepping.rs:142:9:
+    assertion `left == right` failed
+      left: 1272
+     right: 111
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/async_stepping__step_into_over_pending_await_follows_work_stealing_thread-0.jsonl
+    --- engine events (74) ---
+    2026-12-30T00:42:32.921249Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-async_stepping-8d09e700b9ce32b9bb1488220567cf12-1cceb66832016fee/ferros-fixture-async_stepping with args: ["work_steal", "--ferros-test-id=49901-0-1798591352920703000"]
+    2026-12-30T00:42:32.921483Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:32.921493Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:32.922003Z  INFO ferros_macos::launch: Successfully spawned process with PID: 49924
+    2026-12-30T00:42:32.922040Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:32.922054Z  INFO ferros_macos::task::handler: Attaching to process 49924
+    2026-12-30T00:42:32.922108Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 49924
+    2026-12-30T00:42:32.939447Z  INFO ferros_macos::task::handler: Spawning Mach exception handler thread
+    2026-12-30T00:42:32.939615Z  INFO ferros_macos::task::backend: Successfully launched and attached to process 49924
+    2026-12-30T00:42:33.387953Z  INFO ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.390023Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=Breakpoint { thread: ThreadId(8195), pc: Address(4366801024) }
+    2026-12-30T00:42:33.488305Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::steal_task::{closure#0} coroutine_ptr=0x0000000104e974f8 after_prologue=0x00000001044817b4
+    2026-12-30T00:42:33.488325Z DEBUG line_step{mode=Over frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x0000000104481880 line=Some(109) ranges=4
+    2026-12-30T00:42:33.489226Z  INFO line_step{mode=Over frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.489800Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.490324Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.490838Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.491332Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.501477Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000104481898 sp=0x000000016bbc8f20}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.502293Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4366801048) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.502807Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.503306Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.503850Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.504110Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.504864Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000104481900 sp=0x000000016bbc8f20}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.505216Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4366801152) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.505799Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.506351Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.506859Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.507405Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.509054Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000104481934 sp=0x000000016bbc8f20}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.509839Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4366801204) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.510395Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.510951Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.512614Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:run_line_to{address=0x0000000104481944 sp=0x000000016bbc8f20}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.513460Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4366801220) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.514065Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Over}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.515337Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:42:33.519644Z DEBUG line_step{mode=Into frame=0 thread=8195}: ferros_core::session::async_stepping: detected async coroutine for source step function=ferros_fixture_async_stepping::steal_task::{closure#0} coroutine_ptr=0x0000000104e974f8 after_prologue=0x00000001044817b4
+    2026-12-30T00:42:33.519668Z DEBUG line_step{mode=Into frame=0 thread=8195}: ferros_core::session::line_stepping: line step starts pc=0x000000010448194c line=Some(110) ranges=3
+    2026-12-30T00:42:33.520684Z  INFO line_step{mode=Into frame=0 thread=8195}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.521214Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.521723Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.525302Z DEBUG wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:run_line_to{address=0x0000000104481958 sp=0x000000016bbc8f20}: ferros_core::session::step_closures: closure traps for step function=ferros_fixture_async_stepping::steal_task::{closure#0} closures=0
+    2026-12-30T00:42:33.525809Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:run_line_to{address=0x0000000104481958 sp=0x000000016bbc8f20}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.526650Z  INFO wait{timeout=Some(10s)}:line_stopped{event=Breakpoint { thread: ThreadId(8195), pc: Address(4366801240) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.527161Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.527654Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.528174Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.528690Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.529237Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.529756Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.530248Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.530786Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.531303Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.532546Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.533053Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.533605Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.533874Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.535182Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.535699Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.536203Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.536744Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.537235Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.537718Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.538206Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.538708Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.539396Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.539896Z  INFO wait{timeout=Some(10s)}:line_stopped{event=SingleStep { thread: ThreadId(8195) } mode=Into}:step_instruction{thread=8195}: ferros_macos::task::backend: Resumed process 49924
+    2026-12-30T00:42:33.540097Z DEBUG wait{timeout=Some(10s)}: ferros_core::session::lifecycle: reporting stop event=SingleStep { thread: ThreadId(8195) }
+    2026-12-30T00:42:33.542092Z DEBUG ferros_macos::task::ptrace: Deallocating 3 thread ports
+    2026-12-30T00:42:33.542111Z DEBUG ferros_macos::task::ptrace: Deallocating task port
+    2026-12-30T00:42:33.542142Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    2026-12-30T00:42:33.594906Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    --- end engine events ---
+
+        FAIL [   0.441s] ( 175/1361) ferros-tests::native backtrace::frame_origin_marks_a_cargo_registry_frame_dependency
+  stdout ───
+
+    running 1 test
+    test backtrace::frame_origin_marks_a_cargo_registry_frame_dependency ... FAILED
+
+    failures:
+
+    failures:
+        backtrace::frame_origin_marks_a_cargo_registry_frame_dependency
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 0.40s
+
+  stderr ───
+
+    thread 'backtrace::frame_origin_marks_a_cargo_registry_frame_dependency' (904876) panicked at crates/ferros-tests/tests/native/backtrace.rs:362:32:
+    no frame from a .cargo/registry source: [
+        StackFrame {
+            id: FrameId(
+                228707299802694570240716704609753319370,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 0,
+            kind: Physical,
+            pc: Address(
+                4336431140,
+            ),
+            sp: Address(
+                6131101104,
+            ),
+            fp: Address(
+                6131101184,
+            ),
+            return_address: Some(
+                Address(
+                    4336350792,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_RNCNvCsiwQlAbJsXG0_24ferros_fixture_workqueue4main0B3_",
+                    demangled: Some(
+                        "ferros_fixture_workqueue::main::{closure#0}",
+                    ),
+                    language: Rust,
+                    source: DebugInfo,
+                },
+            ),
+            location: Some(
+                SourceLocation {
+                    file: "$EV/ferros/crates/ferros-tests/fixtures/workqueue.rs",
+                    line: Some(
+                        44,
+                    ),
+                    column: Some(
+                        9,
+                    ),
+                },
+            ),
+            parameters: [],
+            status: Complete,
+        },
+        StackFrame {
+            id: FrameId(
+                316970615824055664838972681882238971484,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 1,
+            kind: Physical,
+            pc: Address(
+                4336350792,
+            ),
+            sp: Address(
+                6131101200,
+            ),
+            fp: Address(
+                6131101280,
+            ),
+            return_address: Some(
+                Address(
+                    6583821728,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_RINvNtCs1I3JW4DJ5vK_9dispatch25utils16function_wrapperNCNvCsiwQlAbJsXG0_24ferros_fixture_workqueue4main0EBU_",
+                    demangled: Some(
+                        "dispatch2::utils::function_wrapper::<ferros_fixture_workqueue::main::{closure#0}>",
+                    ),
+                    language: Rust,
+                    source: DebugInfo,
+                },
+            ),
+            location: Some(
+                SourceLocation {
+                    file: "$EV/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/dispatch2-0.3.0/src/utils.rs",
+                    line: Some(
+                        11,
+                    ),
+                    column: Some(
+                        5,
+                    ),
+                },
+            ),
+            parameters: [],
+            status: Complete,
+        },
+        StackFrame {
+            id: FrameId(
+                168835576232187413071785860327095820975,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 2,
+            kind: Physical,
+            pc: Address(
+                6583821728,
+            ),
+            sp: Address(
+                6131101296,
+            ),
+            fp: Address(
+                6131101296,
+            ),
+            return_address: Some(
+                Address(
+                    6583940640,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_client_callout",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: Complete,
+        },
+        StackFrame {
+            id: FrameId(
+                15917361835316923975447154311136005564,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 3,
+            kind: Physical,
+            pc: Address(
+                6583940640,
+            ),
+            sp: Address(
+                6131101312,
+            ),
+            fp: Address(
+                6131101344,
+            ),
+            return_address: Some(
+                Address(
+                    6583733836,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_queue_override_invoke.cold.3",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                91651651181938311087119615211514772138,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 4,
+            kind: Physical,
+            pc: Address(
+                6583733836,
+            ),
+            sp: Address(
+                6131101360,
+            ),
+            fp: Address(
+                6131101440,
+            ),
+            return_address: Some(
+                Address(
+                    6583790252,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_queue_override_invoke",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                61187884024640198205203596112194583446,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 5,
+            kind: Physical,
+            pc: Address(
+                6583790252,
+            ),
+            sp: Address(
+                6131101456,
+            ),
+            fp: Address(
+                6131101568,
+            ),
+            return_address: Some(
+                Address(
+                    6583792200,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_root_queue_drain",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                334332084145483250560456344141249233747,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 6,
+            kind: Physical,
+            pc: Address(
+                6583792200,
+            ),
+            sp: Address(
+                6131101584,
+            ),
+            fp: Address(
+                6131101616,
+            ),
+            return_address: Some(
+                Address(
+                    6500339524,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_dispatch_worker_thread2",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                64977790510674252219996389942485952983,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 7,
+            kind: Physical,
+            pc: Address(
+                6500339524,
+            ),
+            sp: Address(
+                6131101632,
+            ),
+            fp: Address(
+                6131101664,
+            ),
+            return_address: Some(
+                Address(
+                    6500334788,
+                ),
+            ),
+            symbol: Some(
+                SymbolName {
+                    raw: "_pthread_wqthread",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+        StackFrame {
+            id: FrameId(
+                73226423111064908051855097602086037288,
+            ),
+            thread: ThreadId(
+                8195,
+            ),
+            index: 8,
+            kind: Physical,
+            pc: Address(
+                6500334788,
+            ),
+            sp: Address(
+                6131101680,
+            ),
+            fp: Address(
+                0,
+            ),
+            return_address: None,
+            symbol: Some(
+                SymbolName {
+                    raw: "start_wqthread",
+                    demangled: None,
+                    language: Unknown,
+                    source: SymbolTable,
+                },
+            ),
+            location: None,
+            parameters: [],
+            status: CfiFallback,
+        },
+    ]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ferros-tests: saved backend trace /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/ferros-traces/backtrace__frame_origin_marks_a_cargo_registry_frame_dependency-0.jsonl
+    --- engine events (15) ---
+    2026-12-30T00:42:34.801941Z  INFO ferros_macos::launch: Launching process: $EV/ferros/target/coverage-map/build/tmp/ferros-fixtures/ferros-fixture-workqueue-09987f578f273580a3d46494287ebf53-af15df72e8710c96/ferros-fixture-workqueue with args: ["--ferros-test-id=50213-0-1798591354801653000"]
+    2026-12-30T00:42:34.802067Z DEBUG ferros_macos::launch: Initializing posix_spawn attributes
+    2026-12-30T00:42:34.802071Z DEBUG ferros_macos::launch: Setting POSIX_SPAWN_START_SUSPENDED flag
+    2026-12-30T00:42:34.802358Z  INFO ferros_macos::launch: Successfully spawned process with PID: 50235
+    2026-12-30T00:42:34.802371Z DEBUG ferros_macos::task::backend: Attaching to spawned process
+    2026-12-30T00:42:34.802377Z  INFO ferros_macos::task::handler: Attaching to process 50235
+    2026-12-30T00:42:34.802379Z DEBUG ferros_macos::task::handler: Getting Mach task port for process 50235
+    2026-12-30T00:42:34.816464Z  INFO ferros_macos::task::handler: Spawning Mach exception handler thread
+    2026-12-30T00:42:34.831966Z  INFO ferros_macos::task::backend: Successfully launched and attached to process 50235
+    2026-12-30T00:42:35.077292Z  INFO ferros_macos::task::backend: Resumed process 50235
+    2026-12-30T00:42:35.079310Z DEBUG wait{timeout=Some(5s)}: ferros_core::session::lifecycle: reporting stop event=Breakpoint { thread: ThreadId(8195), pc: Address(4336431140) }
+    2026-12-30T00:42:35.116498Z DEBUG ferros_macos::task::ptrace: Deallocating 2 thread ports
+    2026-12-30T00:42:35.116506Z DEBUG ferros_macos::task::ptrace: Deallocating task port
+    2026-12-30T00:42:35.116520Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    2026-12-30T00:42:35.174425Z DEBUG ferros_macos::task::ptrace: Deallocating 0 thread ports
+    --- end engine events ---
+
+        FAIL [   0.730s] ( 842/1361) ferros-tests::native stepping::step_filter_deps_runs_over_dependency_callees
+  stdout ───
+
+    running 1 test
+    test stepping::step_filter_deps_runs_over_dependency_callees ... FAILED
+
+    failures:
+
+    failures:
+        stepping::step_filter_deps_runs_over_dependency_callees
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 0.68s
+
+  stderr ───
+
+    thread 'stepping::step_filter_deps_runs_over_dependency_callees' (934504) panicked at crates/ferros-tests/tests/native/stepping.rs:1584:9:
+    "  rustc_demangle::demangle at $EV/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-demangle-0.1.26/src/lib.rs:96"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+error: test run failed
+error: recipe `test-integration` failed with exit code 100
+error: recipe `test-affected-map` failed on line 293 with exit code 100

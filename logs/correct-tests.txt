@@ -1,0 +1,28 @@
+baseline ferros-core fallback-full-test True 425 []
+baseline ferros fallback-full-test True 801 []
+
+[own crate] crates/ferros-core/src/values/operands.rs:322:27: replace + with * in run_at
+   check: daemon-body-only ok=True  recorded failures: {'ferros-core': 1}
+   test -p ferros-core: fallback-full-test ok=False ran=425 expected=1 reported=1 missing=[] extra=[]
+
+[own crate] crates/ferros-core/src/session/images.rs:159:9: replace SessionImage::descriptor_load_address -> u64 with 0
+   check: daemon-body-only ok=True  recorded failures: {'ferros-core': 3, 'ferros-macos': 2, 'ferros-tests::native': 36, 'ferros-tests::portable': 24}
+   test -p ferros-core: fallback-full-test ok=False ran=425 expected=3 reported=3 missing=[] extra=[]
+
+[own crate] crates/ferros-core/src/values/types/display.rs:347:16: replace > with == in parse_reference
+   check: daemon-body-only ok=True  recorded failures: {'ferros-core': 1}
+   test -p ferros-core: fallback-full-test ok=False ran=425 expected=1 reported=1 missing=[] extra=[]
+
+[core edit, ferros test] crates/ferros-core/src/symbols/frames.rs:497:28: replace && with || in walk_dies
+   check: fallback-full ok=True  recorded failures: {'ferros-core': 3, 'ferros-tests::exceptions': 14, 'ferros-tests::images': 3, 'ferros-tests::native': 353, 'ferros-tests::portable': 48, 'ferros::bin/ferros': 37}
+   test -p ferros-core: fallback-full-test ok=False ran=425 expected=3 reported=4 missing=[] extra=['symbols::image::tests::a_frame_is_named_without_the_function_index']
+   test -p ferros: fallback-full-test ok=False ran=778 expected=37 reported=50 missing=[] extra=['dap::tests::notices_are_console_output_once_per_session', 'notices::tests::json_answers_carry_the_notices', 'notices::tests::the_repl_prints_a_note_after_each_message']
+
+[core edit, ferros test] crates/ferros-core/src/symbols/cache.rs:428:9: replace SymbolCache::image_for_address -> Option<Arc<BinaryImag
+   check: fallback-full ok=True  recorded failures: {'ferros-core': 2, 'ferros-tests::exceptions': 16, 'ferros-tests::images': 4, 'ferros-tests::native': 430, 'ferros-tests::portable': 70, 'ferros::bin/ferros': 43}
+   test -p ferros-core: fallback-full-test ok=False ran=425 expected=2 reported=2 missing=[] extra=[]
+   test -p ferros: fallback-full-test ok=False ran=778 expected=43 reported=52 missing=[] extra=['dap::tests::notices_are_console_output_once_per_session', 'notices::tests::json_answers_carry_the_notices', 'notices::tests::the_repl_prints_a_note_after_each_message']
+
+[own bin] crates/ferros/src/tui/pane.rs:118:9: replace PaneId::short_title -> &'static str with ""
+   check: fallback-full ok=True  recorded failures: {'ferros::bin/ferros': 22}
+   test -p ferros: fallback-full-test ok=False ran=778 expected=22 reported=22 missing=[] extra=[]

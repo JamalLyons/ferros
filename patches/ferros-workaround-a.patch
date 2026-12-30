@@ -1,0 +1,12 @@
+diff --git a/crates/ferros-macos/build.rs b/crates/ferros-macos/build.rs
+index c30b2240..43dda27b 100644
+--- a/crates/ferros-macos/build.rs
++++ b/crates/ferros-macos/build.rs
+@@ -8,6 +8,7 @@
+ 
+ fn main()
+ {
++    println!("cargo::rerun-if-changed=build.rs");
+     // Platform-specific checks
+     #[cfg(target_os = "macos")]
+     check_macos_requirements();

@@ -1,0 +1,73 @@
+test-affected-map: building and testing d6bdcc51 with coverage
+info: using target runner `$EV/ferros/target/coverage-map/runner` defined by environment variable `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER`
+────────────
+ Nextest run ID 353e6378-c124-4fa7-8bfd-386502ce7842 with nextest profile: quiet
+    Starting 1581 tests across 15 binaries (6 binaries skipped)
+────────────
+     Summary [   6.735s] 1581 tests run: 1581 passed, 0 skipped
+info: using target runner `$EV/ferros/target/coverage-map/runner` defined by environment variable `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER`
+────────────
+ Nextest run ID 93b5ad31-eb72-4ea4-b005-43e28dccccbe with nextest profile: quiet
+    Starting 1361 tests across 5 binaries (1 test skipped)
+        FAIL [  15.768s] (1361/1361) ferros-tests::native tui::attach::attach_notes_an_unverified_compiler_in_the_console
+────────────
+     Summary [  54.798s] 1361 tests run: 1360 passed, 1 failed, 1 skipped
+        FAIL [  15.768s] (1361/1361) ferros-tests::native tui::attach::attach_notes_an_unverified_compiler_in_the_console
+  stdout ───
+
+    running 1 test
+    test tui::attach::attach_notes_an_unverified_compiler_in_the_console ... FAILED
+
+    failures:
+
+    failures:
+        tui::attach::attach_notes_an_unverified_compiler_in_the_console
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 971 filtered out; finished in 15.72s
+
+  stderr ───
+
+    thread 'tui::attach::attach_notes_an_unverified_compiler_in_the_console' (1128306) panicked at crates/ferros-tests/src/tui_screen.rs:635:17:
+    no row matched /note: / in time (waited up to 15s)
+    screen (34x120):
+        +------------------------------------------------------------------------------------------------------------------------+
+      0 | ferros  app · pid 14046 · attached   ■ STOPPED  attached   thread 1   #0 _dyld_start                                   |
+      1 |┌ 1 Source _dyld_start (disassembly) ──────────────────────────────────┐┌ 2 Variables ─────────────────────────────────┐|
+      2 |│ ▶ 0x100da8bf0  +0    mov     x0, sp                                  ││     (no arguments or locals in this frame)   │|
+      3 |│   0x100da8bf4  +4    and     sp, x0, #0xfffffffffffffff0             ││▸ Statics                                     │|
+      4 |│   0x100da8bf8  +8    mov     x29, #0x0                               ││                                              │|
+      5 |│   0x100da8bfc  +12   mov     x30, #0x0                               ││                                              │|
+      6 |│   0x100da8c00  +16   b       0x100dd4380                             ││                                              │|
+      7 |│   0x100da8c04  +0    mov     sp, x0  ; _ZN5dyld422restartWithDyldInCa││                                              │|
+      8 |│   0x100da8c08  +4    br      x4                                      ││                                              │|
+      9 |│   0x100da8c0c  +0    pacibsp  ; mach_init                            ││                                              │|
+     10 |│   0x100da8c10  +4    stp     x20, x19, [sp, #-0x20]!                 ││                                              │|
+     11 |│   0x100da8c14  +8    stp     x29, x30, [sp, #0x10]                   │└──────────────────────────────────────────────┘|
+     12 |│   0x100da8c18  +12   add     x29, sp, #0x10                          │┌ [3 Stack] 4 Threads• ────────────────────────┐|
+     13 |│   0x100da8c1c  +16   adrp    x19, 0x100e77000                        ││▶ 0  _dyld_start                              │|
+     14 |│   0x100da8c20  +20   ldrb    w8, [x19, #0x77c]                       ││                                              │|
+     15 |│   0x100da8c24  +24   tbnz    w8, #0x0, 0x100da8ca8                   ││                                              │|
+     16 |│   0x100da8c28  +28   bl      0x100da564c                             ││                                              │|
+     17 |│   0x100da8c2c  +32   adrp    x8, 0x100e77000                         ││                                              │|
+     18 |│   0x100da8c30  +36   str     w0, [x8, #0x720]                        ││                                              │|
+     19 |│   0x100da8c34  +40   bl      0x100da5634                             ││                                              │|
+     20 |│   0x100da8c38  +44   adrp    x8, 0x100e77000                         ││                                              │|
+     21 |│   0x100da8c3c  +48   str     w0, [x8, #0x758]                        ││                                              │|
+     22 |└─────────────────────────────────────────────────────────────── 1/192 ┘└──────────────────────────────────────────────┘|
+     23 |┏ 5 Breakpoints 6 Output [7 Console] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓|
+     24 |┃(press : to run a command)                                                                                            ┃|
+     25 |┃                                                                                                                      ┃|
+     26 |┃                                                                                                                      ┃|
+     27 |┃                                                                                                                      ┃|
+     28 |┃                                                                                                                      ┃|
+     29 |┃                                                                                                                      ┃|
+     30 |┃                                                                                                                      ┃|
+     31 |┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ follow ┛|
+     32 |                                                                                                                        |
+     33 | c/F5 continue  n/F10 next  s/F11 step  f/S-F11 finish  ↑↓/jk scroll  g/G top / follow  b/F9 breakpoint  ? help  q quit |
+        +------------------------------------------------------------------------------------------------------------------------+
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+error: test run failed
+error: recipe `test-integration` failed with exit code 100
+error: recipe `test-affected-map` failed on line 293 with exit code 100

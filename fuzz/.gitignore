@@ -1,5 +1,0 @@
-target
-artifacts
-coverage
-# Inputs `just fuzz` finds; copy the ones worth keeping into corpus/<target>.
-found

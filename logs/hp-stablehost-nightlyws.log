@@ -1,0 +1,9 @@
+carnage daemon listening on /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/carnage-12bc00fd8b05ba9a.sock (pid=46436, hot_runner=lazy)
+carnage daemon: hot_runner ready (patchable=12, tests=11)
+
+thread '<unnamed>' (891234) panicked at crates/bench-api/src/lib.rs:21:155:
+assertion `left == right` failed
+  left: "count=1 total=42 max=42"
+ right: "count=1 total=41 max=41"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+fatal runtime error: Rust cannot catch foreign exceptions, aborting

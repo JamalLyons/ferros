@@ -1,0 +1,14 @@
+carnage daemon listening on /var/folders/83/rjflx4j51v5_24j3cwflfw680000gn/T/carnage-62253b0c6566c6a1.sock (pid=62065, hot_runner=lazy)
+carnage daemon: hot_runner disabled: hot_runner build failed:
+error: failed to load manifest for workspace member `$EV/carnage-cache/62253b0c6566c6a1/hot_runner/crates/ferros-controller`
+referenced by workspace at `$EV/carnage-cache/62253b0c6566c6a1/hot_runner/Cargo.toml`
+
+Caused by:
+  failed to parse manifest at `$EV/carnage-cache/62253b0c6566c6a1/hot_runner/crates/ferros-controller/Cargo.toml`
+
+Caused by:
+  error inheriting `lints` from workspace root manifest's `workspace.lints`
+
+Caused by:
+  `workspace.lints` was not defined
+

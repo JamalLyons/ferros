@@ -1,0 +1,22 @@
+Check of this branch's scripts, 2026-12-29, same Mac, in an empty work folder (EV=~/carnage-eval-verify).
+QUICK=1 means one run per tool, so timings below only show that the harness works.
+
+setup.sh          built everything from nothing in about 6 minutes, downloads included.
+                  Two bugs in warm.py found and fixed; warm.py was then run again on its own.
+repro             all three bugs of the draft issue reproduced.
+hot               same modes as logs/hp-*.log and logs/mod.log, including both daemon aborts.
+gate              identical to results/gatestat.txt; impl_scan.py gives 2,120 and 529, as in the report.
+check, stock,     QUICK. Same modes as the recorded runs. Examples: private fn 0.17 s with the driver and
+recheck             0.52 s for check -p; stock ferros-core edit 2.21 s against 1.65 s for the workspace check.
+replay            QUICK, 3 hunks: 0 disagreements. replay_summ.py on results/replay.jsonl gives
+                  results/replay-summary.txt exactly.
+correct           18 of 18 injected cases agree with cargo.
+tests             QUICK, about 18 minutes. Same modes and test counts, and `just test-affected` picked the same
+                  7, 12, 1, 5 and 4 tests, so the archived coverage map works.
+cover             1,714 tests, none missing; 93 doctests.
+correct_tests.py  identical to logs/correct-tests.txt: every recorded failure reported.
+integration       first run, under nohup: 1,080 run, 6 failed. Five were SIGHUP tests (nohup makes children ignore
+                  SIGHUP); the sixth was in single_step::register_cache, as in the report but another test.
+                  Second run, without nohup: all 1,361 passed.
+
+Not run: the full-length timed phases, and setup.sh with a newer carnage or Ferros.

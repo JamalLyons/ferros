@@ -100,7 +100,13 @@ mod tests
             (0xd503_201f, 0, "nop"),
             (0xd503_477f, ALL, "smstart"),
             (0xd503_467f, ALL, "smstop"),
+            (0xd51b_4240, ALL, "msr SVCR, x0"),
+            (0xd51b_4400, 0, "msr FPCR, x0"),
             (0x2538_c008, ALL, "mov z8.b, #0"),
+            // Not from the assembler: forms this module does not know.
+            (0x6d40_2008, 1 << 8, "ldp d8, d8, [x0]"),
+            (0xfc28_0000, ALL, "ldfadd d8, d0, [x0]"),
+            (0xcc40_2008, ALL, "unallocated"),
         ] {
             assert_eq!(written(insn), registers, "{text}");
         }

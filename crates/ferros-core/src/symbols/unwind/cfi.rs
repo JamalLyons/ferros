@@ -458,6 +458,53 @@ mod tests
             .to_bytes()
     }
 
+    /// The mock format keeps what a hint says about saved registers, for tests that use it.
+    #[test]
+    fn mock_hints_keep_their_saved_registers()
+    {
+        use crate::objfile::{SavedRegisterSlots, UnwindHint};
+
+        let slots = |mask, vector_mask| SavedRegisterSlots {
+            mask,
+            vector_mask,
+            first_offset: -8,
+        };
+        let leaf = |saved| UnwindHint::Leaf { stack_size: 32, saved };
+        let hints = [
+            leaf(slots(0b11 << 19, 0)),
+            leaf(slots(0b11 << 19, 0b11 << 8)),
+            UnwindHint::FrameRecord {
+                saved: slots(0b11 << 21, 0),
+            },
+            UnwindHint::FrameRecord {
+                saved: slots(0, 0b11 << 14),
+            },
+        ];
+        let starts = (CFI_FUNCTION..).step_by(0x100);
+        let file = crate::objfile::mock::MockObjectFile::new(CFI_BASE, 0x1_0000)
+            .with_dwarf(crate::objfile::DwarfSection::DebugInfo, &[0xaa; 8])
+            .with_dwarf(crate::objfile::DwarfSection::DebugAbbrev, &[0xaa; 8])
+            .with_dwarf(crate::objfile::DwarfSection::DebugLine, &[0xaa; 8]);
+        let file = starts
+            .clone()
+            .zip(hints)
+            .fold(file, |file, (start, hint)| file.with_hint(start, hint));
+        let path = std::env::temp_dir().join(format!("ferros-unwind-mock-hints-{}.mock", std::process::id()));
+        std::fs::write(&path, file.to_bytes()).expect("write synthetic image");
+        let mut symbols = SymbolCache::new(crate::objfile::mock::MockObjectFormat::shared());
+        let loaded = symbols.load_image(crate::symbols::ImageDescriptor {
+            path: path.clone(),
+            load_address: CFI_BASE,
+        });
+        let _ = std::fs::remove_file(&path);
+        loaded.expect("load synthetic image");
+        for (start, hint) in starts.zip(hints) {
+            let image = symbols.image_for_address(Address::new(start)).expect("image");
+            let found = image.unwind_hints().and_then(|table| table.lookup(Address::new(start)));
+            assert_eq!(found.map(|entry| entry.hint), Some(hint));
+        }
+    }
+
     #[test]
     fn cfi_recovered_caller_saved_registers_stay_internal()
     {

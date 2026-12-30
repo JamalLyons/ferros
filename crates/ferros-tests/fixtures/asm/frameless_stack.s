@@ -212,10 +212,81 @@ _compact_unbuilt_frame:
 	ret
 	.cfi_endproc
 
+	// Saved SIMD registers (#1407). A call preserves d8-d15: `compact_vector_callee` saves
+	// d8 and d9 below x19 and x20, which its compact encoding says (0x04000101), and leaves
+	// d10 alone. `vector_caller` gives all three, and d0 which a call may change, a value.
+	.globl	_vector_caller
+	.p2align	2
+_vector_caller:
+	.cfi_startproc
+	stp	d11, d10, [sp, #-48]!
+	.cfi_def_cfa_offset 48
+	stp	d9, d8, [sp, #16]
+	stp	x29, x30, [sp, #32]
+	add	x29, sp, #32
+	.cfi_def_cfa w29, 16
+	.cfi_offset w30, -8
+	.cfi_offset w29, -16
+	.cfi_offset b8, -24
+	.cfi_offset b9, -32
+	.cfi_offset b10, -40
+	.cfi_offset b11, -48
+	fmov	d0, #1.0
+	fmov	d8, #8.0
+	fmov	d9, #9.0
+	fmov	d10, #10.0
+	bl	_compact_vector_callee
+	ldp	x29, x30, [sp, #32]
+	ldp	d9, d8, [sp, #16]
+	ldp	d11, d10, [sp], #48
+	ret
+	.cfi_endproc
+
+	.globl	_compact_vector_callee
+	.p2align	2
+_compact_vector_callee:
+	.cfi_startproc
+	sub	sp, sp, #48
+	stp	d9, d8, [sp]
+	stp	x20, x19, [sp, #16]
+	stp	x29, x30, [sp, #32]
+	add	x29, sp, #32
+	.cfi_def_cfa w29, 16
+	.cfi_offset w30, -8
+	.cfi_offset w29, -16
+	.cfi_offset w19, -24
+	.cfi_offset w20, -32
+	.cfi_offset b8, -40
+	.cfi_offset b9, -48
+	fmov	d8, #18.0
+	fmov	d9, #19.0
+	bl	_compact_vector_child
+	ldp	x29, x30, [sp, #32]
+	ldp	x20, x19, [sp, #16]
+	ldp	d9, d8, [sp]
+	add	sp, sp, #48
+	ret
+	.cfi_endproc
+
+	.globl	_compact_vector_child
+	.p2align	2
+_compact_vector_child:
+	.cfi_startproc
+	stp	x29, x30, [sp, #-16]!
+	mov	x29, sp
+	.cfi_def_cfa w29, 16
+	.cfi_offset w30, -8
+	.cfi_offset w29, -16
+	nop
+	ldp	x29, x30, [sp], #16
+	ret
+	.cfi_endproc
+
 	.section	__DATA,__mod_init_func,mod_init_funcs
 	.p2align	3
 	.quad	_frameless_caller
 	.quad	_unwind_only_caller
 	.quad	_frame_registers_caller
+	.quad	_vector_caller
 
 	.subsections_via_symbols

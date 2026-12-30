@@ -1276,6 +1276,47 @@ fn frame_hint_recovers_packed_register_saves()
     });
 }
 
+/// #1407: the low halves of V8-V15 in caller frames come from a compact hint's slots, from the
+/// followed prologue, or from a callee that left them alone, and are unknown when none of
+/// these is certain.
+#[test]
+fn preserved_vector_registers_are_recovered_in_caller_frames()
+{
+    harness::run(|t| {
+        let fixture = fixture!("frameless_stack");
+        let mut d = t.launch(&fixture);
+        let callee = raw_symbol_address(&mut d, &fixture, "_compact_vector_callee");
+        let child = raw_symbol_address(&mut d, &fixture, "_compact_vector_child");
+        let overwrite = find_instruction(&mut d, callee, |insn| insn == 0x1E66_5008); // fmov d8, #18.0
+        let call = find_instruction(&mut d, callee, is_branch_with_link);
+        let in_child = find_instruction(&mut d, child, |insn| insn == 0xD503_201F); // nop
+        // d0, d8, d9, d10 of frame `index`; a caller never has more than eight bytes.
+        let mut known = |stop: Address, index: usize| {
+            if d.read_registers().map(|registers| registers.pc).ok() != Some(stop) {
+                run_to(&mut d, stop);
+            }
+            let registers = d.frame_registers(index).expect("unwind").expect("a frame");
+            [0, 8, 9, 10].map(|vector| {
+                let bytes = registers.dwarf_vector_register(64 + vector)?;
+                assert_eq!(bytes.len(), if index == 0 { 16 } else { 8 }, "v{vector} of frame {index}");
+                Some(f64::from_le_bytes(bytes[..8].try_into().expect("eight bytes")))
+            })
+        };
+        let callers = [None, Some(8.0), Some(9.0), Some(10.0)];
+
+        // On the first instruction, and saved but not changed yet.
+        assert_eq!(known(callee, 1), callers);
+        assert_eq!(known(overwrite, 0), [Some(1.0), Some(8.0), Some(9.0), Some(10.0)]);
+        assert_eq!(known(overwrite, 1), callers);
+        // The prologue analysis does not model `fmov`, and the bare chain knows no slot.
+        assert_eq!(known(call, 0), [Some(1.0), Some(18.0), Some(19.0), Some(10.0)]);
+        assert_eq!(known(call, 1), [None; 4]);
+        // The child saved nothing. Its caller's hint has the slots of d8 and d9, but not d10.
+        assert_eq!(known(in_child, 1), [None, Some(18.0), Some(19.0), Some(10.0)]);
+        assert_eq!(known(in_child, 2), callers);
+    });
+}
+
 #[test]
 fn unverified_frame_record_fallback_keeps_cfa_and_saved_registers_unknown()
 {

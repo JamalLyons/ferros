@@ -340,7 +340,6 @@ impl Session
         }
         self.breakpoints.record_hit(address);
         self.record_logical_hit(address);
-        self.arrivals.hit(thread, address);
         true
     }
 

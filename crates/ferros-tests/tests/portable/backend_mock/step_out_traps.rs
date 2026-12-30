@@ -76,6 +76,67 @@ fn resume_retries_failed_step_out_hook_cleanup()
     assert!(session.address_traps().is_empty(), "no trap remains armed");
 }
 
+/// `finish` follows a non-local exit from one exit entry through another: the steps go over the
+/// second one's private trap and are no hit of it (#1515).
+#[test]
+fn step_out_follows_an_exit_through_a_second_entry()
+{
+    use ferros_core::backend::{ImageRole, LoadedImage};
+    use ferros_core::objfile::mock::MockObjectImage;
+    use ferros_core::runtime::ExitSource;
+    use ferros_core::runtime::mock::MockRuntime;
+    use ferros_core::types::Address;
+
+    const BASE: u64 = 0x2_0000_0000;
+    const FIRST: Address = Address::new(BASE + 0x400);
+    const SECOND: Address = Address::new(BASE + 0x404);
+    const SECOND_ENTRY: &str = "second_leaf";
+    let symbols = MockObjectImage::new(FIRST.value()..FIRST.value() + 16, BASE + 0x1000, BASE + 0x1100)
+        .with_symbol(FIRST.value(), EXIT_ENTRY)
+        .with_symbol(SECOND.value(), SECOND_ENTRY);
+    let mut image = symbols.header_bytes();
+    image.resize(0x1000, 0);
+    image.extend(symbols.table_bytes());
+    image.resize(0x1100, 0);
+    image.extend(symbols.name_bytes());
+    let mock = returning_to_breakpoint()
+        .with_region(Address::new(BASE), "r-x", image)
+        .with_image(LoadedImage {
+            path: format!("/usr/lib/{EXIT_IMAGE}").into(),
+            load_address: Address::new(BASE),
+            build_id: ferros_core::BuildIdentity::Unknown,
+            role: ImageRole::Library,
+        });
+    let runtime = MockRuntime::new()
+        .with_exit_source(ExitSource::named(EXIT_IMAGE, &[EXIT_ENTRY, SECOND_ENTRY]))
+        .into_shared();
+    let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared()).with_runtime(runtime);
+    session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+
+    let step = ResumeRequest::step(THREAD);
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: FIRST,
+        })
+        .set_pc(THREAD, FIRST)
+        .expect_resume(step_out_continue()),
+    );
+    mock.script(
+        MockStop::new(StopEvent::SingleStep { thread: THREAD })
+            .set_pc(THREAD, SECOND)
+            .expect_resume(step),
+    );
+    session.step_out().expect("finish");
+    let trap = arch::Arm64::TRAP_INSTRUCTION.to_vec();
+    assert_eq!(mock.peek_memory(SECOND, 4), Ok(trap.clone()));
+    while mock.script_len() > 0 {
+        assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("wait"), None);
+    }
+    assert_eq!(session.wait(Some(std::time::Duration::ZERO)).expect("still leaving"), None);
+    assert_ne!(mock.peek_memory(SECOND, 4), Ok(trap), "stepped over, with its trap out");
+}
+
 fn step_out_with_failed_return_restore(mock: &MockBackend, queued: Option<MockStop>) -> Session
 {
     use ferros_core::DebuggerError;

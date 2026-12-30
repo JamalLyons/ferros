@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use ferros_core::backend::mock::{MockBackend, MockStop};
+use ferros_core::backend::mock::{MockBackend, MockStop, arm64_registers};
 use ferros_core::backend::{ImageLoadNotifier, ImageRole, LaunchSpec, ResumeRequest, StopEvent, ThreadAction};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::ThreadId;
@@ -202,6 +202,93 @@ fn a_reported_hit_whose_step_was_cut_short_runs_on()
             assert_eq!(hits(&session, id), 3);
         }
     }
+}
+
+/// `next` steps onto a breakpoint on another line and reports it itself, or counts a hit that
+/// does not stop: no trap runs for it, then or later.
+#[test]
+fn a_hit_next_makes_up_is_not_reported_again()
+{
+    for condition in [None, Some(HitCondition::Equal(9))] {
+        let (mock, mut session, _files) = program();
+        let id = set(&mut session, AT, false);
+        session.set_breakpoint_hit_condition(id, condition).expect("condition");
+        mock.script(MockStop::new(STEPPED).set_pc(THREAD, AT).expect_resume(step(THREAD)));
+        session.step_over().expect("next");
+        let expected = if condition.is_none() { hit(THREAD) } else { STEPPED };
+        assert_eq!(session.wait(None).expect("wait"), Some(expected));
+        assert_eq!(hits(&session, id), 1);
+        assert_runs_on(&mock, &mut session, id, "after next");
+    }
+}
+
+/// A line with a second breakpoint site on it (#580): `next` goes over the site and to the end
+/// of the line, as before.
+#[test]
+fn next_goes_over_a_site_on_its_own_line()
+{
+    let base = Address::new(0x6_0000_0000);
+    let (path, code) = line_table_image("ferros-mock-site", base, "site.rs", &[(7, &LINES[..2]), (8, &LINES[2..3])]);
+    let _files = RemoveOnDrop(vec![path.clone()]);
+    let mut registers = arm64_registers();
+    registers.pc = LINES[0];
+    let mock = MockBackend::new()
+        .with_thread(THREAD, registers)
+        .with_region(base, "r-x", code)
+        .with_image(listed_image(&path, base, ImageRole::MainExecutable));
+    let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+    let id = set(&mut session, AT, false);
+    mock.script(MockStop::new(STEPPED).set_pc(THREAD, AT).expect_resume(step(THREAD)));
+    session.step_over().expect("next");
+    assert_eq!(session.wait(Some(Duration::ZERO)).expect("still stepping"), None);
+    assert!(!trapped(&mock), "the site is stepped over");
+    mock.script(MockStop::new(STEPPED).set_pc(THREAD, LINES[2]));
+    assert_eq!(session.wait(None).expect("the next line"), Some(STEPPED));
+    assert!(trapped(&mock));
+    assert_eq!(hits(&session, id), 0);
+}
+
+/// A second stop for one arrival takes the place of an interrupt, which still ends the command.
+#[test]
+fn an_interrupt_that_meets_a_second_stop_still_stops()
+{
+    let (mock, mut session, _files) = program();
+    set(&mut session, AT, false);
+    mock.script(MockStop::new(hit(THREAD)).set_pc(THREAD, AT));
+    session.resume().expect("continue");
+    assert_eq!(session.wait(None).expect("hit"), Some(hit(THREAD)));
+    mock.drop_interrupts();
+    mock.script(MockStop::new(hit(THREAD)).expect_resume(step(PEER)));
+    session.step_instruction(PEER).expect("stepi of the other thread");
+    session.interrupt().expect("interrupt");
+    assert!(matches!(
+        session.wait(Some(Duration::ZERO)).expect("wait"),
+        Some(StopEvent::Interrupted { .. })
+    ));
+}
+
+/// A new thread with the id of one that had hit the breakpoint, and has not hit it itself.
+#[test]
+fn a_reused_thread_id_has_hit_nothing()
+{
+    let (mock, mut session, _files) = program();
+    let id = set(&mut session, AT, false);
+    mock.script(MockStop::new(hit(THREAD)).set_pc(THREAD, AT));
+    session.resume().expect("continue");
+    assert_eq!(session.wait(None).expect("hit"), Some(hit(THREAD)));
+    let fresh = session.read_registers_for(THREAD).expect("registers");
+    let peer_stepped = StopEvent::SingleStep { thread: PEER };
+    mock.script(MockStop::new(peer_stepped.clone()).remove_thread(THREAD));
+    mock.script(MockStop::new(peer_stepped.clone()).add_thread(THREAD, fresh));
+    for _ in 0..2 {
+        session.step_instruction(PEER).expect("stepi of the other thread");
+        assert_eq!(session.wait(None).expect("wait"), Some(peer_stepped.clone()));
+    }
+    mock.script(MockStop::new(hit(THREAD)).expect_resume(go()));
+    session.resume().expect("continue");
+    assert_eq!(session.wait(None).expect("hit"), Some(hit(THREAD)));
+    assert_eq!(hits(&session, id), 2);
 }
 
 /// A breakpoint set, enabled or set again where a stopped thread already is: the thread goes

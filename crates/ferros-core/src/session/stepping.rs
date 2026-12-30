@@ -996,7 +996,6 @@ impl Session
             }
             return Ok(Some(event));
         }
-        self.arrivals.left(plan.current.thread);
         // A step the caller asked for is reported as such, interrupt or not.
         if plan.final_request.is_none() {
             return Ok(Some(event));

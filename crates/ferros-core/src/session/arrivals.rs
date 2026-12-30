@@ -11,20 +11,21 @@
 //!
 //! An arrival is dealt with when one of these holds. Otherwise the thread has not hit yet:
 //!
-//! - It is noted (`note`) for this thread and address: a breakpoint stop of the thread there
-//!   was taken from the backend, or the session itself reported or passed over the hit, or
-//!   goes over the breakpoint without one (the caller moved the thread there). The note lasts until the thread runs on: until the step over the breakpoint completes, or
-//!   the thread is resumed in any other way. A step over that is cut short keeps it, since the
-//!   thread may not have moved.
+//! - It is noted for this thread: a breakpoint stop of the thread there was taken from the
+//!   backend, or the session reported a hit itself, or takes the thread over the breakpoint
+//!   without one (the caller wrote the pc, or `next` passes a second site on its line). The
+//!   note lasts until a resume lets the thread run other than to take it over the breakpoint.
+//!   That one can be cut short with the thread where it was, so the note stays.
 //! - The thread has not run since the breakpoint was armed. Resumes are counted, and each
 //!   breakpoint and thread keeps the count at its arming and its last run, so nothing has to
-//!   be read when a breakpoint is set. A thread found like this is noted, so a step over that
-//!   is cut short does not turn it into an arrival.
+//!   be read when a breakpoint is set. Such a thread is noted when it is taken over the
+//!   breakpoint, so a cut does not turn it into an arrival.
 //!
-//! No arrival is reported twice, because a thread executes a trap only after its note is
-//! gone, and the note goes only when the thread runs on. That also tells a second stop for
-//! one arrival, which a backend that answers a stop before publishing it can raise: a thread
-//! noted for a hit cannot hit the same breakpoint again, so the stop is dropped
+//! No arrival is reported twice. From the hit on, the thread is noted, and a noted thread is
+//! only taken over the breakpoint, with the trap out of the way. The note goes only with a
+//! resume from elsewhere, or with no breakpoint armed there. That also tells a second stop
+//! for one arrival, which a backend that answers a stop before publishing it can raise: a
+//! thread noted for a hit cannot hit the same breakpoint again, so the stop is dropped
 //! (`repeated_hit`).
 
 use std::collections::HashMap;
@@ -100,12 +101,6 @@ impl Arrivals
     pub(super) fn pass(&mut self, thread: ThreadId, address: Address)
     {
         self.noted.insert(thread, Note::Passed(address));
-    }
-
-    /// The step of `thread` over the breakpoint it was at completed.
-    pub(super) fn left(&mut self, thread: ThreadId)
-    {
-        self.noted.remove(&thread);
     }
 
     pub(super) fn is_noted(&self, thread: ThreadId, address: Address, arch: &dyn Arch) -> bool
@@ -244,8 +239,6 @@ mod tests
         // T1's step over the breakpoint may not run it, and T2 is suspended.
         arrivals.resumed(&ResumeRequest::step(T1), Some(T1));
         assert!(!ahead(&arrivals, T1) && !ahead(&arrivals, T2));
-        arrivals.left(T1);
-        assert!(ahead(&arrivals, T1) && !ahead(&arrivals, T2));
         arrivals.resumed(&ResumeRequest::continue_all(), None);
         assert!(ahead(&arrivals, T2) && !arrivals.any());
         // An exited thread's id can name another one.

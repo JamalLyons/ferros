@@ -108,13 +108,8 @@ impl Session
                 }));
             }
         }
-        let new: Vec<Address> = wanted
-            .iter()
-            .copied()
-            .filter(|address| !self.hardware_armed.contains(address))
-            .collect();
-        self.program_hardware(wanted)?;
-        for address in new {
+        self.program_hardware(wanted.clone())?;
+        for address in wanted {
             self.note_armed(address);
         }
         Ok(())

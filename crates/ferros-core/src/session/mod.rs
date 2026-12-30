@@ -93,6 +93,7 @@ mod hardware_breakpoints;
 mod image_loads;
 mod images;
 mod inline_exit;
+mod late_steps;
 mod lifecycle;
 mod line_stepping;
 mod listing;
@@ -215,9 +216,9 @@ pub struct Session
     /// A backend `wait` error met while `resume` drove a step-over, returned by the
     /// next `wait`.
     deferred_error: Option<DebuggerError>,
-    /// Thread of an internal step that was abandoned because another event arrived
-    /// first: its `SingleStep`, if still queued in the backend, is dropped, not reported.
-    stale_step: Option<ThreadId>,
+    /// Instruction steps another stop ended, whose completions may still come (see
+    /// `late_steps`).
+    late_steps: late_steps::LateSteps,
     /// Latest held signals carried over from reported stops. They remain available
     /// until their threads resume, a user request suppresses them, or their threads exit.
     carried_signals: Vec<(ThreadId, i32)>,
@@ -471,7 +472,7 @@ impl Session
             scheduler_locking: false,
             step_filter: StepFilter::Std,
             deferred_error: None,
-            stale_step: None,
+            late_steps: late_steps::LateSteps::default(),
             removed_traps: stale_traps::RemovedTraps::default(),
             carried_signals: Vec::new(),
             passing: passed_signals::Passing::default(),
@@ -753,7 +754,7 @@ impl Session
         self.logpoint_collectors.clear();
         self.interrupt_requested = false;
         self.deferred_error = None;
-        self.stale_step = None;
+        self.late_steps.clear();
         self.carried_signals.clear();
         self.passing.clear_process();
         self.removed_traps.clear();

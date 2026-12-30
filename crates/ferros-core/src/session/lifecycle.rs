@@ -237,6 +237,7 @@ impl Session
         }
         let request = self.prepare_signals(ResumeRequest::continue_all(), signal_policy);
         self.interrupt_requested = false;
+        self.late_steps.command_started();
         let started = self.continue_after_drain(&request, signal_policy);
         self.deferred = self.or_replaced(started)?;
         self.state = SessionState::Running;
@@ -304,7 +305,8 @@ impl Session
                     || self.has_conditional_breakpoints()
                     || self.image_load_hook.is_some()
                     || self.passing.any()
-                    || self.removed_traps.any();
+                    || self.removed_traps.any()
+                    || self.late_steps.any();
                 Ok(())
             }
             SessionState::NotStarted | SessionState::Exited => Err(DebuggerError::NotAttached),
@@ -450,9 +452,11 @@ impl Session
                 return Ok(None);
             };
             tracing::trace!(?event, "backend stop");
+            let requested_step = self.step_is_requested();
             let finished = self.finish_step(event);
             match self.or_replaced(finished) {
                 Ok(Some(event)) => {
+                    self.late_steps.command_ended(requested_step);
                     let event = self.handle_stop(event);
                     tracing::debug!(?event, "reporting stop");
                     return Ok(Some(event));
@@ -472,6 +476,7 @@ impl Session
                     }
                 }
                 Err(error) => {
+                    self.late_steps.command_ended(false);
                     self.interrupt_requested = false;
                     self.state = SessionState::Stopped;
                     self.sync_threads(None);

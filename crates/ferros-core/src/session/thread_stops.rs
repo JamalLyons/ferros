@@ -41,7 +41,7 @@ impl Session
     /// own) are not listed. Nothing is taken from the queue: the next `wait` calls
     /// report the queued stops as before.
     ///
-    /// A queued completion of an abandoned internal step, which `wait` drops, is left
+    /// A queued completion of an internal step that is over, which `wait` drops, is left
     /// out, and so are a signal passed on without a stop
     /// ([`set_signal_pass`](Self::set_signal_pass)) and the late stop of a breakpoint
     /// that was removed.
@@ -70,7 +70,7 @@ impl Session
             return Ok(reasons);
         }
         let arch = self.arch()?;
-        let mut stale_step = self.stale_step;
+        let mut abandoned = self.late_steps.abandoned().to_vec();
         for event in pending {
             // `backend_wait` passes it on without a stop.
             if self.passing.passes(&event) {
@@ -81,9 +81,9 @@ impl Session
                 continue;
             }
             let event = match event {
-                StopEvent::SingleStep { thread } if stale_step == Some(thread) => {
+                StopEvent::SingleStep { thread } if abandoned.contains(&thread) => {
                     // `backend_wait` drops only the first one.
-                    stale_step = None;
+                    abandoned.retain(|abandoned| *abandoned != thread);
                     continue;
                 }
                 StopEvent::Breakpoint { thread, pc } => StopEvent::Breakpoint {

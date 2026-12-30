@@ -332,7 +332,7 @@ impl Session
                 // The access did not happen; the thread meets the watchpoint again when it
                 // runs. Its step, if still queued, belongs to no request.
                 tracing::debug!(?event, "a watchpoint step was cut short");
-                self.stale_step = Some(step.thread);
+                self.late_steps.abandon(step.thread);
                 return Ok(Some(event));
             }
             return Ok(Some(self.record_watch_hit(step)));
@@ -467,7 +467,7 @@ mod tests
             Some(StopEvent::SingleStep { thread: THREAD })
         );
         assert!(session.watches.step.is_none());
-        assert_eq!(session.stale_step, None, "the step was abandoned");
+        assert!(!session.late_steps.any(), "the step was abandoned");
         assert_eq!(mock.script_len(), 0);
     }
 }

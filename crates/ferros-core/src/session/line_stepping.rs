@@ -323,16 +323,15 @@ impl Session
         }
         self.carry_last_signal();
         self.interrupt_requested = false;
+        self.late_steps.command_started();
         while let Some(event) = self.backend_wait(Some(std::time::Duration::ZERO))? {
-            // The session is stopped, so a queued single-step completion of this thread
-            // (an interrupted step's late completion), a breakpoint stop of a private
-            // trap, of any thread (see `stale_trap`), or a breakpoint hit whose
-            // conditions do not stop (or an internal image-load hook) belongs to no
-            // reportable stop. Drop or swallow it and keep draining so the step still
-            // runs instead of deferring a false-condition hit that `wait` would
-            // auto-resume without a `LinePlan` (#926). Anything else is reported first.
-            let stale_step = event == (StopEvent::SingleStep { thread });
-            if stale_step || self.stale_trap(&event)? || self.swallow_queued_breakpoint(&event)? {
+            // The session is stopped, so a breakpoint stop of a private trap, of any thread
+            // (see `stale_trap`), or a breakpoint hit whose conditions do not stop (or an
+            // internal image-load hook) belongs to no reportable stop. Drop or swallow it
+            // and keep draining so the step still runs instead of deferring a
+            // false-condition hit that `wait` would auto-resume without a `LinePlan`
+            // (#926). Anything else is reported first.
+            if self.stale_trap(&event)? || self.swallow_queued_breakpoint(&event)? {
                 continue;
             }
             tracing::debug!(?event, "retaining a queued stop instead of stepping");
@@ -345,9 +344,6 @@ impl Session
         }
         self.retry_line_cleanup()?;
         self.retry_handler_cleanup()?;
-        // `stale_step` is kept until a resume of this step starts: an abandoned step's
-        // completion can still arrive after the drains (the backend then refuses the
-        // resume), and it belongs to no request of this step either.
         // A source step reports a stopped handler's return like any other stop.
         self.handler_return = None;
         let registers = self.backend.read_registers(thread)?;
@@ -593,7 +589,6 @@ impl Session
                 }
                 started => {
                     started?;
-                    self.stale_step = None;
                     break;
                 }
             }
@@ -624,7 +619,7 @@ impl Session
     /// trap: `None` once the continue starts, or the stop to report instead.
     /// A stop that comes first (still queued, or one the backend refuses the continue
     /// for) is reported, unless it belongs to no request: a breakpoint stop of a private
-    /// trap that is gone or an abandoned step's late completion (see `pending_event` and
+    /// trap that is gone or a late step's completion (see `pending_event` and
     /// `refusal`). The continue is then tried again.
     fn continue_line_thread(&mut self, thread: ThreadId, lock_peers: bool) -> Result<Option<StopEvent>>
     {
@@ -644,7 +639,6 @@ impl Session
                 },
                 started => {
                     started?;
-                    self.stale_step = None;
                     return Ok(None);
                 }
             }
@@ -1162,7 +1156,6 @@ impl Session
                 }
                 started => {
                     started?;
-                    self.stale_step = None;
                     break;
                 }
             }

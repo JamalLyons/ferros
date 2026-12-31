@@ -356,23 +356,20 @@ done <"$work/names.lost"
 if [ "$(count base odd rust:-)" -gt "$(count head odd rust:-)" ]; then
     echo "a #[test] whose function name the script cannot read (a macro?) was removed" >>"$work/r5.unsure"
 fi
-# A file whose `mod name;` is gone but that still exists: its tests no longer run.
-# mod_files SIDE: the files the modules can be in, next to the declaring file or
-# in the directory named after it.
-mod_files() {
-    awk -F '\t' '$1 == "mod" {
-        name = $3; sub(/^rust:/, "", name)
-        dir = $2; sub(/[^\/]*$/, "", dir)
-        stem = $2; sub(/\.rs$/, "", stem)
-        print dir name ".rs"; print dir name "/mod.rs"
-        print stem "/" name ".rs"; print stem "/" name "/mod.rs"
-    }' "$work/fns.$1" | sort -u
-}
-mod_files base >"$work/mods.base"
-mod_files head >"$work/mods.head"
+# A file whose `mod name;` is gone but that still exists: its tests may no longer
+# run. Compared per declaring file, because another file's `mod name;` can be for
+# another module. The module is next to the declaring file or in the directory
+# named after it.
+comm -23 "$work/fns.base" "$work/fns.head" | awk -F '\t' '$1 == "mod" {
+    name = $3; sub(/^rust:/, "", name)
+    dir = $2; sub(/[^\/]*$/, "", dir)
+    stem = $2; sub(/\.rs$/, "", stem)
+    print dir name ".rs"; print dir name "/mod.rs"
+    print stem "/" name ".rs"; print stem "/" name "/mod.rs"
+}' | sort -u >"$work/mods"
 git -c core.quotePath=false ls-tree -r --name-only --full-tree "$head" >"$work/tree"
 sort "$work/tree" -o "$work/tree"
-comm -23 "$work/mods.base" "$work/mods.head" | comm -12 - "$work/tree" \
+comm -12 "$work/mods" "$work/tree" \
     | sed 's/^/its mod line was removed but the file is still there, so its tests may no longer run: /' >>"$work/r5.unsure"
 if [ -n "$unlisted" ]; then
     emit R5 "No dropped tests" review "$unlisted"

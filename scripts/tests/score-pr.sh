@@ -704,15 +704,48 @@ commit_head
 score "$good_body"
 expect_evidence r5-child-mod-removed R5 'mod line was removed .*: .*/parent/child\.rs$'
 git checkout -q "$base"
-# The file goes with its mod line, or the declaring file moves: nothing to confirm.
+# The file goes with its mod line: nothing to confirm.
 printf 'mod parent;\n' >$native/main.rs
 git rm -q $native/gone.rs
 printf '#[test]\nfn in_gone() {}\n' >>$area_file
-git mv $native/parent.rs $native/parent/mod.rs
 commit_head
 score "$good_body"
 expect r5-mod-and-file-moved R5 pass
 expect_evidence r5-mod-and-file-moved R5 '^in_gone: .*/gone\.rs -> .*/area\.rs$'
+
+# Another changed file's `mod tests;` does not hide the one main.rs lost.
+new_repo r5-mod-hidden
+src=crates/ferros/src
+mkdir -p $src/source_map
+printf 'mod source_map;\n#[cfg(test)]\nmod tests;\n' >$src/main.rs
+printf '#[test]\nfn in_main() {}\n' >$src/tests.rs
+printf '#[cfg(test)]\nmod tests;\n' >$src/source_map.rs
+printf '#[test]\nfn in_source_map() {}\n' >$src/source_map/tests.rs
+commit_head
+base=$head
+printf 'mod source_map;\n' >$src/main.rs
+printf '// A comment.\n#[cfg(test)]\nmod tests;\n' >$src/source_map.rs
+commit_head
+score "$good_body"
+expect r5-mod-hidden R5 review
+expect_evidence r5-mod-hidden R5 'mod line was removed .*: crates/ferros/src/tests\.rs$'
+
+# A module that moves to another parent, where its name means a file with
+# different tests: the old file is no longer built.
+new_repo r5-mod-new-parent
+mkdir -p $src/parent
+printf 'mod checks;\nmod parent;\n' >$src/main.rs
+printf '#[test]\nfn in_old_checks() {}\n' >$src/checks.rs
+printf 'fn nothing() {}\n' >$src/parent.rs
+commit_head
+base=$head
+printf 'mod parent;\n' >$src/main.rs
+printf 'mod checks;\n' >$src/parent.rs
+printf '#[test]\nfn in_new_checks() {}\n' >$src/parent/checks.rs
+commit_head
+score "$good_body"
+expect r5-mod-new-parent R5 review
+expect_evidence r5-mod-new-parent R5 'mod line was removed .*: crates/ferros/src/checks\.rs$'
 
 # --- PR 1562 review: a non-ASCII char literal does not hide what follows ---------------
 area r5-char "macro_rules! m { (\$(\$t:tt)*) => {} }\nm!('é','\"');\n\n$three_tests\nconst Q: &str = \"q\";\n"

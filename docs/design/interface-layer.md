@@ -396,8 +396,6 @@ A warning that goes with a message instead of failing it is an entry of one list
 
 It comes once per process, for the first such image: again after a relaunch, never again for another image, value or stop. Ferros looks at an image once it has read that image's debug information for another reason, since no value prints without it, so the check adds no work to a start. That is why the message that carries it varies: `launched` when a breakpoint was set before the start, as after a relaunch or in an editor, else the first stop in the program's code; after an attach, the first `locals` or stop. A library loaded later is looked at when a breakpoint, a stack trace or a value first needs its debug information. `print` carries no notices, so after an attach a `print` does not show it.
 
-Ferros 0.1.0-beta.4 sends none of these.
-
 Every front end shows the same text. The REPL prints a line `note: <message>` after the message it goes with. The terminal UI logs that line in its Console, and `ferros dap` sends it as an `output` event of the `console` category: before `stopped`, and after the response to `launch`, `attach` or the `variables` of a `Locals` scope. Those two are transcripts that read every stop on their own, so they show each notice once per session. `ferros-mcp` passes the JSON on.
 
 The type is `ferros_controller::Notice`, which every front end and `ferros-protocol` share: `Requester::process_notices`, `StopDetails::notices` and `Requester::frame_notices`. An error about a name that is no variable takes its explanation from `Requester::lookup_notices`, which never uses up a notice that is sent once.

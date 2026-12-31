@@ -75,8 +75,8 @@ const alsoFails = [
     <div class="wrap">
       <h2 id="async-h">Follow one task across threads</h2>
       <p>
-        Tokio resumes a task on whichever worker is free. Ferros reads each task, the worker running it and its
-        whole await chain. <a href="/docs/async/">Debug async code</a>
+        Tokio resumes a task on whichever worker is free. Ferros lists async tasks with their worker and
+        await chain, up to a <code>select!</code> or <code>join!</code>. <a href="/docs/async/">Debug async code</a>
       </p>
       <Tasks />
     </div>
@@ -196,9 +196,9 @@ const alsoFails = [
         </li>
       </ol>
       <p>
-        <a href={releaseUrl}>{release}</a> is a beta for macOS on Apple Silicon. Linux and Windows are planned,
-        not built. Read the <a id="faq" href="/docs/faq/">common questions</a> or ask on{' '}
-        <a href={discord}>Discord</a>.
+        <a href={releaseUrl}>{release}</a> is the first release that is not a beta, for macOS on Apple Silicon only.
+        Linux and Windows are planned, not built. Read the <a href="/docs/known-issues/">known issues</a> and the{' '}
+        <a id="faq" href="/docs/faq/">common questions</a>, or ask on <a href={discord}>Discord</a>.
       </p>
     </div>
   </section>

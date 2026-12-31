@@ -3,7 +3,7 @@ title: Known issues and limitations
 description: What Ferros v0.1 leaves out, what it can get wrong, where macOS restricts debugging, and how to report problems.
 ---
 
-Ferros is in its 0.1 beta. This page lists what v0.1 leaves out, what it can get wrong, where macOS restricts debugging, and how to report bugs. What it does promise is in [What v0.1 promises](/docs/contract/).
+Ferros 0.1 is the first release that is not a beta, and it has limits. This page lists what v0.1 leaves out, what it can get wrong, where macOS restricts debugging, and how to report bugs. What it does promise is in [What v0.1 promises](/docs/contract/).
 
 Questions are welcome on [Discord](https://discord.gg/THJnqmUSuC).
 

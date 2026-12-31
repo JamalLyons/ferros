@@ -19,7 +19,7 @@ Run all of it on the demo machine, on the account you will present from, no earl
 - [ ] A clean macOS account on Apple Silicon (no rustup, no old ferros, no `~/.ferros`). macOS version: `sw_vers -productVersion`.
 - [ ] Homebrew installed (`brew --version`). It installs the Xcode command-line tools, which provide `git`, `codesign` and the linker.
 - [ ] `brew install jamallyons/tap/ferros`. Answer `y` to Homebrew's trust prompt. This also installs Homebrew's `rust`, which builds tokei below. It builds from source: about 6 minutes on a 6-core machine.
-- [ ] `ferros --version` prints `ferros 0.1.0-beta.3` (or the release you are demoing).
+- [ ] `ferros --version` prints `ferros 0.1.0` (or the release you are demoing).
 - [ ] `ferros report`: every line under `checks:` says `pass`. If `developer tools` fails, run the fix it prints (`sudo DevToolsSecurity -enable`) and run `ferros report` again.
 
 ### Target
@@ -145,7 +145,7 @@ Say: "The file has 2 comments, and after this line the total says 33. Line 111 a
 |---|---|
 | `q`, then `y` | `quit and kill the program?`, then back at the shell. |
 
-Say the [limits](#what-to-say-is-not-supported), then: "`brew install jamallyons/tap/ferros`, it's a free and open-source beta. Tell us what breaks."
+Say the [limits](#what-to-say-is-not-supported), then: "`brew install jamallyons/tap/ferros`, it's free and open source. Tell us what breaks."
 
 **Fallback:** if `q` does not answer (the program is running), `Ctrl-C` first, then `q`.
 
@@ -215,7 +215,7 @@ Say these out loud in every run, in your own words. They match [Known issues and
 - **Async works, for Tokio 1.23 or newer only, and is not part of this demo.** Since `0.1.0-beta.2` ferros lists Tokio tasks, shows await chains and steps across `.await` ([Async debugging](../guide/async.mdx)). It does not find the tasks of other executors, show Tokio task names, or step a parked task. If someone asks to see it, play the [async clip](../../assets/async-clip.mp4).
 - **Apple Silicon Macs only.** No Intel Macs, no Linux, no Windows yet. The engine is portable; the other backends are not started.
 - **No expression evaluation.** `print` reads values by path (`a.b[3]`, `map["key"]`, `*ptr`); it cannot call functions or do arithmetic. Breakpoint conditions compare a path to a value.
-- **No ownership, borrow or MIR awareness yet.** That is the long-term goal, not the beta.
+- **No ownership, borrow or MIR awareness yet.** That is the long-term goal, not v0.1.
 - **Built from source.** No notarized binaries yet; Homebrew builds and signs it locally, which takes a few minutes.
 
 If asked about something else: "Not yet, and the known-issues page says what is and isn't there."

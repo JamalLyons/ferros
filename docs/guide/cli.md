@@ -52,7 +52,7 @@ error: ferros test: the build produced 3 test binaries; pick one:
   ferros test --test integration
 ```
 
-The program starts the way Cargo starts it. Ferros asks Cargo through its [`runner`](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner) setting, so the program gets the same working directory (for a test, its package's directory), the same environment (`CARGO_MANIFEST_DIR`, `CARGO_PKG_NAME` and the rest) and the same library path. `--cwd` and `--env` change them for the program only. `0.1.0-beta.4` does not do this yet: there, a program that needs one of these can fail under `ferros run` and pass under `cargo run`.
+The program starts the way Cargo starts it. Ferros asks Cargo through its [`runner`](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner) setting, so the program gets the same working directory (for a test, its package's directory), the same environment (`CARGO_MANIFEST_DIR`, `CARGO_PKG_NAME` and the rest) and the same library path. `--cwd` and `--env` change them for the program only.
 
 Cargo's own flags, such as `--features`, `--profile` and `--target`, are passed to Cargo as they are; the [table below](#subcommand-options) lists them. For any other Cargo flag, use `--cargo-arg`: `--cargo-arg=--ignore-rust-version`.
 
@@ -62,7 +62,7 @@ Cargo's own flags, such as `--features`, `--profile` and `--target`, are passed 
 
 ### As a Cargo runner or nextest debugger
 
-`ferros launch` passes everything after PROGRAM to the program, even a word that is also a Ferros flag. That is how Cargo calls a [`runner`](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner) and nextest calls a [`--debugger`](https://nexte.st/docs/integrations/debuggers-tracers/), so either can start your program or test under Ferros. This is newer than `0.1.0-beta.4`, which needs `--` between the program and its arguments.
+`ferros launch` passes everything after PROGRAM to the program, even a word that is also a Ferros flag. That is how Cargo calls a [`runner`](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner) and nextest calls a [`--debugger`](https://nexte.st/docs/integrations/debuggers-tracers/), so either can start your program or test under Ferros.
 
 With nextest, name one test:
 

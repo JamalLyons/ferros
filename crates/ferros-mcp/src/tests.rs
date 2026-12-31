@@ -370,3 +370,11 @@ done
     );
     assert_eq!(serde_json::from_str::<Value>(text).expect("json"), quit["structuredContent"]);
 }
+
+/// The release sets this version by hand (CONTRIBUTING.md, "Releasing").
+#[test]
+fn registry_entry_names_this_version()
+{
+    let entry: Value = serde_json::from_str(include_str!("../server.json")).expect("server.json is JSON");
+    assert_eq!(entry["version"], env!("CARGO_PKG_VERSION"));
+}

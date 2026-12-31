@@ -31,6 +31,7 @@ Work is planned in phases. Each phase is a GitHub epic, and [#41](https://github
 | Perf ([#982](https://github.com/JamalLyons/ferros/issues/982)) | Runtime performance: faster DWARF function and line indexing, image loading, line stepping and value rendering, with no change in behavior | Done |
 | 0.1 beta | `ferros report` diagnostics ([#928](https://github.com/JamalLyons/ferros/issues/928)), `launch --resign` for hardened and system programs ([#1024](https://github.com/JamalLyons/ferros/issues/1024)), the Homebrew tap; `0.1.0-beta.1` released | Done, 2026-12-16 |
 | 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | [Async debugging](/docs/async/): future state machines, Tokio 1.23+ task discovery, await-aware backtraces and stepping, async tasks in the REPL, JSON/RPC, DAP and TUI | Done, 2026-12-20 |
+| 0.1 ([#1388](https://github.com/JamalLyons/ferros/issues/1388)) | The first release that is not a beta: [What v0.1 promises](/docs/contract/) and its tests, child processes and `exec`, crash reports, missed breakpoints, starting programs as Cargo does, and notes that say why something is missing; `0.1.0` released | Done |
 
 The first end-to-end test on real projects ([#40](https://github.com/JamalLyons/ferros/issues/40)) is done. The design behind Phase 3 is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 

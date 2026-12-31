@@ -1,6 +1,6 @@
 # Ferros
 
-> Ferros is a debugger for Rust programs, written in Rust, for macOS on Apple Silicon (arm64). It has a terminal UI (the default on a terminal; `--no-tui` gives a line REPL), one-JSON-object-per-line output (`--json`), a JSON-RPC 2.0 server (`ferros rpc`), an MCP server (`ferros-mcp`) and a Debug Adapter Protocol server (`ferros dap`). Install with `brew install jamallyons/tap/ferros`. It is in its 0.1 beta.
+> Ferros is a debugger for Rust programs, written in Rust, for macOS on Apple Silicon (arm64). It has a terminal UI (the default on a terminal; `--no-tui` gives a line REPL), one-JSON-object-per-line output (`--json`), a JSON-RPC 2.0 server (`ferros rpc`), an MCP server (`ferros-mcp`) and a Debug Adapter Protocol server (`ferros dap`). Install with `brew install jamallyons/tap/ferros`. 0.1 is the first release that is not a beta; its limits are on the Known issues page below.
 
 Agents: build the program with `cargo build` (debug info is required), then run `ferros launch --json -c 'break my_crate::func' -c continue -c locals -c 'bt 8' -c quit ./target/debug/my_app`. Each command answers with one JSON line; an `error` line's `code` says what failed and its `detail.remedy` says what to do next. For `permission_denied`, run `ferros report` and follow its `fix:` lines. Never use sudo.
 

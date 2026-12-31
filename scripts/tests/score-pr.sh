@@ -90,6 +90,19 @@ expect() {
     fi
 }
 
+# expect_evidence CASE RULE REGEX: some evidence line of the rule matches.
+expect_evidence() {
+    cases=$((cases + 1))
+    if printf '%s' "$out" | jq -e --arg id "$2" --arg re "$3" \
+        'any(.rules[] | select(.id == $id) | .evidence[]; test($re))' >/dev/null; then
+        echo "ok   $1: $2 evidence has '$3'"
+    else
+        echo "FAIL $1: $2 evidence lacks '$3'"
+        printf '%s\n' "$out" | jq -c --arg id "$2" '.rules[] | select(.id == $id)' | sed 's/^/       /'
+        failures=$((failures + 1))
+    fi
+}
+
 good_body='Closes #1
 
 ## Failing before
@@ -418,6 +431,214 @@ printf -- '---\ntitle: T\n---\nSummary.\n' >changelog.d/_release.md
 commit_head
 score "$good_body"
 expect changelog-release-file R11 pass
+
+# --- #1558: a removed test whose #[test] line git keeps as context -----------------
+# area NAME HEAD_TEXT: a repository whose three tests become HEAD_TEXT.
+three_tests='#[test]\nfn first() {\n    one();\n}\n\n#[test]\nfn second() {\n    two();\n}\n\n#[test]\nfn third() {\n    three();\n}\n'
+area_file=crates/ferros-tests/tests/native/area.rs
+area() {
+    new_repo "$1"
+    # Let git slide a removed block down to the next #[test] line.
+    git config diff.indentHeuristic false
+    printf '%b' "$three_tests" >$area_file
+    commit_head
+    base=$head
+    printf '%b' "$2" >$area_file
+    commit_head
+    score "$good_body"
+}
+area r5-context '#[test]\nfn first() {\n    one();\n}\n\n#[test]\nfn third() {\n    three();\n}\n'
+# The premise: the diff does not remove "#[test]" and "fn second" together.
+cases=$((cases + 1))
+if git diff -U0 "$base" "$head" | grep -A1 '^-#\[test\]' | grep -q '^-fn second'; then
+    echo "FAIL r5-context: git removed the test's own #[test] line"; failures=$((failures + 1))
+else
+    echo "ok   r5-context: git kept the #[test] line as context"
+fi
+expect r5-context R5 fail
+expect_evidence r5-context R5 '^test fn second removed .*area\.rs$'
+area r5-renamed '#[test]\nfn first() {\n    one();\n}\n\n#[test]\nfn other() {\n    two();\n}\n\n#[test]\nfn third() {\n    three();\n}\n'
+expect r5-renamed R5 fail
+expect_evidence r5-renamed R5 '^test fn second removed'
+area r5-commented '#[test]\nfn first() {\n    one();\n}\n\n/*\n#[test]\nfn second() {\n    two();\n}\n*/\n\n#[test]\nfn third() {\n    three();\n}\n'
+expect r5-commented-out R5 fail
+area r5-quoted '#[test]\nfn first() {\n    one("//", '"'\"'"');\n}\n\nconst S: &str = r#"\n#[test]\nfn second() {}\n"#;\n\n#[test]\nfn third() {\n    three();\n}\n'
+expect r5-only-in-a-string R5 fail
+area r5-unmarked '#[test]\nfn first() {\n    one();\n}\n\nfn second() {\n    two();\n}\n\n#[test]\nfn third() {\n    three();\n}\n'
+expect r5-unmarked R5 review
+expect_evidence r5-unmarked R5 '^fn second is no longer marked'
+
+# Attributes and comments between #[test] and fn, and other forms of the same test.
+area r5-attributes '#[test]\n#[should_panic(expected = "a ] b")]\n// why\nfn first() {}\n\n#[allow(dead_code)]\n#[test]\npub(crate) fn second() {}\n\n#[tokio::test(flavor = "current_thread")]\nasync fn third() {}\n'
+expect r5-attributes R5 na
+base=$head
+printf '#[test]\npub fn unrelated() {}\n' >$area_file
+commit_head
+score "$good_body"
+expect_evidence r5-attributes-removed R5 'fn first removed'
+expect_evidence r5-attributes-removed R5 'fn second removed'
+expect_evidence r5-attributes-removed R5 'fn third removed'
+
+# A test that becomes #[ignore] still exists; R4 judges the ignore.
+area r5-ignored '#[test]\nfn first() {\n    one();\n}\n\n#[test]\n#[ignore]\nfn second() {\n    two();\n}\n\n#[test]\nfn third() {\n    three();\n}\n'
+expect r5-ignored R5 na
+expect r5-ignored R4 fail
+
+# A deleted file drops its tests; a renamed file or a moved test does not.
+new_repo r5-deleted
+git rm -q $area_file
+commit_head
+score "$good_body"
+expect r5-deleted-file R5 fail
+expect_evidence r5-deleted-file R5 'fn keeps_working removed'
+new_repo r5-file-renamed
+git mv $area_file crates/ferros-tests/tests/native/renamed.rs
+commit_head
+score "$good_body"
+expect r5-renamed-file R5 pass
+
+# A test or helper with the same name in an unchanged file is not the removed test.
+new_repo r5-namesake
+printf '#[test]\nfn old_check() {}\n' >crates/ferros-tests/tests/native/namesake.rs
+commit_head
+base=$head
+printf '#[test]\nfn keeps_working() {}\n' >$area_file
+commit_head
+score "$good_body"
+expect r5-namesake R5 fail
+
+# A #[test] in a macro has no name to compare: a reviewer looks at its removal.
+new_repo r5-macro
+printf 'macro_rules! t { ($n:ident) => {\n    #[test]\n    fn $n() {}\n} }\nt!(a);\n' >crates/ferros-tests/tests/native/made.rs
+commit_head
+base=$head
+git rm -q crates/ferros-tests/tests/native/made.rs
+commit_head
+score "$good_body"
+expect r5-macro R5 review
+
+# --- #1558: R3 names a new test whose #[test] line git shows as context -------------
+new_repo r3-context
+printf 'pub fn engine() { let _ = 6; }\n' >crates/ferros-core/src/lib.rs
+printf '#[test]\nfn keeps_working() {}\n\n#[test]\nfn between() {}\n\n#[test]\nfn old_check() {}\n' >$area_file
+commit_head
+score "$good_body"
+expect_evidence r3-context R3 'area\.rs: between$'
+
+# --- #1558: Swift tests of ferros-dev count for R2, R5 and R6 ------------------------
+new_repo swift
+swift_dir=tools/ferros-dev/Tests/ferros-devTests
+mkdir -p $swift_dir
+swift_file=$swift_dir/AreaTests.swift
+printf 'final class AreaTests: XCTestCase {\n    func testOne() {\n        one()\n    }\n\n    func testTwo() throws {\n        two()\n    }\n\n    private func testHelper() {}\n}\n' >$swift_file
+commit_head
+base=$head
+printf 'final class AreaTests: XCTestCase {\n    func testOne() {\n        uno()\n    }\n\n    func testTwo() throws {\n        two()\n    }\n}\n' >$swift_file
+commit_head
+score 'Closes #1.'
+expect swift-changed R6 review
+expect swift-changed R5 na
+expect swift-changed R2 review
+base=$head
+printf 'final class AreaTests: XCTestCase {\n    func testOne() {\n        uno()\n    }\n\n    // func testTwo() throws {}\n}\n' >$swift_file
+commit_head
+score 'Closes #1.'
+expect swift-removed R5 fail
+expect_evidence swift-removed R5 'fn testTwo removed .*AreaTests\.swift$'
+
+# --- A unit test added inside a source file is a test change for R6 ------------------
+new_repo inline-test
+printf 'fn main() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn new_unit_test() {}\n}\n' >crates/ferros/src/main.rs
+commit_head
+score 'Closes #1.'
+expect inline-test R6 review
+
+# --- #1524: a CI job that ran no step is not a failed job ----------------------------
+# The shapes the GitHub API returned for PR 1521 and run 52854011813: both a job
+# that never got a runner and one stopped halfway conclude "cancelled"; only
+# the first has "steps": [] and "runner_id": 0.
+no_runner='{"status":"completed","conclusion":"cancelled","runner_id":0,"runner_name":"","steps":[]}'
+halfway='{"status":"completed","conclusion":"cancelled","runner_id":7,"runner_name":"GitHub Actions 7","steps":[{"name":"Set up job","conclusion":"success"},{"name":"Test","conclusion":"cancelled"}]}'
+failed_job='{"status":"completed","conclusion":"failure","runner_id":8,"runner_name":"GitHub Actions 8","steps":[{"name":"Test","conclusion":"failure"}]}'
+# with_job NAME JOB: attach the job object to that check in checks.json.
+with_job() {
+    jq --arg n "$1" --argjson j "$2" 'map(if .name == $n then . + {job: $j} else . end)' "$work/checks.json" >"$work/checks.new"
+    mv "$work/checks.new" "$work/checks.json"
+}
+new_repo ci-no-runner
+printf 'pub fn engine() { let _ = 7; }\n' >crates/ferros-core/src/lib.rs
+commit_head
+cited="Closes #1. just check passed at $(printf %.7s "$head")."
+checks macos:CANCELLED integration-macos:SUCCESS
+with_job macos "$no_runner"
+score "$cited" "" "$work/checks.json"
+expect ci-no-runner R2 review
+expect_evidence ci-no-runner R2 'ran no step \(no runner\): macos: '
+expect_evidence ci-no-runner R2 'PR body cites just check at'
+score "Closes #1." "" "$work/checks.json"
+expect ci-no-runner-uncited R2 review
+checks macos:CANCELLED integration-macos:FAILURE
+with_job macos "$no_runner"
+with_job integration-macos "$failed_job"
+score "$cited" "" "$work/checks.json"
+expect ci-no-runner-and-failure R2 fail
+expect_evidence ci-no-runner-and-failure R2 '^integration-macos: '
+expect_evidence ci-no-runner-and-failure R2 'ran no step \(no runner\): macos: '
+checks macos:CANCELLED integration-macos:SUCCESS
+with_job macos "$halfway"
+score "$cited" "" "$work/checks.json"
+expect ci-stopped-halfway R2 fail
+checks macos:CANCELLED integration-macos:SUCCESS
+score "$cited" "" "$work/checks.json"
+expect ci-steps-unknown R2 review
+expect_evidence ci-steps-unknown R2 'steps could not be read: macos: '
+
+# --- #1524: --pr reads the jobs' steps with gh ---------------------------------------
+# A fake gh on PATH serves the pull request and its jobs from files.
+new_repo pr-jobs
+printf 'pub fn engine() { let _ = 8; }\n' >crates/ferros-core/src/lib.rs
+commit_head
+git branch pr-base "$base"
+git update-ref refs/pull/7/head "$head"
+git remote add origin "$dir"
+mkdir -p "$work/bin" "$work/api"
+cat >"$work/bin/gh" <<'GH'
+#!/bin/sh
+case "$1 $2" in
+    "pr view") cat "$FAKE_GH/pr.json" ;;
+    "issue view") exit 1 ;;
+    "api repos/o/r/actions/jobs/"*) cat "$FAKE_GH/${2##*/}.json" ;;
+    *) echo "fake gh: unexpected: $*" >&2; exit 1 ;;
+esac
+GH
+chmod +x "$work/bin/gh"
+# pr_view MACOS_CONCLUSION: the pull request, whose macos job is 11 and integration-macos job 12.
+pr_view() {
+    jq -n --arg b "$base" --arg h "$head" --arg c "$1" --arg body "Closes #1. just check passed at $(printf %.7s "$head")." '
+        def run($n; $id; $c): {name: $n, status: "COMPLETED", conclusion: $c,
+            detailsUrl: "https://github.com/o/r/actions/runs/5/job/\($id)"};
+        {baseRefName: "pr-base", baseRefOid: $b, headRefOid: $h, body: $body, labels: [],
+         statusCheckRollup: [run("deny"; 10; "SUCCESS"), run("macos"; 11; $c), run("integration-macos"; 12; "CANCELLED")]}' >"$work/api/pr.json"
+}
+score_pr() {
+    rc=0
+    out=$(PATH="$work/bin:$PATH" FAKE_GH="$work/api" sh "$scorer" --repo "$dir" --pr 7 --json 2>"$work/stderr") || rc=$?
+}
+printf '%s\n' "$no_runner" | jq '.id = 11' >"$work/api/11.json"
+printf '%s\n' "$no_runner" | jq '.id = 12' >"$work/api/12.json"
+pr_view CANCELLED
+score_pr
+expect pr-no-runner R2 review
+expect_evidence pr-no-runner R2 'no runner\): macos: .*/job/11$'
+expect_evidence pr-no-runner R2 'no runner\): integration-macos: .*/job/12$'
+printf '%s\n' "$failed_job" | jq '.id = 11' >"$work/api/11.json"
+pr_view FAILURE
+score_pr
+expect pr-failed-and-no-runner R2 fail
+rm "$work/api/11.json" "$work/api/12.json"
+pr_view CANCELLED
+score_pr
+expect pr-jobs-unreadable R2 review
 
 echo
 echo "$((cases - failures))/$cases passed"

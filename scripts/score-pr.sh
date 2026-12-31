@@ -14,7 +14,8 @@
 # --pr N        Read base, head, body, CI checks and the linked issue with gh;
 #               fetches the PR head, so merged PRs work too.
 # --body FILE   PR description. --issue FILE: linked issue body (for owned paths).
-# --checks FILE gh `statusCheckRollup` JSON for the head commit.
+# --checks FILE gh `statusCheckRollup` JSON for the head commit. An entry may carry
+#               `job`, its job object from the Actions API (--pr adds it).
 # --labels LIST Comma-separated PR labels (read with gh under --pr).
 # --run-checks  Run `just check-boundary` and `just check` (HEAD must be --head, clean).
 # --mutants     Run `just mutants BASE` for fail-then-pass evidence (slow; HEAD
@@ -31,7 +32,7 @@ pr="" base="" head="" body_file="" issue_file="" checks_file="" labels=""
 json=0 run_checks=0 mutants=0
 
 usage() {
-    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 64
 }
 
@@ -54,6 +55,7 @@ while [ $# -gt 0 ]; do
 done
 
 command -v jq >/dev/null 2>&1 || { echo "score-pr: jq not found: brew install jq" >&2; exit 64; }
+command -v perl >/dev/null 2>&1 || { echo "score-pr: perl not found" >&2; exit 64; }
 cd "$repo"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/score-pr.XXXXXXXX")
@@ -72,7 +74,20 @@ if [ -n "$pr" ]; then
     git cat-file -e "$base^{commit}" 2>/dev/null || base="$remote/$base_ref"
     jq -r .body "$work/pr.json" >"$work/body.md"
     body_file="$work/body.md"
-    jq '.statusCheckRollup // []' "$work/pr.json" >"$work/checks.json"
+    # The rollup reports a job that never got a runner as CANCELLED, like one
+    # stopped halfway. Only the job's steps tell them apart, so read the job of
+    # every check that did not succeed. One that cannot be read stays without `job`.
+    jq '.statusCheckRollup // []' "$work/pr.json" >"$work/rollup.json"
+    jq -r '.[] | select((.conclusion // "") | IN("", "SUCCESS", "SKIPPED", "NEUTRAL") | not)
+        | (.detailsUrl // "") | capture("^https://github.com/(?<repo>[^/]+/[^/]+)/actions/runs/[0-9]+/job/(?<id>[0-9]+)")
+        | "\(.repo)/actions/jobs/\(.id)"' "$work/rollup.json" >"$work/job-paths"
+    : >"$work/jobs"
+    while read -r path; do
+        if gh api "repos/$path" </dev/null >"$work/job.json" 2>/dev/null; then cat "$work/job.json" >>"$work/jobs"; fi
+    done <"$work/job-paths"
+    jq --slurpfile jobs "$work/jobs" 'map((.detailsUrl // "") as $url
+        | ([$jobs[] | .id as $id | select($id != null and ($url | endswith("/job/\($id)")))] | first) as $job
+        | if $job then . + {job: $job} else . end)' "$work/rollup.json" >"$work/checks.json"
     checks_file="$work/checks.json"
     labels=$(jq -r '[.labels[]?.name] | join(",")' "$work/pr.json")
 fi
@@ -110,6 +125,22 @@ fi
 
 git diff --name-only "$mb" "$head" >"$work/files"
 git diff -U0 "$mb" "$head" -- '*.rs' >"$work/rs.diff"
+
+# The functions of each changed Rust file and Swift test file at the merge base
+# and at the head, as "KIND<TAB>FILE<TAB>LANG:NAME" (scripts/list-tests.pl). R3,
+# R5 and R6 compare these lists: a diff does not say which #[test] belongs to
+# which fn, because git may keep a neighbour's #[test] line as context (#1558).
+git -c core.quotePath=false diff --name-only --no-renames "$mb" "$head" -- '*.rs' 'tools/ferros-dev/Tests/*.swift' >"$work/sources"
+perl "$script_dir/list-tests.pl" "$mb" <"$work/sources" | sort >"$work/fns.base"
+perl "$script_dir/list-tests.pl" "$head" <"$work/sources" | sort >"$work/fns.head"
+for side in base head; do
+    grep '^test' "$work/fns.$side" >"$work/tests.$side" || true
+    cut -f 3 "$work/tests.$side" | sort >"$work/names.$side"
+done
+comm -13 "$work/tests.base" "$work/tests.head" | cut -f 2,3 >"$work/tests.added"   # FILE<TAB>LANG:NAME
+comm -23 "$work/tests.base" "$work/tests.head" | cut -f 3 | sort -u >"$work/names.removed"
+comm -23 "$work/names.base" "$work/names.head" | sort -u >"$work/names.lost"       # fewer at the head, in all changed files together
+comm -13 "$work/names.base" "$work/names.head" | sort -u >"$work/names.new"
 
 has() { grep -qE "$1" "$work/files"; }
 results="$work/results"
@@ -157,16 +188,20 @@ ci_url() {
     jq -r --arg n "$1" '[.[] | select(.name == $n)] | first // empty | .detailsUrl // .targetUrl // empty' "$checks_file"
 }
 # Every check run (or commit status) on the head, one per line: "STATE<TAB>name<TAB>url",
-# STATE one of SUCCESS, PENDING, FAILED or SKIPPED.
+# STATE one of SUCCESS, PENDING, FAILED, SKIPPED, NOSTEPS (ended without running
+# a step: no runner took the job) or UNREAD (cancelled, steps not known).
 ci_all() {
     [ -n "$checks_file" ] || return 0
     jq -r '.[]
         | (.name // .context // "?") as $n
+        | (.job.steps // null) as $steps
         | (if (.status // "COMPLETED") != "COMPLETED" then "PENDING"
            else ((.conclusion // .state // "") | ascii_upcase
                  | if . == "SUCCESS" then "SUCCESS"
                    elif . == "PENDING" or . == "EXPECTED" then "PENDING"
                    elif . == "" or . == "SKIPPED" or . == "NEUTRAL" then "SKIPPED"
+                   elif $steps == [] then "NOSTEPS"
+                   elif . == "CANCELLED" and $steps == null then "UNREAD"
                    else "FAILED" end) end) as $s
         | "\($s)\t\($n)\t\(.detailsUrl // .targetUrl // "")"' "$checks_file"
 }
@@ -202,24 +237,37 @@ fi
 
 # --- R2 Checks pass on the exact head ------------------------------------------
 
-# A failing CI job on the head fails the rule whatever the PR body claims.
+# A failing CI job on the head fails the rule whatever the PR body claims. A job
+# that ran no step says nothing about the code: it does not fail the rule, but a
+# reviewer decides, also when the body cites a local run (#1524).
 ci_all >"$work/ci"
 ci_failed=$(awk -F '\t' '$1 == "FAILED" { print $2 ": " $3 }' "$work/ci")
 ci_pending=$(awk -F '\t' '$1 == "PENDING" { printf " %s", $2 }' "$work/ci")
+ci_no_result=$(awk -F '\t' '
+    $1 == "NOSTEPS" { print "no result, ran no step (no runner): " $2 ": " $3 }
+    $1 == "UNREAD" { print "no result, cancelled and its steps could not be read: " $2 ": " $3 }
+' "$work/ci")
 if [ -n "$ci_failed" ]; then
     emit R2 "Checks pass on head" fail "CI failed at $short:
-$ci_failed"
+$ci_failed
+$ci_no_result"
 elif [ "$run_checks" = 1 ]; then
     if just check >"$work/r2.log" 2>&1; then
-        emit R2 "Checks pass on head" pass "just check: exit 0 at $short"
+        emit R2 "Checks pass on head" pass "just check: exit 0 at $short
+$ci_no_result"
     else
         emit R2 "Checks pass on head" fail "just check: exit nonzero at $short
 $(tail -n 5 "$work/r2.log")"
     fi
+elif [ -n "$ci_no_result" ]; then
+    if [ "$local_check" = 1 ]; then cited="PR body cites just check at $short; confirm it"
+    else cited="no local run cited at $short: run just check there, or rerun the jobs"; fi
+    emit R2 "Checks pass on head" review "$ci_no_result
+$cited"
 elif [ "$local_check" = 1 ]; then
     emit R2 "Checks pass on head" pass "PR body cites just check at $short"
 else
-    if ! has '\.rs$|Cargo\.(toml|lock)$|^scripts/|^\.cargo/'; then
+    if ! has '\.rs$|Cargo\.(toml|lock)$|^scripts/|^\.cargo/|^\.config/|^tools/|^[Jj]ust[Ff]ile$|^rust-toolchain\.toml$'; then
         emit R2 "Checks pass on head" na "no change the checks cover"
     elif [ -n "$ci_pending" ]; then
         emit R2 "Checks pass on head" review "CI still running at $short:$ci_pending"
@@ -239,17 +287,8 @@ if [ -z "$engine" ]; then
 elif has '^crates/ferros-tests/.*\.rs$'; then
     # Name the tests the PR adds, so a reviewer sees which one covers the
     # engine change; a test file with no new #[test] fn is listed as edited.
-    awk '
-        /^\+\+\+ / { file = substr($0, 7); pending = 0; next }
-        file !~ /^crates\/ferros-tests\// { next }
-        /^\+[ \t]*#\[test\]/ { pending = 1; next }
-        /^\+[ \t]*#\[/ { next }
-        /^\+[ \t]*(pub[^ ]* )?(async )?fn [A-Za-z_0-9]+/ {
-            if (pending) { name = $0; sub(/.*fn /, "", name); sub(/[^A-Za-z_0-9].*/, "", name); print file "\t" name }
-            pending = 0; next
-        }
-        { pending = 0 }
-    ' "$work/rs.diff" >"$work/r3.added"
+    awk -F '\t' -v OFS='\t' '$1 ~ /^crates\/ferros-tests\// { sub(/^[a-z]*:/, "", $2); print $1, $2 }' \
+        "$work/tests.added" >"$work/r3.added"
     : >"$work/r3"
     if [ -s "$work/r3.added" ]; then
         echo "new tests:" >>"$work/r3"
@@ -289,32 +328,39 @@ fi
 
 # --- R5 No dropped tests ----------------------------------------------------------
 
-# Test functions whose #[test] line and fn line were both removed.
-awk '
-    /^-[ \t]*#\[test\]/ { pending = 1; next }
-    /^-[ \t]*#\[/ { next }
-    /^-[ \t]*(pub[^ ]* )?(async )?fn [A-Za-z_0-9]+/ {
-        if (pending) { sub(/.*fn /, ""); sub(/[^A-Za-z_0-9].*/, ""); print }
-        pending = 0; next
-    }
-    { pending = 0 }
-' "$work/rs.diff" | sort -u >"$work/removed"
+# A name with fewer tests at the head than at the merge base, counted over all
+# changed files, was dropped; one that only changed file was moved. A test in an
+# unchanged file with the same name is another test. If the function is still
+# there but is no longer seen as a test, a reviewer decides.
 : >"$work/r5"
+: >"$work/r5.unsure"
+count() { awk -F '\t' -v k="$2" -v n="$3" '$1 == k && $3 == n { c++ } END { print c + 0 }' "$work/fns.$1"; }
 while read -r name; do
-    [ -n "$name" ] || continue
-    if ! git grep -qE "fn $name([^A-Za-z0-9_]|$)" "$head" -- '*.rs'; then echo "test fn $name removed and not found at $short" >>"$work/r5"; fi
-done <"$work/removed"
+    if [ "$(count head fn "$name")" -gt "$(count base fn "$name")" ]; then
+        echo "fn ${name#*:} is no longer marked as a test at $short" >>"$work/r5.unsure"
+    else
+        echo "test fn ${name#*:} removed and not found at $short: $(awk -F '\t' -v n="$name" '$3 == n { printf "%s%s", sep, $2; sep = ", " }' "$work/tests.base")" >>"$work/r5"
+    fi
+done <"$work/names.lost"
+if [ "$(count base odd rust:-)" -gt "$(count head odd rust:-)" ]; then
+    echo "a #[test] whose function name the script cannot read (a macro?) was removed" >>"$work/r5.unsure"
+fi
 if [ -s "$work/r5" ]; then
-    emit R5 "No dropped tests" fail "$(cat "$work/r5")"
-elif [ -s "$work/removed" ]; then
-    emit R5 "No dropped tests" pass "removed tests still exist at $short (moved): $(tr '\n' ' ' <"$work/removed")"
+    emit R5 "No dropped tests" fail "$(cat "$work/r5" "$work/r5.unsure")"
+elif [ -s "$work/r5.unsure" ]; then
+    emit R5 "No dropped tests" review "$(cat "$work/r5.unsure")"
+elif [ -s "$work/names.removed" ]; then
+    emit R5 "No dropped tests" pass "removed tests still exist at $short (moved): $(awk '
+        NR <= 20 { sub(/^[a-z]*:/, ""); printf "%s ", $0 }
+        END { if (NR > 20) printf "and %d more", NR - 20 }' "$work/names.removed")"
 else
     emit R5 "No dropped tests" na "no test function removed"
 fi
 
 # --- R6 Fail-then-pass evidence ----------------------------------------------------
 
-tests=$(grep -E '^crates/ferros-tests/|/tests/|tests\.rs$' "$work/files" || true)
+# Changed test files, or a test added anywhere (a unit test inside a source file).
+tests=$(grep -E '^crates/ferros-tests/|/tests/|tests\.rs$|^tools/ferros-dev/Tests/' "$work/files" || cat "$work/names.new")
 # Failing-before evidence in the body: the non-blank lines under a "Failing
 # before" or "Fail-then-pass" heading (an empty template section is not
 # evidence), else a non-heading line that names a `just mutants` run, states

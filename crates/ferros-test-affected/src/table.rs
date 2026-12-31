@@ -156,6 +156,7 @@ fn beside_the_code(path: &str) -> Option<Row>
             "scripts/value-fixtures.sh",
             "scripts/values-watch.sh",
             "scripts/score-pr.sh",
+            "scripts/list-tests.pl",
             "scripts/changelog.sh",
             "scripts/docs-drift.sh",
         ])

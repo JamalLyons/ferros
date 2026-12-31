@@ -29,7 +29,7 @@ The script returns `review` where it cannot decide. Decide each one from the PR 
 - **R1/R2 no evidence**: look for a CI run on the head SHA (`gh pr checks <PR>`). With none, leave the rule `review` and ask for `just check` on the head. Never mark it pass on trust.
 - **R2 a job ran no step**: GitHub had no runner, so CI says nothing about that job. Pass only on your own `just check` on the head SHA, or on a rerun of the named jobs that passed. The body's claim alone does not decide it.
 - **R3 "no engine change"**: pass only when the engine diff changes no behavior (comments, docs, renames, visibility for tests).
-- **R5 no longer marked as a test**: pass only if the function still runs as a test (another test attribute); otherwise fail.
+- **R5**: a function no longer marked as a test passes only if it still runs as a test (another test attribute). A file whose `mod` line was removed passes only if it is still built some other way, or holds no tests. If the tests could not be listed, fix the cause and score again, or compare the removed tests in the diff by hand.
 - **R6 no failing-before evidence**: pass if a test in the diff would fail without the change because its assertion targets the new behavior directly. Name the test and the assertion. A test that would also pass on the base (a stress loop, a smoke test) fails the rule.
 - **R8 outside owned paths**: pass each file that is a small fix tied to the change (a doc line, a test helper, a module registration); fail a file that adds unrelated behavior.
 - **R9 front-end change without docs**: run `just docs-drift`, read the README, `--help` text, `docs/` and website pages that describe the changed command or protocol, and fail on a claim the diff made false.

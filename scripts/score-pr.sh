@@ -55,7 +55,6 @@ while [ $# -gt 0 ]; do
 done
 
 command -v jq >/dev/null 2>&1 || { echo "score-pr: jq not found: brew install jq" >&2; exit 64; }
-command -v perl >/dev/null 2>&1 || { echo "score-pr: perl not found" >&2; exit 64; }
 cd "$repo"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/score-pr.XXXXXXXX")
@@ -131,9 +130,18 @@ git diff -U0 "$mb" "$head" -- '*.rs' >"$work/rs.diff"
 # R5 and R6 compare these lists: a diff does not say which #[test] belongs to
 # which fn, because git may keep a neighbour's #[test] line as context (#1558).
 git -c core.quotePath=false diff --name-only --no-renames "$mb" "$head" -- '*.rs' 'tools/ferros-dev/Tests/*.swift' >"$work/sources"
-perl "$script_dir/list-tests.pl" "$mb" <"$work/sources" | sort >"$work/fns.base"
-perl "$script_dir/list-tests.pl" "$head" <"$work/sources" | sort >"$work/fns.head"
+# If a list cannot be made, all are left empty and $unlisted says why: an empty
+# list then means "not known", never "no tests".
+unlisted=""
 for side in base head; do
+    rev=$mb
+    [ "$side" = base ] || rev=$head
+    perl "$script_dir/list-tests.pl" "$rev" <"$work/sources" >"$work/fns.raw" 2>"$work/fns.err" \
+        || unlisted="could not list the tests at $(printf %.7s "$rev"): scripts/list-tests.pl failed: $(tail -n 1 "$work/fns.err")"
+    sort "$work/fns.raw" >"$work/fns.$side"
+done
+for side in base head; do
+    [ -z "$unlisted" ] || : >"$work/fns.$side"
     grep '^test' "$work/fns.$side" >"$work/tests.$side" || true
     cut -f 3 "$work/tests.$side" | sort >"$work/names.$side"
 done
@@ -290,12 +298,15 @@ elif has '^crates/ferros-tests/.*\.rs$'; then
     awk -F '\t' -v OFS='\t' '$1 ~ /^crates\/ferros-tests\// { sub(/^[a-z]*:/, "", $2); print $1, $2 }' \
         "$work/tests.added" >"$work/r3.added"
     : >"$work/r3"
-    if [ -s "$work/r3.added" ]; then
+    if [ -n "$unlisted" ]; then
+        printf '%s\nchanged test files:\n' "$unlisted" >>"$work/r3"
+    elif [ -s "$work/r3.added" ]; then
         echo "new tests:" >>"$work/r3"
         awk -F '\t' '{ print "  " $1 ": " $2 }' "$work/r3.added" >>"$work/r3"
     fi
     grep -E '^crates/ferros-tests/.*\.rs$' "$work/files" | while read -r f; do
-        awk -F '\t' -v f="$f" '$1 == f { found = 1 } END { exit !found }' "$work/r3.added" || echo "edited, no new test: $f"
+        awk -F '\t' -v f="$f" '$1 == f { found = 1 } END { exit !found }' "$work/r3.added" \
+            || if [ -n "$unlisted" ]; then echo "  $f"; else echo "edited, no new test: $f"; fi
     done >>"$work/r3"
     emit R3 "Engine change has an integration test" pass "$(cat "$work/r3")"
 elif grep -qi 'no engine change' "$body"; then
@@ -329,7 +340,7 @@ fi
 # --- R5 No dropped tests ----------------------------------------------------------
 
 # A name with fewer tests at the head than at the merge base, counted over all
-# changed files, was dropped; one that only changed file was moved. A test in an
+# changed files, was dropped; one that only changed file is taken as moved. A test in an
 # unchanged file with the same name is another test. If the function is still
 # there but is no longer seen as a test, a reviewer decides.
 : >"$work/r5"
@@ -345,14 +356,36 @@ done <"$work/names.lost"
 if [ "$(count base odd rust:-)" -gt "$(count head odd rust:-)" ]; then
     echo "a #[test] whose function name the script cannot read (a macro?) was removed" >>"$work/r5.unsure"
 fi
-if [ -s "$work/r5" ]; then
+# A file whose `mod name;` is gone but that still exists: its tests no longer run.
+# mod_files SIDE: the files the modules can be in, next to the declaring file or
+# in the directory named after it.
+mod_files() {
+    awk -F '\t' '$1 == "mod" {
+        name = $3; sub(/^rust:/, "", name)
+        dir = $2; sub(/[^\/]*$/, "", dir)
+        stem = $2; sub(/\.rs$/, "", stem)
+        print dir name ".rs"; print dir name "/mod.rs"
+        print stem "/" name ".rs"; print stem "/" name "/mod.rs"
+    }' "$work/fns.$1" | sort -u
+}
+mod_files base >"$work/mods.base"
+mod_files head >"$work/mods.head"
+git -c core.quotePath=false ls-tree -r --name-only --full-tree "$head" >"$work/tree"
+sort "$work/tree" -o "$work/tree"
+comm -23 "$work/mods.base" "$work/mods.head" | comm -12 - "$work/tree" \
+    | sed 's/^/its mod line was removed but the file is still there, so its tests may no longer run: /' >>"$work/r5.unsure"
+if [ -n "$unlisted" ]; then
+    emit R5 "No dropped tests" review "$unlisted"
+elif [ -s "$work/r5" ]; then
     emit R5 "No dropped tests" fail "$(cat "$work/r5" "$work/r5.unsure")"
 elif [ -s "$work/r5.unsure" ]; then
     emit R5 "No dropped tests" review "$(cat "$work/r5.unsure")"
 elif [ -s "$work/names.removed" ]; then
-    emit R5 "No dropped tests" pass "removed tests still exist at $short (moved): $(awk '
-        NR <= 20 { sub(/^[a-z]*:/, ""); printf "%s ", $0 }
-        END { if (NR > 20) printf "and %d more", NR - 20 }' "$work/names.removed")"
+    emit R5 "No dropped tests" pass "removed tests still exist at $short (moved; the same name does not prove the same test):
+$(comm -23 "$work/tests.base" "$work/tests.head" | cut -f 2,3 | awk -F '\t' '
+        NR == FNR { to[$2] = to[$2] " " $1; next }
+        ++n <= 20 { name = $2; sub(/^[a-z]*:/, "", name); print name ": " $1 " ->" to[$2] }
+        END { if (n > 20) print "and " n - 20 " more" }' "$work/tests.added" -)"
 else
     emit R5 "No dropped tests" na "no test function removed"
 fi
@@ -361,6 +394,8 @@ fi
 
 # Changed test files, or a test added anywhere (a unit test inside a source file).
 tests=$(grep -E '^crates/ferros-tests/|/tests/|tests\.rs$|^tools/ferros-dev/Tests/' "$work/files" || cat "$work/names.new")
+# Without the lists, a changed source file may hold a new test.
+if [ -n "$unlisted" ] && [ -s "$work/sources" ]; then tests="$tests $unlisted"; fi
 # Failing-before evidence in the body: the non-blank lines under a "Failing
 # before" or "Fail-then-pass" heading (an empty template section is not
 # evidence), else a non-heading line that names a `just mutants` run, states

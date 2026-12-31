@@ -640,6 +640,88 @@ pr_view CANCELLED
 score_pr
 expect pr-jobs-unreadable R2 review
 
+# --- PR 1562 review: a test list that cannot be made is not "no test removed" ---------
+# The scorer without list-tests.pl, and a perl that fails, always or for one revision.
+new_repo r5-no-list
+printf '#[test]\nfn keeps_working() {}\n' >$area_file
+commit_head
+real_scorer=$scorer
+mkdir -p "$work/alone" "$work/perl"
+cp "$real_scorer" "$work/alone/score-pr.sh"
+scorer="$work/alone/score-pr.sh"
+score 'Closes #1.'
+expect r5-lister-missing R5 review
+expect_evidence r5-lister-missing R5 'could not list the tests at .*list-tests\.pl'
+scorer=$real_scorer
+cat >"$work/perl/perl" <<'PERL'
+#!/bin/sh
+case "$2" in $FAIL_REV) echo "broken perl" >&2; exit 1 ;; esac
+exec "$REAL_PERL" "$@"
+PERL
+chmod +x "$work/perl/perl"
+REAL_PERL=$(command -v perl)
+real_path=$PATH
+export REAL_PERL FAIL_REV
+PATH="$work/perl:$PATH"
+for FAIL_REV in '*' "$base" "$head"; do
+    score 'Closes #1.'
+    expect "r5-perl-fails-at-$(printf %.7s "$FAIL_REV")" R5 review
+    expect_evidence "r5-perl-fails-at-$(printf %.7s "$FAIL_REV")" R5 'broken perl$'
+done
+# R6 must not read the empty list as "no test change", nor R3 as "no new test".
+FAIL_REV='*'
+new_repo r6-no-list
+printf 'fn main() {}\n\n#[test]\nfn new_unit_test() {}\n' >crates/ferros/src/main.rs
+commit_head
+score 'Closes #1.'
+expect r6-perl-fails R6 review
+new_repo r3-no-list
+printf 'pub fn engine() { let _ = 9; }\n' >crates/ferros-core/src/lib.rs
+printf '#[test]\nfn added() {}\n' >>$area_file
+commit_head
+score "$good_body"
+expect_evidence r3-perl-fails R3 '^could not list the tests'
+PATH=$real_path
+
+# --- PR 1562 review: a removed mod line drops the file's tests ------------------------
+new_repo r5-mod
+native=crates/ferros-tests/tests/native
+printf 'mod area;\nmod gone;\nmod parent;\n' >$native/main.rs
+printf '#[test]\nfn in_gone() {}\n' >$native/gone.rs
+printf 'mod child;\n' >$native/parent.rs
+mkdir -p $native/parent
+printf '#[test]\nfn in_child() {}\n' >$native/parent/child.rs
+commit_head
+base=$head
+printf '// mod area;\nmod gone;\nmod parent;\n' >$native/main.rs
+commit_head
+score "$good_body"
+expect r5-mod-removed R5 review
+expect_evidence r5-mod-removed R5 'mod line was removed .*: crates/ferros-tests/tests/native/area\.rs$'
+base=$head
+: >$native/parent.rs
+commit_head
+score "$good_body"
+expect_evidence r5-child-mod-removed R5 'mod line was removed .*: .*/parent/child\.rs$'
+git checkout -q "$base"
+# The file goes with its mod line, or the declaring file moves: nothing to confirm.
+printf 'mod parent;\n' >$native/main.rs
+git rm -q $native/gone.rs
+printf '#[test]\nfn in_gone() {}\n' >>$area_file
+git mv $native/parent.rs $native/parent/mod.rs
+commit_head
+score "$good_body"
+expect r5-mod-and-file-moved R5 pass
+expect_evidence r5-mod-and-file-moved R5 '^in_gone: .*/gone\.rs -> .*/area\.rs$'
+
+# --- PR 1562 review: a non-ASCII char literal does not hide what follows ---------------
+area r5-char "macro_rules! m { (\$(\$t:tt)*) => {} }\nm!('é','\"');\n\n$three_tests\nconst Q: &str = \"q\";\n"
+base=$head
+printf '%b' "m!('é','\"');\n\n#[test]\nfn first() {}\n\nconst Q: &str = \"q\";\n" >$area_file
+commit_head
+score "$good_body"
+expect r5-after-non-ascii-char R5 fail
+
 echo
 echo "$((cases - failures))/$cases passed"
 [ "$failures" = 0 ]

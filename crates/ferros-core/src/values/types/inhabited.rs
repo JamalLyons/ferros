@@ -39,22 +39,12 @@ impl TypeTable
     /// and when it cannot be told.
     pub(in crate::values) fn is_uninhabited(&self, id: TypeId) -> bool
     {
-        let known = |table: &Self| {
-            table
-                .uninhabited
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&id)
-                .copied()
-        };
-        if let Some(known) = known(self) {
+        let cache = || self.uninhabited.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&known) = cache().get(&id) {
             return known;
         }
         let found = self.search(id, 0, &mut HashMap::new());
-        self.uninhabited
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, found);
+        cache().insert(id, found);
         found
     }
 

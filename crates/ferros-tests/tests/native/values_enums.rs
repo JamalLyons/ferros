@@ -117,7 +117,7 @@ fn invalid_tags_report_the_raw_discriminant()
 /// has no discriminant. It reads as its `Err`, in that argument and behind a reference.
 fn residuals_show_their_error(opt_level: &'static str)
 {
-    const LOOK: [(&str, &str); 8] = [
+    const LOOK: &[(&str, &str)] = &[
         ("*code", "Err(Code(7))"),
         ("code.0", "Code(7)"),
         ("*text", r#"Err(Text("no such file"))"#),
@@ -132,7 +132,7 @@ fn residuals_show_their_error(opt_level: &'static str)
         let program = Residual::build(t, opt_level);
         let (file, line) = program.location("look");
         let break_look = format!("break {file}:{line}");
-        let prints = LOOK.map(|(path, _)| format!("print {path}"));
+        let prints: Vec<_> = LOOK.iter().map(|(path, _)| format!("print {path}")).collect();
         let mut commands = vec![
             "break core::result::Result::from_residual",
             &break_look,
@@ -147,16 +147,22 @@ fn residuals_show_their_error(opt_level: &'static str)
         commands.push("quit");
         let run = transcript::launch_batch(&t.tag(), &program.fixture, &[], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
-        // At level 2 the debug information can leave out a part of the larger error.
-        let large = (opt_level != "2").then_some(("residual", "Err(Code(7))"));
-        let arguments = [("residual", "Err(5)"), ("residual.0", "5")].into_iter().chain(large);
-        for (path, value) in arguments.chain(LOOK) {
+        let show = |path: &str, value: &str| {
             let (start, end) = (format!("{path}: "), format!(" = {value}"));
             let shown = run
                 .stdout
                 .lines()
                 .any(|line| line.starts_with(&start) && line.ends_with(&end));
-            assert!(shown, "-O{opt_level}: no `{path}` = {value}:\n{}", run.stdout);
+            assert!(shown, "no `{path}` = {value}:\n{}", run.stdout);
+        };
+        show("residual", "Err(5)");
+        show("residual.0", "5");
+        // At level 2 the debug information can leave out a part of the larger error.
+        if opt_level != "2" {
+            show("residual", "Err(Code(7))");
+        }
+        for &(path, value) in LOOK {
+            show(path, value);
         }
     });
 }

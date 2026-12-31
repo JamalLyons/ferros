@@ -10,7 +10,7 @@ Each version's section has a title, a summary of its biggest changes and highlig
 
 Pending entries live as fragments in [`changelog.d/`](changelog.d/README.md) until the next release merges them here. `just changelog preview` prints them.
 
-## [0.1.0] - 2026-12-30 - The first release that is not a beta
+## [0.1.0] - 2026-12-31 - Early first release
 
 Ferros is a debugger for Rust programs on Macs with Apple Silicon: breakpoints, stepping, readable Rust values and Tokio tasks, from a terminal UI, an editor or a coding agent. 0.1.0 is its first release that is not a beta. It is still a young debugger. What is new is that you can read what to expect from it: [What v0.1 promises](https://ferros.jamallyons.com/docs/contract/) lists each promise with a test that could prove it false and the exceptions we know of, and [Known issues](https://ferros.jamallyons.com/docs/known-issues/) lists what 0.1 leaves out or can get wrong.
 

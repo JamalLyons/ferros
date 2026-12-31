@@ -371,7 +371,7 @@ fn option_payload<'a>(value: ValueView<'a>, types: &TypeTable, endian: RunTimeEn
         .as_ref()
         .and_then(|discriminant| value.member(discriminant, types))
         .map(|tag| tag.bytes);
-    let variant = variant_for_tag(layout, tag, endian).ok()?;
+    let variant = variant_for_tag(layout, tag, types, endian).ok()?;
     match variant.name.as_deref()? {
         "None" => Some(None),
         "Some" => {

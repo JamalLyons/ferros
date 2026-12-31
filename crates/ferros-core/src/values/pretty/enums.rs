@@ -102,7 +102,7 @@ impl fmt::Display for VariantError
 }
 
 /// The variant `value`, an enum with `layout`, holds: the one its discriminant (an explicit
-/// tag or a niche) selects, or the only variant of an enum without a discriminant.
+/// tag or a niche) selects, or the only possible variant of an enum without a discriminant.
 pub(super) fn active_variant<'l>(
     value: ValueView<'_>,
     layout: &'l RustEnum,
@@ -115,15 +115,20 @@ pub(super) fn active_variant<'l>(
         .as_ref()
         .and_then(|discriminant| value.member(discriminant, types))
         .map(|tag| tag.bytes);
-    variant_for_tag(layout, tag, endian)
+    variant_for_tag(layout, tag, types, endian)
 }
 
 /// The variant `tag`, the bytes of `layout.discriminant`, selects, for a caller that read
 /// only those bytes. `tag` is ignored, and may be `None`, when the enum has no
 /// discriminant; `None` for an enum with one is unreadable.
+///
+/// An enum without a discriminant is in the one variant that can hold a value. That is known
+/// when `types` proves that every other variant has a field without a possible value, such as
+/// the `Ok` of a `Result<Infallible, E>`. When two variants could hold one, none is chosen.
 pub(in crate::values) fn variant_for_tag<'l>(
     layout: &'l RustEnum,
     tag: Option<&[u8]>,
+    types: &TypeTable,
     endian: RunTimeEndian,
 ) -> Result<&'l Variant, VariantError>
 {
@@ -131,11 +136,32 @@ pub(in crate::values) fn variant_for_tag<'l>(
         let raw = tag
             .and_then(|tag| unsigned(tag, endian))
             .ok_or(VariantError::Unreadable("enum discriminant layout or bytes unknown"))?;
-        return layout.variant_for(raw).ok_or(VariantError::Unknown(raw));
+        let variant = layout.variant_for(raw).ok_or(VariantError::Unknown(raw))?;
+        // rustc numbers an impossible variant of a niche-encoded enum too, and its number can
+        // be a value of the default variant: `A`'s is 0, `false`, in
+        // `enum E { A(Infallible), B(bool), C, D }`.
+        let default = layout
+            .variants
+            .iter()
+            .find(|variant| variant.discriminant == Discriminant::Default);
+        return Ok(match default {
+            Some(default) if !std::ptr::eq(default, variant) && types.is_impossible_variant(variant) => default,
+            _ => variant,
+        });
     }
-    match layout.variants.as_slice() {
-        [variant] if variant.discriminant == Discriminant::Default => Ok(variant),
-        _ => Err(VariantError::Unreadable("enum has no readable discriminant")),
+    // A variant with a tag belongs to a discriminant that could not be read.
+    if layout
+        .variants
+        .iter()
+        .any(|variant| variant.discriminant != Discriminant::Default)
+    {
+        return Err(VariantError::Unreadable("enum has no readable discriminant"));
+    }
+    let mut possible = layout.variants.iter().filter(|variant| !types.is_impossible_variant(variant));
+    match (possible.next(), possible.next()) {
+        (Some(variant), None) => Ok(variant),
+        (Some(_), Some(_)) => Err(VariantError::Unreadable("enum has no readable discriminant")),
+        (None, _) => Err(VariantError::Unreadable("enum has no variant that can hold a value")),
     }
 }
 
@@ -235,4 +261,181 @@ fn format_variant(
 fn unknown_variant(raw: u128) -> String
 {
     format!("<unknown variant: {raw:#x}>")
+}
+
+#[cfg(test)]
+mod tests
+{
+    use gimli::constants::*;
+    use gimli::write::{AttributeValue as W, UnitEntryId};
+
+    use super::*;
+    use crate::error::DebuggerError;
+    use crate::values::format::FormatOptions;
+    use crate::values::types::test_dwarf::{Builder, base, member, name};
+
+    /// A variant: its name, its tag if it has one, and the type of its field.
+    type Row<'a> = (&'a str, Option<u8>, Option<UnitEntryId>);
+
+    /// The enum `text` as rustc describes it: a payload struct for each variant, and the tag, a
+    /// `u8` at offset 0, when `tag` gives its type.
+    fn add_enum(b: &mut Builder, text: &str, size: u8, tag: Option<UnitEntryId>, variants: &[Row<'_>]) -> UnitEntryId
+    {
+        let root = b.root();
+        let sized = |text| [name(text), (DW_AT_byte_size, W::Data1(size))];
+        let id = b.add(root, DW_TAG_structure_type, &sized(text));
+        let part = b.add(id, DW_TAG_variant_part, &[]);
+        if let Some(tag) = tag {
+            let tag = member(b, part, None, tag, 0);
+            b.set(part, DW_AT_discr, W::UnitRef(tag));
+        }
+        for &(text, value, field) in variants {
+            let payload = b.add(id, DW_TAG_structure_type, &sized(text));
+            if let Some(field) = field {
+                member(b, payload, Some("__0"), field, 0);
+            }
+            let value = value.map(|value| (DW_AT_discr_value, W::Data1(value)));
+            let variant = b.add(part, DW_TAG_variant, value.as_slice());
+            member(b, variant, Some(text), payload, 0);
+        }
+        id
+    }
+
+    fn show(types: &TypeTable, ty: &str, bytes: &[u8]) -> String
+    {
+        let mut read = |address, _| Err(DebuggerError::InvalidArgument(format!("no memory at {address}")));
+        let mut formatter = ValueFormatter::reading(types, RunTimeEndian::Little, FormatOptions::default(), &mut read);
+        let ty = types.type_named(ty).expect(ty);
+        formatter.format(ValueView {
+            ty,
+            bytes,
+            address: None,
+        })
+    }
+
+    const NO_DISCRIMINANT: &str = "<unavailable: enum has no readable discriminant>";
+    const NO_VALUE: &str = "<unavailable: enum has no variant that can hold a value>";
+
+    #[test]
+    fn an_enum_without_a_discriminant_is_in_its_only_possible_variant()
+    {
+        let mut b = Builder::new();
+        let int = base(&mut b, "u8", 1, DW_ATE_unsigned);
+        // What `Infallible` is before Rust 1.100, and since.
+        let void = add_enum(&mut b, "Infallible", 0, None, &[]);
+        let never = base(&mut b, "!", 0, DW_ATE_unsigned);
+        let fail = add_enum(
+            &mut b,
+            "Fail",
+            1,
+            Some(int),
+            &[("Io", Some(0), None), ("Gone", Some(1), None)],
+        );
+        for (suffix, none) in [("Infallible", void), ("!", never)] {
+            let mut result = |text: String, size, ok, err| {
+                add_enum(&mut b, &text, size, None, &[("Ok", None, Some(ok)), ("Err", None, Some(err))]);
+            };
+            result(format!("Residual<{suffix}, u8>"), 1, none, int);
+            result(format!("Residual<{suffix}, Fail>"), 1, none, fail);
+            result(format!("Residual<u8, {suffix}>"), 1, int, none);
+            result(format!("Residual<{suffix}, {suffix}>"), 0, none, none);
+            add_enum(
+                &mut b,
+                &format!("Maybe<{suffix}>"),
+                0,
+                None,
+                &[("None", None, None), ("Some", None, Some(none))],
+            );
+        }
+        add_enum(&mut b, "Single", 1, None, &[("Only", None, Some(int))]);
+        let types = b.table();
+
+        for none in ["Infallible", "!"] {
+            assert_eq!(show(&types, &format!("Residual<{none}, u8>"), &[7]), "Err(7)");
+            assert_eq!(show(&types, &format!("Residual<{none}, Fail>"), &[1]), "Err(Gone)");
+            assert_eq!(show(&types, &format!("Residual<u8, {none}>"), &[8]), "Ok(8)");
+            assert_eq!(show(&types, &format!("Residual<{none}, {none}>"), &[]), NO_VALUE);
+            assert_eq!(show(&types, &format!("Maybe<{none}>"), &[]), "None");
+        }
+        assert_eq!(show(&types, "Single", &[9]), "Only(9)");
+        assert_eq!(show(&types, "Infallible", &[]), NO_VALUE);
+    }
+
+    #[test]
+    fn an_enum_without_a_discriminant_is_unavailable_when_two_variants_are_possible()
+    {
+        let mut b = Builder::new();
+        let int = base(&mut b, "u8", 1, DW_ATE_unsigned);
+        let never = base(&mut b, "!", 0, DW_ATE_unsigned);
+        // Named as an uninhabited type is, but its debug info does not say so.
+        let root = b.root();
+        let opaque = b.add(
+            root,
+            DW_TAG_structure_type,
+            &[name("Infallible"), (DW_AT_declaration, W::Flag(true))],
+        );
+        let row = |text, field| (text, None, Some(field));
+        add_enum(&mut b, "Both", 1, None, &[row("A", int), row("B", int)]);
+        add_enum(&mut b, "Units", 0, None, &[("A", None, None), ("B", None, None)]);
+        add_enum(&mut b, "Three", 1, None, &[row("A", never), row("B", int), row("C", int)]);
+        add_enum(&mut b, "Opaque", 1, None, &[row("A", opaque), row("B", int)]);
+        // Tags without the discriminant they are values of.
+        add_enum(
+            &mut b,
+            "Lost",
+            1,
+            None,
+            &[("A", Some(0), Some(never)), ("B", None, Some(int))],
+        );
+        add_enum(&mut b, "Alone", 1, None, &[("A", Some(0), Some(int))]);
+        let types = b.table();
+
+        for (ty, bytes) in [
+            ("Both", &[1][..]),
+            ("Units", &[]),
+            ("Three", &[1]),
+            ("Opaque", &[1]),
+            ("Lost", &[1]),
+            ("Alone", &[1]),
+        ] {
+            assert_eq!(show(&types, ty, bytes), NO_DISCRIMINANT, "{ty}");
+        }
+    }
+
+    #[test]
+    fn a_tag_never_selects_an_impossible_variant_over_the_default_one()
+    {
+        let mut b = Builder::new();
+        let int = base(&mut b, "u8", 1, DW_ATE_unsigned);
+        let never = base(&mut b, "!", 0, DW_ATE_unsigned);
+        // What rustc writes for `enum { A(Infallible), B(bool), C, D }`: `A`'s tag is a value of
+        // `B`.
+        let niche = [
+            ("A", Some(0), Some(never)),
+            ("B", None, Some(int)),
+            ("C", Some(2), None),
+            ("D", Some(3), None),
+        ];
+        add_enum(&mut b, "Niche", 1, Some(int), &niche);
+        // Without a default variant the tag is all there is.
+        add_enum(
+            &mut b,
+            "Tagged",
+            1,
+            Some(int),
+            &[("A", Some(0), Some(never)), ("C", Some(1), None)],
+        );
+        let types = b.table();
+
+        for (byte, expected) in [(0, "B(0)"), (1, "B(1)"), (2, "C"), (3, "D")] {
+            assert_eq!(show(&types, "Niche", &[byte]), expected);
+        }
+        assert!(
+            show(&types, "Tagged", &[0]).starts_with("A("),
+            "{}",
+            show(&types, "Tagged", &[0])
+        );
+        assert_eq!(show(&types, "Tagged", &[1]), "C");
+        assert_eq!(show(&types, "Tagged", &[2]), "<unknown variant: 0x2>");
+    }
 }

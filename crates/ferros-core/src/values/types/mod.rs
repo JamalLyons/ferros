@@ -35,6 +35,9 @@
 //! kept as [`DiscriminantRange`]s, which wrap like niche ranges do. Reading a value and
 //! deciding which variant it is are the formatter's job.
 //!
+//! Which types can have no value (`Infallible`), and so which variants an enum cannot be in, is
+//! worked out from the same entries (`inhabited`).
+//!
 //! Names are qualified by the namespaces and types that enclose the entry, joined with
 //! `::`. An array without a name is named `[T; N]` after its element, and an unnamed pointer
 //! `*mut T` after its pointee, so arrays read the way Rust writes them.
@@ -50,6 +53,7 @@
 mod definitions;
 mod display;
 mod dwarf;
+mod inhabited;
 mod mangled;
 mod methods;
 mod model;
@@ -76,6 +80,8 @@ pub use self::model::{
 pub use self::model::{
     BaseEncoding, DieOffset, Discriminant, Member, PointerKind, PointerType, RustEnum, Type, TypeId, TypeKind, Variant,
 };
+#[cfg(test)]
+pub(in crate::values) use self::resolve::tests as test_dwarf;
 use super::ImageValues;
 use super::release::RustRelease;
 use crate::symbols::lines::SkippedDebugInfo;
@@ -128,6 +134,8 @@ pub struct TypeTable
     /// Vtable type entries by link-time address of the vtable variable.
     vtables: HashMap<u64, Vec<usize>>,
     definitions: Mutex<definitions::Definitions>,
+    /// What [`is_uninhabited`](Self::is_uninhabited) found, by type.
+    uninhabited: Mutex<HashMap<TypeId, bool>>,
     skipped: Vec<SkippedDebugInfo>,
     arena: RwLock<Arena>,
 }

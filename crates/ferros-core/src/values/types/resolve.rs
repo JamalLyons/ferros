@@ -95,6 +95,7 @@ impl TypeTable
             arrays,
             vtables,
             definitions: Mutex::default(),
+            uninhabited: Mutex::default(),
             skipped,
             arena: RwLock::new(Arena::default()),
         }
@@ -654,7 +655,7 @@ impl TypeTable
 
 // ---- Tests ----
 #[cfg(test)]
-pub(super) mod tests
+pub(in crate::values) mod tests
 {
     use std::collections::HashMap;
 
@@ -666,31 +667,26 @@ pub(super) mod tests
     use crate::symbols::lines::synthetic::{ENCODING, TestDwarf};
 
     /// A unit under construction.
-    pub(in crate::values::types) struct Builder
+    pub(in crate::values) struct Builder
     {
         unit: write::Unit,
     }
 
     impl Builder
     {
-        pub(in crate::values::types) fn new() -> Self
+        pub(in crate::values) fn new() -> Self
         {
             Self {
                 unit: write::Unit::new(ENCODING, LineProgram::none()),
             }
         }
 
-        pub(in crate::values::types) fn root(&self) -> UnitEntryId
+        pub(in crate::values) fn root(&self) -> UnitEntryId
         {
             self.unit.root()
         }
 
-        pub(in crate::values::types) fn add(
-            &mut self,
-            parent: UnitEntryId,
-            tag: DwTag,
-            attributes: &[(DwAt, W)],
-        ) -> UnitEntryId
+        pub(in crate::values) fn add(&mut self, parent: UnitEntryId, tag: DwTag, attributes: &[(DwAt, W)]) -> UnitEntryId
         {
             let id = self.unit.add(parent, tag);
             for (name, value) in attributes {
@@ -699,12 +695,12 @@ pub(super) mod tests
             id
         }
 
-        pub(in crate::values::types) fn set(&mut self, id: UnitEntryId, name: DwAt, value: W)
+        pub(in crate::values) fn set(&mut self, id: UnitEntryId, name: DwAt, value: W)
         {
             self.unit.get_mut(id).set(name, value);
         }
 
-        pub(in crate::values::types) fn table(self) -> TypeTable
+        pub(in crate::values) fn table(self) -> TypeTable
         {
             let mut dwarf = write::Dwarf::new();
             dwarf.units.add(self.unit);
@@ -721,12 +717,12 @@ pub(super) mod tests
         }
     }
 
-    pub(in crate::values::types) fn name(text: &str) -> (DwAt, W)
+    pub(in crate::values) fn name(text: &str) -> (DwAt, W)
     {
         (constants::DW_AT_name, W::String(text.into()))
     }
 
-    pub(in crate::values::types) fn base(b: &mut Builder, text: &str, size: u8, encoding: gimli::DwAte) -> UnitEntryId
+    pub(in crate::values) fn base(b: &mut Builder, text: &str, size: u8, encoding: gimli::DwAte) -> UnitEntryId
     {
         let root = b.root();
         b.add(
@@ -740,7 +736,7 @@ pub(super) mod tests
         )
     }
 
-    pub(in crate::values::types) fn member(
+    pub(in crate::values) fn member(
         b: &mut Builder,
         parent: UnitEntryId,
         text: Option<&str>,

@@ -188,8 +188,9 @@ pub struct RustEnum
     /// Generic parameters of the enum, inherited from its payload structs if absent here.
     pub template_params: Vec<TemplateParam>,
     /// The member `DW_AT_discr` names, whose bits select the variant: an explicit tag, or
-    /// the niche of a niche-encoded enum. `None` for an enum with one variant, which needs
-    /// no discriminant.
+    /// the niche of a niche-encoded enum. `None` for an enum of which one variant at most can
+    /// hold a value, which needs no discriminant; it can have other variants, such as the `Ok`
+    /// of a `Result<Infallible, E>`.
     pub discriminant: Option<Member>,
     /// The variants, in DWARF order.
     pub variants: Vec<Variant>,
@@ -212,7 +213,8 @@ impl RustEnum
     }
 
     /// The variant a discriminant whose raw bits are `raw` selects: the first variant whose
-    /// values contain it, else the default variant.
+    /// values contain it, else the default variant. In a niche-encoded enum that can be a
+    /// variant no value can have (`A(Infallible)`), because rustc gives those a tag too.
     #[must_use]
     pub fn variant_for(&self, raw: u128) -> Option<&Variant>
     {

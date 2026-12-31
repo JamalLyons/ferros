@@ -71,6 +71,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `types/definitions.rs`: which definition a name means when several types share it (`sole_type_named`).
 - `types/methods.rs`: which type a method belongs to, from its own debug info (`self_type`), or from a function made for that type (`type_of_symbol`).
 - `types/mangled.rs`: what a mangled name proves: the type arguments of a function (`argument_for`), items declared in functions, and which crates are the standard library (`Library`).
+- `types/inhabited.rs`: which types can have no value (`is_uninhabited`), and so which variants an enum cannot be in (`is_impossible_variant`).
 - `types/dwarf.rs`: DWARF unit indexing, derived type metadata, and attribute helpers.
 - `format.rs`: text for `locals`, `print`, and `globals` (`ferros/src/repl/commands/`).
 - `tree.rs`: value-tree nodes and paged children.

@@ -42,7 +42,7 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 
 Cargo's progress and errors print on stderr first. Every `launch` flag works with both commands, and program arguments go after `--`. (`ferros launch` needs no `--`: everything after the program is its own.)
 
-When a project has several binaries or test binaries, the command stops with an error that lists the flag picking each one. There is one exception: if all the binaries come from one package that sets Cargo's `default-run`, `ferros run` launches that binary, as `cargo run` does.
+When a project has several binaries or test binaries, the command stops with an error that lists the flag picking each one. There are two exceptions. If all the binaries come from one package that sets Cargo's `default-run`, `ferros run` launches that binary, as `cargo run` does. And a filter picks the test binary, as [Which test binary has the test](#which-test-binary-has-the-test) explains.
 
 ```text
 $ ferros test
@@ -58,7 +58,27 @@ Cargo's own flags, such as `--features`, `--profile` and `--target`, are passed 
 
 **Piped input goes to the program.** Give the commands with `-c` or `--batch`: `printf 'a b' | ferros run -c 'break main' -c continue`. With no commands, Ferros refuses piped input instead of reading it as commands. With `--json` and no commands, stdin carries requests.
 
-**A project with its own runner is refused.** Cargo runs a program through one runner at a time, so Ferros would have to replace the one your project sets. It stops instead, names the setting, and prints the `cargo` command that replaces it once. The next section shows that form.
+**A project with its own runner is refused.** Cargo runs a program through one runner at a time, so Ferros would have to replace the one your project sets. It stops instead, names the setting, and prints the `cargo` command that replaces it once. [As a Cargo runner or nextest debugger](#as-a-cargo-runner-or-nextest-debugger) shows that form.
+
+### Which test binary has the test
+
+With a filter and no named target, `ferros test` asks each test binary which tests match, and debugs the only one that has any. It says which on stderr:
+
+```text
+$ ferros test parses_empty_input
+note: ferros test: debugging `ferros test --lib`, the only one of 3 test binaries with a test that matches `parses_empty_input`: tests::parses_empty_input
+```
+
+If none has a match, or several have, the error lists them with a command for each. Arguments after `--`, such as `--exact`, `--skip` and `--ignored`, count as they do in the run. An ignored test is found too, and a second line gives the command that runs it.
+
+The command keeps your flags for Cargo and the packages you selected. Only when two packages have a target of that kind and name does it name the package with `--package`. When your own `--package` or `--exclude` is a pattern or a package ID, every package it could mean counts. Cargo then builds that package without the others, which can change its features, so the command can fail or have other tests. The error says so.
+
+To ask, Ferros starts the test binary with `--list`, as Cargo would start it but without the debugger. That does not run a test, but it does run code that comes before `main`, such as a constructor.
+
+- A target with `harness = false` runs its own `main` whatever it is asked, so Ferros never starts it to ask. The line on stderr says that it was left out. Name it, as in `--test NAME`, to debug it.
+- A test binary that does not answer might have the test: it crashed, took more than 10 seconds, printed something that does not fit a list of tests, is stripped, or has a `main` or a harness of its own. Ferros then does not choose. The error names that binary and the reason.
+
+Naming a target (`--lib`, `--bin`, `--test`, `--bench` or `--example`) skips all this.
 
 ### As a Cargo runner or nextest debugger
 

@@ -5,8 +5,26 @@
 //! checks, trace recording, terminal signals, and job control) live here. Host session
 //! and stdio-capture construction delegate to `ferros-sdk` (ADR 0002). This module is the
 //! only place in the `ferros` CLI crate that switches on the target operating system.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Permission, session and launch ----`: the entitlement warning, `sign_self`,
+//!   `slow_start_reminder`, `create_session`, `stdio_capture`, `pty_capture`, and the
+//!   re-signed copies.
+//! - `---- Terminal, job control and signals ----`: `terminal_signals`, `job_control`,
+//!   `SignalWatch`, `restore_terminal`, `wait_for_terminal_input`, `suspend_self`.
+//! - `---- Helper processes and program files ----`: `EndingSignals`, `start_helper`,
+//!   `helper_has_ended`, `end_helper`, `has_symbol`.
+//! - `---- Signal names ----`: `signal_name`, `parse_signal`.
+//! - `---- Process list and report ----`: `list_processes` and its types, and the
+//!   `ferros report` probes.
+//! - `---- macOS job control ----`: `macos::Jobs`.
+//! - `---- Tests ----`: unit tests.
 
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
 use std::time::SystemTime;
 use std::{fmt, io};
 
@@ -18,6 +36,8 @@ use crate::repl::TerminalSignals;
 use crate::repl::jobs::JobControl;
 use crate::tui::input::TerminalInput;
 use crate::tui::signals::Signal;
+
+// ---- Permission, session and launch ----
 
 /// Print one stderr line when this process lacks the debugger entitlement and is not
 /// root ([`missing_debugger_entitlement`]). `ferros dap` calls this before any `task_for_pid`.
@@ -292,6 +312,8 @@ pub fn resigned_copy(program: &Path) -> io::Result<PathBuf>
     }
 }
 
+// ---- Terminal, job control and signals ----
+
 /// Classify the current operating system's terminal signals for the command loop.
 pub fn terminal_signals() -> TerminalSignals
 {
@@ -525,6 +547,119 @@ pub fn suspend_self() -> io::Result<()>
     }
 }
 
+// ---- Helper processes and program files ----
+
+/// Holds back the signals that end ferros (Ctrl-C, Ctrl-\, `SIGTERM`, `SIGHUP`) while helper
+/// processes run that must be ended first ([`EndingSignals::arrived`]). Dropping it lets a
+/// held signal end ferros. On an OS without support nothing is held back.
+pub struct EndingSignals
+{
+    #[cfg(target_os = "macos")]
+    held: Option<ferros_macos::terminal::EndingSignals>,
+}
+
+impl EndingSignals
+{
+    /// Hold the signals back from now on.
+    pub fn hold() -> Self
+    {
+        Self {
+            #[cfg(target_os = "macos")]
+            held: ferros_macos::terminal::EndingSignals::hold()
+                .inspect_err(|error| ferros_utils::warn!("cannot hold back the signals that end ferros: {error}"))
+                .ok(),
+        }
+    }
+
+    /// Whether ferros was told to end.
+    #[allow(clippy::unused_self, reason = "held back only on macOS")]
+    pub fn arrived(&self) -> bool
+    {
+        #[cfg(target_os = "macos")]
+        {
+            self.held.as_ref().is_some_and(ferros_macos::terminal::EndingSignals::arrived)
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+}
+
+/// Start `command` in a process group of its own, in the background of the terminal:
+/// [`end_helper`] then reaches the processes it starts too, and Ctrl-C does not.
+///
+/// # Errors
+///
+/// The program could not be started.
+pub fn start_helper(command: &mut Command) -> io::Result<Child>
+{
+    #[cfg(target_os = "macos")]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    command.spawn()
+}
+
+/// Whether `helper` has ended. Its status is left for [`end_helper`], so its process group
+/// keeps its number until then.
+///
+/// # Errors
+///
+/// The OS could not tell.
+pub fn helper_has_ended(helper: &mut Child) -> io::Result<bool>
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::processes::child_has_ended(ProcessId::new(helper.id()))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        helper.try_wait().map(|status| status.is_some())
+    }
+}
+
+/// End `helper`, if it still runs, and every process left in the group [`start_helper`] gave
+/// it, and collect its status. `helper` must not have been waited for.
+///
+/// # Errors
+///
+/// The status could not be collected.
+pub fn end_helper(helper: &mut Child) -> io::Result<ExitStatus>
+{
+    #[cfg(target_os = "macos")]
+    {
+        // An error means that only the helper itself is left, and it has ended.
+        let _ = ferros_macos::processes::kill_process_group(ProcessId::new(helper.id()));
+    }
+    let _ = helper.kill();
+    helper.wait()
+}
+
+/// Whether the program file `path` has a symbol whose name `wanted` accepts.
+///
+/// # Errors
+///
+/// The file could not be read as a program, or the OS has no support for it in ferros yet.
+pub fn has_symbol(path: &Path, wanted: impl Fn(&str) -> bool) -> io::Result<bool>
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::programs::has_symbol(path, wanted)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, wanted);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("reading a program's symbols is not supported on {}", std::env::consts::OS),
+        ))
+    }
+}
+
+// ---- Signal names ----
+
 /// The host's signal names, by number from 1. `<sys/signal.h>` on Darwin.
 #[cfg(target_os = "macos")]
 static SIGNAL_NAMES: &[&str] = &[
@@ -629,6 +764,8 @@ pub fn parse_signal(text: &str) -> Result<i32, String>
         .map(|(number, _)| number)
         .ok_or_else(|| format!("unknown signal '{text}': use a name such as SIGCHLD, or its number"))
 }
+
+// ---- Process list and report ----
 
 /// Whether the current user can attach to a process, or why attaching is blocked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -824,6 +961,8 @@ pub fn inspect_report_target(path: &Path) -> TargetInfo
     }
 }
 
+// ---- macOS job control ----
+
 #[cfg(target_os = "macos")]
 mod macos
 {
@@ -882,6 +1021,8 @@ mod macos
         }
     }
 }
+
+// ---- Tests ----
 
 #[cfg(test)]
 mod tests

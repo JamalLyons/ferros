@@ -145,9 +145,10 @@ enum Commands
     },
     /// Build a Cargo test binary and debug it, stopped at its entry
     ///
-    /// Builds the tests and launches the one test binary built with `[FILTER] --nocapture`,
-    /// then the arguments after `--`; `--lib`, `--bin`, `--test`, `--bench` or `--example`
-    /// picks one when the project has several. The tests get the working directory,
+    /// Builds the tests and launches one test binary with `[FILTER] --nocapture`, then the
+    /// arguments after `--`. When the project has several, FILTER picks the only one with a
+    /// matching test: each is started without the debugger to list its tests. `--lib`,
+    /// `--bin`, `--test`, `--bench` or `--example` names one instead. The tests get the working directory,
     /// environment and library path `cargo test` gives them. Doctests are not debugged.
     Test
     {
@@ -159,7 +160,8 @@ enum Commands
         streams: Streams,
         #[command(flatten)]
         launch: LaunchOptions,
-        /// Run only the tests whose name contains FILTER (passed to the test binary)
+        /// Run only the tests whose name contains FILTER (passed to the test binary), and debug
+        /// the test binary that has them
         #[arg(value_name = "FILTER")]
         filter: Option<String>,
         /// Arguments passed to the test binary after FILTER and `--nocapture` (after `--`)
@@ -566,14 +568,17 @@ fn main() -> ExitCode
 fn build_cargo_target(command: &mut Commands) -> Result<(), ExitCode>
 {
     let placeholder = Commands::FindLogs;
-    let (build, script, mut streams, mut launch, args) = match std::mem::replace(command, placeholder) {
+    let (build, script, mut streams, mut launch, words) = match std::mem::replace(command, placeholder) {
         Commands::Run {
             target,
             script,
             streams,
             launch,
             args,
-        } => (cargo::Build::Run(target), script, streams, launch, args),
+        } => {
+            let words = cargo::Words { filter: None, args };
+            (cargo::Build::Run(target), script, streams, launch, words)
+        }
         Commands::Test {
             target,
             script,
@@ -586,7 +591,7 @@ fn build_cargo_target(command: &mut Commands) -> Result<(), ExitCode>
             script,
             streams,
             launch,
-            cargo::test_args(filter, args),
+            cargo::Words { filter, args },
         ),
         other => {
             *command = other;
@@ -604,11 +609,12 @@ fn build_cargo_target(command: &mut Commands) -> Result<(), ExitCode>
         );
         return Err(ExitCode::FAILURE);
     }
-    let start = cargo::start(&build, &args).map_err(|error| {
+    let start = cargo::start(&build, &words, &launch).map_err(|error| {
         let code = match error {
-            cargo::CargoError::Ambiguous(_) | cargo::CargoError::NoExecutable(_) | cargo::CargoError::OwnRunner(_) => {
-                ErrorCode::InvalidArgument
-            }
+            cargo::CargoError::Ambiguous(_)
+            | cargo::CargoError::NoExecutable(_)
+            | cargo::CargoError::NoTestMatched(_)
+            | cargo::CargoError::OwnRunner(_) => ErrorCode::InvalidArgument,
             cargo::CargoError::Spawn(_) | cargo::CargoError::Failed(_) => ErrorCode::IoError,
         };
         report_error(wire, code, error.to_string());

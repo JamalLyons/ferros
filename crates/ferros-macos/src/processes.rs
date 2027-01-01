@@ -136,6 +136,60 @@ pub struct ProcessEntry
     pub attachability: Attachability,
 }
 
+/// End every process of the group that `leader` leads with `SIGKILL`. A group that is already
+/// gone is fine.
+///
+/// Call it before the leader is waited for: until then no other group can get its number.
+///
+/// For a helper process started in a group of its own, to end it with the processes it
+/// started. A process that moved to another group is not reached.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::InvalidInput`] for a pid that names no group of its own (0 and 1 would
+/// mean the caller's group and every process), or the OS error of `kill`: `EPERM` when all that
+/// is left is a leader that has ended.
+pub fn kill_process_group(leader: ProcessId) -> io::Result<()>
+{
+    let group = libc::pid_t::try_from(leader.raw())
+        .ok()
+        .filter(|group| *group > 1)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not the leader of a process group"))?;
+    // SAFETY: `kill` takes plain integers; a negative pid below -1 names a process group.
+    if unsafe { libc::kill(-group, libc::SIGKILL) } == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => Ok(()),
+        _ => Err(error),
+    }
+}
+
+/// Whether the child process `child` has ended. Its status stays for a later wait, and its pid
+/// stays taken until then.
+///
+/// # Errors
+///
+/// The OS error of `waitid`: `ECHILD` when `child` is no child of this process, or was waited
+/// for.
+pub fn child_has_ended(child: ProcessId) -> io::Result<bool>
+{
+    let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
+    let options = libc::WEXITED | libc::WNOWAIT | libc::WNOHANG;
+    loop {
+        // SAFETY: `info` is a live `siginfo_t`, and all its bytes may be zero.
+        if unsafe { libc::waitid(libc::P_PID, child.raw(), info.as_mut_ptr(), options) } == 0 {
+            // SAFETY: zeroed above, and filled by `waitid` when the child has ended.
+            return Ok(unsafe { info.assume_init() }.si_pid != 0);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
 /// List running processes on this macOS host, sorted by PID ascending.
 ///
 /// System and other-user processes are included and marked with
@@ -646,5 +700,29 @@ mod tests
         assert_eq!(start_time_from_timeval(-1, 0), None);
         assert_eq!(start_time_from_timeval(100, -1), None);
         assert_eq!(start_time_from_timeval(100, 1_000_000), None);
+    }
+
+    #[test]
+    fn a_group_ends_after_its_leader_which_keeps_its_status()
+    {
+        use std::os::unix::process::CommandExt as _;
+        use std::process::{Command, Stdio};
+
+        let mut leader = Command::new("/bin/sh")
+            .args(["-c", "/bin/sleep 600 & echo $!; exit 7"])
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .expect("start sh");
+        let id = ProcessId::new(leader.id());
+        while !child_has_ended(id).expect("a child") {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        kill_process_group(id).expect("the sleep is left");
+        // The pipe ends only when the sleep, which holds it too, is gone.
+        let printed = io::read_to_string(leader.stdout.take().expect("stdout")).expect("read");
+        assert!(printed.trim().parse::<u32>().is_ok(), "{printed}");
+        assert_eq!(leader.wait().expect("the status").code(), Some(7));
+        assert!(child_has_ended(id).is_err(), "waited for");
     }
 }

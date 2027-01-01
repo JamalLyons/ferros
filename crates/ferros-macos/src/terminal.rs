@@ -16,10 +16,12 @@
 //! - [`TerminalSettings`]: puts the terminal back as ferros found it when a signal ends
 //!   ferros while its line editor holds the terminal in raw mode.
 //! - [`signal_is_ignored`]: whether ferros was started with a signal ignored (`nohup`).
+//! - [`EndingSignals`]: holds back the signals that end ferros while it has helper processes
+//!   to end first.
 
 use std::io;
 use std::mem::MaybeUninit;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
 use ferros_core::ProcessId;
@@ -117,6 +119,80 @@ impl Drop for SuspendCatcher
         // SAFETY: `previous` was filled by `sigaction` in `install`.
         unsafe {
             libc::sigaction(libc::SIGTSTP, &raw const self.previous, std::ptr::null_mut());
+        }
+    }
+}
+
+/// The last signal [`EndingSignals`] held back, 0 for none.
+static ENDING_SIGNAL: AtomicI32 = AtomicI32::new(0);
+
+/// The handler of [`EndingSignals`]: only an atomic store, which is async-signal-safe.
+extern "C" fn on_ending_signal(signal: libc::c_int)
+{
+    ENDING_SIGNAL.store(signal, Ordering::SeqCst);
+}
+
+/// While alive, `SIGINT` and `SIGQUIT` (terminal Ctrl-C and Ctrl-\), `SIGTERM` and `SIGHUP`
+/// are held back instead of ending the process, so it can end its helper processes first. A signal that was ignored
+/// stays ignored.
+///
+/// Dropping it gives the signals their earlier actions back and sends a held one again. Only
+/// one should be alive at a time: the record is process-wide.
+pub struct EndingSignals
+{
+    previous: Vec<(libc::c_int, libc::sigaction)>,
+}
+
+impl std::fmt::Debug for EndingSignals
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("EndingSignals").finish_non_exhaustive()
+    }
+}
+
+impl EndingSignals
+{
+    /// Hold the signals back from now on.
+    ///
+    /// # Errors
+    ///
+    /// The OS error of `sigaction`.
+    pub fn hold() -> io::Result<Self>
+    {
+        ENDING_SIGNAL.store(0, Ordering::SeqCst);
+        let mut held = Self { previous: Vec::new() };
+        for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP] {
+            if !signal_is_ignored(signal)? {
+                let previous = set_action(signal, on_ending_signal as *const () as libc::sighandler_t)?;
+                held.previous.push((signal, previous));
+            }
+        }
+        Ok(held)
+    }
+
+    /// Whether a signal is held back: end the helpers and drop this.
+    #[must_use]
+    pub fn arrived(&self) -> bool
+    {
+        ENDING_SIGNAL.load(Ordering::SeqCst) != 0
+    }
+}
+
+impl Drop for EndingSignals
+{
+    fn drop(&mut self)
+    {
+        for (signal, previous) in &self.previous {
+            // SAFETY: `previous` was filled by `sigaction` in `hold`.
+            unsafe {
+                libc::sigaction(*signal, &raw const *previous, std::ptr::null_mut());
+            }
+        }
+        let signal = ENDING_SIGNAL.swap(0, Ordering::SeqCst);
+        if signal != 0 {
+            // SAFETY: `raise` takes a plain integer.
+            unsafe { libc::raise(signal) };
         }
     }
 }

@@ -20,6 +20,9 @@ pub enum Fail
 #[derive(Debug)]
 pub struct Nothing;
 
+/// Its one-byte tags start again after 256 variants, so `Low` has the tag of an impossible one.
+pub enum Wrapped { IMPOSSIBLE, Flag(bool), Low }
+
 #[derive(Debug)]
 pub struct Report(pub Fail, pub u32);
 
@@ -73,9 +76,11 @@ fn look(
     number: &Result<Infallible, u32>,
     boxed: &Result<Infallible, Box<u32>>,
     nothing: &Result<Infallible, Nothing>,
+    low: &Wrapped,
+    flag: &Wrapped,
 )
 {
-    black_box((code, text, gone, number, boxed, nothing)); // BREAK: look
+    black_box((code, text, gone, number, boxed, nothing, low, flag)); // BREAK: look
 }
 
 fn main()
@@ -88,6 +93,8 @@ fn main()
         &black_box(Err(9)),
         &black_box(Err(Box::new(11))),
         &black_box(Err(Nothing)),
+        &black_box(Wrapped::Low),
+        &black_box(Wrapped::Flag(false)),
     );
 }
 "#;
@@ -114,7 +121,8 @@ impl Residual
         t.remove_on_cleanup(directory.clone());
         let directory = directory.canonicalize().expect("resolve the scratch directory");
         let path = directory.join("main.rs");
-        write(&path, MAIN);
+        let impossible: Vec<_> = (0..300).map(|index| format!("Gone{index}(Infallible)")).collect();
+        write(&path, &MAIN.replace("IMPOSSIBLE", &impossible.join(", ")));
         let source = path.to_str().expect("UTF-8 path");
         rustc(&directory, "app", source, "bin", &[&format!("-Copt-level={opt_level}")]);
         let app = directory.join("app").to_str().expect("UTF-8 path").to_owned();

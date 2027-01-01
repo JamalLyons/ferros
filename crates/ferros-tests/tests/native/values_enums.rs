@@ -126,6 +126,8 @@ fn residuals_show_their_error(opt_level: &'static str)
         ("*number", "Err(9)"),
         ("*boxed", "Err(11)"),
         ("*nothing", "Err(app::Nothing {})"),
+        ("*low", "Low"),
+        ("*flag", "Flag(false)"),
     ];
     let _ = transcript::ferros_bin();
     harness::run(move |t| {

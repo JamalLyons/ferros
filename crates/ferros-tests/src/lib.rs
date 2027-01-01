@@ -32,6 +32,7 @@ pub mod newer_compiler;
 pub mod parent_paths;
 #[cfg(target_os = "macos")]
 pub mod relative_paths;
+#[cfg(target_os = "macos")]
 pub mod residual;
 pub mod scratch;
 #[cfg(target_os = "macos")]

@@ -136,18 +136,16 @@ pub(in crate::values) fn variant_for_tag<'l>(
         let raw = tag
             .and_then(|tag| unsigned(tag, endian))
             .ok_or(VariantError::Unreadable("enum discriminant layout or bytes unknown"))?;
-        let variant = layout.variant_for(raw).ok_or(VariantError::Unknown(raw))?;
-        // rustc numbers an impossible variant of a niche-encoded enum too, and its number can
-        // be a value of the default variant: `A`'s is 0, `false`, in
-        // `enum E { A(Infallible), B(bool), C, D }`.
-        let default = layout
-            .variants
-            .iter()
-            .find(|variant| variant.discriminant == Discriminant::Default);
-        return Ok(match default {
-            Some(default) if !std::ptr::eq(default, variant) && types.is_impossible_variant(variant) => default,
-            _ => variant,
-        });
+        // rustc numbers the impossible variants of a niche-encoded enum too, and such a number
+        // can mean something else: in `enum E { A(Infallible), B(bool), C, D }`, `A`'s is 0,
+        // which is `B(false)`, and after 256 variants a one-byte tag starts again. So they are
+        // passed over while another variant can explain the tag.
+        let variants = || layout.variants.iter();
+        return variants()
+            .find(|variant| variant.discriminant.contains(raw) && !types.is_impossible_variant(variant))
+            .or_else(|| variants().find(|variant| variant.discriminant == Discriminant::Default))
+            .or_else(|| layout.variant_for(raw))
+            .ok_or(VariantError::Unknown(raw));
     }
     // A variant with a tag belongs to a discriminant that could not be read.
     if layout
@@ -403,7 +401,7 @@ mod tests
     }
 
     #[test]
-    fn a_tag_never_selects_an_impossible_variant_over_the_default_one()
+    fn a_tag_never_selects_an_impossible_variant_over_a_possible_one()
     {
         let mut b = Builder::new();
         let int = base(&mut b, "u8", 1, DW_ATE_unsigned);
@@ -417,6 +415,14 @@ mod tests
             ("D", Some(3), None),
         ];
         add_enum(&mut b, "Niche", 1, Some(int), &niche);
+        // After 256 variants the tags start again: `C` has the one of `A`, listed first.
+        let wrapped = [
+            ("A", Some(2), Some(never)),
+            ("Z", Some(2), Some(never)),
+            ("B", None, Some(int)),
+            ("C", Some(2), None),
+        ];
+        add_enum(&mut b, "Wrapped", 1, Some(int), &wrapped);
         // Without a default variant the tag is all there is.
         add_enum(
             &mut b,
@@ -430,6 +436,8 @@ mod tests
         for (byte, expected) in [(0, "B(0)"), (1, "B(1)"), (2, "C"), (3, "D")] {
             assert_eq!(show(&types, "Niche", &[byte]), expected);
         }
+        assert_eq!(show(&types, "Wrapped", &[2]), "C");
+        assert_eq!(show(&types, "Wrapped", &[1]), "B(1)");
         assert!(
             show(&types, "Tagged", &[0]).starts_with("A("),
             "{}",

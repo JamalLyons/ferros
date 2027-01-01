@@ -549,7 +549,7 @@ pub fn suspend_self() -> io::Result<()>
 
 // ---- Helper processes and program files ----
 
-/// Holds back the signals that end ferros (Ctrl-C, `SIGTERM`, `SIGHUP`) while helper
+/// Holds back the signals that end ferros (Ctrl-C, Ctrl-\, `SIGTERM`, `SIGHUP`) while helper
 /// processes run that must be ended first ([`EndingSignals::arrived`]). Dropping it lets a
 /// held signal end ferros. On an OS without support nothing is held back.
 pub struct EndingSignals

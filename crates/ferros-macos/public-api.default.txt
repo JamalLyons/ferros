@@ -26,6 +26,7 @@ pub ferros_macos::processes::ProcessEntry::pid: ferros_core::types::process::Pro
 pub ferros_macos::processes::ProcessEntry::start_time: core::option::Option<std::time::SystemTime>
 pub ferros_macos::processes::ProcessEntry::uid: u32
 pub ferros_macos::processes::ProcessEntry::user: alloc::string::String
+pub fn ferros_macos::processes::child_has_ended(ferros_core::types::process::ProcessId) -> core::io::error::Result<bool>
 pub fn ferros_macos::processes::kill_process_group(ferros_core::types::process::ProcessId) -> core::io::error::Result<()>
 pub fn ferros_macos::processes::list_processes() -> core::io::error::Result<alloc::vec::Vec<ferros_macos::processes::ProcessEntry>>
 pub mod ferros_macos::programs

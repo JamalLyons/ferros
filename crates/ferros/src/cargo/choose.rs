@@ -2,7 +2,7 @@
 //! names none (#1533).
 //!
 //! [`start`] asks every candidate that has the libtest harness for its tests ([`ask`]), started
-//! as Cargo starts it, and [`decide`] takes the only one with a test for the filter:
+//! as Cargo starts it, and [`Question::decide`] takes the only one with a test for the filter:
 //!
 //! - An ignored test counts: `ferros test --lib NAME` would also launch the binary and report
 //!   it as ignored. The line on stderr says so and how to run it.

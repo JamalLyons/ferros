@@ -716,7 +716,12 @@ extern "C" fn before_main()
         }
         Ok("abort") => { eprintln!("no \x1b[31mluck"); std::process::abort() }
         Ok("exit") => std::process::exit(0),
-        Ok("chatter") => println!("weather: test\nnot_there: test\n\n7 tests, 0 benchmarks"),
+        Ok("chatter") => println!("weather: test\nnot_there: test"),
+        Ok("count") => {
+            extern "C" { fn atexit(at_exit: extern "C" fn()) -> i32; }
+            extern "C" fn at_exit() { println!("0 tests, 0 benchmarks"); }
+            unsafe { atexit(at_exit); }
+        }
         Ok("burst") => print!("0 tests, 0 benchmarks\n{}", "x\n".repeat(9 << 20)),
         Ok("flood") => loop { println!("{}", "x".repeat(4000)); },
         _ => {}
@@ -781,7 +786,7 @@ fn a_filter_picks_the_only_test_binary_with_the_test()
         let stderr = text(&output.stderr);
         assert!(stderr.contains(": slow_one (ignored)\n"), "{stderr}");
         let (_, command) = stderr.split_once("to run it: ferros ").expect("the way to run it");
-        assert_eq!(command.trim(), "test --test it slow_one -- --ignored");
+        assert_eq!(command.trim(), "test slow_one -- --ignored");
         let output = ferros_in(&dir, &command.replace(" -- ", " -c continue -- "));
         assert!(assert_ran(&output).contains("slow_one ran"));
         // The same without the target: now the list has only ignored tests, and they run.
@@ -873,12 +878,13 @@ fn equal_target_names_in_a_workspace_and_a_dylib()
             "[build]\nrustflags = [\"-C\", \"prefer-dynamic\"]\n",
         );
 
-        let (_, mut commands) = assert_offers(&ferros_in(&dir, "test both --workspace -c continue"));
+        let (stderr, mut commands) = assert_offers(&ferros_in(&dir, "test both --workspace -c continue"));
         commands.sort();
         assert_eq!(
             commands,
             ["test --test it --package m both", "test --test it --package n both"]
         );
+        assert!(stderr.ends_with(&format!("\n{CAUTION}\n")), "{stderr}");
         for (command, ran) in commands.iter().zip(["m ran", "n ran"]) {
             let output = ferros_in(&dir, &format!("{command} -c continue"));
             assert!(assert_ran(&output).contains(ran), "{command}");
@@ -889,8 +895,13 @@ fn equal_target_names_in_a_workspace_and_a_dylib()
         assert!(stderr.contains("the build produced 2 test binaries; pick one:"), "{stderr}");
         assert_eq!(commands.len(), 2, "{commands:?}");
         for name in ["only_m", "only_n"] {
-            let stdout = assert_ran(&ferros_in(&dir, &format!("test {name} -c continue")));
-            assert!(stdout.contains(&format!("{name} ran")), "{stdout}");
+            let output = ferros_in(&dir, &format!("test {name} -c continue"));
+            assert!(assert_ran(&output).contains(&format!("{name} ran")), "{name}");
+            let note = format!(
+                "debugging `--test it` in package `{}`, the only one",
+                name.replace("only_", "")
+            );
+            assert!(text(&output.stderr).contains(&note), "{}", text(&output.stderr));
         }
     });
 }
@@ -962,6 +973,134 @@ fn no_program_starts_that_need_not_or_must_not()
     });
 }
 
+/// A test target with `#![no_main]` and a `main` of its own has the harness for Cargo, and a module
+/// or a crate of the user's can be called `test`, as libtest is. None of them is started to ask
+/// it, also when the linker keeps all of libtest (#1533).
+#[test]
+fn a_main_of_its_own_is_not_taken_for_the_harness()
+{
+    run(|t| {
+        let own_main = |call: &str| {
+            format!(
+                "#![no_main]\n#[test]\nfn listed() {{}}\n#[no_mangle]\npub extern \"C\" fn main() -> i32 {{ \
+                 std::fs::write(\"started\", \"\").unwrap(); {call}; 0 }}\n"
+            )
+        };
+        let module = own_main("test::test_main()") + "mod test {\n#[inline(never)]\npub fn test_main() {}\n}\n";
+        let root = own_main("test_main()") + "#[inline(never)]\nfn test_main() {}\n";
+        let dir = workspace(t, &[("tests/module.rs", &module), ("tests/test.rs", &root)]);
+        write(&dir.join("m/tests/dependency.rs"), &own_main("renamed::test_main()"));
+        write(&dir.join("m/tests/it.rs"), "#[test]\nfn chosen() {}\n");
+        write(&dir.join("t/src/lib.rs"), "#[inline(never)]\npub fn test_main() {}\n");
+        write(
+            &dir.join("t/Cargo.toml"),
+            "[package]\nname = \"test\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ntest = false\n",
+        );
+        write(
+            &dir.join("m/Cargo.toml"),
+            "[package]\nname = \"m\"\nversion = \"0.7.0\"\nedition = \"2021\"\n\n[dependencies]\nrenamed = { package = \
+             \"test\", path = \"../t\" }\n",
+        );
+        for flags in ["", " --config build.rustflags=[\"-Clink-dead-code\"]"] {
+            let (stderr, commands) = assert_offers(&ferros_in(&dir, &format!("test chosen{flags} -c continue")));
+            assert_eq!(commands.len(), 4, "{stderr}");
+            for name in ["module", "test", "dependency"] {
+                let source = format!("m/tests/{name}.rs says `no_main`");
+                assert!(stderr.contains(&source), "{name}: {stderr}");
+            }
+            assert!(!dir.join("m/started").exists(), "a `main` of its own was started");
+        }
+    });
+}
+
+/// The last line of an error that offers a command for a narrower build.
+const CAUTION: &str = "A command with `--package` builds that package without the others. Its features can then differ \
+                       from this build, so it can fail or have other tests.";
+
+/// An offered command builds what the question built: the packages stay selected, so a feature
+/// that only another member turns on stays too. The package is named only when the flag alone
+/// means two targets, one of which may have `test = false`, and then the error warns (#1533).
+#[test]
+fn offered_commands_keep_the_features_and_the_one_target()
+{
+    run(|t| {
+        let gated = "#[cfg(feature = \"extra\")]\n#[test]\nfn gated() { println!(\"gated ran\"); }\n";
+        let dir = workspace(t, &[("tests/mt.rs", gated), ("src/lib.rs", "")]);
+        write(
+            &dir.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"m\", \"n\"]\nresolver = \"2\"\n",
+        );
+        write(
+            &dir.join("m/Cargo.toml"),
+            "[package]\nname = \"m\"\nversion = \"0.7.0\"\nedition = \"2021\"\n\n[features]\nextra = []\n\n[lib]\ntest = \
+             false\n\n[[bin]]\nname = \"tool\"\ntest = false\n\n[[example]]\nname = \"show\"\ntest = \
+             false\n\n[[bench]]\nname = \"speed\"\ntest = false\n",
+        );
+        write(
+            &dir.join("n/Cargo.toml"),
+            "[package]\nname = \"n\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\nmore = \
+             []\n\n[dependencies]\nm = { path = \"../m\", features = [\"extra\"] }\n\n[[example]]\nname = \"show\"\ntest = \
+             true\n\n[[bench]]\nname = \"speed\"\ntest = true\n",
+        );
+        let named = |name: &str| format!("#[test]\nfn {name}() {{ println!(\"{name} ran\"); }}\n");
+        for (file, name) in [
+            ("src/lib.rs", "in_lib"),
+            ("src/bin/tool.rs", "in_tool"),
+            ("examples/show.rs", "in_show"),
+            ("benches/speed.rs", "in_speed"),
+            ("tests/nt.rs", "gated_too"),
+        ] {
+            let main = if name == "gated_too" || name == "in_lib" {
+                ""
+            } else {
+                "fn main() {}\n"
+            };
+            write(&dir.join("n").join(file), &format!("{}{main}", named(name)));
+            if !main.is_empty() {
+                write(&dir.join("m").join(file), main);
+            }
+        }
+
+        // `--features more` fits only `n`, and only `n` turns on `extra` of `m`.
+        for flags in ["--workspace --features more", ""] {
+            let args = format!("test gated {flags} -c continue");
+            let (stderr, mut commands) = assert_offers(&ferros_in(&dir, &args));
+            assert!(!stderr.contains(CAUTION), "{stderr}");
+            commands.sort();
+            assert_eq!(commands.len(), 2, "{commands:?}");
+            for (command, ran) in commands.iter().zip(["gated ran", "gated_too ran"]) {
+                assert!(!command.contains("--package"), "{command}");
+                let output = ferros_in(&dir, &format!("{command} -c continue"));
+                assert!(assert_ran(&output).contains(ran), "{command}");
+            }
+        }
+
+        // `m` has each of these too, with `test = false`.
+        for (name, flag) in [
+            ("in_lib", "--lib"),
+            ("in_tool", "--bin tool"),
+            ("in_show", "--example show"),
+            ("in_speed", "--bench speed"),
+        ] {
+            let output = ferros_in(&dir, &format!("test {name} -c continue"));
+            assert!(assert_ran(&output).contains(&format!("{name} ran")), "{name}");
+            let note = format!("debugging `{flag}` in package `n`, the only one");
+            assert!(text(&output.stderr).contains(&note), "{}", text(&output.stderr));
+        }
+        let (stderr, commands) = assert_offers(&ferros_in(&dir, "test in_ -c continue"));
+        assert_eq!(commands.len(), 4, "{commands:?}");
+        assert!(stderr.ends_with(&format!("\n{CAUTION}\n")), "{stderr}");
+        for command in commands {
+            assert!(command.contains(" --package n "), "{command}");
+            assert!(assert_ran(&ferros_in(&dir, &format!("{command} -c continue"))).contains("1 passed"));
+        }
+        // In the member's own directory only that member is selected, and its flags are enough.
+        let (stderr, commands) = assert_offers(&ferros_in(&dir.join("n"), "test in_ -c continue"));
+        assert!(!stderr.contains("--package"), "{stderr}");
+        assert!(commands.contains(&"test --lib in_".to_owned()), "{commands:?}");
+    });
+}
+
 /// A package with a test `chosen` in `tests/it.rs` and a second test binary that runs
 /// [`BEFORE_MAIN`].
 fn project_with_code_before_main(t: &TestContext) -> PathBuf
@@ -1007,6 +1146,10 @@ fn a_test_binary_that_gives_no_answer_is_no_binary_without_the_test()
             ("abort", "could not be asked: it ended with signal: 6 (SIGABRT): no [31mluck"),
             (
                 "exit",
+                "could not be asked: it printed something else than a list of its tests",
+            ),
+            (
+                "count",
                 "could not be asked: it printed something else than a list of its tests",
             ),
             ("flood", "could not be asked: it printed more than 16 MiB"),
@@ -1056,14 +1199,14 @@ fn a_hanging_test_binary_is_ended_and_named()
     });
 }
 
-/// Ctrl-C and `SIGTERM` while a test binary is asked end ferros by that signal, and the test
-/// binary with its children first (#1533).
+/// Ctrl-C, Ctrl-\, `SIGTERM` and `SIGHUP` while a test binary is asked end ferros by that signal,
+/// and the test binary with its children first (#1533).
 #[test]
 fn a_signal_while_asking_leaves_nothing_running()
 {
     run(|t| {
         let dir = project_with_code_before_main(t);
-        for (name, number) in [("-INT", 2), ("-TERM", 15)] {
+        for (name, number) in [("-INT", 2), ("-QUIT", 3), ("-TERM", 15), ("-HUP", 1)] {
             let ferros = ferros_command_in(&dir, "test chosen --env BEFORE_MAIN=hang -c continue")
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -1076,7 +1219,10 @@ fn a_signal_while_asking_leaves_nothing_running()
             }
             let sent = Command::new("/bin/kill").args([name, &ferros.id().to_string()]).status();
             assert!(sent.expect("kill").success());
+            let sent_at = Instant::now();
             let output = ferros.wait_with_output().expect("ferros output");
+            // Ferros would also end the test binary after its limit of 10 s.
+            assert!(sent_at.elapsed() < Duration::from_secs(5), "{name} did not end the question");
             assert_eq!(output.status.signal(), Some(number), "{}", text(&output.stderr));
             assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
             assert_gone(&started_in(&dir));

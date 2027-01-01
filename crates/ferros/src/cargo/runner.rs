@@ -102,9 +102,21 @@ pub(super) fn start(
 {
     let run_args = build.run_args(chosen);
     let started = reports(cargo, build, std::slice::from_ref(chosen), metadata, &run_args, args, || {
-        vec![run_args.clone()]
+        WaysOut {
+            commands: vec![run_args.clone()],
+            caution: None,
+        }
     })?;
     started.start_of(build, &chosen.path)
+}
+
+/// What a refusal for a runner of the project's own offers instead.
+pub(super) struct WaysOut
+{
+    /// The Cargo arguments that run each program alone.
+    pub(super) commands: Vec<Vec<OsString>>,
+    /// What to know about them, a last line.
+    pub(super) caution: Option<&'static str>,
 }
 
 /// What Cargo says it starts.
@@ -141,8 +153,7 @@ impl Reports
 /// Run `cargo` with `run_args`, then the programs' `args`, and return what it starts. Nothing
 /// is started, and Cargo has nothing to compile when `run_args` selects what was built.
 ///
-/// `programs` is the executables this may start. `ways_out` is the Cargo arguments that run each
-/// of them alone, for the refusal of a project with a runner of its own.
+/// `programs` is the executables this may start. `ways_out` runs each of them alone, for the refusal of a project with a runner of its own.
 pub(super) fn reports(
     cargo: &OsString,
     build: &Build,
@@ -150,7 +161,7 @@ pub(super) fn reports(
     metadata: &Value,
     run_args: &[OsString],
     args: &[String],
-    ways_out: impl Fn() -> Vec<Vec<OsString>>,
+    ways_out: impl Fn() -> WaysOut,
 ) -> Result<Reports, CargoError>
 {
     let mut triples: Vec<Option<String>> = programs
@@ -300,14 +311,14 @@ fn matching_cfg_runners(stderr: &str) -> Option<OwnRunner>
 /// The error for a project with a runner of its own, and the command that replaces it: the
 /// one Ferros would have run (`cargo` with `ways_out`, then the program's `args`), or one for
 /// each test binary when Ferros would first have asked them for their tests.
-fn refuse(build: &Build, triple: &str, own: &OwnRunner, ways_out: &[Vec<OsString>], args: &[String]) -> CargoError
+fn refuse(build: &Build, triple: &str, own: &OwnRunner, ways_out: &WaysOut, args: &[String]) -> CargoError
 {
     let value = if own.string {
         "\"ferros launch\""
     } else {
         "[\"ferros\",\"launch\"]"
     };
-    let commands = ways_out.iter().fold(String::new(), |mut commands, run_args| {
+    let commands = ways_out.commands.iter().fold(String::new(), |mut commands, run_args| {
         let mut words: Vec<String> = run_args.iter().map(|arg| arg.display().to_string()).collect();
         words.extend(["--config".to_owned(), format!("target.{}.runner={value}", bare_key(triple))]);
         if !args.is_empty() {
@@ -317,7 +328,7 @@ fn refuse(build: &Build, triple: &str, own: &OwnRunner, ways_out: &[Vec<OsString
         let _ = write!(commands, "\n  cargo {}", shell_words(&words));
         commands
     });
-    let which = if ways_out.len() > 1 {
+    let which = if ways_out.commands.len() > 1 {
         ", and did not ask the test binaries for their tests"
     } else {
         ""
@@ -332,6 +343,9 @@ fn refuse(build: &Build, triple: &str, own: &OwnRunner, ways_out: &[Vec<OsString
         text,
         " To debug without it, replace it for one command (Ferros's options go after `launch`):{commands}"
     );
+    if let Some(caution) = ways_out.caution {
+        let _ = write!(text, "\n{caution}");
+    }
     CargoError::OwnRunner(text)
 }
 
@@ -456,7 +470,17 @@ mod tests
                 string,
             };
             let run_args = ["run", "--bin", "it's"].map(OsString::from);
-            refuse(&build, "t", &own, &[run_args.to_vec()], &["a b".to_owned()]).to_string()
+            refuse(
+                &build,
+                "t",
+                &own,
+                &WaysOut {
+                    commands: vec![run_args.to_vec()],
+                    caution: None,
+                },
+                &["a b".to_owned()],
+            )
+            .to_string()
         };
         let command = |value: &str| format!("\n  cargo run --bin 'it'\\''s' --config 'target.t.runner={value}' -- 'a b'");
         assert!(text(true).ends_with(&command("\"ferros launch\"")), "{}", text(true));

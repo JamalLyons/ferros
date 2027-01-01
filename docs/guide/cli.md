@@ -69,12 +69,14 @@ $ ferros test parses_empty_input
 note: ferros test: debugging `ferros test --lib`, the only one of 3 test binaries with a test that matches `parses_empty_input`: tests::parses_empty_input
 ```
 
-If none has a match, or several have, the error lists them, each with the command that debugs it. Arguments after `--`, such as `--exact`, `--skip` and `--ignored`, count as they do in the run. An ignored test is found too, and a second line gives the command that runs it.
+If none has a match, or several have, the error lists them with a command for each. Arguments after `--`, such as `--exact`, `--skip` and `--ignored`, count as they do in the run. An ignored test is found too, and a second line gives the command that runs it.
+
+The command keeps your flags for Cargo and the packages you selected. Only when two packages have a target of that kind and name does it name the package with `--package`. Cargo then builds that package without the others, which can change its features, so the command can fail or have other tests. The error says so.
 
 To ask, Ferros starts the test binary with `--list`, as Cargo would start it but without the debugger. That does not run a test, but it does run code that comes before `main`, such as a constructor.
 
 - A target with `harness = false` runs its own `main` whatever it is asked, so Ferros never starts it to ask. The line on stderr says that it was left out. Name it, as in `--test NAME`, to debug it.
-- A test binary that does not answer might have the test: it crashed, took more than 10 seconds, is stripped, or has a harness of its own. Ferros then does not choose. The error names that binary and the reason.
+- A test binary that does not answer might have the test: it crashed, took more than 10 seconds, printed something that does not fit a list of tests, is stripped, or has a `main` or a harness of its own. Ferros then does not choose. The error names that binary and the reason.
 
 Naming a target (`--lib`, `--bin`, `--test`, `--bench` or `--example`) skips all this.
 

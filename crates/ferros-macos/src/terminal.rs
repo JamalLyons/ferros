@@ -132,8 +132,8 @@ extern "C" fn on_ending_signal(signal: libc::c_int)
     ENDING_SIGNAL.store(signal, Ordering::SeqCst);
 }
 
-/// While alive, `SIGINT` (terminal Ctrl-C), `SIGTERM` and `SIGHUP` are held back instead of
-/// ending the process, so it can end its helper processes first. A signal that was ignored
+/// While alive, `SIGINT` and `SIGQUIT` (terminal Ctrl-C and Ctrl-\), `SIGTERM` and `SIGHUP`
+/// are held back instead of ending the process, so it can end its helper processes first. A signal that was ignored
 /// stays ignored.
 ///
 /// Dropping it gives the signals their earlier actions back and sends a held one again. Only
@@ -162,7 +162,7 @@ impl EndingSignals
     {
         ENDING_SIGNAL.store(0, Ordering::SeqCst);
         let mut held = Self { previous: Vec::new() };
-        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP] {
             if !signal_is_ignored(signal)? {
                 let previous = set_action(signal, on_ending_signal as *const () as libc::sighandler_t)?;
                 held.previous.push((signal, previous));

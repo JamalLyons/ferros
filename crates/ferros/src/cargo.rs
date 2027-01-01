@@ -279,13 +279,15 @@ impl fmt::Display for CargoError
 
 /// One executable a build produced.
 #[allow(clippy::large_stack_arrays, reason = "the derived `Debug` lists the fields")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Executable
 {
     /// The package's name.
     pub package: String,
     /// The package's `Cargo.toml`.
     pub manifest: PathBuf,
+    /// The target's crate root, a source file.
+    pub source: PathBuf,
     /// The target's name (`--bin`, `--example`, `--test` NAME).
     pub name: String,
     /// The target's kinds, as Cargo prints them (`bin`, `example`, `test`, `lib`, ...).
@@ -364,10 +366,17 @@ impl Build
     /// packages, features and profile as the build, so Cargo has nothing left to compile.
     fn run_args(&self, chosen: &Executable) -> Vec<OsString>
     {
-        let mut args: Vec<OsString> = vec![self.subcommand().into()];
         let (selector, name) = chosen.selector(self);
-        args.push(selector.into());
-        args.extend(name.map(OsString::from));
+        let mut target: Vec<OsString> = vec![selector.into()];
+        target.extend(name.map(OsString::from));
+        self.command_args(target)
+    }
+
+    /// The arguments after `cargo` that run what the flags `targets` select.
+    fn command_args(&self, targets: Vec<OsString>) -> Vec<OsString>
+    {
+        let mut args: Vec<OsString> = vec![self.subcommand().into()];
+        args.extend(targets);
         args.extend(self.workspace_args());
         args.extend(self.package().build_args());
         args
@@ -378,15 +387,13 @@ impl Build
     /// out: `--tests` selects the same test binaries.
     fn run_all_args(&self) -> Vec<OsString>
     {
-        let mut args: Vec<OsString> = vec![self.subcommand().into()];
+        let mut groups = Vec::new();
         if let Self::Test(target) = self {
-            let groups = target.group_args();
-            flag(&mut args, "--tests", groups.is_empty());
-            args.extend(groups);
+            groups = target.group_args();
+            let none = groups.is_empty();
+            flag(&mut groups, "--tests", none);
         }
-        args.extend(self.workspace_args());
-        args.extend(self.package().build_args());
-        args
+        self.command_args(groups)
     }
 
     /// The Cargo subcommand that runs the target.
@@ -532,6 +539,7 @@ pub fn executables(stdout: &str) -> Vec<Executable>
             Some(Executable {
                 package: package_name(message["package_id"].as_str().unwrap_or_default()),
                 manifest: PathBuf::from(message["manifest_path"].as_str().unwrap_or_default()),
+                source: PathBuf::from(target["src_path"].as_str().unwrap_or_default()),
                 name: target["name"].as_str().unwrap_or_default().to_owned(),
                 kind: target["kind"].as_array().map_or_else(Vec::new, |kinds| {
                     kinds.iter().filter_map(Value::as_str).map(str::to_owned).collect()
@@ -640,7 +648,7 @@ mod tests
             "reason": "compiler-artifact",
             "package_id": package_id,
             "manifest_path": "/p/Cargo.toml",
-            "target": {"name": name, "kind": [kind], "crate_types": [kind]},
+            "target": {"name": name, "kind": [kind], "crate_types": [kind], "src_path": format!("/p/src/{name}.rs")},
             "profile": {"test": test},
             "executable": executable,
             "fresh": false,
@@ -752,6 +760,7 @@ mod tests
             vec![Executable {
                 package: "app".to_owned(),
                 manifest: PathBuf::from("/p/Cargo.toml"),
+                source: PathBuf::from("/p/src/app.rs"),
                 name: "app".to_owned(),
                 kind: vec!["bin".to_owned()],
                 test: false,

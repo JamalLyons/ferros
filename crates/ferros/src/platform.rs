@@ -16,7 +16,7 @@
 //! - `---- Terminal, job control and signals ----`: `terminal_signals`, `job_control`,
 //!   `SignalWatch`, `restore_terminal`, `wait_for_terminal_input`, `suspend_self`.
 //! - `---- Helper processes and program files ----`: `EndingSignals`, `start_helper`,
-//!   `end_helper`, `has_symbol`.
+//!   `helper_has_ended`, `end_helper`, `has_symbol`.
 //! - `---- Signal names ----`: `signal_name`, `parse_signal`.
 //! - `---- Process list and report ----`: `list_processes` and its types, and the
 //!   `ferros report` probes.
@@ -24,7 +24,7 @@
 //! - `---- Tests ----`: unit tests.
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::time::SystemTime;
 use std::{fmt, io};
 
@@ -600,20 +600,40 @@ pub fn start_helper(command: &mut Command) -> io::Result<Child>
     command.spawn()
 }
 
-/// End `helper`, if it still runs, and every process left in the group [`start_helper`] gave
-/// it, and collect its status.
-pub fn end_helper(helper: &mut Child)
+/// Whether `helper` has ended. Its status is left for [`end_helper`], so its process group
+/// keeps its number until then.
+///
+/// # Errors
+///
+/// The OS could not tell.
+pub fn helper_has_ended(helper: &mut Child) -> io::Result<bool>
 {
     #[cfg(target_os = "macos")]
     {
-        let leader = ProcessId::new(helper.id());
-        // The group outlives its leader, and its number is not given out again while it has
-        // a member. An empty one is gone, which is fine: the system does not reuse a number
-        // this soon.
-        let _ = ferros_macos::processes::kill_process_group(leader);
+        ferros_macos::processes::child_has_ended(ProcessId::new(helper.id()))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        helper.try_wait().map(|status| status.is_some())
+    }
+}
+
+/// End `helper`, if it still runs, and every process left in the group [`start_helper`] gave
+/// it, and collect its status. `helper` must not have been waited for.
+///
+/// # Errors
+///
+/// The status could not be collected.
+pub fn end_helper(helper: &mut Child) -> io::Result<ExitStatus>
+{
+    #[cfg(target_os = "macos")]
+    {
+        // An error means that only the helper itself is left, and it has ended.
+        let _ = ferros_macos::processes::kill_process_group(ProcessId::new(helper.id()));
     }
     let _ = helper.kill();
-    let _ = helper.wait();
+    helper.wait()
 }
 
 /// Whether the program file `path` has a symbol whose name `wanted` accepts.

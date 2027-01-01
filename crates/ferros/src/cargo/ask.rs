@@ -14,7 +14,9 @@
 //!   successful exit with the line of counts last, and as many tests before it as it says, is
 //!   an answer ([`parse`]).
 
+use std::cell::Cell;
 use std::io::Read;
+use std::path::Path;
 use std::process::{ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -48,21 +50,40 @@ pub enum Harness
 }
 
 /// Whether `executable`, which Cargo's `flag` selects (`--test`, `--lib`, ...), has libtest's
-/// `main`. Cargo's messages do not say. Its manifest does, except for a crate with a nightly
-/// `#![test_runner]`, so the program must also hold libtest's entry point.
+/// `main`. Cargo's messages do not say, so three things must agree:
+///
+/// - Its manifest does not set `harness = false`.
+/// - Its crate root does not say `no_main`. Such a crate has a `main` of its own under the
+///   harness too, and can still hold all of libtest (`-C link-dead-code`).
+/// - The program holds libtest's parser of the command line and its runner. That rules out a
+///   nightly `#![test_runner]`.
 pub fn harness(executable: &Executable, flag: &str) -> Harness
 {
+    let unread = |path: &Path, error: String| Harness::Unknown(format!("cannot read {}: {error}", path.display()));
     let manifest = match std::fs::read_to_string(&executable.manifest)
         .map_err(|error| error.to_string())
         .and_then(|text| text.parse::<toml::Table>().map_err(|error| error.message().to_owned()))
     {
         Ok(manifest) => manifest,
-        Err(error) => return Harness::Unknown(format!("cannot read {}: {error}", executable.manifest.display())),
+        Err(error) => return unread(&executable.manifest, error),
     };
     if harness_is_off(&manifest, flag, &executable.name) {
         return Harness::Off;
     }
-    match platform::has_symbol(&executable.path, is_libtest_main) {
+    match std::fs::read_to_string(&executable.source) {
+        Ok(source) if source.contains("no_main") => {
+            return Harness::Unknown(format!("{} says `no_main`", executable.source.display()));
+        }
+        Ok(_) => {}
+        Err(error) => return unread(&executable.source, error.to_string()),
+    }
+    let (parser, runner) = (Cell::new(false), Cell::new(false));
+    let both = |symbol: &str| {
+        parser.set(parser.get() || is_in_test_crate(symbol, "3cli10parse_opts"));
+        runner.set(runner.get() || is_in_test_crate(symbol, "7console17run_tests_console"));
+        parser.get() && runner.get()
+    };
+    match platform::has_symbol(&executable.path, both) {
         Ok(true) => Harness::Libtest,
         Ok(false) => Harness::Unknown(
             "it does not show that it uses Rust's test harness (its symbols are stripped, or it has a harness of its own)"
@@ -87,15 +108,22 @@ fn harness_is_off(manifest: &toml::Table, flag: &str, name: &str) -> bool
     }
 }
 
-/// Whether the mangled `symbol` is a function `test::test_main..`, which rustc makes the
-/// `main` of a test program call: `test_main_static`, or `test_main_env_args` in newer ones.
-/// Both manglings write a name as its length and text: `4test18test_main_env_args`.
-fn is_libtest_main(symbol: &str) -> bool
+/// Whether the mangled `symbol` is the function `path` of a crate `test`, `path` being a module
+/// and a function, each as its length and text. Both manglings start with the crate: v0 as
+/// `_RNvNtCs<hash>_4test<path>`, the older one as `_ZN4test<path>17h<hash>E`. A module `test` in
+/// another crate does not match.
+///
+/// A crate of the user's can be called `test` too. It would need private functions with the
+/// names of both that [`harness`] asks for, which only a copy of libtest has.
+fn is_in_test_crate(symbol: &str, path: &str) -> bool
 {
-    symbol.split("4test").skip(1).any(|rest| {
-        let name = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-        name.len() < rest.len() && name.starts_with("test_main")
-    })
+    let symbol = symbol.trim_start_matches('_');
+    let rest = match symbol.strip_prefix("RNvNtCs") {
+        Some(rest) => rest.split_once('_').map(|(_, rest)| rest),
+        None => symbol.strip_prefix("ZN"),
+    };
+    rest.and_then(|rest| rest.strip_prefix("4test"))
+        .is_some_and(|rest| rest.starts_with(path))
 }
 
 /// One test a binary listed.
@@ -177,11 +205,15 @@ fn runs(args: &[String], entry: &Entry) -> bool
 fn parse(output: &str) -> Option<Vec<Entry>>
 {
     let lines: Vec<&str> = output.lines().collect();
-    let (end, count) = lines
+    let mut ends = lines
         .iter()
         .enumerate()
-        .rev()
-        .find_map(|(index, line)| Some((index, counts(line)?)))?;
+        .filter_map(|(index, line)| Some((index, counts(line)?)));
+    let (end, count) = ends.next()?;
+    // Code before or after `main` printed the other one, and nothing tells which is libtest's.
+    if ends.next().is_some() {
+        return None;
+    }
     let mut entries: Vec<Entry> = lines
         .into_iter()
         .take(end)
@@ -299,27 +331,30 @@ fn run(
         .map(|pipe: ChildStderr| Captured::start(pipe, MAX_ERROR_OUTPUT));
     let too_much = || stdout.as_ref().is_some_and(|stdout| stdout.len() > MAX_OUTPUT);
 
-    let ended = loop {
+    let failure = loop {
         // Before the deadline: ferros may have been suspended meanwhile.
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) => {}
-            Err(error) => break Err(Silence::Failed(format!("its end could not be awaited: {error}"))),
+        match platform::helper_has_ended(&mut child) {
+            Ok(true) => break None,
+            Ok(false) => {}
+            Err(error) => break Some(Silence::Failed(format!("its end could not be awaited: {error}"))),
         }
         if signals.arrived() {
-            break Err(Silence::Ending);
+            break Some(Silence::Ending);
         }
         if too_much() {
-            break Err(Silence::Failed(format!("it printed more than {} MiB", MAX_OUTPUT >> 20)));
+            break Some(Silence::Failed(format!("it printed more than {} MiB", MAX_OUTPUT >> 20)));
         }
         if Instant::now() >= deadline {
-            break Err(Silence::Failed(format!("no answer within {} s", time_limit.as_secs_f32())));
+            break Some(Silence::Failed(format!("no answer within {} s", time_limit.as_secs_f32())));
         }
         thread::sleep(Duration::from_millis(2));
     };
     // Also after an answer: it may have left a process behind, which would hold the pipes.
-    platform::end_helper(&mut child);
-    let status = ended?;
+    let status = platform::end_helper(&mut child);
+    if let Some(failure) = failure {
+        return Err(failure);
+    }
+    let status = status.map_err(|error| Silence::Failed(format!("its end could not be awaited: {error}")))?;
     let text = |captured: Option<&Captured>| captured.map_or_else(String::new, Captured::text);
     if !status.success() {
         let stderr = text(stderr.as_ref());
@@ -412,10 +447,7 @@ mod tests
             "printed before the list"
         );
         assert_eq!(names("early: test\na: test\n\n1 test, 0 benchmarks\nbye\n"), ["a"]);
-        assert_eq!(
-            names("7 tests, 0 benchmarks\n\x1b[1ma: test\n\n1 test, 0 benchmarks\n"),
-            ["[1ma"]
-        );
+        assert_eq!(names("\x1b[1ma: test\n\n1 test, 0 benchmarks\n"), ["[1ma"]);
     }
 
     #[test]
@@ -486,22 +518,23 @@ mod tests
     }
 
     #[test]
-    fn libtests_entry_point_is_known_in_both_manglings()
+    fn libtests_functions_are_known_in_both_manglings()
     {
+        let parser = |symbol| is_in_test_crate(symbol, "3cli10parse_opts");
+        assert!(parser("__RNvNtCshDgNKWcpqTV_4test3cli10parse_opts"));
+        assert!(parser("__ZN4test3cli10parse_opts17hb4c2bf69aa84ae2aE"));
         for symbol in [
-            "__RNvCshDgNKWcpqTV_4test18test_main_env_args",
-            "__ZN4test16test_main_static17h0123456789abcdefE",
-        ] {
-            assert!(is_libtest_main(symbol), "{symbol}");
-        }
-        for symbol in [
+            // A module `test` of a crate `own`.
+            "__RNvNtNtCsgGBAMn5xkja_3own4test3cli10parse_opts",
+            "__ZN3own4test3cli10parse_opts17hb4c2bf69aa84ae2aE",
+            "__RNvNtCsgGBAMn5xkja_3own4test9test_main",
+            // A crate `test` of the user's.
+            "__RNvCs5rNauKieWOX_4test9test_main",
+            "__RNvNtCshDgNKWcpqTV_4test3cli9optgroups",
             "_main",
-            "__ZN4test4main17h0E",
-            "__ZN3app9test_main17h0E",
-            "4testtest_main",
-            "4test",
+            "",
         ] {
-            assert!(!is_libtest_main(symbol), "{symbol}");
+            assert!(!parser(symbol), "{symbol}");
         }
     }
 }

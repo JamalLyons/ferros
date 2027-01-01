@@ -389,7 +389,8 @@ impl Session
     /// A breakpoint hit that does not stop (a hit or value condition that fails, a
     /// logpoint) is consumed within this call too; with a timeout, a logpoint message
     /// ends the call early with `Ok(None)` so the caller can take it
-    /// ([`take_logpoint_messages`](Self::take_logpoint_messages)).
+    /// ([`take_logpoint_messages`](Self::take_logpoint_messages)). An error that is only recorded
+    /// ([`set_error_catch`](Self::set_error_catch)) is consumed the same way.
     ///
     /// A breakpoint stop can arrive late: an interrupt stops a thread just as it reaches a
     /// breakpoint, and the stop comes only after that breakpoint is gone (a step's own, which

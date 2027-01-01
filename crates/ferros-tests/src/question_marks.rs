@@ -1,0 +1,513 @@
+//! A program that passes errors up with `?`, built at a chosen `opt-level`, and a library it
+//! loads that does too (issue #1529).
+
+use std::fs;
+use std::path::PathBuf;
+
+use crate::harness::TestContext;
+use crate::relative_paths::{rustc, write};
+use crate::{Fixture, find_marker, scratch};
+
+const LIBRARY: &str = r#"#[inline(never)]
+fn refuse(n: u32) -> Result<u32, String>
+{
+    if n > 0 { Err(format!("library refuses {n}")) } else { Ok(0) }
+}
+
+#[inline(never)]
+fn relay(n: u32) -> Result<u32, String>
+{
+    let value = refuse(n)?; // BREAK: relay
+    Ok(value + 1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn plugin_entry(n: u32) -> u32
+{
+    relay(n).unwrap_or(77)
+}
+"#;
+
+const MAIN: &str = r##"use std::ffi::{CString, c_char, c_int, c_void};
+use std::future::Future;
+use std::hint::black_box;
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
+
+#[derive(Debug, Clone)]
+pub struct Low(pub u32);
+
+#[derive(Debug)]
+pub struct High(pub Low);
+
+impl From<Low> for High
+{
+    #[inline(never)]
+    fn from(low: Low) -> Self
+    {
+        Self(low)
+    }
+}
+
+/// Fails without `?` for anything but 0.
+#[inline(never)]
+fn fail(n: u32) -> Result<u32, Low>
+{
+    if black_box(n) > 0 { Err(Low(n)) } else { Ok(0) }
+}
+
+#[inline(never)]
+fn read(n: u32) -> Result<u32, Low>
+{
+    let twice = n * 2;
+    let value = fail(n)?; // BREAK: read
+    Ok(value + black_box(twice))
+}
+
+#[inline(never)]
+fn load(n: u32) -> Result<u32, High>
+{
+    let value = read(n)?; // BREAK: load
+    Ok(value + black_box(1))
+}
+
+#[inline(never)]
+fn open(n: u32) -> Result<u32, String>
+{
+    let value = load(n) // BREAK: open
+        .map_err(|high| format!("{high:?}"))?;
+    Ok(value + black_box(1))
+}
+
+fn steps()
+{
+    let before = black_box(1); // BREAK: before
+    let result = open(black_box(5)); // BREAK: call_open
+    let after = black_box(before + 1); // BREAK: after
+    println!("{} {after}", result.is_err()); // BREAK: print
+}
+
+// ---- What must not be taken for an error ----
+
+macro_rules! fine {
+    ($name:ident, $value:ty, $error:ty, $ok:expr, $err:expr) => {
+        #[inline(never)]
+        fn $name(n: u32) -> Result<u64, $error>
+        {
+            #[inline(never)]
+            fn make(n: u32) -> Result<$value, $error>
+            {
+                if black_box(n) > 1000 { Err($err) } else { Ok($ok) }
+            }
+            let first = make(n)?;
+            black_box(&first);
+            let inline: Result<u32, $error> = if n > 1000 { Err($err) } else { Ok(n) };
+            let mut sum = u64::from(inline?);
+            for index in 0..3 {
+                let step: Result<u32, $error> = if black_box(n) > 1000 { Err($err) } else { Ok(index) };
+                sum += u64::from(step?);
+            }
+            Ok(sum)
+        }
+    };
+}
+fine!(fine_numbers, u32, u32, 1, 2);
+fine!(fine_bools, bool, bool, true, false);
+fine!(fine_units, (), (), (), ());
+fine!(fine_bytes, u8, u64, 1, 2);
+fine!(fine_floats, f64, u32, 1.0, 2);
+fine!(fine_strings, String, String, "a".to_owned(), "b".to_owned());
+fine!(fine_arrays, [u64; 5], [u64; 4], [1; 5], [2; 4]);
+fine!(fine_boxes, Box<u32>, Box<dyn std::error::Error>, Box::new(1), "b".into());
+fine!(fine_errors, (), std::io::Error, (), std::io::Error::other("b"));
+fine!(fine_lows, &'static str, Low, "a", Low(1));
+
+#[inline(never)]
+fn nothing(value: Option<u32>) -> Option<u32>
+{
+    let value = value?;
+    Some(value + black_box(1))
+}
+
+/// `?` in a function that returns a `Poll` is `Poll`'s.
+struct Polled;
+
+impl Future for Polled
+{
+    type Output = Result<u32, Low>;
+
+    #[inline(never)]
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output>
+    {
+        let value = fail(3)?;
+        Poll::Ready(Ok(value))
+    }
+}
+
+#[inline(never)]
+fn returned(n: u32) -> Result<u32, Low>
+{
+    if black_box(n) > 0 {
+        return Err(Low(n));
+    }
+    match fail(n) {
+        Ok(value) => Ok(value + 1),
+        Err(error) => Err(error),
+    }
+}
+
+fn fine()
+{
+    for n in 0..4 {
+        let sum = [
+            fine_numbers(n).unwrap(),
+            fine_bools(n).unwrap(),
+            fine_units(n).unwrap(),
+            fine_bytes(n).unwrap(),
+            fine_floats(n).unwrap(),
+            fine_strings(n).unwrap(),
+            fine_arrays(n).unwrap(),
+            fine_boxes(n).unwrap(),
+            fine_errors(n).unwrap(),
+            fine_lows(n).unwrap(),
+        ];
+        black_box(sum);
+    }
+    let results = (nothing(black_box(None)), run(Polled), returned(4));
+    println!("{results:?}");
+}
+
+// ---- Async ----
+
+async fn leaf(n: u32) -> Result<u32, Low>
+{
+    fail(n)
+}
+
+async fn fetch(n: u32) -> Result<u32, Low>
+{
+    let value = leaf(n).await?; // BREAK: fetch
+    Ok(value + black_box(1))
+}
+
+async fn serve(n: u32) -> Result<u32, High>
+{
+    let first = fetch(0).await?;
+    let value = fetch(n + first - 1).await?; // BREAK: serve
+    Ok(value + black_box(1))
+}
+
+fn run<F: Future>(future: F) -> F::Output
+{
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            return value;
+        }
+    }
+}
+
+// ---- Errors that have nothing to do with each other ----
+
+/// An error that was dropped, then one that reads the same and was not made by `?`.
+#[inline(never)]
+fn dropped() -> Result<u32, Low>
+{
+    let _ = black_box(read(1));
+    let value = fail(1)?; // BREAK: dropped
+    Ok(value + black_box(1))
+}
+
+#[inline(never)]
+fn step(n: u32) -> Result<u32, Low>
+{
+    if n == 1 { read(1) } else { fail(n) }
+}
+
+/// The first error is handled in the expression that the second one fails.
+#[inline(never)]
+fn again(n: u32) -> Result<u32, Low>
+{
+    let value = step(n).or_else(|low| if n == 1 { Ok(0) } else { Err(low) })?; // BREAK: again
+    Ok(value + black_box(1))
+}
+
+/// Handles an error and fails on its own, so its caller's `?` passes on another one.
+#[inline(never)]
+fn instead(n: u32) -> Result<u32, Low>
+{
+    let _ = black_box(read(n));
+    Err(Low(n + 1))
+}
+
+#[inline(never)]
+fn replaced(n: u32) -> Result<u32, Low>
+{
+    let value = instead(n)?; // BREAK: replaced
+    Ok(value + black_box(1))
+}
+
+/// Passes an error on without `?`.
+#[inline(never)]
+fn hand_on(n: u32) -> Result<u32, Low>
+{
+    read(n)
+}
+
+#[inline(never)]
+fn through(n: u32) -> Result<u32, Low>
+{
+    let value = hand_on(n)?; // BREAK: through
+    Ok(value + black_box(1))
+}
+
+fn apart()
+{
+    for n in 20..22 {
+        let _ = black_box(read(n));
+    }
+    let _ = black_box(dropped());
+    for n in 1..3 {
+        let _ = black_box(again(n));
+    }
+    let _ = black_box(replaced(8));
+    let _ = black_box(through(9));
+}
+
+// ---- Library code ----
+
+#[inline(never)]
+fn parse(words: &[&str]) -> Result<Vec<u32>, std::num::ParseIntError>
+{
+    let numbers = words // BREAK: parse
+        .iter()
+        .map(|word| {
+            let number: u32 = word.parse()?; // BREAK: parse_one
+            Ok(number)
+        })
+        .collect::<Result<Vec<u32>, std::num::ParseIntError>>()?;
+    Ok(numbers)
+}
+
+#[inline(never)]
+fn missing() -> Result<usize, std::io::Error>
+{
+    let text = std::fs::read_to_string("/no/such/file")?; // BREAK: missing
+    Ok(text.len() + black_box(1))
+}
+
+// ---- Many ----
+
+#[inline(never)]
+fn deep(depth: u32, n: u32) -> Result<u32, Low>
+{
+    if depth == 0 {
+        return read(n);
+    }
+    let value = deep(depth - 1, n)?; // BREAK: deep
+    Ok(value + black_box(1))
+}
+
+fn many(count: u32)
+{
+    let mut failed = 0;
+    for n in 1..=count {
+        failed += u32::from(read(n).is_err());
+    }
+    println!("{failed} failed"); // BREAK: many_done
+}
+
+fn threads()
+{
+    let threads: Vec<_> = (1..=4)
+        .map(|id| {
+            std::thread::spawn(move || {
+                for round in 0..8 {
+                    assert!(open(id * 100 + round).is_err());
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    println!("joined"); // BREAK: joined
+}
+
+static mut WATCHED: u32 = 0;
+
+#[inline(never)]
+fn note(n: u32)
+{
+    // SAFETY: only the main thread is there.
+    unsafe { std::ptr::addr_of_mut!(WATCHED).write_volatile(n) }
+}
+
+fn watched()
+{
+    for n in 1..=3 {
+        let _ = black_box(open(n)); // BREAK: watched
+        note(n);
+    }
+}
+
+// ---- A library loaded later ----
+
+unsafe extern "C" {
+    fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+fn plugin()
+{
+    let path = CString::new(format!("{}/libplugin.dylib", std::env::args().nth(2).unwrap())).unwrap();
+    // SAFETY: both strings end with a NUL, and the function has this type.
+    let entry: extern "C" fn(u32) -> u32 = unsafe {
+        let handle = dlopen(path.as_ptr(), 2);
+        assert!(!handle.is_null());
+        std::mem::transmute(dlsym(handle, c"plugin_entry".as_ptr()))
+    };
+    println!("{}", entry(6)); // BREAK: plugin_called
+}
+
+unsafe extern "C" {
+    fn fork() -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn _exit(status: c_int) -> !;
+}
+
+/// The child fails eleven times and ends with that number.
+fn forked()
+{
+    // SAFETY: there is one thread, and the child only ends.
+    let status = unsafe {
+        let pid = fork();
+        if pid == 0 {
+            _exit((1..=11).filter(|n| read(*n).is_err()).count() as c_int);
+        }
+        let mut status = 0;
+        // A signal can end the wait early.
+        while waitpid(pid, &mut status, 0) != pid {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        status
+    };
+    println!("child {status:#x}, parent {}", read(12).is_err());
+}
+
+/// Fails for as long as the file named first is there.
+fn busy()
+{
+    let gate = std::env::args().nth(2).unwrap();
+    println!("busy");
+    while std::path::Path::new(&gate).exists() {
+        let _ = black_box(open(1));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    println!("done");
+}
+
+fn main()
+{
+    let mode = std::env::args().nth(1).unwrap_or_default();
+    match mode.as_str() {
+        "steps" => steps(),
+        "fine" => fine(),
+        "async" => println!("{:?}", run(serve(4)).is_err()),
+        "apart" => apart(),
+        "library" => println!("{:?} {:?}", parse(&["1", "x"]).is_err(), missing().is_err()),
+        "many" => many(300),
+        "deep" => println!("{:?}", deep(12, 3).is_err()),
+        "threads" => threads(),
+        "watched" => watched(),
+        "plugin" => plugin(),
+        "forked" => forked(),
+        "busy" => busy(),
+        _ => unreachable!("{mode}"),
+    }
+}
+"##;
+
+/// The program and its library, built in a scratch directory.
+#[derive(Debug)]
+pub struct QuestionMarks
+{
+    directory: PathBuf,
+    /// The built program. Its first argument says what it does.
+    pub fixture: Fixture,
+}
+
+impl QuestionMarks
+{
+    /// Build both with `flags` in a scratch directory removed when the test ends.
+    ///
+    /// # Panics
+    /// Panics if a file cannot be written or `rustc` fails.
+    #[must_use]
+    pub fn build(t: &TestContext, flags: &[&str]) -> Self
+    {
+        let directory = scratch::create_dir("ferros-question-marks");
+        t.remove_on_cleanup(directory.clone());
+        let directory = directory.canonicalize().expect("resolve the scratch directory");
+        let build = |name: &str, text: &str, kind: &str, flags: &[&str]| {
+            let path = directory.join(format!("{name}.rs"));
+            write(&path, text);
+            rustc(&directory, name, path.to_str().expect("UTF-8 path"), kind, flags);
+        };
+        build("app", MAIN, "bin", flags);
+        let app = directory.join("app").to_str().expect("UTF-8 path").to_owned();
+        Self {
+            directory,
+            fixture: Fixture::from_built("question_marks", Box::leak(app.into_boxed_str())),
+        }
+    }
+
+    /// Build the library that the program loads when it is run with `plugin` and the directory
+    /// this returns.
+    ///
+    /// # Panics
+    /// Panics if a file cannot be written or `rustc` fails.
+    #[must_use]
+    pub fn build_library(&self) -> String
+    {
+        let path = self.directory.join("plugin.rs");
+        write(&path, LIBRARY);
+        rustc(&self.directory, "plugin", path.to_str().expect("UTF-8 path"), "cdylib", &[]);
+        self.directory.to_str().expect("UTF-8 path").to_owned()
+    }
+
+    /// A file for `busy` to watch, and its path.
+    ///
+    /// # Panics
+    /// Panics if it cannot be written.
+    #[must_use]
+    pub fn gate(&self) -> String
+    {
+        let path = self.directory.join("gate");
+        fs::write(&path, "").expect("write the gate");
+        path.to_str().expect("UTF-8 path").to_owned()
+    }
+
+    /// The path of the program's source and the line of `marker` in it.
+    ///
+    /// # Panics
+    /// Panics if the marker does not exist.
+    #[must_use]
+    pub fn location(&self, marker: &str) -> (String, u32)
+    {
+        let path = self.directory.join("app.rs");
+        (path.to_str().expect("UTF-8 path").to_owned(), Self::line(marker))
+    }
+
+    /// The line of `marker` in the program, or in the library if it is only there.
+    ///
+    /// # Panics
+    /// Panics if the marker does not exist.
+    #[must_use]
+    pub fn line(marker: &str) -> u32
+    {
+        find_marker(MAIN, marker)
+            .or_else(|_| find_marker(LIBRARY, marker))
+            .unwrap_or_else(|error| panic!("{marker}: {error:?}"))
+    }
+}

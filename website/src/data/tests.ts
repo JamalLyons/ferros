@@ -53,7 +53,7 @@ const areas: { label: string; match: RegExp }[] = [
     match: files(
       'native/single_step/[a-z_]+',
       'native/(?:stepping|breakpoints|conditional_breakpoints|live_breakpoints|source_breakpoints)',
-      'native/(?:dlopen_breakpoints|shared_lib_breakpoints|non_local_exits|watchpoints|panics)',
+      'native/(?:dlopen_breakpoints|shared_lib_breakpoints|non_local_exits|watchpoints|panics|error_returns)',
       'native/(?:hardware_breakpoints|parent_paths)',
     ),
   },

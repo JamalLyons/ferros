@@ -15,10 +15,18 @@
 //!   `low().await?`. Without a column this is not known, and a new chain starts. Code of `std`
 //!   that passes errors on for its caller, as `collect` does, has no such expression.
 //!
-//! The error itself has to agree where that leaves room for another one: when the call only
-//! is inside the expression, and when a function of the program between the two passed the
-//! error on without `?`, which may have handled it and failed on its own. It then needs the
-//! type the last `?` made of it and, when that did not convert it, has to read the same.
+//! The error has to be the same one as well: it needs the type the last `?` made of it, and
+//! when that did not convert it, it has to read the same. Without this, an error that `or_else`
+//! handled could be taken for the one of the next time round a loop. An expression that changes
+//! the error on the way (`map_err`, or `context` as `anyhow` has it) is known by the calls in
+//! it, and is let off if no function of the program is between the two.
+//!
+//! An error passed on inside `std` has no value to compare, as `std` comes without variable
+//! information. Its type is enough, and the chain shows the program's call of `std` only once.
+//!
+//! What is left is an error that was handled, and another of the same type from the same
+//! expression: one that reads the same, or after a conversion with `From`, whose result is not
+//! seen.
 
 use std::collections::HashMap;
 
@@ -26,6 +34,7 @@ use std::collections::HashMap;
 use super::ErrorCatchMode;
 use super::error_returns::is_made_by_question_mark;
 use super::{FrameKey, FrameScopeId, Session, SourcePosition};
+use crate::symbols::functions::normalize;
 use crate::types::origin::normalize_path;
 use crate::types::{Address, FrameKind, FrameOrigin, SymbolName, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue};
@@ -42,6 +51,12 @@ pub const MAX_ERROR_LOCALS: usize = 32;
 /// Most hits without a frame of the program's own in one recorded run. They are not recorded,
 /// but each one stops the program for a moment.
 const MAX_FOREIGN_HITS: usize = 1024;
+
+/// What turns one error into another, and never an `Ok` into an error.
+const MAPPERS: [&str; 5] = ["map_err", "context", "with_context", "wrap_err", "wrap_err_with"];
+
+/// Most code looked through for one of [`MAPPERS`].
+const MAX_EXPRESSION_CODE: u64 = 1024;
 
 /// How much of a recorded variable is shown.
 const LOCAL_OPTIONS: FormatOptions = FormatOptions {
@@ -192,20 +207,21 @@ impl Session
         }
         state.recorded += 1;
         let last = state.last.remove(&thread);
-        let (chain, locals) = self.with_stopped_process(|session| {
-            let chain = last.filter(|last| session.goes_on(&last.hit, &hit)).map(|last| last.chain);
-            let locals = match hit.user {
-                UserFrame::At(index, _) if chain.is_none() => session.error_locals(thread, index),
-                _ => Vec::new(),
-            };
-            (chain, locals)
-        });
-        let (position, key) = match &hit.user {
+        let chain = last.filter(|last| self.goes_on(&last.hit, &hit)).map(|last| last.chain);
+        let (position, key, locals) = match &hit.user {
             UserFrame::At(index, position) => {
-                let key = self.with_stopped_process(|session| session.frame_key_for(thread, *index));
-                (position.clone(), key.ok().flatten())
+                let key = self.frame_key_for(thread, *index).ok().flatten();
+                let locals = if chain.is_none() {
+                    self.error_locals(thread, *index)
+                } else {
+                    Vec::new()
+                };
+                (position.clone(), key, locals)
             }
-            _ => (hit.stack.first().map(Place::position).unwrap_or_default(), None),
+            _ => {
+                let position = hit.stack.first().map(Place::position);
+                (position.unwrap_or_default(), None, Vec::new())
+            }
         };
         let frame = ErrorChainFrame {
             position,
@@ -241,7 +257,7 @@ impl Session
     }
 
     /// Whether `next` passes on what `last` passed up (see the module documentation).
-    fn goes_on(&self, last: &Hit, next: &Hit) -> bool
+    fn goes_on(&mut self, last: &Hit, next: &Hit) -> bool
     {
         let Some((question, outside)) = next.stack.split_first() else {
             return false;
@@ -267,17 +283,59 @@ impl Session
             }
             _ => false,
         };
-        if starts_it && between.iter().all(|place| place.origin == FrameOrigin::Std) {
-            return true;
+        if !starts_it && !is_inside {
+            return false;
         }
         let same_error = match (&last.types, &next.types) {
             (Some((from, to)), Some((passed, _))) => {
+                // Precompiled `std` does not say what its variables are.
+                let unknown = last.stack[0].origin == FrameOrigin::Std && !last.error.is_available();
                 let unchanged = last.error.is_available() && last.error.text == next.error.text;
-                to == passed && (from != to || unchanged)
+                to == passed && (from != to || unchanged || unknown)
             }
             _ => false,
         };
-        (starts_it || is_inside) && same_error
+        same_error || (between.iter().all(|place| place.origin == FrameOrigin::Std) && self.maps_error(call.pc, question.pc))
+    }
+
+    /// Whether the code from the call at `call` to the `?` at `question` changes the error.
+    fn maps_error(&mut self, call: Address, question: Address) -> bool
+    {
+        let size = question.value().checked_sub(call.value());
+        let Some(size) = size.filter(|size| *size <= MAX_EXPRESSION_CODE) else {
+            return false;
+        };
+        let (Ok(arch), Ok(code)) = (self.arch(), self.read_memory(call, size as usize)) else {
+            return false;
+        };
+        let is_mapper = |name: &str| {
+            let name = normalize(name);
+            name.is_some_and(|name| name.last().is_some_and(|last| MAPPERS.contains(&last.as_str())))
+        };
+        let mut offset = 0;
+        while let Some(rest) = code.get(offset..).filter(|rest| !rest.is_empty()) {
+            let at = call + offset as u64;
+            let Ok(instruction) = arch.decode_instruction(at, rest) else {
+                return false;
+            };
+            let call = rest
+                .get(..instruction.length)
+                .and_then(|bytes| arch.call_return_address(at, bytes));
+            let target = call.and(instruction.branch_target);
+            let called = target.and_then(|target| self.symbols.symbolicate(target));
+            let inline = self.symbols.symbolicate(at);
+            // The frame of a called function is its own, and an inlined one has a frame here.
+            let named = called
+                .iter()
+                .flat_map(|found| found.frames.last())
+                .chain(inline.iter().flat_map(|found| &found.frames))
+                .any(|frame| is_mapper(frame.symbol.display_name()));
+            if named {
+                return true;
+            }
+            offset += instruction.length.max(1);
+        }
+        false
     }
 
     fn place_scope(&self, place: &Place) -> Option<FrameScopeId>

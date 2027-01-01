@@ -488,21 +488,21 @@ impl Session
         if !self.error_returns.active() {
             return Some(ErrorVerdict::Pass);
         }
-        let hit = self.with_stopped_process(|session| session.error_hit(thread));
-        Some(match self.error_returns.mode {
-            ErrorCatchMode::Stop => self.stop_at_error(thread, address, hit),
-            ErrorCatchMode::Record => {
-                match hit {
-                    Ok(hit) => self.record_error(thread, hit),
-                    Err(error) => {
-                        tracing::warn!("could not record an error: {error}");
-                        self.error_returns.record.truncated = true;
-                    }
-                }
-                ErrorVerdict::Pass
+        // One stop of the program, so its stack is read once.
+        Some(self.with_stopped_process(|session| {
+            let hit = session.error_hit(thread);
+            if session.error_returns.mode == ErrorCatchMode::Stop {
+                return session.stop_at_error(thread, address, hit);
             }
-            ErrorCatchMode::Off => ErrorVerdict::Pass,
-        })
+            match hit {
+                Ok(hit) => session.record_error(thread, hit),
+                Err(error) => {
+                    tracing::warn!("could not record an error: {error}");
+                    session.error_returns.record.truncated = true;
+                }
+            }
+            ErrorVerdict::Pass
+        }))
     }
 
     fn judged_error(&mut self, thread: ThreadId, address: Address) -> Option<&mut ErrorStop>

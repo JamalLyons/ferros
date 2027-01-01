@@ -9,6 +9,7 @@ mod arrivals;
 mod build_ids;
 mod carried_signals;
 mod controller;
+mod error_returns;
 mod handler_exits;
 mod held_signals;
 mod helpers;

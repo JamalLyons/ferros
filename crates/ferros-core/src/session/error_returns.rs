@@ -107,7 +107,9 @@ pub struct ErrorCatchStatus
     pub untrapped: usize,
     /// Errors recorded in this run, at most [`MAX_ERROR_HITS`].
     pub recorded: usize,
-    /// The program passed up more errors than were recorded.
+    /// The program passed up more errors than were recorded, and the recording has ended: no
+    /// later error is in it. That can be so with fewer than [`MAX_ERROR_HITS`] of them, after
+    /// many errors inside libraries or one that could not be read.
     pub truncated: bool,
 }
 
@@ -305,6 +307,29 @@ impl Session
             recorded: state.record.recorded,
             truncated: state.record.truncated,
         }
+    }
+
+    /// Whether the program's own code was compiled with optimization, as far as its debug
+    /// information tells. If so, the compiler may have removed a `?`, and no error is seen there.
+    ///
+    /// The program's own code is that of its Rust crates in the main executable, other than the
+    /// standard library, which always comes optimized, and dependencies that Cargo fetched
+    /// ([`FrameOrigin::User`]).
+    ///
+    /// - `Some(true)`: at least one of them was. It need not be the one of interest.
+    /// - `Some(false)`: none was, of those with debug information. One without leaves no trace.
+    /// - `None`: it cannot be told. There is no debug information, some of it is missing, or the
+    ///   compiler did not note it.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::NotAttached`](crate::DebuggerError::NotAttached) without a process, so ask
+    /// before it ends, [`DebuggerError::NotStopped`](crate::DebuggerError::NotStopped) while it
+    /// runs, or an error reading the main executable.
+    pub fn is_own_code_optimized(&mut self) -> Result<Option<bool>>
+    {
+        self.require_stopped()?;
+        Ok(self.main_image()?.is_own_code_optimized())
     }
 
     /// The error of the last stop, when that is a [`StopEvent::ErrorPropagated`].

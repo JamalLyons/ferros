@@ -4,7 +4,9 @@
 //! every deletion and addition applied at that stop, one resume.
 //!
 //! [`Session`](ferros_core::session::Session) refuses to add, remove, enable or disable a
-//! breakpoint while the program is running. A front end sends those edits anyway.
+//! breakpoint while the program is running. A front end sends those edits anyway. What the
+//! program stops for besides breakpoints ([`Request::SetBreakOnPanic`],
+//! [`Request::SetErrorCatch`]) is set the same way.
 //!
 //! While a continue is in progress the worker interrupts, applies the edit, then
 //! resumes. The internal [`StopEvent::Interrupted`] and that resume are not published.
@@ -310,6 +312,7 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
         Request::EnableBreakpoint(id) => session.enable_breakpoint(id).map(|()| Response::Done),
         Request::DisableBreakpoint(id) => session.disable_breakpoint(id).map(|()| Response::Done),
         Request::SetBreakOnPanic(enabled) => session.set_break_on_panic(enabled).map(|()| Response::Done),
+        Request::SetErrorCatch(mode) => session.set_error_catch(mode).map(|()| Response::Done),
         Request::EditBreakpoints { delete, add } => {
             let deleted = delete.into_iter().map(|id| session.delete_breakpoint(id).err()).collect();
             let added = add
@@ -348,6 +351,7 @@ pub(super) fn is_edit(request: &Request) -> bool
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)
             | Request::SetBreakOnPanic(_)
+            | Request::SetErrorCatch(_)
             | Request::EditBreakpoints { .. }
             | Request::EditConditionalBreakpoints { .. }
     )

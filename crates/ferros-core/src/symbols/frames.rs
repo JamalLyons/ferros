@@ -26,7 +26,7 @@ use super::functions::{function_code, reference, referred, unit_without_lines};
 use super::lines::{LineSequence, read_sequences, render_file};
 use super::{OwnedDwarf, OwnedReader};
 use crate::objfile::LinkerNames;
-use crate::types::{FrameKind, SourceLocation, SymbolName, SymbolSource};
+use crate::types::{FrameKind, FrameOrigin, SourceLocation, SymbolName, SymbolSource};
 
 type Unit<'a> = gimli::UnitRef<'a, OwnedReader>;
 type Die<'a, 'b> = gimli::DebuggingInformationEntry<'a, 'b, OwnedReader>;
@@ -177,6 +177,19 @@ impl FrameIndex
         }
         let toolchain_only = !self.skipped && !self.units.is_empty() && self.units.iter().all(FrameUnit::is_toolchain_crate);
         toolchain_only.then_some(MissingLines::Program)
+    }
+
+    /// Whether a Rust crate of the program itself says that it is optimized. `None` when none
+    /// does and one does not say, could not be read, or there is none.
+    pub(crate) fn says_own_code_optimized(&self, dwarf: &OwnedDwarf) -> Option<bool>
+    {
+        let own = self.units.iter().filter(|record| record.is_own_crate());
+        let says: Vec<_> = own.map(|record| record.says_optimized(dwarf)).collect();
+        if says.contains(&Some(true)) {
+            return Some(true);
+        }
+        let all_say_no = !self.skipped && !says.is_empty() && !says.contains(&None);
+        all_say_no.then_some(false)
     }
 
     /// The frames of the function whose code holds `pc`. `symbols` names the functions that
@@ -831,14 +844,7 @@ impl DwarfFrames<'_>
     /// Cranelift never does.
     pub(crate) fn says_optimized(&self) -> Option<bool>
     {
-        let mut entries = self.unit.entries();
-        let (_, root) = entries.next_dfs().ok()??;
-        let says = root.attr_value(gimli::DW_AT_APPLE_optimized).ok()?;
-        match says {
-            Some(AttributeValue::Flag(optimized)) => Some(optimized),
-            Some(_) => None,
-            None => (!self.record.is_cranelift(self.unit.dwarf)).then_some(false),
-        }
+        self.record.says_optimized(self.unit.dwarf)
     }
 
     /// Whether the scope DIE at the `.debug_info` offset `scope` is one of the frames.
@@ -1006,6 +1012,32 @@ impl FrameUnit
             Some(producer.to_string_lossy().ok()?.contains(" with cranelift "))
         };
         producer().unwrap_or(false)
+    }
+
+    /// Whether the unit is of a Rust crate of the program itself: neither the toolchain's nor one
+    /// that Cargo fetched.
+    fn is_own_crate(&self) -> bool
+    {
+        let Some((root, _)) = self.rust_crate() else { return false };
+        let directory = self.unit.comp_dir.as_ref().and_then(|dir| dir.to_string_lossy().ok());
+        let root = match directory {
+            Some(directory) if !root.starts_with('/') => format!("{directory}/{root}"),
+            _ => root,
+        };
+        !self.is_toolchain_crate() && FrameOrigin::classify(None, Some(&root)) == FrameOrigin::User
+    }
+
+    /// See [`DwarfFrames::says_optimized`].
+    fn says_optimized(&self, dwarf: &OwnedDwarf) -> Option<bool>
+    {
+        let mut entries = self.unit.entries();
+        let (_, root) = entries.next_dfs().ok()??;
+        let says = root.attr_value(gimli::DW_AT_APPLE_optimized).ok()?;
+        match says {
+            Some(AttributeValue::Flag(optimized)) => Some(optimized),
+            Some(_) => None,
+            None => (!self.is_cranelift(dwarf)).then_some(false),
+        }
     }
 
     fn label(&self) -> UnitLabel

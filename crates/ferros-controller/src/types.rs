@@ -33,8 +33,8 @@ use ferros_core::types::{
 };
 use ferros_core::values::{FormatOptions, LogMessage, Path, Query, QueryOutput, ValueCondition, ValueHandle, ValueNode};
 use ferros_core::{
-    AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, FunctionSymbol, SourceFile, SourceMap,
-    SourceMapFinder, Symbolication,
+    AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, ErrorCatchMode, ErrorCatchStatus, ErrorChain,
+    FunctionSymbol, SourceFile, SourceMap, SourceMapFinder, Symbolication,
 };
 
 #[cfg(any(test, feature = "test-util"))]
@@ -724,6 +724,31 @@ pub enum Request
     /// Whether stopping when the debuggee panics is enabled
     /// ([`Session::break_on_panic`]). Answered with [`Response::BreakOnPanic`].
     BreakOnPanic,
+    /// Stop where the program passes an error up with `?`, record it, or do neither
+    /// ([`Session::set_error_catch`]). Works in any state, like a breakpoint edit: without a
+    /// process it is for the next one, and a running program is interrupted for it and runs on.
+    /// Kept across launches. Answered with [`Response::Done`].
+    SetErrorCatch(ErrorCatchMode),
+    /// What [`Request::SetErrorCatch`] is set to, how much of the program it covers, and
+    /// whether a recording is complete ([`Session::error_catch_status`]). Works in any state.
+    /// Answered with [`Response::ErrorCatchStatus`].
+    ErrorCatchStatus,
+    /// The errors recorded in this run, or in the last one if it has ended, in the order they
+    /// were first passed up, paged ([`Session::error_chains`]). Works in any state. They are
+    /// kept until the mode changes to [`ErrorCatchMode::Record`], or a launch, an attach or an
+    /// `exec` begins a new program. Answered with [`Response::ErrorChains`].
+    ErrorChains
+    {
+        /// First chain.
+        start: usize,
+        /// Most chains; `0` answers only the total. There are never more than
+        /// [`MAX_ERROR_HITS`](ferros_core::MAX_ERROR_HITS).
+        count: usize,
+    },
+    /// Whether the program's own code was compiled with optimization, in which case the
+    /// compiler may have removed a `?` ([`Session::is_own_code_optimized`]). Requires a stopped
+    /// process. Answered with [`Response::OwnCodeOptimized`].
+    OwnCodeOptimized,
     /// Watch the value a path selects (from a local of the selected frame or, when none
     /// has its root's name, a static) with a hardware watchpoint
     /// ([`Session::set_watchpoint`]). Requires a stopped process. Answered with
@@ -1193,6 +1218,18 @@ pub enum Response
     BreakpointEdits(BreakpointEdits),
     /// Whether stopping on panics is enabled.
     BreakOnPanic(bool),
+    /// What is done with errors passed up with `?`, and the limits of that.
+    ErrorCatchStatus(ErrorCatchStatus),
+    /// How many errors were recorded as chains, and the page asked for.
+    ErrorChains
+    {
+        /// Every chain.
+        total: usize,
+        /// The page asked for.
+        chains: Vec<ErrorChain>,
+    },
+    /// Whether the program's own code is optimized; `None` when that cannot be told.
+    OwnCodeOptimized(Option<bool>),
     /// The watchpoint just added.
     Watchpoint(Watchpoint),
     /// Every watchpoint, in id order.

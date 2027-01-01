@@ -670,11 +670,15 @@ impl Worker
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)
             | Request::SetBreakOnPanic(_)
+            | Request::SetErrorCatch(_)
             | Request::EditBreakpoints { .. }
             | Request::EditConditionalBreakpoints { .. }) => self.edit_breakpoint(request),
             Request::Breakpoints => Ok(Response::Breakpoints(self.session.breakpoints().to_vec())),
             Request::ResolveLocation(location) => self.session.preview_location(&location).map(Response::ResolvedLocation),
             Request::BreakOnPanic => Ok(Response::BreakOnPanic(self.session.break_on_panic())),
+            Request::ErrorCatchStatus => Ok(Response::ErrorCatchStatus(self.session.error_catch_status())),
+            Request::ErrorChains { start, count } => Ok(inspect::error_chains(&self.session, start, count)),
+            Request::OwnCodeOptimized => self.session.is_own_code_optimized().map(Response::OwnCodeOptimized),
             req @ (Request::SetWatchpoint { .. } | Request::DeleteWatchpoint(_) | Request::Watchpoints) => self.watch(req),
             Request::Threads => self.threads(),
             Request::SelectThread(thread) => self.session.select_thread(thread).map(|()| Response::Done),

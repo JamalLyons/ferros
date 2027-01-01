@@ -151,6 +151,7 @@ Interrupter         ── Request ──▶   requests are served between slice
 - While the program runs, the worker waits in short slices and serves requests between them, so an `Interrupter` on any thread can stop the program.
 - Adding, removing, enabling, or disabling a breakpoint while the program runs interrupts it, applies the change, and resumes; that internal stop is not published.
 - A run can have a time limit (`Controller::run_until_stop_or_deadline`): the worker interrupts a program that still runs when it passes, and reports that stop as a timeout.
+- `Requester::set_error_catch` stops where the program passes an error up with `?`, or records it. It is applied as a breakpoint edit is, and the recording can be read in any state, also after the program has ended.
 - Concurrency uses plain `std::thread` and `std::sync::mpsc`, with no async runtime.
 - Dropping a `Controller` kills a launched process and detaches a stopped attached process (a running attach is interrupted and detached by `Session`'s drop). `Requester::shutdown` does the same from another thread; the CLI's signal watcher (`crates/ferros/src/termination.rs`) uses it on `SIGTERM` and `SIGHUP`.
 - `ferros-controller` depends on `ferros-core` only and is held to core's boundary rules: no OS API, no object-file format, no `unsafe`.

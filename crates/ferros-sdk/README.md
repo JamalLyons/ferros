@@ -56,6 +56,28 @@ match controller.run_until_stop_or_deadline(ResumeMode::Continue, Duration::from
 }
 ```
 
+## Where an error came from
+
+`catch err` sees an error each time `?` passes it up in a function that returns a `Result`. Record them, and read the chains after the program has stopped or ended:
+
+```rust,ignore
+use ferros_sdk::{ErrorCatchMode, MAX_ERROR_HITS, ResumeMode};
+
+controller.set_error_catch(ErrorCatchMode::Record)?;
+// The compiler may have removed a `?` from optimized code. `None`: it cannot be told.
+let optimized = controller.is_own_code_optimized()?;
+controller.resume_and_wait(ResumeMode::Continue, None)?;
+let (_, chains) = controller.error_chains(0, MAX_ERROR_HITS)?;
+for frame in chains.iter().flat_map(|chain| &chain.frames) {
+    println!("{:?}: {}", frame.position, frame.error.text);
+}
+if controller.error_catch_status()?.truncated || optimized != Some(false) {
+    println!("some errors may be missing");
+}
+```
+
+`ErrorCatchMode::Stop` stops at each one instead, with the error in `StopDetails::error`.
+
 ## Recording a trace
 
 A JSONL trace of every backend call and stop helps with a bug report, and `ReplayBackend` can replay it on any OS. `FERROS_RECORD_TRACE` is read only by the `ferros` CLI; `ferros_sdk::native*` ignore it. To record from your own program, add `ferros-core` with the `record` feature and `ferros-macos`, wrap the backend in `RecordingBackend`, and pass the session to `Controller::spawn`:

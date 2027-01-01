@@ -1,6 +1,6 @@
 # Async preview announcement
 
-For [#1071](https://github.com/JamalLyons/ferros/issues/1071). **Status: Jamal approved this exact text on 2026-12-22; not posted yet.** Jamal does the posting. Any change to the text needs a new approval.
+For [#1071](https://github.com/JamalLyons/ferros/issues/1071). **Status: Jamal approved this exact text on 2026-12-22 and [posted it on X](https://x.com/codingwithjamal/status/2135468082768322766).**
 
 Async shipped in `0.1.0-beta.2`. This is the second announcement, after the 0.1 beta launch ([#1064](https://github.com/JamalLyons/ferros/issues/1064)). The release workflow already posted the beta.2 notes to Discord.
 

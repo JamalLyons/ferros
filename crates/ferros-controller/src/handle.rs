@@ -28,7 +28,8 @@ use ferros_core::types::{
 };
 use ferros_core::values::{FormatOptions, LogMessage, Path, Query, QueryOutput, ValueCondition, ValueHandle, ValueNode};
 use ferros_core::{
-    AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication,
+    AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, ErrorCatchMode, ErrorCatchStatus, ErrorChain,
+    FunctionSymbol, SourceFile, Symbolication,
 };
 
 use crate::{
@@ -1027,6 +1028,73 @@ impl Requester
     {
         match self.request(Request::BreakOnPanic)? {
             Response::BreakOnPanic(enabled) => Ok(enabled),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Stop where the program passes an error up with `?`
+    /// ([`StopEvent::ErrorPropagated`], [`StopDetails::error`]), record it for
+    /// [`error_chains`](Self::error_chains), or do neither ([`Request::SetErrorCatch`]). Works
+    /// in any state and is kept across launches. While the program runs, applied under an
+    /// internal interrupt and resume like a breakpoint edit, and like one held or refused
+    /// during a step ([`ControllerOptions::step_edits`]).
+    ///
+    /// Not every error is seen: [`Session::set_error_catch`] says which,
+    /// [`error_catch_status`](Self::error_catch_status) how much of the program is covered.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request. If a trap cannot be set, the mode is
+    /// [`ErrorCatchMode::Off`].
+    pub fn set_error_catch(&self, mode: ErrorCatchMode) -> Result<()>
+    {
+        self.done(Request::SetErrorCatch(mode))
+    }
+
+    /// What is done with errors passed up with `?`, how much of the program that covers, and
+    /// whether a recording is complete ([`Request::ErrorCatchStatus`]). Works in any state; once
+    /// the program has ended, `recorded` and `truncated` are those of its run.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn error_catch_status(&self) -> Result<ErrorCatchStatus>
+    {
+        match self.request(Request::ErrorCatchStatus)? {
+            Response::ErrorCatchStatus(status) => Ok(status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// How many error chains were recorded in this run, or in the last one if it has ended,
+    /// and chains `start..start + count` of them, in the order they were first passed up
+    /// ([`Request::ErrorChains`]). [`MAX_ERROR_HITS`](ferros_core::MAX_ERROR_HITS) as the count
+    /// gives all. Works in any state; while the program runs, a chain can still grow.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn error_chains(&self, start: usize, count: usize) -> Result<(usize, Vec<ErrorChain>)>
+    {
+        match self.request(Request::ErrorChains { start, count })? {
+            Response::ErrorChains { total, chains } => Ok((total, chains)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Whether the program's own code was compiled with optimization, so that the compiler may
+    /// have removed a `?`; `None` when that cannot be told ([`Request::OwnCodeOptimized`],
+    /// [`Session::is_own_code_optimized`]). Ask while the program is stopped, such as at its
+    /// entry: there is no answer once it has ended.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, such as [`DebuggerError::NotStopped`] or
+    /// [`DebuggerError::NotAttached`].
+    pub fn is_own_code_optimized(&self) -> Result<Option<bool>>
+    {
+        match self.request(Request::OwnCodeOptimized)? {
+            Response::OwnCodeOptimized(optimized) => Ok(optimized),
             other => Err(unexpected(&other)),
         }
     }

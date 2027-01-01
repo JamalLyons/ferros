@@ -36,6 +36,7 @@
 use std::ops::Range;
 
 use super::async_stepping::AsyncStep;
+use super::error_returns::ErrorVerdict;
 use super::exits::{ExitHooks, ExitStep, SiteOwner};
 use super::inline_exit::FrameKey;
 use super::step_closures::ClosureTraps;
@@ -961,10 +962,14 @@ impl Session
         // has a site before the call and one after it returns (#580), and stopping at
         // the second would end `next` on the line it started from.
         if self.armed_site_at(registers.pc) {
-            if !self.on_stepped_line(plan, registers.pc)
-                && !self.swallow_image_load_hit(plan.thread, registers.pc)
-                && !self.swallow_breakpoint_hit(plan.thread, registers.pc)
-            {
+            // An error passed up on that line is no second site of a breakpoint.
+            let passes = if self.on_stepped_line(plan, registers.pc) {
+                self.judge_error_hit(plan.thread, registers.pc) != Some(ErrorVerdict::Stop)
+            } else {
+                self.swallow_image_load_hit(plan.thread, registers.pc)
+                    || self.swallow_breakpoint_hit(plan.thread, registers.pc)
+            };
+            if !passes {
                 return Ok(Some(StopEvent::Breakpoint {
                     thread: plan.thread,
                     pc: registers.pc,

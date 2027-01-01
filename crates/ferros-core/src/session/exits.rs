@@ -160,13 +160,13 @@ impl Session
         let Some(address) = self.breakpoints.get(id).map(|entry| entry.info.address) else {
             return Ok(());
         };
-        // An enabled logical breakpoint, panic trap, or image-load hook can claim the still-armed site while cleanup is pending.
+        // An enabled logical breakpoint, panic trap, trap for errors, or image-load hook can claim the still-armed site while cleanup is pending.
         // A hardware breakpoint there has no use for the trap.
         let claimed = self
             .logical
             .iter()
             .any(|breakpoint| breakpoint.enabled && !breakpoint.hardware && breakpoint.site_at(address).is_some());
-        if claimed || self.is_panic_trap(address) || self.is_image_load_trap(address) {
+        if claimed || self.is_panic_trap(address) || self.is_error_trap(address) || self.is_image_load_trap(address) {
             return Ok(());
         }
         match owner {

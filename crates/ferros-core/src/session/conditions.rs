@@ -23,6 +23,7 @@ use std::collections::HashSet;
 #[cfg(doc)]
 use super::breakpoints::HitCondition;
 use super::breakpoints::LogicalBreakpointId;
+use super::error_returns::ErrorVerdict;
 use super::{Session, SessionState, frames};
 use crate::backend::StopEvent;
 use crate::error::{DebuggerError, Result};
@@ -292,7 +293,8 @@ impl Session
     /// module docs).
     ///
     /// Returns `true` when the stop is swallowed: it is not a panic trap, at least one
-    /// enabled logical breakpoint has a site at `address`, and none of them stops. Swallowed
+    /// enabled logical breakpoint or a trap of `catch err` is at `address`, and none of them
+    /// stops. Swallowed
     /// hits are counted here because `handle_stop` will not run; other hits are counted
     /// by `handle_stop`, and the breakpoint that stopped is kept for
     /// [`Session::breakpoint_hit`].
@@ -311,11 +313,17 @@ impl Session
         if self.panic_trap_enabled_at(address) {
             return false;
         }
+        // The user's breakpoints at the same address still judge, log and count the hit.
+        let error = self.judge_error_hit(thread, address);
         let candidates: Vec<usize> = (0..self.logical.len())
             .filter(|&index| self.logical[index].enabled && self.logical[index].site_at(address).is_some())
             .collect();
         if candidates.is_empty() {
-            return false;
+            let passed = error == Some(ErrorVerdict::Pass);
+            if passed {
+                self.arrivals.count(thread, address);
+            }
+            return passed;
         }
         let mut stopped = None;
         for index in candidates {
@@ -344,6 +352,10 @@ impl Session
         }
         self.breakpoints.record_hit(address);
         self.record_logical_hit(address);
+        if error == Some(ErrorVerdict::Stop) {
+            self.note_error_stop_counted(thread, address);
+            return false;
+        }
         self.arrivals.count(thread, address);
         true
     }

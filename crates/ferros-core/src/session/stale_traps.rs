@@ -114,7 +114,11 @@ impl Session
             return Ok(false);
         }
         if let Some(id) = self.breakpoints.id_for_kind(address, BreakpointKind::Software) {
-            if self.breakpoint_at(address).is_some() || self.is_panic_trap(address) || self.is_image_load_trap(address) {
+            if self.breakpoint_at(address).is_some()
+                || self.is_panic_trap(address)
+                || self.is_error_trap(address)
+                || self.is_image_load_trap(address)
+            {
                 return Ok(false);
             }
             if self.line_cleanup_pending_at(id) {

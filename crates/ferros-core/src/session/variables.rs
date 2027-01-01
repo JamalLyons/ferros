@@ -9,7 +9,7 @@ use super::Session;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::frames::UnitLabel;
 use crate::symbols::{BinaryImage, ImageId};
-use crate::types::{Address, FrameKind, FrameRegisters, ThreadId};
+use crate::types::{Address, FrameKind, FrameRegisters, SymbolName, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue, ValueFormatter, format_raw};
 use crate::values::location::{Unavailable, ValueLocation};
 use crate::values::operands::{self, MAX_OPERANDS, SourceOperand};
@@ -181,47 +181,47 @@ impl Session
             return Ok(None);
         };
         let pc = trace.lookup_address(index).expect("a stack frame has a lookup address");
+        let scope = self.frame_scope(pc, frame.kind, frame.symbol.as_ref());
+        Ok(scope.map(|scope| FrameKey {
+            thread: frame.thread,
+            cfa,
+            scope,
+        }))
+    }
+
+    /// The scope of a logical frame of `kind` whose code is looked up at `pc`, or `None` without
+    /// debug information and a symbol name.
+    pub(super) fn frame_scope(&self, pc: Address, kind: FrameKind, symbol: Option<&SymbolName>) -> Option<FrameScopeId>
+    {
         let image = self.symbols.image_for_address(pc);
         if let Some(image) = &image
             && image.has_debug_info()
             && let Some(file_pc) = image.file_address(pc)
             && let Ok(Some(frames)) = image.dwarf_frames(file_pc)
-            && let Some(scope_die_offset) = frames.scope_debug_info_offset(frame.kind)
+            && let Some(scope_die_offset) = frames.scope_debug_info_offset(kind)
         {
-            let inline_depth = match frame.kind {
+            let inline_depth = match kind {
                 FrameKind::Physical => 0,
                 FrameKind::Inlined { depth, .. } => depth.saturating_add(1),
             };
-            return Ok(Some(FrameKey {
-                thread: frame.thread,
-                cfa,
-                scope: FrameScopeId::Dwarf {
-                    image_id: image.id(),
-                    scope_die_offset,
-                    inline_depth,
-                },
-            }));
+            return Some(FrameScopeId::Dwarf {
+                image_id: image.id(),
+                scope_die_offset,
+                inline_depth,
+            });
         }
-        let Some(symbol) = &frame.symbol else {
-            return Ok(None);
-        };
-        let name = if !symbol.raw().is_empty() {
-            symbol.raw().to_owned()
+        let symbol = symbol?;
+        let name = if symbol.raw().is_empty() {
+            symbol.display_name()
         } else {
-            symbol.display_name().to_owned()
+            symbol.raw()
         };
-        if name.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(FrameKey {
-            thread: frame.thread,
-            cfa,
-            scope: FrameScopeId::Symbol {
-                image_id: image.as_ref().map(|image| image.id()),
-                symbol: name,
-            },
-        }))
+        (!name.is_empty()).then(|| FrameScopeId::Symbol {
+            image_id: image.as_ref().map(|image| image.id()),
+            symbol: name.to_owned(),
+        })
     }
+
     /// Read the parameters and locals in scope for the selected logical frame.
     ///
     /// Frame selection includes inline frames. A caller's scopes and location lists

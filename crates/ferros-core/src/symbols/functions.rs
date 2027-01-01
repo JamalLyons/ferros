@@ -74,7 +74,7 @@
 //! - `---- FunctionIndex ----`: built by `FunctionIndex::build` from `by_last_segment`, `index_die`,
 //!   `resolve_name`, `complete_names`, `scoped_name`, `function_code`, `entry_base`, and `after_prologue`.
 //! - `---- Name normalization ----`: `normalized_path`, `normalize`, `normalize_type`, `split_top`, `strip_generics`.
-//! - `---- impl BinaryImage ----`: `function_name_at`, `function_offsets_at`, `function_offsets`, `linker_names_at`, `closure_shims_at`, `function_index`, `function_addresses`, `function_containing`.
+//! - `---- impl BinaryImage ----`: `function_name_at`, `function_offsets_at`, `function_offsets`, `linker_names_at`, `closure_shims_at`, `function_index`, `function_addresses`, `function_containing`, `call_targets`.
 //! - `---- Tests ----`: tests in `mod tests`.
 
 use std::collections::{BTreeSet, HashMap};
@@ -873,7 +873,7 @@ pub(crate) fn normalized_path(name: &str) -> Option<String>
 /// Normalize a demangled function name or a query to path segments (see the module
 /// documentation). `None` for an empty or malformed name: an empty segment, unbalanced
 /// brackets, or nothing left after removing generic arguments.
-pub(super) fn normalize(name: &str) -> Option<Vec<String>>
+pub(crate) fn normalize(name: &str) -> Option<Vec<String>>
 {
     let mut path = Vec::new();
     for (at, segment) in split_top(name.trim())?.into_iter().enumerate() {
@@ -1127,6 +1127,36 @@ impl BinaryImage
                 }
             })
             .collect())
+    }
+
+    /// Where every call of the function whose whole path is `path` gets to it, sorted: after the
+    /// prologue of each function with code of its own, and at the start of each inlined copy.
+    /// Unlike [`function_addresses`](Self::function_addresses), which leaves the copies out
+    /// when there is a function with code.
+    pub(crate) fn call_targets(&self, path: &str) -> Result<Vec<Address>, SourceLookupError>
+    {
+        let index = self.function_index()?;
+        let lines = self.line_index()?;
+        let wanted: Vec<&str> = path.split("::").collect();
+        let last = wanted.last().copied().unwrap_or_default();
+        let named = |functions: &[FunctionEntry], by_last: &HashMap<String, Vec<usize>>| -> Vec<(u64, u64)> {
+            let positions = by_last.get(last).into_iter().flatten();
+            let functions = positions.map(|&at| &functions[at]);
+            functions
+                .filter(|function| function.paths_ending_with(&[]).any(|path| path == wanted))
+                .map(|function| (function.entry, function.end))
+                .collect()
+        };
+        let own = named(&index.functions, &index.by_last);
+        let own = own.into_iter().map(|(entry, end)| after_prologue(lines, entry, end));
+        let inlined = named(&index.inlined, &index.inlined_by_last);
+        let mut targets: Vec<Address> = own
+            .chain(inlined.into_iter().map(|(entry, _)| entry))
+            .filter_map(|address| self.runtime_address(address))
+            .collect();
+        targets.sort_unstable();
+        targets.dedup();
+        Ok(targets)
     }
 
     /// The function whose code holds `address`, found by address rather than by name, so

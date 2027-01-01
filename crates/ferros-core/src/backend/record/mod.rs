@@ -718,6 +718,11 @@ mod tests
                 pc: Address::new(0x2000),
                 message: Some("boom".into()),
             },
+            StopEvent::ErrorPropagated {
+                thread: ThreadId::new(2),
+                pc: Address::new(0x2000),
+                error: Some("NotFound".into()),
+            },
             StopEvent::SingleStep {
                 thread: ThreadId::new(3),
             },

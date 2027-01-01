@@ -41,6 +41,22 @@ pub enum StopEvent
         message: Option<String>,
     },
 
+    /// A thread passed an error up with `?` while the session was set to stop there
+    /// ([`Session::set_error_catch`](crate::Session::set_error_catch)). Never from a backend.
+    ///
+    /// The thread is at the start of `Result::from_residual`, which `?` calls for an `Err`
+    /// only. [`Session::error_propagation`](crate::Session::error_propagation) says more.
+    ErrorPropagated
+    {
+        /// Thread that passed the error up.
+        thread: ThreadId,
+        /// Address it stopped at (already mapped with
+        /// [`Arch::pc_after_trap`](crate::arch::Arch::pc_after_trap)).
+        pc: Address,
+        /// The error as text, or `None` when the debug information does not say where it is.
+        error: Option<String>,
+    },
+
     /// A single-step requested with [`ThreadAction::Step`] completed.
     SingleStep
     {
@@ -160,6 +176,7 @@ impl StopEvent
         match self {
             Self::Breakpoint { thread, .. }
             | Self::Panic { thread, .. }
+            | Self::ErrorPropagated { thread, .. }
             | Self::SingleStep { thread }
             | Self::Watchpoint { thread, .. }
             | Self::Signal { thread, .. }

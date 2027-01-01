@@ -208,13 +208,7 @@ impl Session
 
     pub(super) fn start_continue(&mut self, request: ResumeRequest) -> Result<()>
     {
-        if !self.hardware_breakpoints_armed()
-            && !self
-                .breakpoints
-                .list()
-                .iter()
-                .any(|info| info.enabled && info.kind == BreakpointKind::Software)
-        {
+        if !self.hardware_breakpoints_armed() && !self.breakpoints.any_enabled() {
             return Ok(self.resume_backend(&request)?);
         }
         let mut sites = VecDeque::new();
@@ -729,6 +723,15 @@ impl Session
     fn finish_breakpoint_condition(&mut self, mut event: StopEvent) -> Result<Option<StopEvent>>
     {
         if self.state != SessionState::Running {
+            // A stop another thread left behind: only one that was never to be seen is taken.
+            if let StopEvent::Breakpoint { thread, pc } = event
+                && let address = self.arch()?.pc_after_trap(pc)
+                && self.breakpoint_at(address).is_none()
+                && self.is_error_trap(address)
+                && self.swallow_breakpoint_hit(thread, address)
+            {
+                return Ok(None);
+            }
             return Ok(Some(event));
         }
         loop {
@@ -739,6 +742,7 @@ impl Session
             if !self.swallow_image_load_hit(thread, address) && !self.swallow_breakpoint_hit(thread, address) {
                 return Ok(Some(event));
             }
+            self.end_full_error_record();
             if self.interrupt_requested {
                 return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
             }

@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::Session;
-use super::breakpoints::{TrapOriginals, overlay_traps};
 use super::images::SessionSymtab;
 use crate::backend::Backend;
+use crate::breakpoints::BreakpointStore;
 use crate::error::{DebuggerError, Result};
 use crate::objfile::{ImageProbe, MappedSymbols, ObjectFormat, SymbolIndex, TargetMemory};
 use crate::runtime::MemoryAccess;
@@ -45,12 +45,12 @@ struct BackendMemory<'a>
 {
     backend: RefCell<&'a mut dyn Backend>,
     executable: OnceCell<Option<Vec<MemoryRegion>>>,
-    traps: TrapOriginals,
+    traps: &'a BreakpointStore,
 }
 
 impl<'a> BackendMemory<'a>
 {
-    fn new(backend: &'a mut dyn Backend, traps: TrapOriginals) -> Self
+    fn new(backend: &'a mut dyn Backend, traps: &'a BreakpointStore) -> Self
     {
         Self {
             backend: RefCell::new(backend),
@@ -65,7 +65,7 @@ impl MemoryAccess for BackendMemory<'_>
     fn read_u64(&self, address: Address) -> Result<u64>
     {
         let mut bytes = self.backend.borrow_mut().read_memory(address, 8)?;
-        overlay_traps(&self.traps, address, &mut bytes);
+        self.traps.hide_traps(address, &mut bytes);
         let bytes: [u8; 8] = bytes.try_into().map_err(|bytes: Vec<u8>| {
             DebuggerError::InvalidArgument(format!(
                 "read {} bytes instead of 8 at 0x{:016x}",
@@ -282,8 +282,7 @@ impl Session
         // is read at most once per trace.
         loop {
             let stack = {
-                let traps = self.trap_originals();
-                let memory = BackendMemory::new(self.backend.as_mut(), traps);
+                let memory = BackendMemory::new(self.backend.as_mut(), &self.breakpoints);
                 StackUnwinder::new(&*arch, &self.symbols, &memory)
                     .with_runtime(self.runtime.as_ref())
                     .with_functions(&functions)
@@ -401,8 +400,7 @@ impl Session
             .into_iter()
             .collect();
         let arch = self.arch()?;
-        let traps = self.trap_originals();
-        let memory = BackendMemory::new(self.backend.as_mut(), traps);
+        let memory = BackendMemory::new(self.backend.as_mut(), &self.breakpoints);
         Ok(StackUnwinder::new(&*arch, &self.symbols, &memory)
             .with_functions(&functions)
             .has_frame_record_at(call))

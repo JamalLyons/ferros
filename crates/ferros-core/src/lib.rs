@@ -174,10 +174,12 @@ pub use report::{
 };
 pub use session::{
     AsyncFrame, AsyncFrameVariables, BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT,
-    DisassembledInstruction, FrameKey, FrameScopeId, HitCondition, LogCollect, LogRun, LogSample, LogSeries,
-    LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS,
-    MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY, NoVariableInfo, ProcessOwnership, ResolvedLocation, SIGKILL, Session,
-    SessionState, SourcePosition, ThreadStopReason, UnverifiedCompiler, Watchpoint, WatchpointHit, WatchpointId,
+    DisassembledInstruction, ErrorCatchMode, ErrorCatchStatus, ErrorChain, ErrorChainFrame, ErrorLocal, ErrorPropagation,
+    FrameKey, FrameScopeId, HitCondition, LogCollect, LogRun, LogSample, LogSeries, LogicalBreakpoint, LogicalBreakpointId,
+    LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS, MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY,
+    MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, MAX_ERROR_LOCALS, MAX_ERROR_SITES, NoVariableInfo, ProcessOwnership,
+    ResolvedLocation, SIGKILL, Session, SessionState, SourcePosition, ThreadStopReason, UnverifiedCompiler, Watchpoint,
+    WatchpointHit, WatchpointId,
 };
 pub use symbols::{
     FunctionSymbol, MissingSource, SourceFile, SourceMap, SourceMapFinder, SourcePrefix, SymbolCache, SymbolFrame,

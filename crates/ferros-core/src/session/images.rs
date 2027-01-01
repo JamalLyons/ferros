@@ -233,6 +233,7 @@ impl Session
         self.loaded_images.clear();
         self.exit_images.clear();
         self.panic_hooks.clear_cache();
+        self.error_returns.clear_cache();
         self.entry_names.clear();
         self.invalidate_stack_cache();
     }

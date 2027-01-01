@@ -9,7 +9,7 @@
 //! The store is not thread-safe. Its methods take `&mut self`, and the session
 //! uses it on the one thread that owns the backend.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::time::SystemTime;
 
@@ -160,8 +160,13 @@ pub(crate) struct BreakpointStore
 {
     next_id: u64,
     by_id: HashMap<BreakpointId, BreakpointEntry>,
-    by_kind: HashMap<(Address, BreakpointKind), BreakpointId>,
+    /// By address, so the breakpoints near one are found without a look at the rest: the
+    /// session can have thousands of traps of its own. An address has one breakpoint.
+    by_address: BTreeMap<Address, BreakpointId>,
 }
+
+/// More bytes than any trap instruction has.
+const MAX_TRAP_LEN: u64 = 16;
 
 impl BreakpointStore
 {
@@ -190,7 +195,7 @@ impl BreakpointStore
         } else {
             entry.info.id
         };
-        self.by_kind.insert((entry.info.address, entry.info.kind), id);
+        self.by_address.insert(entry.info.address, id);
         self.by_id.insert(id, entry);
         id
     }
@@ -211,14 +216,15 @@ impl BreakpointStore
     /// one exists.
     pub fn id_for_kind(&self, address: Address, kind: BreakpointKind) -> Option<BreakpointId>
     {
-        self.by_kind.get(&(address, kind)).copied()
+        let id = *self.by_address.get(&address)?;
+        self.by_id.get(&id).filter(|entry| entry.info.kind == kind).map(|_| id)
     }
 
     /// Remove a breakpoint from the store, returning the entry if it was present.
     pub fn remove(&mut self, id: BreakpointId) -> Option<BreakpointEntry>
     {
         if let Some(entry) = self.by_id.remove(&id) {
-            self.by_kind.remove(&(entry.info.address, entry.info.kind));
+            self.by_address.remove(&entry.info.address);
             Some(entry)
         } else {
             None
@@ -230,6 +236,32 @@ impl BreakpointStore
     pub fn list(&self) -> Vec<BreakpointInfo>
     {
         self.by_id.values().map(|entry| entry.info.clone()).collect()
+    }
+
+    /// Every entry whose trap instruction can overlap `len` bytes at `address`, by address.
+    pub fn near(&self, address: Address, len: usize) -> impl Iterator<Item = &BreakpointEntry>
+    {
+        let first = Address::new(address.value().saturating_sub(MAX_TRAP_LEN - 1));
+        let last = Address::new(address.value().saturating_add(len as u64));
+        self.by_address.range(first..=last).filter_map(|(_, id)| self.by_id.get(id))
+    }
+
+    /// Whether any breakpoint is enabled.
+    pub fn any_enabled(&self) -> bool
+    {
+        self.by_id.values().any(|entry| entry.info.enabled)
+    }
+
+    /// Replace the trap bytes in `data`, read at `address`, with the original bytes that the
+    /// enabled breakpoints saved.
+    pub fn hide_traps(&self, address: Address, data: &mut [u8])
+    {
+        for entry in self.near(address, data.len()).filter(|entry| entry.info.enabled) {
+            let BreakpointPayload::Software { original_bytes } = &entry.payload;
+            if let Some((offset, original, len)) = overlap(address, data.len(), entry.info.address, original_bytes.len()) {
+                data[offset..offset + len].copy_from_slice(&original_bytes[original..original + len]);
+            }
+        }
     }
 
     /// Fetch the public info for a specific breakpoint id.
@@ -255,9 +287,20 @@ impl BreakpointStore
     /// bookkeeping maps.
     pub fn drain(&mut self) -> Vec<BreakpointRecord>
     {
-        self.by_kind.clear();
+        self.by_address.clear();
         self.by_id.drain().map(|(_, entry)| entry).collect()
     }
+}
+
+/// Where `len` bytes at `address` and `size` bytes at `base` overlap: the offset in each, and the
+/// length. Computed in `u128` so a range near the end of the address space cannot wrap.
+pub(crate) fn overlap(address: Address, len: usize, base: Address, size: usize) -> Option<(usize, usize, usize)>
+{
+    let a = u128::from(address.value());
+    let b = u128::from(base.value());
+    let start = a.max(b);
+    let end = (a + len as u128).min(b + size as u128);
+    (start < end).then(|| ((start - a) as usize, (start - b) as usize, (end - start) as usize))
 }
 
 #[cfg(test)]

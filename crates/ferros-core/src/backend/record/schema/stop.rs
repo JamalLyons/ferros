@@ -108,6 +108,16 @@ pub enum TraceStopEvent
         /// Decoded panic message, if available.
         message: Option<String>,
     },
+    /// An error passed up with `?`.
+    ErrorPropagated
+    {
+        /// Thread that passed it up.
+        thread: u64,
+        /// Address it stopped at.
+        pc: u64,
+        /// The error as text, if available.
+        error: Option<String>,
+    },
     /// Single-step completed.
     SingleStep
     {
@@ -202,6 +212,11 @@ impl From<&StopEvent> for TraceStopEvent
                 pc: pc.value(),
                 message: message.clone(),
             },
+            StopEvent::ErrorPropagated { thread, pc, error } => Self::ErrorPropagated {
+                thread: thread.raw(),
+                pc: pc.value(),
+                error: error.clone(),
+            },
             StopEvent::SingleStep { thread } => Self::SingleStep { thread: thread.raw() },
             StopEvent::Watchpoint { thread, address } => Self::Watchpoint {
                 thread: thread.raw(),
@@ -259,6 +274,11 @@ impl From<TraceStopEvent> for StopEvent
                 thread: ThreadId::new(thread),
                 pc: Address::new(pc),
                 message,
+            },
+            TraceStopEvent::ErrorPropagated { thread, pc, error } => Self::ErrorPropagated {
+                thread: ThreadId::new(thread),
+                pc: Address::new(pc),
+                error,
             },
             TraceStopEvent::SingleStep { thread } => Self::SingleStep {
                 thread: ThreadId::new(thread),

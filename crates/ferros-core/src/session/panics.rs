@@ -600,7 +600,7 @@ impl Session
 /// Whether a cached panic-entry scan matches a currently listed image at the same load
 /// address. Images with `Absent` build ids are keyed by load address across stops so
 /// `sync_panic_hooks` does not rescan them on every stop.
-fn same_scanned_image(cached: BuildIdentity, reported: BuildIdentity) -> bool
+pub(super) fn same_scanned_image(cached: BuildIdentity, reported: BuildIdentity) -> bool
 {
     same_build(cached, reported) || (cached == BuildIdentity::Absent && reported == BuildIdentity::Absent)
 }

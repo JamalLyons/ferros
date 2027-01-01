@@ -162,6 +162,82 @@ fn mapped_once(n: u32) -> Result<usize, Low>
     Ok(all.len())
 }
 
+/// Puts another error in the place of one when it is dropped.
+struct Replace<'a>(&'a mut Result<u64, Low>);
+
+impl Drop for Replace<'_>
+{
+    #[inline(never)]
+    fn drop(&mut self)
+    {
+        *self.0 = Err(Low(11));
+    }
+}
+
+#[inline(never)]
+fn replaced_by_guard(n: u32) -> Result<u64, Low>
+{
+    let mut result = insert(n);
+    {
+        let _replace = Replace(&mut result);
+    }
+    result
+}
+
+#[inline(never)]
+fn after_replacing(n: u32) -> Result<(u64, u64), Low>
+{
+    let value = replaced_by_guard(n)?; // BREAK: after_replacing
+    Ok((value, value))
+}
+
+struct Holder<'a>(&'a mut Result<u64, Low>);
+
+/// As `Replace`, over one more address.
+struct ReplaceHeld<'a, 'b>(&'a mut Holder<'b>);
+
+impl Drop for ReplaceHeld<'_, '_>
+{
+    #[inline(never)]
+    fn drop(&mut self)
+    {
+        *self.0.0 = Err(Low(12));
+    }
+}
+
+#[inline(never)]
+fn replaced_by_holder(n: u32) -> Result<u64, Low>
+{
+    let mut result = insert(n);
+    {
+        let mut holder = Holder(&mut result);
+        let _replace = ReplaceHeld(&mut holder);
+    }
+    result
+}
+
+#[inline(never)]
+fn after_holding(n: u32) -> Result<(u64, u64), Low>
+{
+    let value = replaced_by_holder(n)?; // BREAK: after_holding
+    Ok((value, value))
+}
+
+/// Changes the error and hands it on without `?`.
+#[inline(never)]
+fn raised(n: u32) -> Result<u64, Low>
+{
+    let _name = black_box(n.to_string());
+    insert(n).map_err(|low| Low(low.0 + 100))
+}
+
+#[inline(never)]
+fn after_raising(n: u32) -> Result<(u64, u64), Low>
+{
+    let value = raised(n)?; // BREAK: after_raising
+    Ok((value, value))
+}
+
 fn cleanups()
 {
     let _ = black_box(after_guard(1));
@@ -174,6 +250,9 @@ fn cleanups()
     let _ = black_box(unwrapped(8));
     let _ = black_box(mapped_twice(9));
     let _ = black_box(mapped_once(10));
+    let _ = black_box(after_replacing(11));
+    let _ = black_box(after_holding(12));
+    let _ = black_box(after_raising(13));
 }
 
 // ---- Large errors ----

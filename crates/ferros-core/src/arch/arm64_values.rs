@@ -72,6 +72,47 @@ pub(crate) struct Values
     result: BTreeSet<Spot>,
     /// What was stored on this way, by place.
     stored: BTreeMap<Spot, (i64, Value)>,
+    lent: Lent,
+}
+
+/// Addresses on the stack that code can have got hold of, so that it can change what is there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Lent
+{
+    /// The lowest one that was stored at each place. Also one that was overwritten since.
+    at: BTreeMap<Spot, i64>,
+    /// The lowest one that is where it is not followed: stored at an unknown place, in a vector
+    /// register, loaded from where one of several was stored, or the base of a computed address.
+    hidden: Option<i64>,
+}
+
+impl Lent
+{
+    fn store(&mut self, at: Spot, address: i64)
+    {
+        let lowest = self.at.entry(at).or_insert(address);
+        *lowest = address.min(*lowest);
+    }
+
+    fn hide(&mut self, address: i64)
+    {
+        self.hidden = Some(self.hidden.map_or(address, |hidden| hidden.min(address)));
+    }
+
+    /// The places in the `size` bytes at `at` with an address, and the addresses.
+    fn within(&self, at: Spot, size: i64) -> impl Iterator<Item = (Spot, i64)> + '_
+    {
+        let end = (at.0, at.1.saturating_add(size));
+        let start = (at.0, at.1.saturating_sub(7));
+        self.at.range(start..end.max(start)).map(|(&spot, &address)| (spot, address))
+    }
+
+    fn add(&mut self, other: Self)
+    {
+        for (at, address) in other.at {
+            self.store(at, address);
+        }
+    }
 }
 
 /// A store: place, size, value.
@@ -86,6 +127,7 @@ impl Values
             vectors: 0,
             result: BTreeSet::new(),
             stored: BTreeMap::new(),
+            lent: Lent::default(),
         }
     }
 
@@ -178,6 +220,15 @@ impl Values
             }
             Some(Operation::Access(access)) => self.access(layout, access),
             None => {
+                for operand in [5, 10, 16].map(|low| register(insn, low)) {
+                    if let (true, Value::At((Area::Stack, at))) = (operand != SP, self.get(operand)) {
+                        self.lent.hide(at);
+                    }
+                }
+                let is_access = bits(insn, 27, 1) == 1 && bits(insn, 25, 1) == 0;
+                if is_access {
+                    self.store_anywhere();
+                }
                 for register in writes(insn) {
                     self.set(register, Value::Unknown);
                 }
@@ -213,6 +264,15 @@ impl Values
         for (index, (&register, value)) in (0i64..).zip(access.registers.iter().zip(values)) {
             let spot = first.and_then(|(area, at)| Some((area, at.checked_add(index * access.size)?)));
             if !access.load {
+                if spot.is_none() {
+                    self.store_anywhere();
+                }
+                if let Value::At((Area::Stack, address)) = value {
+                    match spot {
+                        Some(spot) if access.size == 8 => self.lent.store(spot, address),
+                        _ => self.lent.hide(address),
+                    }
+                }
                 if let Some(spot) = spot {
                     let whole = access.size == 8 || !matches!(value, Value::At(_));
                     let value = if whole { value } else { Value::Unknown };
@@ -222,6 +282,14 @@ impl Values
                 continue;
             }
             let value = spot.map_or(Value::Unknown, |spot| self.load(layout, spot, access.size));
+            if let (false, Some(spot)) = (matches!(value, Value::At(_)) && !access.simd, spot) {
+                let hidden = [&self.lent, &layout.lent]
+                    .into_iter()
+                    .flat_map(|lent| lent.within(spot, access.size));
+                if let Some(address) = hidden.map(|(_, address)| address).min() {
+                    self.lent.hide(address);
+                }
+            }
             if access.simd {
                 self.vectors &= !(1 << register);
                 if value == Value::Result {
@@ -256,19 +324,63 @@ impl Values
         }
     }
 
-    /// Whether an argument of a call is an address from which the callee can get at the result.
-    fn lends_result(&self, layout: &Layout) -> bool
+    /// Whether who has `address` can change the result on the stack: it is that of the result, or
+    /// of a larger value it is a part of, which starts before it. How large that is, is not known.
+    fn is_result_from(&self, address: i64) -> bool
     {
-        let near = |(area, at): Spot| (at..at + 64).map(move |at| (area, at));
-        (0..8).filter_map(|register| self.spot(register)).any(|lent| {
-            near(lent).any(|spot| {
-                let inner = match self.stored.get(&spot) {
-                    Some(&(_, value)) => value,
-                    None => layout.slots.get(&spot).copied().unwrap_or(Value::Unknown),
-                };
-                matches!(inner, Value::At(inner) if self.result.contains(&inner))
-            })
-        })
+        let last = self
+            .result
+            .range((Area::Stack, i64::MIN)..=(Area::Stack, i64::MAX))
+            .next_back();
+        last.is_some_and(|&(_, last)| address <= last)
+    }
+
+    /// Whether the address of the result was hidden on this way. One that was before the call
+    /// does not matter: the value was borrowed then, so it was put where that address says,
+    /// which is not known, and is not followed.
+    fn is_hidden_result(&self) -> bool
+    {
+        self.lent.hidden.is_some_and(|address| self.is_result_from(address))
+    }
+
+    /// A store at a place that is not known.
+    fn store_anywhere(&mut self)
+    {
+        if self.is_hidden_result() {
+            self.result.clear();
+        }
+    }
+
+    /// Whether a call that is given the value in the `size` bytes at `at` can change the result.
+    /// What a value has the address of can have further addresses.
+    fn is_lent(&self, layout: &Layout, at: Option<Spot>, size: Option<u64>) -> bool
+    {
+        if self.is_hidden_result() {
+            return true;
+        }
+        let lent = [&self.lent, &layout.lent];
+        let size = size.and_then(|size| i64::try_from(size).ok());
+        // It is not on this stack, and what is hidden elsewhere was looked at.
+        let Some(at) = at else { return false };
+        let Some(size) = size else {
+            let mut all = lent.into_iter().flat_map(|lent| lent.at.values());
+            return all.any(|&address| self.is_result_from(address));
+        };
+        if self.result.range(at..(at.0, at.1.saturating_add(size))).next().is_some() {
+            return true;
+        }
+        let (mut values, mut seen) = (vec![(at, size)], BTreeSet::new());
+        while let Some((at, size)) = values.pop() {
+            for (_, address) in lent.into_iter().flat_map(|lent| lent.within(at, size)) {
+                if self.is_result_from(address) {
+                    return true;
+                }
+                if seen.insert(address) {
+                    values.push(((Area::Stack, address), i64::MAX));
+                }
+            }
+        }
+        false
     }
 
     fn spot(&self, register: u8) -> Option<Spot>
@@ -449,6 +561,8 @@ pub(crate) struct Layout
     fp: Value,
     /// Addresses and constants that the function keeps on its stack.
     slots: BTreeMap<Spot, Value>,
+    /// Without those that are hidden.
+    lent: Lent,
     /// Whether the function uses the address in `x8` it was called with.
     takes_result_address: bool,
     /// The call it hands that address on to, if it does not use it itself.
@@ -475,13 +589,15 @@ impl Layout
             sp: Value::Unknown,
             fp: Value::Unknown,
             slots: BTreeMap::new(),
+            lent: Lent::default(),
             takes_result_address: false,
             hands_address_to: None,
         };
         // An address in a slot can depend on one in another slot.
-        for _ in 0..3 {
+        for _ in 0..4 {
+            let lent = layout.lent.clone();
             let slots = layout.scan(None).1;
-            if slots == layout.slots {
+            if slots == layout.slots && lent == layout.lent {
                 break;
             }
             layout.slots = slots;
@@ -552,6 +668,7 @@ impl Layout
                 let layout = &*self;
                 values.execute(layout, insn)
             };
+            self.lent.add(std::mem::take(&mut values.lent));
             untouched &= values.get(RESULT_ADDRESS) == address && !writes(insn).contains(&RESULT_ADDRESS);
             for (spot, size, value) in stores {
                 let keeps = size == 8 && matches!(value, Value::At(_) | Value::Constant(_));
@@ -614,6 +731,7 @@ impl Layout
         }
         let mut values = self.scan(Some(call)).0?;
         values.stored.clear();
+        values.lent = Lent::default();
         values.returned(convention);
         Some(values)
     }
@@ -650,10 +768,10 @@ impl Values
     }
 
     /// A call of a method that takes the value and returns another for it. Whether it does take
-    /// it.
-    pub(crate) fn call_with_result(&mut self, layout: &Layout, convention: Convention) -> bool
+    /// it. The value is moved there, so nothing else has its address any more.
+    pub(crate) fn call_with_result(&mut self, convention: Convention) -> bool
     {
-        let takes = self.has_argument() && !self.lends_result(layout);
+        let takes = self.has_argument();
         self.returned(convention);
         takes
     }
@@ -664,16 +782,17 @@ impl Values
         self.has_argument()
     }
 
-    /// A call that has nothing to do with the value. Whether that is certain.
-    pub(crate) fn call_without_result(&mut self, layout: &Layout) -> bool
+    /// A call that is given the address of another value, of `size` bytes. Whether it is certain
+    /// that it leaves the followed one alone.
+    pub(crate) fn call_without_result(&mut self, layout: &Layout, size: Option<u64>) -> bool
     {
-        let lends = self.has_argument() || self.lends_result(layout);
+        let lends = self.has_argument() || self.is_lent(layout, self.spot(0), size);
         self.forget_for_call();
         !lends
     }
 
     /// A call that copies memory: the address to, the address from, and the size.
-    pub(crate) fn copy(&mut self)
+    pub(crate) fn copy(&mut self, layout: &Layout)
     {
         let (to, from) = (self.spot(0), self.spot(1));
         let size = match self.get(2) {
@@ -687,6 +806,15 @@ impl Values
             self.forget_for_call();
             return;
         };
+        if let Some(from) = from {
+            let copied: Vec<_> = [&self.lent, &layout.lent]
+                .into_iter()
+                .flat_map(|lent| lent.within(from, size))
+                .collect();
+            for ((_, at), address) in copied {
+                self.lent.store((to.0, to.1 + (at - from.1)), address);
+            }
+        }
         let copied: Vec<i64> = from.map_or_else(Vec::new, |(area, at)| {
             (0..size).filter(|byte| self.result.contains(&(area, at + byte))).collect()
         });
@@ -732,178 +860,4 @@ fn reads_result_address(insn: u32) -> bool
 }
 
 #[cfg(test)]
-mod tests
-{
-    use super::*;
-
-    const START: u64 = 0x1_0000;
-    const PROLOGUE: [u32; 3] = [
-        0xd101_83ff, // sub sp, sp, #0x60
-        0xa905_7bfd, // stp x29, x30, [sp, #0x50]
-        0x9101_43fd, // add x29, sp, #0x50
-    ];
-    const BL: u32 = 0x9400_0040;
-    const RET: u32 = 0xd65f_03c0;
-    const ARGUMENT_AT_0X10: u32 = 0x9100_43e0; // add x0, sp, #0x10
-    const RESULT_AT_0X10: u32 = 0x9100_43e8; // add x8, sp, #0x10
-
-    /// What is known after `after`, when the call that follows `before` returned the value.
-    fn run(before: &[u32], convention: Convention, after: &[u32]) -> (Layout, Values)
-    {
-        let code = [&PROLOGUE, before, &[BL], after, &[RET]].concat();
-        let mut layout = Layout::new(START, code);
-        let call = START + 4 * (PROLOGUE.len() + before.len()) as u64;
-        let mut values = layout.after_call(call, convention).expect("a call");
-        for &insn in after {
-            values.step(&layout, insn);
-        }
-        (layout, values)
-    }
-
-    fn passes(before: &[u32], convention: Convention, after: &[u32]) -> bool
-    {
-        run(before, convention, after).1.passes_result()
-    }
-
-    #[test]
-    fn a_result_in_registers_is_followed_through_stack_slots_and_moves()
-    {
-        const SPILL: [u32; 2] = [
-            0xb900_0be0, // str w0, [sp, #0x8]
-            0xb81f_83a1, // stur w1, [x29, #-0x8]
-        ];
-        const RELOAD: u32 = 0xb940_0be0; // ldr w0, [sp, #0x8]
-        let registers = Convention::Registers;
-        assert!(passes(&[], registers, &[]));
-        assert!(passes(&[], registers, &[SPILL[0], SPILL[1], RELOAD]));
-        let moved = [
-            SPILL[1],
-            0x5280_0000, // mov w0, #0
-            0xb85f_83a1, // ldur w1, [x29, #-0x8]
-            0xaa01_03e2, // mov x2, x1
-            0xaa02_03e0, // mov x0, x2
-        ];
-        assert!(passes(&[], registers, &moved));
-
-        // Something else took its place, in the slot or in the register.
-        let overwritten = 0xb900_0bff; // str wzr, [sp, #0x8]
-        assert!(!passes(&[], registers, &[SPILL[0], overwritten, RELOAD]));
-        let a_byte = 0x3900_23e3; // strb w3, [sp, #0x8]
-        assert!(!passes(&[], registers, &[SPILL[0], a_byte, RELOAD]));
-        assert!(!passes(&[], registers, &[RELOAD]));
-        assert!(!passes(&[], registers, &[0x1100_0420])); // add w0, w1, #1
-        // Another call returned since.
-        let (layout, mut values) = run(&[], registers, &[SPILL[0], 0x5280_0000]); // mov w0, #0
-        assert!(values.call_without_result(&layout));
-        assert!(!values.passes_result());
-        values.step(&layout, RELOAD);
-        assert!(values.passes_result());
-    }
-
-    #[test]
-    fn a_result_in_memory_is_followed_to_where_the_caller_wants_it()
-    {
-        const BEFORE: [u32; 2] = [
-            0xf900_07e8, // str x8, [sp, #0x8]
-            RESULT_AT_0X10,
-        ];
-        const COPY: [u32; 3] = [
-            0xf940_07e9, // ldr x9, [sp, #0x8]
-            0x3dc0_07e0, // ldr q0, [sp, #0x10]
-            0x3d80_0120, // str q0, [x9]
-        ];
-        let memory = Convention::Memory(24);
-        assert!(passes(&BEFORE, memory, &[ARGUMENT_AT_0X10]));
-        assert!(!passes(&BEFORE, memory, &[0x9100_c3e0])); // add x0, sp, #0x30
-        assert!(run(&BEFORE, memory, &COPY).1.is_returned(memory));
-        assert!(!run(&BEFORE, memory, &COPY[..2]).1.is_returned(memory));
-        // `q0` has something else, or goes somewhere else.
-        assert!(
-            !run(&BEFORE, memory, &[COPY[0], COPY[1], 0x3dc0_0040, COPY[2]])
-                .1
-                .is_returned(memory)
-        ); // ldr q0, [x2]
-        assert!(!run(&BEFORE, memory, &[COPY[0], COPY[1], 0x3d80_0040]).1.is_returned(memory)); // str q0, [x2]
-        // The address of the result itself was passed on.
-        let (layout, values) = run(&[], memory, &[]);
-        assert!(values.is_returned(memory));
-        assert_eq!(layout.hands_address_to(), Some(START + 12));
-        assert_eq!(run(&BEFORE, memory, &[]).0.hands_address_to(), None);
-    }
-
-    #[test]
-    fn a_call_can_get_at_the_result_through_an_address()
-    {
-        const BEFORE: [u32; 2] = [
-            RESULT_AT_0X10,
-            0xf900_23e8, // str x8, [sp, #0x40]
-        ];
-        let memory = Convention::Memory(24);
-        for (argument, is_apart) in [
-            (0x9101_03e0, false), // add x0, sp, #0x40: where its address is
-            (ARGUMENT_AT_0X10, false),
-            (0x9101_23e0, true), // add x0, sp, #0x48
-        ] {
-            let (layout, mut values) = run(&BEFORE, memory, &[argument]);
-            assert_eq!(values.call_without_result(&layout), is_apart, "{argument:#x}");
-        }
-        // A method takes the value and returns one in registers, which is followed from there on.
-        let (layout, mut values) = run(&BEFORE[..1], memory, &[ARGUMENT_AT_0X10]);
-        assert!(values.call_with_result(&layout, Convention::Registers));
-        assert!(values.passes_result());
-        values.step(&layout, ARGUMENT_AT_0X10);
-        assert!(!values.passes_result());
-        assert!(!values.call_with_result(&layout, Convention::Registers));
-    }
-
-    #[test]
-    fn a_copy_of_memory_moves_the_result()
-    {
-        const ARGUMENTS: [u32; 3] = [
-            0x9100_c3e0, // add x0, sp, #0x30
-            0x9100_43e1, // add x1, sp, #0x10
-            0x5280_0302, // mov w2, #0x18
-        ];
-        const ARGUMENT_AT_0X30: u32 = ARGUMENTS[0];
-        let memory = Convention::Memory(24);
-        let copied = |arguments: &[u32], argument| {
-            let (layout, mut values) = run(&[RESULT_AT_0X10], memory, arguments);
-            values.copy();
-            values.step(&layout, argument);
-            values.passes_result()
-        };
-        assert!(copied(&ARGUMENTS, ARGUMENT_AT_0X30));
-        assert!(copied(&ARGUMENTS, ARGUMENT_AT_0X10));
-        // Over it, from elsewhere.
-        let over = [ARGUMENT_AT_0X10, 0x9100_c3e1, ARGUMENTS[2]]; // add x1, sp, #0x30
-        assert!(!copied(&over, ARGUMENT_AT_0X10));
-        // Of an unknown size.
-        let unknown = [ARGUMENTS[0], ARGUMENTS[1], 0xaa13_03e2]; // mov x2, x19
-        assert!(!copied(&unknown, ARGUMENT_AT_0X10));
-    }
-
-    #[test]
-    fn a_slot_with_two_addresses_says_nothing()
-    {
-        // `x8` is stored, and later the address of something else in the same slot.
-        let before = [0xf900_07e8, 0x9100_c3e9, 0xf900_07e9, RESULT_AT_0X10]; // str x8; add x9, sp, #0x30; str x9
-        let after = [0xf940_07e9, 0x3dc0_07e0, 0x3d80_0120];
-        let memory = Convention::Memory(24);
-        assert!(!run(&before, memory, &after).1.is_returned(memory));
-    }
-
-    #[test]
-    fn the_size_or_the_use_of_x8_tells_how_a_function_returns()
-    {
-        let uses = Layout::new(START, [&PROLOGUE[..], &[0xf900_07e8, BL, RET]].concat());
-        let leaves = Layout::new(START, [&PROLOGUE[..], &[0x5280_0008, 0xf900_07e8, RET]].concat()); // mov w8, #0
-        for (size, used, left) in [
-            (Some(8), Convention::Registers, Convention::Registers),
-            (Some(16), Convention::Memory(16), Convention::Registers),
-            (Some(17), Convention::Memory(17), Convention::Memory(17)),
-            (None, Convention::Memory(9), Convention::Registers),
-        ] {
-            assert_eq!((uses.convention(size), leaves.convention(size)), (used, left), "{size:?}");
-        }
-    }
-}
+mod tests;

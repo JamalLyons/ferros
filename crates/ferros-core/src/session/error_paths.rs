@@ -28,7 +28,7 @@ use crate::symbols::functions::normalize;
 use crate::types::origin::is_std_symbol;
 use crate::types::{Address, Architecture, StackFrame, SymbolName};
 use crate::values::scope::{first_parameter_type, return_type};
-use crate::values::types::DieOffset;
+use crate::values::types::{DieOffset, TypeKind};
 
 /// Most instructions looked at for one question.
 const MAX_INSTRUCTIONS: usize = 1024;
@@ -204,7 +204,7 @@ impl Session
                     let method = called_address(way.at, insn)?;
                     let takes = self.argument_type(method);
                     let made = self.result_of(method)?;
-                    if takes.is_none() || way.ty != takes || !way.values.call_with_result(&layout, made.convention) {
+                    if takes.is_none() || way.ty != takes || !way.values.call_with_result(made.convention) {
                         return None;
                     }
                     way.ty = made.ty;
@@ -214,13 +214,14 @@ impl Session
                     continue;
                 }
                 Called::Other(None) if self.copies_memory(way.at, insn) => {
-                    way.values.copy();
+                    way.values.copy(&layout);
                     way.at += LENGTH;
                     ways.push(way);
                     continue;
                 }
                 Called::Other(Some(name)) if is_drop_glue(&name) => {
-                    if !way.values.call_without_result(&layout) {
+                    let size = self.dropped_size(called_address(way.at, insn)?);
+                    if !way.values.call_without_result(&layout, size) {
                         return None;
                     }
                     way.at += LENGTH;
@@ -341,6 +342,19 @@ impl Session
     {
         let (name, _) = self.type_in(address, first_parameter_type)?;
         Some(result_name(&name))
+    }
+
+    /// The size of the value that the drop glue at `address` drops, which it is given the
+    /// address of.
+    fn dropped_size(&self, address: Address) -> Option<u64>
+    {
+        let image = self.symbols.image_for_address(address)?;
+        let frames = image.dwarf_frames(image.file_address(address)?).ok()??;
+        let types = image.types().ok()?;
+        let TypeKind::Pointer(pointer) = &types.get(types.type_at(first_parameter_type(&frames)?)?)?.kind else {
+            return None;
+        };
+        types.get(pointer.pointee?)?.size
     }
 
     /// The name and the size of a type that the debug information of the function that contains

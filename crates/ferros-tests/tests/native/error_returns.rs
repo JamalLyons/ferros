@@ -384,6 +384,14 @@ fn an_error_that_was_dropped_is_not_where_the_next_one_is_from()
             ("insert", "insert", "app::Low(10)"),
             ("mapped_once", "mapped_once", "app::Low(10)"),
         ],
+        &[("insert", "insert", "app::Low(11)")],
+        &[("after_replacing", "after_replacing", "app::Low(11)")],
+        &[("insert", "insert", "app::Low(12)")],
+        &[("after_holding", "after_holding", "app::Low(12)")],
+        &[
+            ("insert", "insert", "app::Low(13)"),
+            ("after_raising", "after_raising", "app::Low(113)"),
+        ],
     ];
     harness::run(|t| {
         let program = QuestionMarks::build(t, &[]);

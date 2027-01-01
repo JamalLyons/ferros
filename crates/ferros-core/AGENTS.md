@@ -156,6 +156,7 @@ Sits above `values` and below `session`: a runtime reads the stopped program thr
 - `arm64_frame.rs`: arm64 prologue and epilogue analysis for `symbols::unwind`.
 - `arm64_frame/tests.rs`: its unit tests.
 - `arm64_values.rs`: where an arm64 function keeps what a call returned, for `session/error_paths.rs`.
+- `arm64_values/tests.rs`: its unit tests.
 - `arm64_vector.rs`: which SIMD and floating-point registers an arm64 instruction writes, for the three above.
 - `x86_64.rs`: x86_64 placeholder.
 

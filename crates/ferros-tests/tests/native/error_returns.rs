@@ -6,8 +6,8 @@ use std::fs;
 use std::time::Duration;
 
 use ferros_core::{
-    BreakpointLocation, ErrorCatchMode, ErrorChain, HitCondition, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, Path, Session,
-    StopEvent, WatchAccess,
+    BreakpointLocation, ErrorCatchMode, ErrorChain, HitCondition, LogMessage, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, Path,
+    Session, StopEvent, WatchAccess,
 };
 use ferros_tests::harness::{self, Debuggee, TestContext};
 use ferros_tests::question_marks::QuestionMarks;
@@ -215,6 +215,186 @@ fn errors_that_were_handled_are_not_joined_to_later_ones()
         // Two of them have the same key, which is why that is not enough.
         let keys: HashSet<_> = d.error_chains()[..2].iter().map(|chain| &chain.frames[0].key).collect();
         assert_eq!(keys.len(), 1);
+    });
+}
+
+/// What a conversion made of an error is not seen, so an error that was handled must not be taken
+/// for the next one because that one's type fits.
+#[test]
+fn converted_errors_that_were_handled_are_not_joined_to_later_ones()
+{
+    const CHAINS: &[&[Frame]] = &[
+        &[("<app::Store>::cached", "cached", "app::Low(1)")],
+        &[("handle", "handle", "Disabled")],
+        &[("<app::Store>::cached", "cached", "app::Low(2)")],
+        &[("handle_or_else", "handle_or_else", "Disabled")],
+        &[("<app::Store>::cached", "cached", "app::Low(3)")],
+        &[("handle_ok_or", "handle_ok_or", "Disabled")],
+        &[("<app::Store>::cached", "cached", "app::Low(4)")],
+        &[("handle_match", "handle_match", "Disabled")],
+        &[("<app::Store>::cached", "cached", "app::Low(5)")],
+        &[("handle", "handle", "Disabled")],
+        &[("handle_alike", "handle_alike", "Disabled")],
+        &[("<app::Store>::cached_later::{closure#0}", "cached_later", "app::Low(6)")],
+        &[("handle_later::{closure#0}", "handle_later", "Disabled")],
+    ];
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let d = record(t, &program, "converted_apart");
+        assert_chains(&d, CHAINS);
+    });
+}
+
+/// Called as a method, mapped and awaited: the code shows that nothing else can have come.
+fn converted_errors_stay_in_one_chain(flags: &'static [&'static str])
+{
+    const ENDS: &[Frame] = &[
+        ("pass_on", "pass_on", "Cached(1)"),
+        ("pass_on_mapped", "pass_on_mapped", r#""Cached(2)""#),
+        ("pass_on_later", "pass_on_later", r#""Cached(3)""#),
+    ];
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, flags);
+        let d = record(t, &program, "converted_together");
+        assert_eq!(d.error_chains().len(), ENDS.len(), "{:#?}", d.error_chains());
+        for (chain, end) in d.error_chains().iter().zip(ENDS) {
+            let mut shown = shown(chain);
+            assert_eq!(shown.len(), 2, "{shown:?}");
+            assert!(shown[0].0.contains("cached"), "{shown:?}");
+            // The body of an `async fn` has the name of a closure in it, in one way or the other.
+            let (function, ..) = &mut shown[1];
+            function.truncate(function.find("::{").unwrap_or(function.len()));
+            assert_eq!(shown[1..], expected(&[*end]));
+        }
+    });
+}
+
+#[test]
+fn converted_errors_that_are_passed_on_stay_in_one_chain()
+{
+    converted_errors_stay_in_one_chain(&[]);
+}
+
+/// The mangling of names before Rust 1.97 does not say the types of an error.
+#[test]
+fn errors_stay_in_one_chain_with_the_older_name_mangling()
+{
+    const OLDER: &[&str] = &["-Zunstable-options", "-Csymbol-mangling-version=legacy"];
+    converted_errors_stay_in_one_chain(OLDER);
+}
+
+#[test]
+fn an_error_that_is_not_converted_stays_in_one_chain_with_the_older_name_mangling()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &["-Zunstable-options", "-Csymbol-mangling-version=legacy"]);
+        let d = record(t, &program, "steps");
+        assert_chains(&d, &[STEPS]);
+    });
+}
+
+/// Optimized code has the conversion inline at the place of the `?`, and one `?` at two places.
+fn an_inlined_error_is_seen_once_in_the_function_with_the_question_mark(opt_level: &'static str)
+{
+    const ONCE: &[(&str, &str)] = &[("app::number", "number"), ("app::two_ends", "two_ends")];
+    harness::run(move |t| {
+        let program = QuestionMarks::build(t, &[&format!("-Copt-level={opt_level}")]);
+        let mut d = t.launch_with_args(&program.fixture, &["inlined"]);
+        d.set_error_catch(ErrorCatchMode::Stop).expect("catch errors");
+        let mut functions = Vec::new();
+        loop {
+            let stop = run_on(&mut d);
+            if stop.is_terminal() {
+                break;
+            }
+            assert!(matches!(stop, StopEvent::ErrorPropagated { .. }), "{stop:?}");
+            let (index, position) = d.error_propagation().and_then(|found| found.origin.clone()).expect("a frame");
+            assert_eq!(d.selected_frame(), index);
+            functions.push((position.function.unwrap_or_default(), position.line.unwrap_or_default()));
+        }
+        let once: Vec<_> = ONCE
+            .iter()
+            .map(|&(function, marker)| (function.to_owned(), QuestionMarks::line(marker)))
+            .collect();
+        assert_eq!(functions, vec![once; 3].concat());
+
+        let d = record(t, &program, "inlined");
+        assert_eq!(d.error_catch_status().recorded, 6);
+    });
+}
+
+#[test]
+fn an_inlined_error_is_seen_once_at_opt_level_1()
+{
+    an_inlined_error_is_seen_once_in_the_function_with_the_question_mark("1");
+}
+
+#[test]
+fn an_inlined_error_is_seen_once_at_opt_level_2()
+{
+    an_inlined_error_is_seen_once_in_the_function_with_the_question_mark("2");
+}
+
+/// `finish` waits at the place of a `?`. The record fills up meanwhile, and a library loads.
+#[test]
+fn a_finish_that_returns_to_an_error_ends_there_when_a_full_record_gives_up_its_traps()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &["-Copt-level=2"]);
+        let directory = program.build_library();
+        let mut d = t.launch_with_args(&program.fixture, &["finished", &directory]);
+        let id = d
+            .set_breakpoint(BreakpointLocation::Function("app::convert".to_owned()))
+            .expect("break in convert");
+        d.set_error_catch(ErrorCatchMode::Record).expect("record");
+        assert!(matches!(run_on(&mut d), StopEvent::Breakpoint { .. }));
+        d.delete_breakpoint(id).expect("delete");
+        d.step_out().expect("finish");
+        let stop = d.wait(Some(TIMEOUT)).expect("wait").expect("a stop");
+        assert!(matches!(stop, StopEvent::SingleStep { .. }), "{stop:?}");
+        let status = d.error_catch_status();
+        assert_eq!((status.recorded, status.truncated, status.sites), (MAX_ERROR_HITS, true, 0));
+        let function = d.stack_trace(8).expect("a stack");
+        let function = function
+            .iter()
+            .find(|frame| !frame.is_inlined())
+            .and_then(|frame| frame.symbol.clone());
+        assert_eq!(function.expect("a function").display_name(), "app::finished");
+        assert_eq!(run_on(&mut d), StopEvent::Exited { code: 0 });
+    });
+}
+
+/// Other threads' errors wait while one thread steps, and are judged when the step starts and
+/// again when they are reported.
+#[test]
+fn an_error_that_waited_for_a_step_is_counted_and_logged_once()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let mut d = t.launch_with_args(&program.fixture, &["threads"]);
+        d.set_error_catch(ErrorCatchMode::Stop).expect("catch errors");
+        let id = d
+            .set_breakpoint(BreakpointLocation::Function(FROM_RESIDUAL.to_owned()))
+            .expect("break on from_residual");
+        let message = LogMessage::parse("hit").expect("a message");
+        d.set_breakpoint_log_message(id, Some(message)).expect("log");
+        let (mut errors, mut messages) = (0, 0);
+        d.resume().expect("resume");
+        loop {
+            let stop = d.wait(Some(TIMEOUT)).expect("wait");
+            messages += d.take_logpoint_messages().len();
+            match stop {
+                Some(StopEvent::ErrorPropagated { thread, .. }) => {
+                    errors += 1;
+                    d.step_instruction(thread).expect("step");
+                }
+                Some(stop) if stop.is_terminal() => break,
+                Some(_) => d.resume().expect("resume"),
+                None => {}
+            }
+        }
+        assert_eq!(errors, 96);
+        assert_eq!((d.breakpoint(id).expect("breakpoint").hit_count, messages), (96, 96));
     });
 }
 
@@ -702,7 +882,7 @@ fn a_program_with_line_tables_only_shows_the_place_and_the_type()
         let (_, position) = found.origin.expect("the program's frame");
         assert_eq!(position.line, Some(QuestionMarks::line("read")));
 
-        // Errors that cannot be read are not known to be the same one. `map_err` and `From` say.
+        // The code shows that it is one error.
         let d = record(t, &program, "steps");
         let functions: Vec<Vec<_>> = d
             .error_chains()
@@ -710,6 +890,6 @@ fn a_program_with_line_tables_only_shows_the_place_and_the_type()
             .map(|chain| chain.frames.iter().filter_map(|frame| frame.position.line).collect())
             .collect();
         let line = QuestionMarks::line;
-        assert_eq!(functions, [vec![line("read")], vec![line("load"), line("open")]]);
+        assert_eq!(functions, [[line("read"), line("load"), line("open")]]);
     });
 }

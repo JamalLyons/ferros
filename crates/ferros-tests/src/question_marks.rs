@@ -341,6 +341,212 @@ fn apart()
     let _ = black_box(same_address(false));
 }
 
+// ---- Errors that were converted ----
+
+#[derive(Debug, Clone, Copy)]
+pub enum App
+{
+    Cached(u32),
+    Disabled,
+}
+
+impl From<Low> for App
+{
+    fn from(low: Low) -> Self
+    {
+        Self::Cached(low.0)
+    }
+}
+
+pub struct Store;
+
+impl Store
+{
+    /// Converts its error, so what comes out of it does not read as what went in.
+    #[inline(never)]
+    fn cached(&self, n: u32) -> Result<u32, App>
+    {
+        let value = fail(n)?; // BREAK: cached
+        Ok(value + black_box(1))
+    }
+
+    async fn cached_later(&self, n: u32) -> Result<u32, App>
+    {
+        let value = fail(n)?; // BREAK: cached_later
+        Ok(value + black_box(1))
+    }
+}
+
+/// Gives up on the cache and fails for a reason of its own.
+#[inline(never)]
+fn look_up(n: u32) -> Result<u32, App>
+{
+    if let Ok(value) = Store.cached(n) {
+        return Ok(value);
+    }
+    Err(App::Disabled)
+}
+
+#[inline(never)]
+fn handle(n: u32) -> Result<u32, App>
+{
+    let value = look_up(n)?; // BREAK: handle
+    Ok(value + black_box(1))
+}
+
+#[inline(never)]
+fn handle_or_else(n: u32) -> Result<u32, App>
+{
+    let value = Store.cached(n).or_else(|_| Err(App::Disabled))?; // BREAK: handle_or_else
+    Ok(value + black_box(1))
+}
+
+#[inline(never)]
+fn handle_ok_or(n: u32) -> Result<u32, App>
+{
+    let value = Store.cached(n).ok().ok_or(App::Disabled)?; // BREAK: handle_ok_or
+    Ok(value + black_box(1))
+}
+
+#[inline(never)]
+fn handle_match(n: u32) -> Result<u32, App>
+{
+    let value = match Store.cached(n) { Ok(value) => Ok(value), Err(_) => Err(App::Disabled) }?; // BREAK: handle_match
+    Ok(value + black_box(1))
+}
+
+/// The error that is put in the place of the first reads the same.
+#[inline(never)]
+fn handle_alike(n: u32) -> Result<u32, App>
+{
+    let value = match handle(n) { Ok(value) => Ok(value), Err(_) => Err(App::Disabled) }?; // BREAK: handle_alike
+    Ok(value + black_box(1))
+}
+
+async fn handle_later(n: u32) -> Result<u32, App>
+{
+    let value = match Store.cached_later(n).await { Ok(value) => Ok(value), Err(_) => Err(App::Disabled) }?; // BREAK: handle_later
+    Ok(value + black_box(1))
+}
+
+fn converted_apart()
+{
+    let _ = black_box(handle(1));
+    let _ = black_box(handle_or_else(2));
+    let _ = black_box(handle_ok_or(3));
+    let _ = black_box(handle_match(4));
+    let _ = black_box(handle_alike(5));
+    let _ = black_box(run(handle_later(6)));
+}
+
+#[inline(never)]
+fn pass_on(n: u32) -> Result<u32, App>
+{
+    let value = Store.cached(n)?; // BREAK: pass_on
+    Ok(value + black_box(1))
+}
+
+#[inline(never)]
+fn pass_on_mapped(n: u32) -> Result<u32, String>
+{
+    let value = Store.cached(n).map(|value| value + 1).map_err(|app| format!("{app:?}"))?; // BREAK: pass_on_mapped
+    Ok(value + black_box(1))
+}
+
+async fn pass_on_later(n: u32) -> Result<u32, String>
+{
+    let value = Store.cached_later(n).await.map_err(|app| format!("{app:?}"))?; // BREAK: pass_on_later
+    Ok(value + black_box(1))
+}
+
+fn converted_together()
+{
+    let _ = black_box(pass_on(1));
+    let _ = black_box(pass_on_mapped(2));
+    let _ = black_box(run(pass_on_later(3)));
+}
+
+#[derive(Debug, Clone)]
+pub struct Big(pub [u64; 4]);
+
+#[derive(Debug)]
+pub enum Kind
+{
+    Big(Big),
+    Number(u32),
+}
+
+impl From<Big> for Kind
+{
+    fn from(big: Big) -> Self
+    {
+        Self::Big(big)
+    }
+}
+
+impl From<u32> for Kind
+{
+    fn from(number: u32) -> Self
+    {
+        Self::Number(number ^ 3)
+    }
+}
+
+#[inline(never)]
+fn fail_number(n: u32) -> Result<u32, u32>
+{
+    if black_box(n) > 9 { Err(n) } else { Ok(n) }
+}
+
+fn fail_big(n: u32) -> Result<u32, Big>
+{
+    if black_box(n) > 9 { Err(Big([u64::from(n); 4])) } else { Ok(n) }
+}
+
+/// Optimized, the conversion is at the very place of the `?`.
+#[inline(never)]
+fn number(n: u32) -> Result<u32, Kind>
+{
+    let value = fail_number(n)?; // BREAK: number
+    Ok(value + black_box(1))
+}
+
+/// Optimized, the two `?` have one end, which a thread comes to after its own one's start.
+#[inline(never)]
+fn two_ends(n: u32) -> Result<u32, Kind>
+{
+    let first = fail_big(black_box(0))?;
+    let value = fail_big(n)?; // BREAK: two_ends
+    Ok(value + first)
+}
+
+fn inlined()
+{
+    for n in 10..13 {
+        let _ = black_box(number(n));
+        let _ = black_box(two_ends(n));
+    }
+}
+
+/// Fails more often than is recorded, and then loads a library.
+#[inline(never)]
+fn convert(n: u32) -> Low
+{
+    for round in 1..=300 {
+        let _ = black_box(number(round + 9));
+    }
+    let _ = load_plugin(); // BREAK: convert
+    Low(black_box(n) + 1)
+}
+
+/// Optimized, the call of `convert` returns to the very place of the `?`.
+#[inline(never)]
+fn finished(n: u32) -> Result<u64, Low>
+{
+    let value = fail_number(n).map_err(convert)?;
+    Ok(u64::from(value) + black_box(1))
+}
+
 // ---- Library code ----
 
 #[inline(never)]
@@ -425,16 +631,21 @@ unsafe extern "C" {
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
-fn plugin()
+/// Load the library in the directory named first, and give its function.
+fn load_plugin() -> extern "C" fn(u32) -> u32
 {
     let path = CString::new(format!("{}/libplugin.dylib", std::env::args().nth(2).unwrap())).unwrap();
     // SAFETY: both strings end with a NUL, and the function has this type.
-    let entry: extern "C" fn(u32) -> u32 = unsafe {
+    unsafe {
         let handle = dlopen(path.as_ptr(), 2);
         assert!(!handle.is_null());
         std::mem::transmute(dlsym(handle, c"plugin_entry".as_ptr()))
-    };
-    println!("{}", entry(6)); // BREAK: plugin_called
+    }
+}
+
+fn plugin()
+{
+    println!("{}", load_plugin()(6)); // BREAK: plugin_called
 }
 
 unsafe extern "C" {
@@ -482,6 +693,10 @@ fn main()
         "fine" => fine(),
         "async" => println!("{:?}", run(serve(4)).is_err()),
         "apart" => apart(),
+        "converted_apart" => converted_apart(),
+        "converted_together" => converted_together(),
+        "inlined" => inlined(),
+        "finished" => println!("{}", finished(20).is_err()),
         "library" => println!("{:?} {:?}", parse(&["1", "x"]).is_err(), missing().is_err()),
         "many" => many(300),
         "deep" => println!("{:?}", deep(12, 3).is_err()),

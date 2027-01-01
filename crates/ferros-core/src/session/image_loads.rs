@@ -222,7 +222,7 @@ impl Session
                 if session.load_images().is_ok() {
                     session.resolve_pending_breakpoints();
                     session.sync_panic_hooks();
-                    session.sync_error_sites();
+                    session.cover_new_images();
                 }
                 // Bootstrap is one-shot: retire it and switch to the persistent notifier
                 // if pending breakpoints remain.
@@ -239,7 +239,7 @@ impl Session
                 if is_load && session.load_images().is_ok() {
                     session.resolve_pending_breakpoints();
                     session.sync_panic_hooks();
-                    session.sync_error_sites();
+                    session.cover_new_images();
                     session.sync_image_load_hook_with(false);
                 }
             }

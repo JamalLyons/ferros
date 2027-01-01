@@ -308,6 +308,15 @@ impl Session
         self.error_returns.active()
     }
 
+    /// Set the traps of images that came while the program runs. It takes none out: a source
+    /// step can wait at the same address.
+    pub(super) fn cover_new_images(&mut self)
+    {
+        if self.error_returns.active() {
+            self.sync_error_sites();
+        }
+    }
+
     /// Set the traps of images that came since, and take all out of a full recording.
     /// Requires a stopped session.
     pub(super) fn sync_error_sites(&mut self)

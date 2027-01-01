@@ -789,6 +789,7 @@ fn main()
         "cleanups" => cleanups(),
         "large" => large(),
         "unrolled" => unrolled(black_box(7)),
+        "inline_ends" => println!("{}", inline_ends(1, 0) + inline_ends(1, 1)),
         "finished" => println!("{}", finished(20).is_err()),
         "library" => println!("{:?} {:?}", parse(&["1", "x"]).is_err(), missing().is_err()),
         "many" => many(300),

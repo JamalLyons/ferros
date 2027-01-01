@@ -19,8 +19,8 @@
 
 use std::collections::HashMap;
 
-use super::Session;
 use super::error_chains::Place;
+use super::{FrameScopeId, Session};
 use crate::arch::arm64_flow;
 use crate::arch::arm64_values::{Convention, Layout, Values};
 use crate::symbols::frames::DwarfFrames;
@@ -95,9 +95,10 @@ struct Way
 
 impl Session
 {
-    /// Whether a thread at `from` is sure to come to `to`, if everything it calls on the way
-    /// returns. It is not sure to after a choice.
-    pub(super) fn surely_reaches(&mut self, from: Address, to: Address) -> bool
+    /// Whether a thread at `from` is sure to come to `to` in one call of the function that has
+    /// `scope` at both, if everything it calls on the way returns. It is not sure to after a
+    /// choice. A function that is inline does not return, but its code ends.
+    pub(super) fn surely_reaches(&mut self, from: Address, to: Address, scope: &FrameScopeId) -> bool
     {
         if self.architecture() != Architecture::Arm64 {
             return false;
@@ -107,6 +108,9 @@ impl Session
             if at == to.value() {
                 return true;
             }
+            if !self.is_code_of(Address::new(at), scope) {
+                return false;
+            }
             let instruction = self.instruction_at(at);
             match instruction.and_then(|insn| arm64_flow::successors(at, insn)).as_deref() {
                 Some(&[next]) => at = next,
@@ -114,6 +118,26 @@ impl Session
             }
         }
         false
+    }
+
+    /// Whether the instruction at `address` belongs to the copy of a function that has `scope`.
+    /// What is inline in that one counts. A function with code of its own is only left by a return.
+    fn is_code_of(&self, address: Address, scope: &FrameScopeId) -> bool
+    {
+        let FrameScopeId::Dwarf {
+            scope_die_offset,
+            inline_depth: 1..,
+            ..
+        } = scope
+        else {
+            return true;
+        };
+        let image = self.symbols.image_for_address(address);
+        image.is_some_and(|image| {
+            let address = image.file_address(address);
+            let frames = address.and_then(|address| image.dwarf_frames(address).ok()?);
+            frames.is_some_and(|frames| frames.has_scope(*scope_die_offset))
+        })
     }
 
     /// Whether the error that the call at `call` of the function at `callee` returned is sure to

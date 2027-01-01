@@ -56,7 +56,7 @@ use crate::breakpoints::BreakpointKind;
 use crate::error::Result;
 use crate::symbols::functions::{find_top, group_end};
 use crate::types::origin::normalize_path;
-use crate::types::{Address, BuildIdentity, FrameKind, FrameOrigin, FrameRegisters, StackFrame, SymbolName, ThreadId};
+use crate::types::{Address, BuildIdentity, FrameOrigin, FrameRegisters, StackFrame, SymbolName, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue};
 use crate::values::{Path, Variable};
 
@@ -561,8 +561,7 @@ impl Session
     /// the place of its own one to the shared one.
     ///
     /// It is when the thread was sure to come here, in the same call of the function. A `?`
-    /// returns from it, so no other can be on the way. That does not hold for a function that is
-    /// inline: the thread stays in the caller and can come to the next copy of it.
+    /// returns from it, so no other can be on the way.
     fn is_rest_of_last(&mut self, thread: ThreadId, address: Address, hit: &Hit) -> bool
     {
         let question = hit.stack.first();
@@ -575,14 +574,12 @@ impl Session
         });
         let last = self.error_returns.passed.remove(&thread);
         let Some(here) = here else { return false };
-        let returns = question.is_some_and(|question| question.kind == FrameKind::Physical);
-        let is_rest = returns
-            && last.is_some_and(|last| {
-                last.cfa == here.cfa
-                    && last.scope == here.scope
-                    && last.address != address
-                    && self.surely_reaches(last.address, address)
-            });
+        let is_rest = last.is_some_and(|last| {
+            last.cfa == here.cfa
+                && last.scope == here.scope
+                && last.address != address
+                && self.surely_reaches(last.address, address, &here.scope)
+        });
         self.error_returns.passed.insert(thread, here);
         is_rest
     }

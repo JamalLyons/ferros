@@ -481,9 +481,9 @@ fn large_errors_stay_in_one_chain()
 }
 
 /// A function that is inline does not return from the thread's frame, so the next error in the
-/// same frame is another one even if nothing is asked between the two.
+/// same frame is another one when the thread left the copy, even if nothing is asked between.
 #[test]
-fn errors_of_an_unrolled_loop_are_all_seen()
+fn errors_of_copies_of_one_function_are_each_seen_once()
 {
     const CHAINS: &[&[Frame]] = &[
         &[("always_fails", "unrolled_first", "app::Low(7)")],
@@ -493,6 +493,9 @@ fn errors_of_an_unrolled_loop_are_all_seen()
         let program = QuestionMarks::build(t, &["-Copt-level=2"]);
         let d = record(t, &program, "unrolled");
         assert_chains(&d, CHAINS);
+        // In one copy of such a function, two places are still one error.
+        let d = record(t, &program, "inline_ends");
+        assert_eq!(d.error_catch_status().recorded, 3, "{:#?}", d.error_chains());
     });
 }
 

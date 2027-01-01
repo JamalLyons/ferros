@@ -291,4 +291,52 @@ fn unrolled(n: u32)
         let _ = black_box(always_fails(n + round, round == 0));
     }
 }
+
+#[derive(Debug)]
+pub enum Report
+{
+    Words(String),
+    Number(u32),
+}
+
+impl From<String> for Report
+{
+    #[inline(never)]
+    fn from(words: String) -> Self
+    {
+        if words.is_empty() { Self::Number(0) } else { Self::Words(words) }
+    }
+}
+
+#[inline(never)]
+fn fail_in_words(n: u32, fails: bool) -> Result<u32, String>
+{
+    if black_box(fails) { Err(n.to_string()) } else { Ok(n) }
+}
+
+/// Inline, and optimized, its two `?` have one end.
+#[inline(always)]
+fn one_end(n: u32, which: u32) -> Result<u32, Report>
+{
+    let mut sum = fail_in_words(n, which == 0)?;
+    if sum == 99_999 {
+        return Ok(sum);
+    }
+    sum += fail_in_words(n + 1, which == 1)?;
+    if sum == 99_999 {
+        return Ok(sum);
+    }
+    Ok(sum)
+}
+
+#[inline(never)]
+fn inline_ends(n: u32, which: u32) -> u32
+{
+    let first = match one_end(n, which) {
+        Ok(sum) => sum,
+        Err(Report::Words(words)) => words.len() as u32,
+        Err(Report::Number(number)) => number,
+    };
+    first + u32::from(one_end(n, which + 1).is_err())
+}
 ";

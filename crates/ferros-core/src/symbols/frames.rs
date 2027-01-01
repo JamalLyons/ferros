@@ -827,6 +827,15 @@ impl DwarfFrames<'_>
         offset.to_debug_info_offset(&self.unit.header).map(|offset| offset.0 as u64)
     }
 
+    /// Whether the scope DIE at the `.debug_info` offset `scope` is one of the frames.
+    pub(crate) fn has_scope(&self, scope: u64) -> bool
+    {
+        self.frames.iter().any(|frame| {
+            let offset = frame.offset.to_debug_info_offset(&self.unit.header);
+            offset.is_some_and(|offset| offset.0 as u64 == scope)
+        })
+    }
+
     /// The unit that declares the function of `kind`, when it was built without variable
     /// information. An inlined function is declared by its own unit, which after link-time
     /// optimization need not be the one of the code it is inlined into.

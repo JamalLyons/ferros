@@ -623,15 +623,14 @@ fn json_tokens<T: Serialize + ?Sized>(value: &T) -> usize
     serde_json::to_string(value).map_or(usize::MAX, |json| estimated_tokens(&json))
 }
 
-/// Drop the entries of `list`, and of `whole` with them, whose key a cut made equal to an earlier
-/// one.
+/// Drop the entries of `list`, and of `whole` with them, whose key is that of an earlier one but was
+/// another before the cut.
 fn drop_equal<T>(list: &mut Vec<T>, whole: &mut Vec<T>, key: fn(&T) -> &str, omitted: &mut usize)
 {
     let mut index = 0;
     while let (Some(entry), Some(original)) = (list.get(index), whole.get(index)) {
-        let is_cut = key(entry) != key(original);
         let mut earlier = list.iter().zip(whole.iter()).take(index);
-        if earlier.any(|(other, original)| key(other) == key(entry) && (is_cut || key(other) != key(original))) {
+        if earlier.any(|(other, whole)| key(other) == key(entry) && key(whole) != key(original)) {
             list.remove(index);
             whole.remove(index);
             *omitted = omitted.saturating_add(1);

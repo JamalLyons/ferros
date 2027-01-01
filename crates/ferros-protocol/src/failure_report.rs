@@ -398,7 +398,7 @@ impl FailureReport
         // Decode a little more than is kept: the first bytes can be the rest of a character.
         let start = output.len().saturating_sub(MAX_OUTPUT_TAIL_BYTES + 3);
         self.output_tail = String::from_utf8_lossy(output.get(start..).unwrap_or_default()).into_owned();
-        self.omitted.output = start > 0;
+        self.omitted.output = false;
         self.cap_output();
     }
 

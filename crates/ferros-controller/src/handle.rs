@@ -388,13 +388,14 @@ impl Controller
     /// After a successful resume, discard the events up to its
     /// [`ControllerEvent::Continued`]: an earlier run may have stopped between the caller's
     /// [`drain_events`](Self::drain_events) and the resume. The worker publishes that event
-    /// before it answers, so this does not wait.
+    /// before it answers, so it is queued by now; this never waits for one.
     fn skip_earlier_runs(&self) -> Result<()>
     {
-        while !matches!(
-            self.events.recv().ok_or_else(disconnected)?,
-            ControllerEvent::Continued { .. }
-        ) {}
+        while let Some(event) = self.next_event(Some(Duration::ZERO))? {
+            if matches!(event, ControllerEvent::Continued { .. }) {
+                break;
+            }
+        }
         Ok(())
     }
 

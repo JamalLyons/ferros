@@ -520,9 +520,21 @@ fn two_ends(n: u32) -> Result<u32, Kind>
     Ok(value + first)
 }
 
+/// Called twice from one place, it fails at one `?` and then at the other.
+#[inline(never)]
+fn by_choice(n: u32, big: bool) -> Result<u32, Kind>
+{
+    let first = fail_big(if big { n } else { 0 })?; // BREAK: by_choice_big
+    let value = fail_number(n)?; // BREAK: by_choice_number
+    Ok(value + first)
+}
+
 fn inlined()
 {
-    for n in 10..13 {
+    for big in [true, false] {
+        let _ = black_box(by_choice(10, big));
+    }
+    for n in 10..12 {
         let _ = black_box(number(n));
         let _ = black_box(two_ends(n));
     }

@@ -296,7 +296,14 @@ fn an_error_that_is_not_converted_stays_in_one_chain_with_the_older_name_manglin
 /// Optimized code has the conversion inline at the place of the `?`, and one `?` at two places.
 fn an_inlined_error_is_seen_once_in_the_function_with_the_question_mark(opt_level: &'static str)
 {
-    const ONCE: &[(&str, &str)] = &[("app::number", "number"), ("app::two_ends", "two_ends")];
+    const ONCE: &[(&str, &str)] = &[
+        ("app::by_choice", "by_choice_big"),
+        ("app::by_choice", "by_choice_number"),
+        ("app::number", "number"),
+        ("app::two_ends", "two_ends"),
+        ("app::number", "number"),
+        ("app::two_ends", "two_ends"),
+    ];
     harness::run(move |t| {
         let program = QuestionMarks::build(t, &[&format!("-Copt-level={opt_level}")]);
         let mut d = t.launch_with_args(&program.fixture, &["inlined"]);
@@ -316,10 +323,10 @@ fn an_inlined_error_is_seen_once_in_the_function_with_the_question_mark(opt_leve
             .iter()
             .map(|&(function, marker)| (function.to_owned(), QuestionMarks::line(marker)))
             .collect();
-        assert_eq!(functions, vec![once; 3].concat());
+        assert_eq!(functions, once);
 
         let d = record(t, &program, "inlined");
-        assert_eq!(d.error_catch_status().recorded, 6);
+        assert_eq!(d.error_catch_status().recorded, ONCE.len());
     });
 }
 

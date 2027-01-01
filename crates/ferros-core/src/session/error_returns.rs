@@ -262,6 +262,10 @@ impl Session
         if changed && mode == ErrorCatchMode::Record {
             self.error_returns.clear_record();
         }
+        if changed {
+            // Errors may have gone unseen in between.
+            self.error_returns.passed.clear();
+        }
         if mode == ErrorCatchMode::Off {
             self.release_error_sites()?;
         }

@@ -5,8 +5,7 @@
 //! `Err` a call returns is the one that the function with the call passes on. Both are answered
 //! only when there is no other way for the thread to go.
 
-use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::Session;
 use super::error_chains::Place;
@@ -16,9 +15,6 @@ use crate::types::{Address, StackFrame, SymbolName};
 
 /// Most instructions looked at for one question.
 const MAX_INSTRUCTIONS: usize = 512;
-
-/// Bytes of code read at a time.
-const CHUNK: usize = 64;
 
 /// The type with the methods in [`PASSES_ON`], and the method with which `?` looks at it.
 const RESULT: [&str; 3] = ["core", "result", "Result"];
@@ -50,30 +46,6 @@ pub(super) enum Goal<'a>
     Caller,
 }
 
-/// Code read from the program, without the session's traps.
-#[derive(Default)]
-struct Code
-{
-    chunks: HashMap<u64, Vec<u8>>,
-}
-
-impl Code
-{
-    fn instruction(&mut self, session: &mut Session, address: Address, length: usize) -> Option<Vec<u8>>
-    {
-        let base = address.value() / CHUNK as u64 * CHUNK as u64;
-        let offset = usize::try_from(address.value() - base).ok()?;
-        if offset + length > CHUNK {
-            return session.read_memory(address, length).ok();
-        }
-        let chunk = match self.chunks.entry(base) {
-            Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(new) => new.insert(session.read_memory(Address::new(base), CHUNK).ok()?),
-        };
-        chunk.get(offset..offset + length).map(<[u8]>::to_vec)
-    }
-}
-
 impl Session
 {
     /// Whether a thread at `from` is sure to come to `to`, if everything it calls on the way
@@ -82,12 +54,12 @@ impl Session
     {
         let Ok(arch) = self.arch() else { return false };
         let length = arch.trap_instruction().len();
-        let (mut code, mut at) = (Code::default(), from);
+        let mut at = from;
         for _ in 0..MAX_INSTRUCTIONS {
             if at == to {
                 return true;
             }
-            let instruction = code.instruction(self, at, length);
+            let instruction = self.read_memory(at, length).ok();
             let next = instruction.and_then(|instruction| arch.successors(at, &instruction));
             match next.as_deref() {
                 Some(&[next]) => at = next,
@@ -112,7 +84,6 @@ impl Session
     {
         let Ok(arch) = self.arch() else { return false };
         let length = arch.trap_instruction().len();
-        let mut code = Code::default();
         let mut seen = HashSet::from([call.pc]);
         let mut next = vec![(call.pc + length as u64, false)];
         let mut arrives = false;
@@ -120,7 +91,10 @@ impl Session
             if !seen.insert(at) {
                 continue;
             }
-            let Some(instruction) = code.instruction(self, at, length).filter(|_| seen.len() < MAX_INSTRUCTIONS) else {
+            if seen.len() > MAX_INSTRUCTIONS {
+                return false;
+            }
+            let Ok(instruction) = self.read_memory(at, length) else {
                 return false;
             };
             match (self.called(at, &instruction), goal) {

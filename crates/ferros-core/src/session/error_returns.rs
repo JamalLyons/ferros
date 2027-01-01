@@ -637,38 +637,23 @@ impl Session
         })
     }
 
-    /// The error that frame `function` of `thread`, a `from_residual`, was called with.
+    /// The error that frame `function` of `thread`, a `from_residual`, was called with: the one
+    /// in its argument.
     ///
-    /// Its argument is the error in an `Err`. An optimized build can describe the same value
-    /// only in another variable: what the function takes out of the argument, or the caller's
-    /// own, which the compiler names as it does the argument. No other variable is certain to
-    /// have it.
+    /// An optimized build may not say where the argument is. Then the error is not known. The
+    /// variables of the function and of its caller that could have the same value were seen to
+    /// be missing with it every time, and no other is certain to be this error.
     fn passed_error(&mut self, thread: ThreadId, function: usize, type_name: Option<String>) -> FormattedValue
     {
-        let options = FormatOptions::default();
-        let own = self.frame_variables_for(thread, function).unwrap_or_default();
-        let argument = own.iter().find(|variable| variable.name == "residual");
-        let read = argument.and_then(|argument| self.error_inside(argument, options));
-        if let Some(error) = read.as_ref().filter(|error| error.is_available()) {
-            return error.clone();
-        }
-        if let Some(taken) = own.iter().rfind(|variable| variable.name == "e") {
-            let error = self.format_variable(taken, options);
-            if error.is_available() {
-                return error;
+        let variables = self.frame_variables_for(thread, function).unwrap_or_default();
+        let argument = variables.iter().find(|variable| variable.name == "residual");
+        let error = argument.and_then(|argument| self.error_inside(argument, FormatOptions::default()));
+        match error {
+            Some(error) if error.is_available() => error,
+            Some(error) => {
+                let reason = error.unavailable.unwrap_or_default();
+                FormattedValue::unavailable(type_name.or(error.type_name), reason)
             }
-        }
-        if let Some(argument) = argument {
-            let outer = self.frame_variables_for(thread, function + 1).unwrap_or_default();
-            let same = outer.iter().rfind(|variable| is_residual(variable, argument));
-            let error = same.and_then(|same| self.error_inside(same, options));
-            if let Some(error) = error.filter(FormattedValue::is_available) {
-                return error;
-            }
-        }
-        let type_name = type_name.or_else(|| read.as_ref().and_then(|read| read.type_name.clone()));
-        match read.and_then(|read| read.unavailable) {
-            Some(reason) => FormattedValue::unavailable(type_name, reason),
             None => FormattedValue::unavailable(type_name, "no variable information"),
         }
     }
@@ -694,12 +679,6 @@ pub(super) fn is_made_by_question_mark(variable: &Variable) -> bool
         && ["Result<!,", "Result<core::convert::Infallible,"]
             .iter()
             .any(|made| ty.contains(made))
-}
-
-/// Whether `variable` is the value that was passed as `argument`, a `residual`.
-fn is_residual(variable: &Variable, argument: &Variable) -> bool
-{
-    is_made_by_question_mark(variable) && variable.type_name == argument.type_name
 }
 
 /// Whether `frame` is of the function with the trap. The name has no path when the debug

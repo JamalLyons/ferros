@@ -60,8 +60,7 @@
 //!   operations (`add_address_breakpoint`, `claim_site`, `remove_address_breakpoint`,
 //!   `enable_address_breakpoint`, `disable_address_breakpoint`, `address_traps`,
 //!   `restore_original`, `restore_all_traps`).
-//! - `---- Memory trap overlay ----`: `overlap`, `TrapOriginals`, `overlay_traps`,
-//!   `trap_originals`, `overlay_originals`, `write_through_breakpoints`.
+//! - `---- Memory trap overlay ----`: `overlay_originals`, `write_through_breakpoints`.
 //! - `---- Logical breakpoints ----`: public `Session` breakpoint operations
 //!   (`set_breakpoint`, `delete_breakpoint`, `enable_breakpoint`, `disable_breakpoint`,
 //!   `breakpoints`, `breakpoint`, `breakpoint_at`, `breakpoint_hit`, `insert_sites`,
@@ -75,7 +74,7 @@ use super::Session;
 use super::location::{BreakpointLocation, BreakpointSite};
 use crate::arch::Arch;
 use crate::breakpoints::{
-    BreakpointEntry, BreakpointId, BreakpointInfo, BreakpointKind, BreakpointPayload, BreakpointState,
+    BreakpointEntry, BreakpointId, BreakpointInfo, BreakpointKind, BreakpointPayload, BreakpointState, overlap,
 };
 use crate::error::{DebuggerError, Result};
 use crate::types::Address;
@@ -305,10 +304,11 @@ impl Session
         // A trap that overlaps another breakpoint's trap would save trap bytes as its
         // "original" bytes and corrupt the instruction when both are removed.
         let trap_len = trap.len() as u64;
-        if let Some(other) =
-            self.breakpoints.list().into_iter().find(|info| {
-                info.kind == BreakpointKind::Software && info.address.value().abs_diff(address.value()) < trap_len
-            })
+        if let Some(other) = self
+            .breakpoints
+            .near(address, trap.len())
+            .map(|entry| &entry.info)
+            .find(|info| info.kind == BreakpointKind::Software && info.address.value().abs_diff(address.value()) < trap_len)
         {
             return Err(DebuggerError::InvalidArgument(format!(
                 "a breakpoint at 0x{:016x} would overlap the breakpoint at 0x{:016x}",
@@ -496,6 +496,7 @@ impl Session
             .filter_map(|info| self.breakpoints.get(info.id).cloned())
             .collect();
         inserted.sort_by_key(|entry| entry.info.id.raw());
+        self.error_returns.restored();
         for entry in inserted {
             self.restore_original(&entry)?;
             self.mark_disabled(entry.info.id);
@@ -505,66 +506,21 @@ impl Session
 }
 
 // ---- Memory trap overlay ----
-// Compute overlaps in u128 so a range near the address-space end cannot wrap.
-fn overlap(
-    address: crate::types::Address,
-    len: usize,
-    base: crate::types::Address,
-    size: usize,
-) -> Option<(usize, usize, usize)>
-{
-    let a = u128::from(address.value());
-    let b = u128::from(base.value());
-    let start = a.max(b);
-    let end = (a + len as u128).min(b + size as u128);
-    (start < end).then(|| ((start - a) as usize, (start - b) as usize, (end - start) as usize))
-}
-
-/// The saved original bytes of every enabled software breakpoint, by trap address, so
-/// memory read past the session (the stack unwinder's) can hide traps too.
-pub(super) type TrapOriginals = Vec<(crate::types::Address, Vec<u8>)>;
-
-/// Replace the trap bytes in `data`, read at `address`, with their saved originals.
-pub(super) fn overlay_traps(traps: &TrapOriginals, address: crate::types::Address, data: &mut [u8])
-{
-    for (base, original_bytes) in traps {
-        if let Some((offset, original, len)) = overlap(address, data.len(), *base, original_bytes.len()) {
-            data[offset..offset + len].copy_from_slice(&original_bytes[original..original + len]);
-        }
-    }
-}
-
 impl Session
 {
-    pub(super) fn trap_originals(&self) -> TrapOriginals
+    /// Hide the traps in `data`, read at `address` past the session.
+    pub(super) fn overlay_originals(&self, address: Address, data: &mut [u8])
     {
-        self.breakpoints
-            .list()
-            .into_iter()
-            .filter(|info| info.enabled)
-            .filter_map(|info| match self.breakpoints.get(info.id) {
-                Some(BreakpointEntry {
-                    payload: BreakpointPayload::Software { original_bytes },
-                    ..
-                }) => Some((info.address, original_bytes.clone())),
-                _ => None,
-            })
-            .collect()
-    }
-
-    pub(super) fn overlay_originals(&self, address: crate::types::Address, data: &mut [u8])
-    {
-        overlay_traps(&self.trap_originals(), address, data);
+        self.breakpoints.hide_traps(address, data);
     }
 
     pub(super) fn write_through_breakpoints(&mut self, address: crate::types::Address, data: &[u8]) -> Result<()>
     {
         let mut written = data.to_vec();
         let mut updates = Vec::new();
-        for info in self.breakpoints.list() {
-            let Some(mut entry) = self.breakpoints.get(info.id).cloned() else {
-                continue;
-            };
+        let near: Vec<BreakpointEntry> = self.breakpoints.near(address, data.len()).cloned().collect();
+        for mut entry in near {
+            let info = entry.info.clone();
             if let BreakpointPayload::Software { original_bytes } = &mut entry.payload
                 && let Some((offset, original, len)) = overlap(address, data.len(), info.address, original_bytes.len())
             {
@@ -1041,7 +997,7 @@ impl Session
                 demoted_image_loads.push((address, shared));
                 held_internally = true;
             }
-            if held_internally {
+            if held_internally || self.is_error_trap(address) {
                 continue;
             }
             let Some(id) = self.breakpoints.id_for_kind(address, BreakpointKind::Software) else {

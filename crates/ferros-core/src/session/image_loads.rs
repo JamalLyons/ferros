@@ -8,8 +8,8 @@
 //! [`Session::take_breakpoint_changes`], disarms the trap once no pending breakpoints
 //! remain, and resumes silently.
 //!
-//! When there are no pending logical breakpoints, no trap is armed and programs pay no
-//! extra stops.
+//! `catch err` needs the same trap for as long as it is on, to cover libraries loaded later
+//! (see `error_returns`). Without either, no trap is armed and programs pay no extra stops.
 
 use super::exits::SiteOwner;
 use super::{LogicalBreakpoint, Session, SessionState};
@@ -90,7 +90,7 @@ impl Session
     }
 
     /// Best-effort sync of the image-load notifier trap with whether any logical
-    /// breakpoint is pending.
+    /// breakpoint is pending, or `catch err` is on.
     pub(super) fn sync_image_load_hook(&mut self)
     {
         self.sync_image_load_hook_with(true);
@@ -101,7 +101,7 @@ impl Session
         if self.state != SessionState::Stopped {
             return;
         }
-        if !self.has_pending_breakpoints() {
+        if !self.has_pending_breakpoints() && !self.errors_need_image_loads() {
             if let Err(error) = self.disarm_image_load_hook() {
                 tracing::debug!("could not disarm image-load hook: {error}");
             }
@@ -222,6 +222,7 @@ impl Session
                 if session.load_images().is_ok() {
                     session.resolve_pending_breakpoints();
                     session.sync_panic_hooks();
+                    session.cover_new_images();
                 }
                 // Bootstrap is one-shot: retire it and switch to the persistent notifier
                 // if pending breakpoints remain.
@@ -238,6 +239,7 @@ impl Session
                 if is_load && session.load_images().is_ok() {
                     session.resolve_pending_breakpoints();
                     session.sync_panic_hooks();
+                    session.cover_new_images();
                     session.sync_image_load_hook_with(false);
                 }
             }

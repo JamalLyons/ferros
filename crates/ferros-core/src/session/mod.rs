@@ -50,7 +50,8 @@
 //! - On a stop event that names a thread, that thread is selected. If the selected
 //!   thread no longer exists after a stop, the first thread is selected.
 //! - The selected frame is index 0, the innermost frame, after `launch`, `attach`,
-//!   every resume, every stop, and [`Session::select_thread`].
+//!   every resume, every stop, and [`Session::select_thread`]. Only a
+//!   [`StopEvent::ErrorPropagated`] selects the program's own frame that the error is from.
 //!   [`Session::select_frame`] chooses another frame of that thread, and
 //!   [`Session::select_frame_at`] the frame a source position names. Inline frames
 //!   count, as in [`Session::stack_trace`].
@@ -88,6 +89,9 @@ mod async_tasks;
 mod breakpoints;
 mod conditions;
 mod disassemble;
+mod error_chains;
+mod error_paths;
+mod error_returns;
 mod exits;
 mod frames;
 mod hardware_breakpoints;
@@ -126,6 +130,10 @@ pub use self::conditions::{
     MAX_COLLECT_SAMPLES,
 };
 pub use self::disassemble::{DisassembledInstruction, MAX_DISASSEMBLY};
+pub use self::error_chains::{
+    ErrorChain, ErrorChainFrame, ErrorLocal, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, MAX_ERROR_LOCALS,
+};
+pub use self::error_returns::{ErrorCatchMode, ErrorCatchStatus, ErrorPropagation, MAX_ERROR_SITES};
 pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
 pub use self::thread_stops::ThreadStopReason;
 pub use self::unverified_compiler::UnverifiedCompiler;
@@ -205,6 +213,9 @@ pub struct Session
     exit_images: Vec<exits::ExitImage>,
     /// Opt-in traps on the target runtime's panic entry (see `panics`).
     panic_hooks: panics::PanicHooks,
+    /// Opt-in traps where `?` passes an error up, and what they recorded (see
+    /// `error_returns`).
+    error_returns: error_returns::ErrorReturns,
     /// Internal trap on the dynamic loader's image-load notifier while pending
     /// breakpoints exist (see `image_loads`).
     image_load_hook: Option<image_loads::ImageLoadHook>,
@@ -470,6 +481,7 @@ impl Session
             handler_exits: None,
             exit_images: Vec::new(),
             panic_hooks: panics::PanicHooks::default(),
+            error_returns: error_returns::ErrorReturns::default(),
             image_load_hook: None,
             interrupt_requested: false,
             scheduler_locking: false,
@@ -708,6 +720,7 @@ impl Session
         self.passing.waiting.retain(|(thread, _)| threads.contains(thread));
         self.late_steps.retain_threads(&threads);
         self.arrivals.retain_threads(&threads);
+        self.error_returns.retain_threads(&threads);
         self.stack_cache.retain(|thread, _| threads.contains(thread));
         if let Some(StopEvent::Signal { thread, .. }) = self.last_stop
             && !threads.contains(&thread)
@@ -755,6 +768,7 @@ impl Session
         self.handler_exits = None;
         self.exit_images.clear();
         self.panic_hooks.clear_process();
+        self.error_returns.clear_process();
         self.image_load_hook = None;
         self.breakpoint_changes.clear();
         self.logpoint_collectors.clear();

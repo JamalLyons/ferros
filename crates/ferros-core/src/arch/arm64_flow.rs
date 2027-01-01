@@ -403,6 +403,23 @@ pub(crate) fn ends_flow(insn: u32) -> bool
     matches!(control(insn), Some(Next::Jump(_) | Next::End)) || branch(insn).is_some()
 }
 
+/// Where control can go after `insn` at `at`: nowhere after a return or a trap. `None` for a
+/// jump through a register. A call goes on behind itself.
+pub(crate) fn successors(at: u64, insn: u32) -> Option<Vec<u64>>
+{
+    let next = at.checked_add(4)?;
+    match control(insn) {
+        Some(Next::Jump(offset)) => Some(vec![at.checked_add_signed(offset)?]),
+        Some(Next::Either(offset)) => Some(vec![at.checked_add_signed(offset)?, next]),
+        Some(Next::End) => Some(Vec::new()),
+        Some(Next::Register(_)) => None,
+        Some(Next::Following) | None => match branch(insn) {
+            Some(Branch::JumpRegister(_)) => None,
+            _ => Some(vec![next]),
+        },
+    }
+}
+
 /// The registers that some instruction from `start` to `end` may write, reached or not: bit `n`
 /// for `x<n>` and for V`n`. `None` when there are too many to read, or one cannot be read.
 pub(crate) fn written_between(start: u64, end: u64, read_code: impl Fn(u64) -> Option<u32>) -> Option<(u32, u32)>
@@ -417,6 +434,55 @@ pub(crate) fn written_between(start: u64, end: u64, read_code: impl Fn(u64) -> O
         vectors |= arm64_vector::written(insn);
     }
     Some((general, vectors))
+}
+
+/// Where the call `insn` at `at` goes, unless through a register.
+pub(crate) fn called(at: u64, insn: u32) -> Option<u64>
+{
+    match branch(insn)? {
+        Branch::Call(offset) => at.checked_add_signed(offset),
+        Branch::CallRegister(_) | Branch::JumpRegister(_) => None,
+    }
+}
+
+/// The place of the address that `code` at `at` jumps to, when it is what a linker makes for a
+/// function of another library: `adrp x16, page`, `ldr x16, [x16, #offset]`, `br x16`.
+pub(crate) fn jump_table(at: u64, code: &[u8]) -> Option<u64>
+{
+    let (words, _) = code.as_chunks();
+    let [page, load, jump] = words else { return None };
+    let [page, load, jump] = [page, load, jump].map(|word| u32::from_le_bytes(*word));
+    let is_page = page & 0x9f00_001f == 0x9000_0010;
+    let is_load = load & 0xffc0_03ff == 0xf940_0210;
+    if !is_page || !is_load || jump != 0xd61f_0200 {
+        return None;
+    }
+    let pages = sign_extend(bits(page, 5, 19) << 2 | bits(page, 29, 2), 21) * 0x1000;
+    (at & !0xfff)
+        .checked_add_signed(pages)?
+        .checked_add(u64::from(bits(load, 10, 12)) * 8)
+}
+
+/// The general registers `insn` may write, 31 standing for `sp`.
+pub(super) fn writes(insn: u32) -> Vec<u8>
+{
+    match decode(insn) {
+        Some(FrameOp::Neutral { writes }) => writes.into_iter().flatten().collect(),
+        Some(FrameOp::Store { writes, .. }) => writes.into_iter().collect(),
+        Some(FrameOp::AdjustSp(_) | FrameOp::SpFromFp(_)) => vec![SP],
+        Some(FrameOp::FpFromSp(_)) => vec![FP],
+        Some(FrameOp::SpAccess {
+            load,
+            registers,
+            indexing,
+            ..
+        }) => {
+            let loaded = registers.into_iter().flatten().filter(|_| load);
+            loaded.chain((indexing != Indexing::Offset).then_some(SP)).collect()
+        }
+        Some(FrameOp::Return | FrameOp::Branch(_)) => Vec::new(),
+        None => may_write(insn),
+    }
 }
 
 /// The registers a function leaves alone for its caller, as far as `written` shows.
@@ -452,6 +518,70 @@ mod tests
     fn states(code: &[u32], index: u64) -> Vec<State>
     {
         run(code).expect("explored").at(START + index * 4).to_vec()
+    }
+
+    #[test]
+    fn successors_are_those_of_each_kind_of_branch()
+    {
+        let pc = 0x1_0000_4000_u64;
+        let at = |offset: i64| pc.checked_add_signed(offset).unwrap();
+        for (name, word, expected) in [
+            ("nop", 0xd503_201f_u32, Some(vec![at(4)])),
+            ("mov x0, x1", 0xaa01_03e0, Some(vec![at(4)])),
+            ("svc #0x80", 0xd400_1001, Some(vec![at(4)])),
+            ("bl +0x100", 0x9400_0040, Some(vec![at(4)])),
+            ("blr x8", 0xd63f_0100, Some(vec![at(4)])),
+            ("b +0x100", 0x1400_0040, Some(vec![at(0x100)])),
+            ("b -8", 0x17ff_fffe, Some(vec![at(-8)])),
+            ("b.ne +0x10", 0x5400_0081, Some(vec![at(0x10), at(4)])),
+            ("cbz w0, +0x10", 0x3400_0080, Some(vec![at(0x10), at(4)])),
+            ("tbnz w0, #0, +0x10", 0x3700_0080, Some(vec![at(0x10), at(4)])),
+            ("ret", 0xd65f_03c0, Some(vec![])),
+            ("brk #1", 0xd420_0020, Some(vec![])),
+            ("udf #0", 0, Some(vec![])),
+            ("br x8", 0xd61f_0100, None),
+        ] {
+            assert_eq!(successors(pc, word), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_call_goes_to_its_offset_or_through_the_linkers_table()
+    {
+        assert_eq!(called(START, 0x9400_0040), Some(START + 0x100)); // bl +0x100
+        assert_eq!(called(START, 0x97ff_fffc), Some(START - 0x10)); // bl -0x10
+        assert_eq!(called(START, BLR_X8), None);
+        assert_eq!(called(START, 0x1400_0040), None); // b +0x100
+
+        let table = |words: [u32; 3]| jump_table(0x1_0000_4abc, words.map(u32::to_le_bytes).as_flattened());
+        // adrp x16, +0x5000; ldr x16, [x16, #0x18]; br x16
+        let stub = [0xb000_0030, 0xf940_0e10, 0xd61f_0200];
+        assert_eq!(table(stub), Some(0x1_0000_9018));
+        assert_eq!(table([NOP, stub[1], stub[2]]), None);
+        assert_eq!(table([stub[0], LOAD, stub[2]]), None);
+        assert_eq!(table([stub[0], stub[1], BR_X2]), None);
+        assert_eq!(jump_table(START, &stub[0].to_le_bytes()), None);
+    }
+
+    #[test]
+    fn an_instruction_writes_its_destination_and_a_base_it_moves()
+    {
+        for (insn, registers) in [
+            (STP_PUSH, vec![31]),
+            (0xf841_07e3, vec![3, 31]), // ldr x3, [sp], #0x10
+            (0xa941_10a3, vec![3, 4]),  // ldp x3, x4, [x5, #0x10]
+            (0x8b02_0026, vec![6]),     // add x6, x1, x2
+            (MOV_FP_SP, vec![29]),
+            (0xd101_03ff, vec![31]), // sub sp, sp, #0x40
+        ] {
+            let mut written = writes(insn);
+            written.sort_unstable();
+            assert!(
+                registers.iter().all(|register| written.contains(register)),
+                "{insn:#x}: {written:?}"
+            );
+        }
+        assert_eq!(writes(RET), Vec::<u8>::new());
     }
 
     #[test]

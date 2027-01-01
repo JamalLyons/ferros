@@ -17,6 +17,7 @@ const ENGINE_ONLY_AREAS: &[&str] = &[
     "debuginfo",
     "disassemble",
     "error_codes",
+    "error_returns",
     "exit_watcher",
     "fixture_staging",
     "fixtures",

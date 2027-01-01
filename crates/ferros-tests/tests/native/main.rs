@@ -38,6 +38,7 @@ mod disassemble;
 mod dlopen_breakpoints;
 mod error_codes;
 mod error_remedies;
+mod error_returns;
 mod exit_watcher;
 mod fixture_staging;
 mod fixtures;

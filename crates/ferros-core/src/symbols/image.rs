@@ -626,6 +626,15 @@ impl BinaryImage
             .lookup(dwarf, self.linker_names(), pc)
     }
 
+    /// Whether the code at the file address `pc` was compiled with optimization, if the debug
+    /// information tells.
+    pub(crate) fn is_optimized(&self, pc: u64) -> Option<bool>
+    {
+        let marks = self.debug.as_ref().ok()?.marks_optimized;
+        let optimized = self.dwarf_frames(pc).ok()??.says_optimized()?;
+        (optimized || marks).then_some(optimized)
+    }
+
     fn frame_index(&self, dwarf: &OwnedDwarf) -> std::result::Result<&FrameIndex, &gimli::Error>
     {
         self.frame_index.get_or_init(|| FrameIndex::build(dwarf)).as_ref()
@@ -804,6 +813,7 @@ mod tests
             debug_frame: None,
             incomplete: None,
             own_code: false,
+            marks_optimized: false,
             linker_names: None,
         };
         let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
@@ -859,6 +869,7 @@ mod tests
                 debug_frame: None,
                 incomplete: incomplete.map(str::to_owned),
                 own_code,
+                marks_optimized: false,
                 linker_names: None,
             };
             let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");

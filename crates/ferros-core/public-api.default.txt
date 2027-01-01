@@ -170,6 +170,10 @@ pub ferros_core::backend::StdioSpec::Path(std::path::PathBuf)
 pub ferros_core::backend::StopEvent::Breakpoint
 pub ferros_core::backend::StopEvent::Breakpoint::pc: ferros_core::Address
 pub ferros_core::backend::StopEvent::Breakpoint::thread: ferros_core::ThreadId
+pub ferros_core::backend::StopEvent::ErrorPropagated
+pub ferros_core::backend::StopEvent::ErrorPropagated::error: core::option::Option<alloc::string::String>
+pub ferros_core::backend::StopEvent::ErrorPropagated::pc: ferros_core::Address
+pub ferros_core::backend::StopEvent::ErrorPropagated::thread: ferros_core::ThreadId
 pub ferros_core::backend::StopEvent::Exec
 pub ferros_core::backend::StopEvent::Exec::program: core::option::Option<std::path::PathBuf>
 pub ferros_core::backend::StopEvent::Exec::thread: ferros_core::ThreadId
@@ -439,6 +443,7 @@ pub ferros_core::objfile::DebugSections::debug_frame: core::option::Option<ferro
 pub ferros_core::objfile::DebugSections::dwarf: std::collections::hash::map::HashMap<ferros_core::objfile::DwarfSection, alloc::sync::Arc<[u8]>>
 pub ferros_core::objfile::DebugSections::incomplete: core::option::Option<alloc::string::String>
 pub ferros_core::objfile::DebugSections::linker_names: core::option::Option<alloc::sync::Arc<dyn ferros_core::objfile::LinkerNames>>
+pub ferros_core::objfile::DebugSections::marks_optimized: bool
 pub ferros_core::objfile::DebugSections::own_code: bool
 impl core::fmt::Debug for ferros_core::objfile::DebugSections
 pub fn ferros_core::objfile::DebugSections::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -660,6 +665,10 @@ pub ferros_core::session::BreakpointLocation::Line::file: alloc::string::String
 pub ferros_core::session::BreakpointLocation::Line::line: u32
 impl core::fmt::Display for ferros_core::BreakpointLocation
 pub fn ferros_core::BreakpointLocation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ferros_core::session::ErrorCatchMode
+pub ferros_core::session::ErrorCatchMode::Off
+pub ferros_core::session::ErrorCatchMode::Record
+pub ferros_core::session::ErrorCatchMode::Stop
 pub enum ferros_core::session::FrameScopeId
 pub ferros_core::session::FrameScopeId::Dwarf
 pub ferros_core::session::FrameScopeId::Dwarf::image_id: ferros_core::symbols::ImageId
@@ -730,6 +739,28 @@ pub ferros_core::session::DisassembledInstruction::mnemonic: alloc::string::Stri
 pub ferros_core::session::DisassembledInstruction::operands: alloc::string::String
 pub ferros_core::session::DisassembledInstruction::symbol: core::option::Option<ferros_core::SymbolName>
 pub ferros_core::session::DisassembledInstruction::symbol_offset: core::option::Option<u64>
+#[non_exhaustive] pub struct ferros_core::session::ErrorCatchStatus
+pub ferros_core::session::ErrorCatchStatus::mode: ferros_core::ErrorCatchMode
+pub ferros_core::session::ErrorCatchStatus::recorded: usize
+pub ferros_core::session::ErrorCatchStatus::sites: usize
+pub ferros_core::session::ErrorCatchStatus::truncated: bool
+pub ferros_core::session::ErrorCatchStatus::untrapped: usize
+#[non_exhaustive] pub struct ferros_core::session::ErrorChain
+pub ferros_core::session::ErrorChain::frames: alloc::vec::Vec<ferros_core::ErrorChainFrame>
+pub ferros_core::session::ErrorChain::locals: alloc::vec::Vec<ferros_core::ErrorLocal>
+pub ferros_core::session::ErrorChain::omitted: usize
+pub ferros_core::session::ErrorChain::thread: ferros_core::ThreadId
+#[non_exhaustive] pub struct ferros_core::session::ErrorChainFrame
+pub ferros_core::session::ErrorChainFrame::error: ferros_core::FormattedValue
+pub ferros_core::session::ErrorChainFrame::key: core::option::Option<ferros_core::FrameKey>
+pub ferros_core::session::ErrorChainFrame::position: ferros_core::SourcePosition
+#[non_exhaustive] pub struct ferros_core::session::ErrorLocal
+pub ferros_core::session::ErrorLocal::name: alloc::string::String
+pub ferros_core::session::ErrorLocal::value: ferros_core::FormattedValue
+#[non_exhaustive] pub struct ferros_core::session::ErrorPropagation
+pub ferros_core::session::ErrorPropagation::error: ferros_core::FormattedValue
+pub ferros_core::session::ErrorPropagation::origin: core::option::Option<(usize, ferros_core::SourcePosition)>
+pub ferros_core::session::ErrorPropagation::thread: ferros_core::ThreadId
 pub struct ferros_core::session::FrameKey
 pub ferros_core::session::FrameKey::cfa: ferros_core::Address
 pub ferros_core::session::FrameKey::scope: ferros_core::FrameScopeId
@@ -858,6 +889,13 @@ pub fn ferros_core::session::Session::watchpoints(&self) -> alloc::vec::Vec<ferr
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::disassemble(&mut self, ferros_core::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::DisassembledInstruction>>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::error_catch(&self) -> ferros_core::ErrorCatchMode
+pub fn ferros_core::session::Session::error_catch_status(&self) -> ferros_core::ErrorCatchStatus
+pub fn ferros_core::session::Session::error_propagation(&self) -> core::option::Option<&ferros_core::ErrorPropagation>
+pub fn ferros_core::session::Session::set_error_catch(&mut self, ferros_core::ErrorCatchMode) -> ferros_core::error::Result<()>
+impl ferros_core::session::Session
+pub fn ferros_core::session::Session::error_chains(&self) -> &[ferros_core::ErrorChain]
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ValueNode>>
 pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::ValueNode, ferros_core::PathError>
 pub fn ferros_core::session::Session::query(&mut self, &ferros_core::Variable, &ferros_core::values::Query, ferros_core::values::QueryOptions) -> core::result::Result<ferros_core::values::QueryOutput, ferros_core::values::QueryError>
@@ -968,6 +1006,10 @@ pub const ferros_core::session::MAX_COLLECT_DISTINCT: usize
 pub const ferros_core::session::MAX_COLLECT_RUNS: usize
 pub const ferros_core::session::MAX_COLLECT_SAMPLES: usize
 pub const ferros_core::session::MAX_DISASSEMBLY: usize
+pub const ferros_core::session::MAX_ERROR_CHAIN_FRAMES: usize
+pub const ferros_core::session::MAX_ERROR_HITS: usize
+pub const ferros_core::session::MAX_ERROR_LOCALS: usize
+pub const ferros_core::session::MAX_ERROR_SITES: usize
 pub const ferros_core::session::SIGKILL: i32
 pub const ferros_core::session::STEP_OVER_TIMEOUT: core::time::Duration
 pub mod ferros_core::spi
@@ -1780,6 +1822,10 @@ pub fn ferros_core::error::DebuggerError::from(ferros_core::BackendError) -> Sel
 pub enum ferros_core::DetachMode
 pub ferros_core::DetachMode::LeaveSuspended
 pub ferros_core::DetachMode::Resume
+#[non_exhaustive] pub enum ferros_core::ErrorCatchMode
+pub ferros_core::ErrorCatchMode::Off
+pub ferros_core::ErrorCatchMode::Record
+pub ferros_core::ErrorCatchMode::Stop
 #[non_exhaustive] pub enum ferros_core::FaultCause
 pub ferros_core::FaultCause::Misaligned
 pub ferros_core::FaultCause::NotPermitted
@@ -1888,6 +1934,10 @@ pub fn ferros_core::StepFilter::from_str(&str) -> core::result::Result<Self, Sel
 pub ferros_core::StopEvent::Breakpoint
 pub ferros_core::StopEvent::Breakpoint::pc: ferros_core::Address
 pub ferros_core::StopEvent::Breakpoint::thread: ferros_core::ThreadId
+pub ferros_core::StopEvent::ErrorPropagated
+pub ferros_core::StopEvent::ErrorPropagated::error: core::option::Option<alloc::string::String>
+pub ferros_core::StopEvent::ErrorPropagated::pc: ferros_core::Address
+pub ferros_core::StopEvent::ErrorPropagated::thread: ferros_core::ThreadId
 pub ferros_core::StopEvent::Exec
 pub ferros_core::StopEvent::Exec::program: core::option::Option<std::path::PathBuf>
 pub ferros_core::StopEvent::Exec::thread: ferros_core::ThreadId
@@ -2107,6 +2157,28 @@ pub ferros_core::Environment::inherit: bool
 pub ferros_core::Environment::vars: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 impl core::default::Default for ferros_core::Environment
 pub fn ferros_core::Environment::default() -> Self
+#[non_exhaustive] pub struct ferros_core::ErrorCatchStatus
+pub ferros_core::ErrorCatchStatus::mode: ferros_core::ErrorCatchMode
+pub ferros_core::ErrorCatchStatus::recorded: usize
+pub ferros_core::ErrorCatchStatus::sites: usize
+pub ferros_core::ErrorCatchStatus::truncated: bool
+pub ferros_core::ErrorCatchStatus::untrapped: usize
+#[non_exhaustive] pub struct ferros_core::ErrorChain
+pub ferros_core::ErrorChain::frames: alloc::vec::Vec<ferros_core::ErrorChainFrame>
+pub ferros_core::ErrorChain::locals: alloc::vec::Vec<ferros_core::ErrorLocal>
+pub ferros_core::ErrorChain::omitted: usize
+pub ferros_core::ErrorChain::thread: ferros_core::ThreadId
+#[non_exhaustive] pub struct ferros_core::ErrorChainFrame
+pub ferros_core::ErrorChainFrame::error: ferros_core::FormattedValue
+pub ferros_core::ErrorChainFrame::key: core::option::Option<ferros_core::FrameKey>
+pub ferros_core::ErrorChainFrame::position: ferros_core::SourcePosition
+#[non_exhaustive] pub struct ferros_core::ErrorLocal
+pub ferros_core::ErrorLocal::name: alloc::string::String
+pub ferros_core::ErrorLocal::value: ferros_core::FormattedValue
+#[non_exhaustive] pub struct ferros_core::ErrorPropagation
+pub ferros_core::ErrorPropagation::error: ferros_core::FormattedValue
+pub ferros_core::ErrorPropagation::origin: core::option::Option<(usize, ferros_core::SourcePosition)>
+pub ferros_core::ErrorPropagation::thread: ferros_core::ThreadId
 pub struct ferros_core::FerrosInfo
 pub ferros_core::FerrosInfo::commit: core::option::Option<alloc::string::String>
 pub ferros_core::FerrosInfo::profile: alloc::string::String
@@ -2423,6 +2495,13 @@ pub fn ferros_core::session::Session::watchpoints(&self) -> alloc::vec::Vec<ferr
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::disassemble(&mut self, ferros_core::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::DisassembledInstruction>>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::error_catch(&self) -> ferros_core::ErrorCatchMode
+pub fn ferros_core::session::Session::error_catch_status(&self) -> ferros_core::ErrorCatchStatus
+pub fn ferros_core::session::Session::error_propagation(&self) -> core::option::Option<&ferros_core::ErrorPropagation>
+pub fn ferros_core::session::Session::set_error_catch(&mut self, ferros_core::ErrorCatchMode) -> ferros_core::error::Result<()>
+impl ferros_core::session::Session
+pub fn ferros_core::session::Session::error_chains(&self) -> &[ferros_core::ErrorChain]
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ValueNode>>
 pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::ValueNode, ferros_core::PathError>
 pub fn ferros_core::session::Session::query(&mut self, &ferros_core::Variable, &ferros_core::values::Query, ferros_core::values::QueryOptions) -> core::result::Result<ferros_core::values::QueryOutput, ferros_core::values::QueryError>
@@ -2682,6 +2761,10 @@ pub const ferros_core::MAX_COLLECT_DISTINCT: usize
 pub const ferros_core::MAX_COLLECT_RUNS: usize
 pub const ferros_core::MAX_COLLECT_SAMPLES: usize
 pub const ferros_core::MAX_DISASSEMBLY: usize
+pub const ferros_core::MAX_ERROR_CHAIN_FRAMES: usize
+pub const ferros_core::MAX_ERROR_HITS: usize
+pub const ferros_core::MAX_ERROR_LOCALS: usize
+pub const ferros_core::MAX_ERROR_SITES: usize
 pub const ferros_core::MAX_PAGE: usize
 pub const ferros_core::NEW_ISSUE_URL: &str
 pub const ferros_core::REPORT_SCHEMA_VERSION: u32

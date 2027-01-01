@@ -8,6 +8,7 @@ use gimli::{
 };
 
 use super::location::{DwarfError, LocationEvaluator, Unavailable, VariableValue, dwarf, expression_at, read_constant};
+use super::types::DieOffset;
 use crate::error::Result;
 use crate::symbols::frames::{DwarfFrames, checked_die_ranges, die_error};
 use crate::symbols::{ImageId, OwnedReader};
@@ -166,6 +167,68 @@ pub(crate) fn first_formal_parameter(
         return Ok(Some((type_offset, value)));
     }
     Ok(None)
+}
+
+/// The `.debug_info` offset of the type that the function that owns `frames` returns. `None` when
+/// it returns `()`, and when the debug information does not say what it returns.
+pub(crate) fn return_type(frames: &DwarfFrames<'_>) -> Option<DieOffset>
+{
+    let unit = frames.unit;
+    type_offset(unit, &unit.entry(frames.owner).ok()?)
+}
+
+/// The `.debug_info` offset of the type of the first argument of the function that owns
+/// `frames`, if the debug information says it.
+pub(crate) fn first_parameter_type(frames: &DwarfFrames<'_>) -> Option<DieOffset>
+{
+    let unit = frames.unit;
+    let mut tree = unit.entries_tree(Some(frames.owner)).ok()?;
+    let mut children = tree.root().ok()?.children();
+    while let Some(child) = children.next().ok()? {
+        if child.entry().tag() == gimli::DW_TAG_formal_parameter {
+            return type_offset(unit, child.entry());
+        }
+    }
+    None
+}
+
+/// Whether the debug information gives the first argument of the frame of `kind` one place in
+/// memory for all of its code, and not one for each part of it. An optimized build can do that
+/// for a variable it no longer stores there, or not all of it.
+pub(crate) fn has_one_place_in_memory(frames: &DwarfFrames<'_>, kind: FrameKind) -> bool
+{
+    let unit = frames.unit;
+    let place = || {
+        let mut tree = unit.entries_tree(Some(frames.scope(kind)?)).ok()?;
+        let mut children = tree.root().ok()?.children();
+        while let Some(child) = children.next().ok()? {
+            if child.entry().tag() == gimli::DW_TAG_formal_parameter {
+                let location = child.entry().attr_value(gimli::DW_AT_location).ok()??;
+                return location.exprloc_value();
+            }
+        }
+        None
+    };
+    let Some(place) = place() else { return false };
+    let mut operations = place.operations(unit.encoding());
+    let mut is_address = false;
+    while let Ok(Some(operation)) = operations.next() {
+        match operation {
+            gimli::Operation::FrameOffset { .. } | gimli::Operation::RegisterOffset { .. } => is_address = true,
+            // A value that was computed, and not where one is.
+            gimli::Operation::StackValue => return false,
+            _ => {}
+        }
+    }
+    is_address
+}
+
+fn type_offset(unit: Unit<'_>, entry: &Entry<'_, '_>) -> Option<DieOffset>
+{
+    let found = inherited_attribute(unit, entry, gimli::DW_AT_type, &|unit, attr| {
+        with_reference(unit, Some(attr), |unit, offset| Ok(offset.to_debug_info_offset(&unit.header)))
+    });
+    Some(DieOffset(found.ok()????.0 as u64))
 }
 
 /// The generic type parameters of the function that owns `frames` (`T` and `S` of

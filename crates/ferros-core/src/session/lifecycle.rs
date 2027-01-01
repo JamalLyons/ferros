@@ -29,6 +29,7 @@ impl Session
     fn begin_process(&mut self, pid: ProcessId)
     {
         self.clear_process();
+        self.error_returns.clear_record();
         // Earlier images may sit at other addresses; retain discovery options, not mappings.
         self.symbols.retain_images(&[]);
         self.loaded_images.clear();
@@ -58,6 +59,7 @@ impl Session
         self.ownership = Some(ProcessOwnership::Launched);
         self.resolve_logical_breakpoints();
         self.sync_panic_hooks();
+        self.sync_error_sites();
         self.sync_image_load_hook();
         Ok(pid)
     }
@@ -78,6 +80,7 @@ impl Session
         self.ownership = Some(ProcessOwnership::Attached);
         self.resolve_logical_breakpoints();
         self.sync_panic_hooks();
+        self.sync_error_sites();
         self.sync_image_load_hook();
         Ok(())
     }
@@ -308,6 +311,7 @@ impl Session
                     || self.handler_return.is_some()
                     || self.has_conditional_breakpoints()
                     || self.image_load_hook.is_some()
+                    || self.error_returns.any()
                     || self.passing.any()
                     || self.removed_traps.any()
                     || self.late_steps.any()
@@ -385,7 +389,8 @@ impl Session
     /// A breakpoint hit that does not stop (a hit or value condition that fails, a
     /// logpoint) is consumed within this call too; with a timeout, a logpoint message
     /// ends the call early with `Ok(None)` so the caller can take it
-    /// ([`take_logpoint_messages`](Self::take_logpoint_messages)).
+    /// ([`take_logpoint_messages`](Self::take_logpoint_messages)). An error that is only recorded
+    /// ([`set_error_catch`](Self::set_error_catch)) is consumed the same way.
     ///
     /// A breakpoint stop can arrive late: an interrupt stops a thread just as it reaches a
     /// breakpoint, and the stop comes only after that breakpoint is gone (a step's own, which
@@ -533,11 +538,17 @@ impl Session
                 let message = self.read_panic_message(thread);
                 StopEvent::Panic { thread, pc, message }
             }
-            StopEvent::Breakpoint { thread, pc } => {
-                self.breakpoints.record_hit(pc);
-                self.record_logical_hit(pc);
-                StopEvent::Breakpoint { thread, pc }
-            }
+            StopEvent::Breakpoint { thread, pc } => match self.error_stop(thread, pc) {
+                Some((stop, frame)) => {
+                    self.selected_frame = frame;
+                    stop
+                }
+                None => {
+                    self.breakpoints.record_hit(pc);
+                    self.record_logical_hit(pc);
+                    StopEvent::Breakpoint { thread, pc }
+                }
+            },
             StopEvent::Interrupted { thread: None } => {
                 let thread = self.select_interrupt_thread();
                 if let Some(chosen) = thread {
@@ -550,6 +561,7 @@ impl Session
         };
         self.last_stop = Some(event.clone());
         self.sync_panic_hooks();
+        self.sync_error_sites();
         self.sync_image_load_hook();
         event
     }

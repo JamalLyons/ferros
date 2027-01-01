@@ -41,11 +41,11 @@ pub enum StopEvent
         message: Option<String>,
     },
 
-    /// A thread passed an error up with `?` while the session was set to stop there
-    /// ([`Session::set_error_catch`](crate::Session::set_error_catch)). Never from a backend.
+    /// A thread passed an error up with `?` while the engine was set to stop there. Never from
+    /// a backend.
     ///
     /// The thread is at the start of `Result::from_residual`, which `?` calls for an `Err`
-    /// only. [`Session::error_propagation`](crate::Session::error_propagation) says more.
+    /// only. The engine has the error's type and the program's frame it is from.
     ErrorPropagated
     {
         /// Thread that passed the error up.

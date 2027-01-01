@@ -53,10 +53,10 @@ pub const MAX_ERROR_LOCALS: usize = 32;
 const MAX_FOREIGN_HITS: usize = 1024;
 
 /// What turns one error into another, and never an `Ok` into an error.
-const MAPPERS: [&str; 5] = ["map_err", "context", "with_context", "wrap_err", "wrap_err_with"];
+const MAPPERS: &[&str] = &["map_err", "context", "with_context", "wrap_err", "wrap_err_with"];
 
 /// Most code looked through for one of [`MAPPERS`].
-const MAX_EXPRESSION_CODE: u64 = 1024;
+const MAX_EXPRESSION_CODE: usize = 1024;
 
 /// How much of a recorded variable is shown.
 const LOCAL_OPTIONS: FormatOptions = FormatOptions {
@@ -302,10 +302,11 @@ impl Session
     fn maps_error(&mut self, call: Address, question: Address) -> bool
     {
         let size = question.value().checked_sub(call.value());
+        let size = size.and_then(|size| usize::try_from(size).ok());
         let Some(size) = size.filter(|size| *size <= MAX_EXPRESSION_CODE) else {
             return false;
         };
-        let (Ok(arch), Ok(code)) = (self.arch(), self.read_memory(call, size as usize)) else {
+        let (Ok(arch), Ok(code)) = (self.arch(), self.read_memory(call, size)) else {
             return false;
         };
         let is_mapper = |name: &str| {
@@ -358,5 +359,32 @@ impl Session
                 value: self.format_variable(variable, LOCAL_OPTIONS),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::types::SymbolLanguage;
+
+    /// What a frame shows when the program's own one may be missing.
+    #[test]
+    fn a_place_is_the_function_with_the_question_mark()
+    {
+        let name = SymbolName::from_debug_info("app::f".to_owned(), None, SymbolLanguage::Rust);
+        let mut place = Place {
+            cfa: None,
+            pc: Address::new(0x1000),
+            kind: FrameKind::Physical,
+            symbol: Some(name),
+            at: Some(("/w/./main.rs".to_owned(), 7, 3)),
+            origin: FrameOrigin::User,
+        };
+        let position = place.position();
+        assert_eq!(position.function.as_deref(), Some("app::f"));
+        assert_eq!((position.file.as_deref(), position.line), (Some("/w/main.rs"), Some(7)));
+        place.at = None;
+        assert_eq!(place.position().line, None);
     }
 }

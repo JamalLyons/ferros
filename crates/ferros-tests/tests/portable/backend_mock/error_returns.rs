@@ -82,10 +82,9 @@ impl Image
         let mut bytes = MockObjectImage::new(0..1, 0, 0)
             .with_mapping(self.base, self.size)
             .header_bytes();
-        bytes.resize(CODE as usize, 0);
-        while bytes.len() < self.size as usize {
-            bytes.extend_from_slice(&NOP);
-        }
+        let size = usize::try_from(self.size).expect("a small image");
+        bytes.resize(usize::try_from(CODE).expect("a small offset"), 0);
+        bytes.extend(NOP.iter().cycle().take(size - bytes.len()));
         mock.with_region(Address::new(self.base), "r-x", bytes)
     }
 }
@@ -208,7 +207,7 @@ fn a_hit_without_a_frame_of_the_programs_is_passed_over()
         session.resume().expect("resume");
         let stop = session.wait(Some(Duration::from_secs(1))).expect("wait");
         assert_eq!(stop, Some(StopEvent::Exited { code: 0 }), "{mode:?}");
-        assert!(session.error_chains().is_empty());
+        assert_eq!(session.error_chains(), []);
         assert_eq!(session.error_catch_status().recorded, 0);
     }
 }

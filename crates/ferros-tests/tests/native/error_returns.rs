@@ -15,6 +15,16 @@ use ferros_tests::question_marks::QuestionMarks;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const FROM_RESIDUAL: &str = "core::result::Result::from_residual";
 
+/// A function of the program, the marker of its `?`, and the error there.
+type Frame = (&'static str, &'static str, &'static str);
+
+/// `steps`, the error of which goes up through three functions and is converted twice.
+const STEPS: &[Frame] = &[
+    ("read", "read", "app::Low(5)"),
+    ("load", "load", "app::Low(5)"),
+    ("open", "open", r#""High(Low(5))""#),
+];
+
 fn run_on(d: &mut Session) -> StopEvent
 {
     d.resume().expect("resume");
@@ -41,7 +51,7 @@ fn shown(chain: &ErrorChain) -> Vec<(String, u32, String)>
     frames.collect()
 }
 
-fn expected(frames: &[(&str, &str, &str)]) -> Vec<(String, u32, String)>
+fn expected(frames: &[Frame]) -> Vec<(String, u32, String)>
 {
     let frames = frames
         .iter()
@@ -49,7 +59,7 @@ fn expected(frames: &[(&str, &str, &str)]) -> Vec<(String, u32, String)>
     frames.collect()
 }
 
-fn assert_chains(d: &Session, chains: &[&[(&str, &str, &str)]])
+fn assert_chains(d: &Session, chains: &[&[Frame]])
 {
     let found: Vec<_> = d.error_chains().iter().map(shown).collect();
     let wanted: Vec<_> = chains.iter().map(|chain| expected(chain)).collect();
@@ -59,6 +69,7 @@ fn assert_chains(d: &Session, chains: &[&[(&str, &str, &str)]])
 #[test]
 fn each_question_mark_stops_in_the_programs_frame_with_the_error()
 {
+    const TYPES: &[&str] = &["app::Low", "app::Low", "alloc::string::String"];
     harness::run(|t| {
         let program = QuestionMarks::build(t, &[]);
         let mut d = t.launch_with_args(&program.fixture, &["steps"]);
@@ -67,12 +78,7 @@ fn each_question_mark_stops_in_the_programs_frame_with_the_error()
         assert!(d.error_catch_status().sites > 10, "{:?}", d.error_catch_status());
         assert_eq!(d.error_catch_status().untrapped, 0);
 
-        let wanted = [
-            ("app::read", "read", "app::Low(5)", "app::Low"),
-            ("app::load", "load", "app::Low(5)", "app::Low"),
-            ("app::open", "open", r#""High(Low(5))""#, "alloc::string::String"),
-        ];
-        for (function, marker, error, ty) in wanted {
+        for (&(function, marker, error), ty) in STEPS.iter().zip(TYPES) {
             let stop = run_on(&mut d);
             let StopEvent::ErrorPropagated {
                 thread,
@@ -86,9 +92,9 @@ fn each_question_mark_stops_in_the_programs_frame_with_the_error()
             assert_eq!(d.read_registers().expect("registers").pc, *pc);
             assert_eq!(d.selected_thread(), Some(*thread));
             let found = d.error_propagation().expect("the error of the stop").clone();
-            assert_eq!(found.error.type_name.as_deref(), Some(ty));
+            assert_eq!(found.error.type_name.as_deref(), Some(*ty));
             let (index, position) = found.origin.expect("the program's frame");
-            assert_eq!(position.function.as_deref(), Some(function));
+            assert_eq!(position.function, Some(format!("app::{function}")));
             assert_eq!(position.line, Some(QuestionMarks::line(marker)));
             assert_eq!(d.selected_frame(), index, "{marker}: the program's frame is selected");
             let names: Vec<_> = d.selected_frame_variables().expect("variables");
@@ -140,24 +146,18 @@ fn nothing_else_stops_at_opt_level_3()
 #[test]
 fn a_record_has_each_error_as_one_chain_with_the_first_functions_variables()
 {
+    const LOCALS: &[(&str, &str)] = &[("n", "5"), ("twice", "10")];
     harness::run(|t| {
         let program = QuestionMarks::build(t, &[]);
         let d = record(t, &program, "steps");
-        assert_chains(
-            &d,
-            &[&[
-                ("read", "read", "app::Low(5)"),
-                ("load", "load", "app::Low(5)"),
-                ("open", "open", r#""High(Low(5))""#),
-            ]],
-        );
+        assert_chains(&d, &[STEPS]);
         let chain = &d.error_chains()[0];
         let locals: Vec<_> = chain
             .locals
             .iter()
             .map(|local| (local.name.as_str(), local.value.text.as_str()))
             .collect();
-        assert_eq!(locals, [("n", "5"), ("twice", "10")]);
+        assert_eq!(locals, LOCALS);
         assert_eq!(chain.omitted, 0);
         assert!(chain.frames.iter().all(|frame| frame.key.is_some()));
         let status = d.error_catch_status();
@@ -168,16 +168,14 @@ fn a_record_has_each_error_as_one_chain_with_the_first_functions_variables()
 #[test]
 fn errors_of_awaited_functions_go_up_through_the_awaiting_ones()
 {
+    const CHAINS: &[&[Frame]] = &[&[
+        ("fetch::{closure#0}", "fetch", "app::Low(4)"),
+        ("serve::{closure#0}", "serve", "app::Low(4)"),
+    ]];
     harness::run(|t| {
         let program = QuestionMarks::build(t, &[]);
         let d = record(t, &program, "async");
-        assert_chains(
-            &d,
-            &[&[
-                ("fetch::{closure#0}", "fetch", "app::Low(4)"),
-                ("serve::{closure#0}", "serve", "app::Low(4)"),
-            ]],
-        );
+        assert_chains(&d, CHAINS);
     });
 }
 
@@ -186,23 +184,21 @@ fn errors_of_awaited_functions_go_up_through_the_awaiting_ones()
 #[test]
 fn errors_that_were_handled_are_not_joined_to_later_ones()
 {
+    const CHAINS: &[&[Frame]] = &[
+        &[("read", "read", "app::Low(20)")],
+        &[("read", "read", "app::Low(21)")],
+        &[("read", "read", "app::Low(1)")],
+        &[("dropped", "dropped", "app::Low(1)")],
+        &[("read", "read", "app::Low(1)")],
+        &[("again", "again", "app::Low(2)")],
+        &[("read", "read", "app::Low(8)")],
+        &[("replaced", "replaced", "app::Low(9)")],
+        &[("read", "read", "app::Low(9)"), ("through", "through", "app::Low(9)")],
+    ];
     harness::run(|t| {
         let program = QuestionMarks::build(t, &[]);
         let d = record(t, &program, "apart");
-        assert_chains(
-            &d,
-            &[
-                &[("read", "read", "app::Low(20)")],
-                &[("read", "read", "app::Low(21)")],
-                &[("read", "read", "app::Low(1)")],
-                &[("dropped", "dropped", "app::Low(1)")],
-                &[("read", "read", "app::Low(1)")],
-                &[("again", "again", "app::Low(2)")],
-                &[("read", "read", "app::Low(8)")],
-                &[("replaced", "replaced", "app::Low(9)")],
-                &[("read", "read", "app::Low(9)"), ("through", "through", "app::Low(9)")],
-            ],
-        );
+        assert_chains(&d, CHAINS);
         // Two of them have the same key, which is why that is not enough.
         let keys: HashSet<_> = d.error_chains()[..2].iter().map(|chain| &chain.frames[0].key).collect();
         assert_eq!(keys.len(), 1);
@@ -214,16 +210,17 @@ fn errors_that_were_handled_are_not_joined_to_later_ones()
 #[test]
 fn an_error_from_inside_std_is_shown_at_the_programs_call()
 {
+    const NOT_A_NUMBER: &str = "core::num::error::ParseIntError { kind: InvalidDigit }";
+    const PARSED: &[Frame] = &[
+        ("parse::{closure#0}", "parse_one", NOT_A_NUMBER),
+        ("parse", "parse", NOT_A_NUMBER),
+    ];
     harness::run(|t| {
         let program = QuestionMarks::build(t, &[]);
         let d = record(t, &program, "library");
-        let parsed = "core::num::error::ParseIntError { kind: InvalidDigit }";
         let chains = d.error_chains();
         assert_eq!(chains.len(), 2, "{chains:#?}");
-        assert_eq!(
-            shown(&chains[0]),
-            expected(&[("parse::{closure#0}", "parse_one", parsed), ("parse", "parse", parsed)])
-        );
+        assert_eq!(shown(&chains[0]), expected(PARSED));
         let last = &chains[1];
         assert_eq!(last.frames.len(), 1, "{last:#?}");
         assert_eq!(last.frames[0].position.function.as_deref(), Some("app::missing"));
@@ -297,12 +294,11 @@ fn threads_that_fail_at_once_have_chains_of_their_own()
                 .text
                 .trim_start_matches("app::Low(")
                 .trim_end_matches(')');
-            let wanted = [
-                ("read", "read", &*format!("app::Low({number})")),
-                ("load", "load", &*format!("app::Low({number})")),
-                ("open", "open", &*format!("\"High(Low({number}))\"")),
-            ];
-            assert_eq!(shown(chain), expected(&wanted));
+            let mut wanted = expected(STEPS);
+            for (_, _, error) in &mut wanted {
+                *error = error.replace('5', number);
+            }
+            assert_eq!(shown(chain), wanted);
             assert!(seen.insert(number.to_owned()), "{number} twice");
         }
         assert!(d.wait_for_stdout("joined", TIMEOUT), "{}", d.stdout());
@@ -397,18 +393,27 @@ fn a_library_loaded_later_is_covered()
 fn stepped(t: &TestContext, program: &QuestionMarks, marker: &str, mode: ErrorCatchMode) -> Vec<(StopEvent, Option<u32>)>
 {
     type Step = fn(&mut Session) -> ferros_core::Result<()>;
-    let steps: [Step; 3] = [Session::step_over, Session::step_into, Session::step_out];
+    const OVER: Step = Session::step_over;
+    const INTO: Step = Session::step_into;
+    const OUT: Step = Session::step_out;
+    const WALKS: &[&[Step]] = &[
+        &[OVER, OVER, OVER, OVER, OVER],
+        &[OVER, OUT, OVER, OVER, OVER],
+        &[INTO, OVER, OVER, OVER, OVER],
+        &[INTO, INTO, OVER, OVER, OVER],
+        &[OUT, OVER, OVER, OVER, OVER],
+    ];
     let mut stops = Vec::new();
     let mut recorded = Vec::new();
-    for (first, then) in [(0, 0), (0, 2), (1, 0), (1, 1), (2, 0)] {
+    for walk in WALKS {
         let mut d = t.launch_with_args(&program.fixture, &["steps"]);
         d.set_error_catch(mode).expect("catch errors");
         let (file, line) = program.location(marker);
         let id = d.set_breakpoint(BreakpointLocation::Line { file, line }).expect("break");
         assert!(matches!(run_on(&mut d), StopEvent::Breakpoint { .. }));
         d.delete_breakpoint(id).expect("delete");
-        for step in [first, then, 0, 0, 0] {
-            steps[step](&mut d).expect("step");
+        for step in *walk {
+            step(&mut d).expect("step");
             let stop = d.wait(Some(TIMEOUT)).expect("wait").expect("a stop");
             let StopEvent::SingleStep { .. } = stop else {
                 panic!("{marker}: {stop:?}");
@@ -427,8 +432,8 @@ fn stepped(t: &TestContext, program: &QuestionMarks, marker: &str, mode: ErrorCa
     // As in a run without steps: none is missed, and none is there twice.
     if mode == ErrorCatchMode::Record {
         let whole: Vec<_> = record(t, program, "steps").error_chains().iter().map(shown).collect();
-        assert!(!whole.is_empty());
-        assert_eq!(recorded, vec![whole; 5], "{marker}");
+        assert!(whole.iter().any(|chain| !chain.is_empty()));
+        assert_eq!(recorded, vec![whole; WALKS.len()], "{marker}");
     }
     stops
 }
@@ -561,7 +566,7 @@ fn a_new_launch_is_covered_and_starts_a_new_record()
         assert_eq!(d.error_chains().len(), 1);
         let spec = ferros_core::LaunchSpec::new(program.fixture.path()).arg("async").arg(d.tag());
         d.launch(&spec).expect("launch again");
-        assert!(d.error_chains().is_empty());
+        assert_eq!(d.error_chains(), []);
         assert!(d.error_catch_status().sites > 10);
         assert_eq!(run_on(&mut d), StopEvent::Exited { code: 0 });
         assert_eq!(d.error_chains().len(), 1);
@@ -597,14 +602,13 @@ fn an_optimized_program_shows_the_right_error_or_none()
                 found.error.unavailable,
             ));
         }
-        let text = |text: &str| text.to_owned();
-        assert_eq!(
-            shown,
-            [
-                (text("app::open"), text("u32"), Some(text("5")), None),
-                (text("app::load"), text("app::Fail"), None, Some(text("optimized out"))),
-            ]
-        );
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        let (function, ty, error, missing) = &shown[0];
+        assert_eq!((function.as_str(), ty.as_str()), ("app::open", "u32"));
+        assert_eq!((error.as_deref(), missing.as_deref()), (Some("5"), None));
+        let (function, ty, error, missing) = &shown[1];
+        assert_eq!((function.as_str(), ty.as_str()), ("app::load", "app::Fail"));
+        assert_eq!((error.as_deref(), missing.as_deref()), (None, Some("optimized out")));
     });
 }
 

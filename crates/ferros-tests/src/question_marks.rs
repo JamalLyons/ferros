@@ -28,7 +28,7 @@ pub extern "C" fn plugin_entry(n: u32) -> u32
 }
 "#;
 
-const MAIN: &str = r##"use std::ffi::{CString, c_char, c_int, c_void};
+const MAIN: &str = r#"use std::ffi::{CString, c_char, c_int, c_void};
 use std::future::Future;
 use std::hint::black_box;
 use std::pin::Pin;
@@ -426,7 +426,7 @@ fn main()
         _ => unreachable!("{mode}"),
     }
 }
-"##;
+"#;
 
 /// The program and its library, built in a scratch directory.
 #[derive(Debug)]

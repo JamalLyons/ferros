@@ -42,7 +42,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `replaced_program.rs`: the process replaced its program (`StopEvent::Exec`): forgetting the old one without writing to the new one, also in the middle of a step.
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `error_returns.rs`: `catch err` (`Session::set_error_catch`): traps on every copy of `Result::from_residual`, which `?` calls for an `Err`; the stop, the error's value and the program's frame it is from.
-- `error_chains.rs`: what `ErrorCatchMode::Record` keeps (`Session::error_chains`): which `?` goes on with the last one, by frame, call position and error.
+- `error_chains.rs`: what `ErrorCatchMode::Record` keeps (`Session::error_chains`): which `?` goes on with an earlier one, by frame and by what the code proves.
 - `error_paths.rs`: what the code proves about an error's way: whether the `Err` a call returned is the one a `?` passes on, and whether two places are one `?`.
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
 - `async_frames.rs`: `Session::async_frames` (and the place-based `async_frames_at`) and `AsyncFrame`: a future's logical async call chain as frame metadata (function, `CoroutineState`, `.await` file and line, address); `Session::async_frame_variables` reads a frame's locals, upvars and awaitee on demand.
@@ -155,7 +155,8 @@ Sits above `values` and below `session`: a runtime reads the stopped program thr
 - `arm64_flow.rs`: what an arm64 function has done to its caller's frame at an instruction, along every path, for `symbols::unwind`.
 - `arm64_frame.rs`: arm64 prologue and epilogue analysis for `symbols::unwind`.
 - `arm64_frame/tests.rs`: its unit tests.
-- `arm64_vector.rs`: which SIMD and floating-point registers an arm64 instruction writes, for the two above.
+- `arm64_values.rs`: where an arm64 function keeps what a call returned, for `session/error_paths.rs`.
+- `arm64_vector.rs`: which SIMD and floating-point registers an arm64 instruction writes, for the three above.
 - `x86_64.rs`: x86_64 placeholder.
 
 ## `src/breakpoints/`

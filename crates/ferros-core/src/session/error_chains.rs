@@ -1,48 +1,61 @@
 //! What `catch err` records: errors on their way up, each as one chain (see `error_returns`).
 //!
 //! [`ErrorCatchMode::Record`] notes each hit and runs on. An error that passes through several
-//! functions makes one [`ErrorChain`]. A hit goes on with the thread's last one only if that
-//! came from inside the very call whose result this `?` handles, which takes three things:
+//! functions makes one [`ErrorChain`]. Its first place is where the error is from, so two errors
+//! in one chain would name the wrong place. A hit goes on with an earlier one only when it is
+//! proven to be the same error, and starts a new chain otherwise. That two errors read the same
+//! proves nothing: what fails once often fails the same way again while it is cleaned up.
 //!
-//! - The `?` is in a caller of the function of the last hit: the frames have the same
+//! # The proof
+//!
+//! The earlier hit came from inside a call that the function with this `?` is still in:
+//!
+//! - The `?` is in a caller of the function of that hit: the frames have the same
 //!   [`FrameKey`].
 //! - Every frame outside it is the same, at the same instruction. A [`FrameKey`] alone is not
 //!   enough: the next call of a function can have the stack address of the last.
-//! - That caller was then in a call of the expression the `?` is on. The compiler gives `?` the
-//!   position its whole expression starts at, so the call is not before that. Without a column
-//!   this is not known, and a new chain starts.
 //!
-//! That leaves an expression or a function that handled the first error and came up with
-//! another. So the code has to show that the `Err` the call returned is the one that gets to
-//! this `?`, as it is or changed by a method such as `map_err` (`error_paths`): there is no
-//! other way for the thread to go, and it calls nothing that could put another error in its
-//! place. This is how an error that was converted is followed.
+//! And the `Err` that call returned is the one that gets to this `?`, as it is or changed by a
+//! method such as `map_err`. The code shows that (`error_paths`), for each function between the
+//! two as well.
 //!
-//! It takes more when there are functions between the two that passed the error on without
-//! `?`. The error has to have the same type and read the same, and each function of the
-//! program among them has to hand on what it was returned, which the code shows the same way.
+//! Every error of a thread that can still go on is compared, not only the last: a guard that
+//! fails when it is dropped does so after the error that is on its way.
 //!
-//! Optimized code shows none of this at the `?`, nor do the adapters with which `std` passes
-//! errors on, as `collect` does. There the error has to have the same type and read the same. In
-//! optimized code an error that was converted, or cannot be read, starts a new chain.
+//! # What is not proven
 //!
-//! `std` comes without variable information, so an error that was passed on inside it cannot
-//! be compared. It goes on when it has the type that the next `?` passes on or, if the names in
-//! the program do not say that, when the code shows it. The chain has the program's call of
-//! `std` once, with the error that came out of it.
+//! - Optimized code does not show what becomes of a returned value, so each `?` in it is a
+//!   chain of its own.
+//! - A choice between the call and the `?`, as in `match` or `if let`, also when it only takes
+//!   the error out and returns it again.
+//! - A function between that does more with the error than the methods of `Result` do.
+//! - Without variable information there are no types. An error that goes straight to the
+//!   next `?` still goes on. One that a function without `?` or a method hands on does not.
+//! - Instruction sets other than arm64.
 //!
-//! So an error that went up through several functions can be several chains, one after the
-//! other, and a chain with two errors is rare. It takes a second error after the first was
-//! handled that the code puts in its place without a choice or a call, as in
-//! `{ let _ = first(); Err(second) }?`, or one that reads the same in optimized code.
+//! # `std`
+//!
+//! `collect` of an iterator of `Result`s keeps the error aside, where the code does not show it.
+//! It is known to give the first one. So with nothing but the adapters in [`COLLECTS`] between, an
+//! error of the same type that reads the same goes on.
+//!
+//! An error that was passed on inside `std` has no value, so there only its type is compared.
+//! The chain has the program's call of `std` once, with the error that came out of it, so a
+//! wrong match there names nothing wrong.
+//!
+//! # What can still be wrong
+//!
+//! An error that a method made of another counts as the same one, whatever it says. And the
+//! proof takes no notice of `unsafe` code that writes to a `Result` through a raw pointer.
 
 use std::collections::HashMap;
 
 #[cfg(doc)]
 use super::ErrorCatchMode;
-use super::error_paths::{Goal, can_be_polled};
+use super::error_paths::Goal;
 use super::error_returns::is_made_by_question_mark;
 use super::{FrameKey, FrameScopeId, Session, SourcePosition};
+use crate::symbols::functions::normalized_path;
 use crate::types::origin::normalize_path;
 use crate::types::{Address, FrameKind, FrameOrigin, SymbolName, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue};
@@ -52,6 +65,29 @@ pub const MAX_ERROR_HITS: usize = 256;
 
 /// Most frames an [`ErrorChain`] keeps: the last ones.
 pub const MAX_ERROR_CHAIN_FRAMES: usize = 8;
+
+/// Most errors of one thread that are kept to be compared with the next.
+const MAX_OPEN_ERRORS: usize = 32;
+
+/// What `collect` of an iterator of `Result`s is made of, for a `Vec`.
+const COLLECTS: &[&str] = &[
+    "core::iter::adapters::map::",
+    "core::iter::adapters::GenericShunt::",
+    TRY_PROCESS,
+    "core::slice::iter::",
+    "core::iter::traits::iterator::Iterator::",
+    "core::iter::range::",
+    "core::ops::range::Range::",
+    "core::option::Option::map",
+    "core::result::Result::from_iter",
+    "alloc::vec::",
+];
+
+/// The adapter of `map`, whose functions are this type's when they have a frame of their own.
+const MAP: &str = "core::iter::adapters::map::Map::";
+
+/// The function that gives the first error of such an iterator.
+const TRY_PROCESS: &str = "core::iter::adapters::try_process";
 
 /// Most variables kept of the frame a chain starts in.
 pub const MAX_ERROR_LOCALS: usize = 32;
@@ -68,10 +104,20 @@ const LOCAL_OPTIONS: FormatOptions = FormatOptions {
 
 /// One error on its way up through the functions that passed it on with `?`.
 ///
-/// One error can be several chains, one after the other, when the code does not prove that it is
-/// one: in optimized code when the error was converted or cannot be read, and after a function
-/// that did more than hand it on. Two errors in one chain are rare but possible (see the
-/// module's documentation in the source).
+/// The places are of one error only if the program's code proves it. Otherwise the error goes on
+/// as a new chain, so the first place of a chain is where the error was first passed up *as far as
+/// that is proven*, and the chain before it can be the same error:
+///
+/// - In optimized code there is no proof. Every `?` is a chain with one place.
+/// - Without optimization, an error starts a new chain after a `match`, an `if let` or a function
+///   of the program's own took it, even if it was returned unchanged. It goes on through calls,
+///   `.await`, `collect`, and methods of `Result` such as `map_err`. With line tables only it
+///   goes on from a call straight to the next `?`, and not through methods.
+///
+/// Two errors that have nothing to do with each other are not in one chain, also when they read
+/// the same, as those of an operation and its cleanup. There is one exception: `unsafe` code that
+/// writes another error over a `Result` through a raw pointer. An error that a method made from
+/// another (`map_err(|_| Other)`) counts as the same error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ErrorChain
@@ -153,6 +199,22 @@ pub(super) struct Hit
     pub(super) is_optimized: bool,
 }
 
+impl Hit
+{
+    /// Whether `next` has the same error, as far as it reads.
+    fn is_same(&self, next: &Self) -> bool
+    {
+        self.error.is_available() && self.error.type_name == next.error.type_name && self.error.text == next.error.text
+    }
+
+    /// Whether `next` has another error, if nothing but `?` changed the one here.
+    fn is_different(&self, next: &Self) -> bool
+    {
+        let is_converted = self.types.as_ref().is_none_or(|(from, to)| from != to);
+        !is_converted && self.error.is_available() && next.error.is_available() && !self.is_same(next)
+    }
+}
+
 /// The innermost frame of the program's own code.
 pub(super) enum UserFrame
 {
@@ -163,8 +225,8 @@ pub(super) enum UserFrame
     Unknown,
 }
 
-/// What the next hit of a thread is compared with.
-struct LastHit
+/// What the next hits of a thread are compared with.
+struct OpenHit
 {
     /// Index into [`ErrorRecord::chains`].
     chain: usize,
@@ -177,7 +239,8 @@ pub(super) struct ErrorRecord
 {
     /// In the order they started, over all threads.
     chains: Vec<ErrorChain>,
-    last: HashMap<ThreadId, LastHit>,
+    /// The errors of each thread that no `?` was seen to pass on yet, oldest first.
+    open: HashMap<ThreadId, Vec<OpenHit>>,
     pub(super) recorded: usize,
     foreign: usize,
     /// There was more to record.
@@ -189,7 +252,7 @@ impl ErrorRecord
     /// Only these threads can go on with what they passed up last.
     pub(super) fn retain_threads(&mut self, threads: &[ThreadId])
     {
-        self.last.retain(|thread, _| threads.contains(thread));
+        self.open.retain(|thread, _| threads.contains(thread));
     }
 }
 
@@ -216,17 +279,23 @@ impl Session
             return;
         }
         state.recorded += 1;
-        let last = state.last.remove(&thread);
-        let chain = last.filter(|last| self.goes_on(&last.hit, &hit)).map(|last| last.chain);
+        let mut open = state.open.remove(&thread).unwrap_or_default();
+        let user = match &hit.user {
+            UserFrame::At(index, _) => self.frame_key_for(thread, *index).ok().flatten(),
+            _ => None,
+        };
+        let goes_on = open.iter().rposition(|last| self.goes_on(&last.hit, &hit));
+        // Only when none is sure to be the one.
+        let goes_on = goes_on.or_else(|| open.iter().rposition(|last| self.comes_out_of_std(last, &hit, user.as_ref())));
+        let chain = goes_on.map(|index| open[index].chain);
         let (position, key, locals) = match &hit.user {
             UserFrame::At(index, position) => {
-                let key = self.frame_key_for(thread, *index).ok().flatten();
                 let locals = if chain.is_none() {
                     self.error_locals(thread, *index)
                 } else {
                     Vec::new()
                 };
-                (position.clone(), key, locals)
+                (position.clone(), user, locals)
             }
             _ => {
                 let position = hit.stack.first().map(Place::position);
@@ -263,63 +332,122 @@ impl Session
                 chains.len() - 1
             }
         };
-        self.error_returns.record.last.insert(thread, LastHit { chain, hit });
+        // The function returns now, so what it called before has nothing to return to it any more.
+        if let Some(question) = hit.stack.first() {
+            let is_outside = |last: &OpenHit| !last.hit.stack.iter().any(|place| place.cfa == question.cfa);
+            open.retain(is_outside);
+        }
+        if open.len() == MAX_OPEN_ERRORS {
+            open.remove(0);
+        }
+        open.push(OpenHit { chain, hit });
+        self.error_returns.record.open.insert(thread, open);
     }
 
-    /// Whether `next` passes on what `last` passed up (see the module documentation).
+    /// Whether `next` is sure to pass on what `last` passed up (see the module documentation).
     fn goes_on(&mut self, last: &Hit, next: &Hit) -> bool
     {
-        let Some((question, outside)) = next.stack.split_first() else {
+        let Some((between, call, question)) = self.call_between(last, next) else {
             return false;
         };
-        let scope = self.place_scope(question);
-        let is_caller = |place: &&Place| {
-            question.cfa.is_some() && place.cfa == question.cfa && scope.is_some() && self.place_scope(place) == scope
-        };
-        let Some(caller) = last.stack.iter().skip(1).position(|place| is_caller(&place)) else {
-            return false;
-        };
-        let (between, rest) = last.stack[1..].split_at(caller);
-        let same = |(a, b): (&Place, &Place)| a.cfa == b.cfa && a.pc == b.pc;
-        if !rest[1..].iter().zip(outside).all(same) {
+        if next.is_optimized {
             return false;
         }
-        let call = &rest[0];
-        let is_inside = match (&question.at, &call.at) {
-            (Some((file, line, column)), Some((of_call, call_line, call_column))) => {
-                file == of_call && (line, column) <= (call_line, call_column)
-            }
-            _ => false,
-        };
-        // `std` passes errors on for its caller in more ways than an expression.
-        if !is_inside && question.origin != FrameOrigin::Std {
-            return false;
-        }
-        let in_std = |place: &Place| place.origin == FrameOrigin::Std;
         let function = &last.stack[0];
-        let called = between.last().unwrap_or(function);
-        let is_sure = self.keeps_error(call, polls(called), Goal::Question(question));
-        if in_std(function) && between.iter().all(in_std) {
-            return match (&last.types, &next.types) {
-                (Some((_, made)), Some((passed, _))) => made == passed,
-                // The older name mangling does not say the types.
-                _ => is_sure,
+        let mut is_changed = false;
+        let mut callee = function;
+        for place in between {
+            let Some(kept) = self.keeps_error(callee, place, Goal::Caller) else {
+                return self.is_collected(last, next, between, question);
             };
+            is_changed |= kept.is_changed;
+            callee = place;
         }
-        if between.is_empty() && is_sure {
-            return true;
-        }
-        let is_same =
-            last.error.is_available() && last.error.type_name == next.error.type_name && last.error.text == next.error.text;
-        if !is_same || !(is_sure || next.is_optimized || in_std(question)) {
+        let Some(kept) = self.keeps_error(callee, call, Goal::Question(question)) else {
+            return self.is_collected(last, next, between, question);
+        };
+        // The code says that it is the same one. So has the value to.
+        is_changed || kept.is_changed || !last.is_different(next)
+    }
+
+    /// The call in the function with the `?` of `next` that `last` came from inside of: the
+    /// functions between that call and the one of `last`, innermost first, and the two places in
+    /// the function. `None` when that is another call of the function, or none.
+    fn call_between<'a>(&self, last: &'a Hit, next: &'a Hit) -> Option<(&'a [Place], &'a Place, &'a Place)>
+    {
+        let (question, outside) = next.stack.split_first()?;
+        let scope = self.place_scope(question)?;
+        question.cfa?;
+        let is_caller = |place: &Place| place.cfa == question.cfa && self.place_scope(place).as_ref() == Some(&scope);
+        let callers = last.stack.get(1..)?;
+        let caller = callers.iter().position(is_caller)?;
+        let same = |(a, b): (&Place, &Place)| a.cfa == b.cfa && a.pc == b.pc;
+        let is_same_call = callers[caller + 1..].iter().zip(outside).all(same);
+        is_same_call.then_some((&callers[..caller], &callers[caller], question))
+    }
+
+    /// Whether `last` is the error that `collect` gives for an iterator of `Result`s, and `next`
+    /// passes it on for the program. `std` keeps it aside meanwhile, where the code does not show
+    /// it. It does so for the first error, and ends with it, if nothing but these adapters is
+    /// between the two.
+    fn is_collected(&mut self, last: &Hit, next: &Hit, between: &[Place], question: &Place) -> bool
+    {
+        let is_in = |place: &Place, paths: &[&str]| {
+            let path = place
+                .symbol
+                .as_ref()
+                .and_then(|symbol| normalized_path(symbol.display_name()));
+            path.is_some_and(|path| paths.iter().any(|known| path.starts_with(known)))
+        };
+        // Functions of the program hand the error to `std`.
+        let adapters = between.iter().position(|place| is_in(place, COLLECTS));
+        let Some((program, adapters)) = adapters.map(|first| between.split_at(first)) else {
+            return false;
+        };
+        if !is_in(question, &[TRY_PROCESS]) || !adapters.iter().all(|place| is_in(place, COLLECTS)) {
             return false;
         }
-        // Each function of the program in between has to hand its callee's error on.
-        let inner = std::iter::once(function).chain(between);
-        inner
-            .zip(between)
-            .filter(|(_, place)| place.origin == FrameOrigin::User)
-            .all(|(called, place)| self.keeps_error(place, polls(called), Goal::Caller))
+        // With two, one can have put another error in the place of what the other gave it.
+        if adapters.iter().filter(|place| is_in(place, &[MAP])).count() > 1 {
+            return false;
+        }
+        let mut callee = &last.stack[0];
+        for place in program {
+            if self.keeps_error(callee, place, Goal::Caller).is_none() {
+                return false;
+            }
+            callee = place;
+        }
+        last.is_same(next)
+    }
+
+    /// Whether `last` was passed on inside `std` for the call of the program whose error is
+    /// `next`. `std` comes without variable information, and optimized, so only the type can be
+    /// compared. The chain has nothing but that call, which `next` takes the place of, so it says
+    /// nothing wrong if the two are not the same.
+    fn comes_out_of_std(&mut self, last: &OpenHit, next: &Hit, user: Option<&FrameKey>) -> bool
+    {
+        let chain = &self.error_returns.record.chains[last.chain];
+        let [only] = chain.frames.as_slice() else { return false };
+        if user.is_none() || only.key.as_ref() != user || chain.omitted != 0 {
+            return false;
+        }
+        let Some((between, call, question)) = self.call_between(&last.hit, next) else {
+            return false;
+        };
+        let in_std = |place: &Place| place.origin == FrameOrigin::Std;
+        let function = &last.hit.stack[0];
+        if !in_std(function) || !between.iter().all(in_std) {
+            return false;
+        }
+        match (&last.hit.types, &next.types) {
+            (Some((_, made)), Some((passed, _))) => made == passed,
+            // The older name mangling does not say the types.
+            _ => {
+                let callee = between.last().unwrap_or(function);
+                self.keeps_error(callee, call, Goal::Question(question)).is_some()
+            }
+        }
     }
 
     pub(super) fn place_scope(&self, place: &Place) -> Option<FrameScopeId>
@@ -343,12 +471,6 @@ impl Session
             })
             .collect()
     }
-}
-
-/// Whether the call of the function at `place` is one an `.await` makes.
-fn polls(place: &Place) -> bool
-{
-    place.symbol.as_ref().is_some_and(can_be_polled)
 }
 
 #[cfg(test)]
@@ -386,10 +508,10 @@ mod tests
         };
         let (ended, alive) = (ThreadId::new(1), ThreadId::new(2));
         let mut record = ErrorRecord::default();
-        record.last.insert(ended, LastHit { chain: 0, hit });
+        record.open.insert(ended, vec![OpenHit { chain: 0, hit }]);
         record.retain_threads(&[ended, alive]);
-        assert_eq!(record.last.len(), 1);
+        assert_eq!(record.open.len(), 1);
         record.retain_threads(&[alive]);
-        assert_eq!(record.last.len(), 0);
+        assert_eq!(record.open.len(), 0);
     }
 }

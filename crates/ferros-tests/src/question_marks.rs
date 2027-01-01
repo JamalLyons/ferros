@@ -1,8 +1,11 @@
 //! A program that passes errors up with `?`, built at a chosen `opt-level`, and a library it
 //! loads that does too (issue #1529).
 
+mod cleanups;
+
 use std::fs;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use crate::harness::TestContext;
 use crate::relative_paths::{rustc, write};
@@ -27,6 +30,9 @@ pub extern "C" fn plugin_entry(n: u32) -> u32
     relay(n).unwrap_or(77)
 }
 "#;
+
+/// The program.
+static PROGRAM: LazyLock<String> = LazyLock::new(|| [MAIN, cleanups::CLEANUPS].concat());
 
 const MAIN: &str = r#"use std::ffi::{CString, c_char, c_int, c_void};
 use std::future::Future;
@@ -780,6 +786,9 @@ fn main()
         "converted_together" => converted_together(),
         "inlined" => inlined(),
         "widened" => widened(),
+        "cleanups" => cleanups(),
+        "large" => large(),
+        "unrolled" => unrolled(black_box(7)),
         "finished" => println!("{}", finished(20).is_err()),
         "library" => println!("{:?} {:?}", parse(&["1", "x"]).is_err(), missing().is_err()),
         "many" => many(300),
@@ -820,7 +829,7 @@ impl QuestionMarks
             write(&path, text);
             rustc(&directory, name, path.to_str().expect("UTF-8 path"), kind, flags);
         };
-        build("app", MAIN, "bin", flags);
+        build("app", &PROGRAM, "bin", flags);
         let app = directory.join("app").to_str().expect("UTF-8 path").to_owned();
         Self {
             directory,
@@ -872,7 +881,7 @@ impl QuestionMarks
     #[must_use]
     pub fn line(marker: &str) -> u32
     {
-        find_marker(MAIN, marker)
+        find_marker(&PROGRAM, marker)
             .or_else(|_| find_marker(LIBRARY, marker))
             .unwrap_or_else(|error| panic!("{marker}: {error:?}"))
     }

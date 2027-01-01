@@ -350,23 +350,133 @@ fn an_inlined_error_is_seen_once_at_opt_level_2()
     an_inlined_error_is_seen_once_in_the_function_with_the_question_mark("2");
 }
 
-/// Optimized code does not show that two errors are one. They have to read the same, and where
-/// the callers are still has to fit.
+/// A cleanup that fails the same way as what it cleans up after is not where the error is from.
+/// The code shows which of the two was passed on, or there are two chains.
 #[test]
-fn optimized_errors_are_joined_when_they_can_be_read_and_are_the_same()
+fn an_error_that_was_dropped_is_not_where_the_next_one_is_from()
 {
-    const GONE: &str = "<unavailable: optimized out>";
     const CHAINS: &[&[Frame]] = &[
-        &[("wide", "wide", "app::Low(5)"), ("wider", "wider", "app::Low(5)")],
-        &[("wide_big", "wide_big", GONE)],
-        &[("wider_big", "wider_big", GONE)],
-        &[("wide", "wide", "app::Low(70)")],
-        &[("wider_same_address", "wider_same_address", "app::Low(70)")],
+        &[
+            ("insert", "insert", "app::Low(1)"),
+            ("guarded", "guarded", "app::Low(1)"),
+            ("after_guard", "after_guard", "app::Low(1)"),
+        ],
+        &[("rollback", "rollback", "app::Low(1)")],
+        &[("insert", "insert", "app::Low(2)"), ("inspected", "inspected", "app::Low(2)")],
+        &[("rollback", "rollback", "app::Low(2)")],
+        &[("insert", "insert", "app::Low(3)"), ("cleaned", "cleaned", "app::Low(3)")],
+        &[("rollback", "rollback", "app::Low(3)")],
+        &[("insert", "insert", "app::Low(4)")],
+        &[("rollback", "rollback", "app::Low(4)")],
+        &[("undone", "undone", "app::Low(4)")],
+        &[("insert_later::{closure#0}", "insert_later", "app::Low(5)")],
+        &[("rollback_later::{closure#0}", "rollback_later", "app::Low(5)")],
+        &[("undone_later::{closure#0}", "undone_later", "app::Low(5)")],
+        &[("rollback", "rollback", "app::Low(6)")],
+        &[("checked", "checked", "app::Low(106)")],
+        &[("rollback", "rollback", "app::Low(7)")],
+        &[("unasked", "unasked", "app::Low(7)")],
+        &[("insert", "insert", "app::Low(8)")],
+        &[("unwrapped", "unwrapped", "app::Low(108)")],
+        &[("insert", "insert", "app::Low(9)")],
+        &[("mapped_twice", "mapped_twice", "app::Low(9)")],
+        &[
+            ("insert", "insert", "app::Low(10)"),
+            ("mapped_once", "mapped_once", "app::Low(10)"),
+        ],
     ];
     harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let d = record(t, &program, "cleanups");
+        assert_chains(&d, CHAINS);
+    });
+}
+
+/// Optimized code does not show which error was passed on, and the two read the same, so each
+/// error is a chain.
+#[test]
+fn optimized_errors_are_not_joined()
+{
+    const CLEANUPS: &[(&str, &str)] = &[
+        ("insert", "insert"),
+        ("guarded", "guarded"),
+        ("rollback", "rollback"),
+        ("after_guard", "after_guard"),
+        ("insert", "insert"),
+        ("rollback", "rollback"),
+        ("inspected", "inspected"),
+        ("insert", "insert"),
+        ("rollback", "rollback"),
+        ("cleaned", "cleaned"),
+        ("insert", "insert"),
+        ("rollback", "rollback"),
+        ("undone", "undone"),
+    ];
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &["-Copt-level=2"]);
+        let d = record(t, &program, "cleanups");
+        assert!(
+            d.error_chains().iter().all(|chain| chain.frames.len() == 1),
+            "{:#?}",
+            d.error_chains()
+        );
+        let shown: Vec<_> = d.error_chains().iter().flat_map(shown).collect();
+        let expected: Vec<_> = CLEANUPS
+            .iter()
+            .map(|&(name, marker)| (name.to_owned(), QuestionMarks::line(marker)))
+            .collect();
+        let places: Vec<_> = shown
+            .iter()
+            .take(expected.len())
+            .map(|(name, line, _)| (name.clone(), *line))
+            .collect();
+        assert_eq!(places, expected);
+        // That they read the same is no reason.
+        assert!(shown[..3].iter().all(|(.., error)| error == "app::Low(1)"), "{shown:?}");
+    });
+    harness::run(|t| {
+        const GONE: &str = "<unavailable: optimized out>";
+        const CHAINS: &[&[Frame]] = &[
+            &[("wide", "wide", "app::Low(5)")],
+            &[("wider", "wider", "app::Low(5)")],
+            &[("wide_big", "wide_big", GONE)],
+            &[("wider_big", "wider_big", GONE)],
+            &[("wide", "wide", "app::Low(70)")],
+            &[("wider_same_address", "wider_same_address", "app::Low(70)")],
+        ];
         let program = QuestionMarks::build(t, &["-Copt-level=1"]);
         let d = record(t, &program, "widened");
         assert_chains(&d, CHAINS);
+    });
+}
+
+/// The compiler copies a large error with calls of `memcpy`.
+#[test]
+fn large_errors_stay_in_one_chain()
+{
+    const PLACES: &[&[(&str, &str)]] = &[
+        &[("huge", "huge"), ("huge_through", "huge_through")],
+        &[
+            ("huge", "huge"),
+            ("huge_later::{closure#0}", "huge_later"),
+            ("huge_awaited::{closure#0}", "huge_awaited"),
+        ],
+        &[("huge", "huge")],
+        &[("huge_undone", "huge_undone")],
+    ];
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let d = record(t, &program, "large");
+        let places = |chain: &ErrorChain| {
+            shown(chain)
+                .into_iter()
+                .map(|(name, line, _)| (name, line))
+                .collect::<Vec<_>>()
+        };
+        let found: Vec<_> = d.error_chains().iter().map(places).collect();
+        let place = |&(name, marker): &(&str, &str)| (name.to_owned(), QuestionMarks::line(marker));
+        let expected: Vec<Vec<_>> = PLACES.iter().map(|chain| chain.iter().map(place).collect()).collect();
+        assert_eq!(found, expected);
     });
 }
 
@@ -917,7 +1027,7 @@ fn a_program_with_line_tables_only_shows_the_place_and_the_type()
         let (_, position) = found.origin.expect("the program's frame");
         assert_eq!(position.line, Some(QuestionMarks::line("read")));
 
-        // The code shows that it is one error.
+        // The code shows that it is one error. What `map_err` is given has no type to compare.
         let d = record(t, &program, "steps");
         let functions: Vec<Vec<_>> = d
             .error_chains()
@@ -925,6 +1035,6 @@ fn a_program_with_line_tables_only_shows_the_place_and_the_type()
             .map(|chain| chain.frames.iter().filter_map(|frame| frame.position.line).collect())
             .collect();
         let line = QuestionMarks::line;
-        assert_eq!(functions, [[line("read"), line("load"), line("open")]]);
+        assert_eq!(functions, [vec![line("read"), line("load")], vec![line("open")]]);
     });
 }

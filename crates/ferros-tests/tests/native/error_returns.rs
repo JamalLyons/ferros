@@ -205,6 +205,8 @@ fn errors_that_were_handled_are_not_joined_to_later_ones()
             ("by_turns", "by_turns", "app::Low(60)"),
             ("by_turns", "by_turns", "app::Low(60)"),
         ],
+        &[("read", "read", "app::Low(70)")],
+        &[("same_address", "same_address", "app::Low(70)")],
     ];
     harness::run(|t| {
         let program = QuestionMarks::build(t, &[]);
@@ -263,6 +265,7 @@ fn a_full_record_lets_the_program_run_on_without_traps()
         assert_eq!(d.error_chains().len(), MAX_ERROR_HITS);
         // A new recording starts with room again.
         d.set_error_catch(ErrorCatchMode::Off).expect("off");
+        assert_eq!(d.error_chains().len(), MAX_ERROR_HITS, "kept until the next recording");
         d.set_error_catch(ErrorCatchMode::Record).expect("record again");
         let status = d.error_catch_status();
         assert_eq!((status.recorded, status.truncated), (0, false));

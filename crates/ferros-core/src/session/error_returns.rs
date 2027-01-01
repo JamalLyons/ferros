@@ -518,20 +518,6 @@ impl Session
         }))
     }
 
-    /// Judge a place on the line that `thread` is stepped through, and whether the step goes on.
-    /// Counted, so that the same arrival is not recorded again.
-    pub(super) fn step_passes_error(&mut self, thread: ThreadId, address: Address) -> bool
-    {
-        if self.arrivals.is_counted(thread, address) {
-            return true;
-        }
-        let verdict = self.judge_error_hit(thread, address);
-        if verdict == Some(ErrorVerdict::Pass) {
-            self.arrivals.count(thread, address);
-        }
-        verdict != Some(ErrorVerdict::Stop)
-    }
-
     fn judged_error(&mut self, thread: ThreadId, address: Address) -> Option<&mut ErrorStop>
     {
         let generation = self.stop_generation;

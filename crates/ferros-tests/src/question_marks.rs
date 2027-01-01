@@ -232,6 +232,21 @@ fn again(n: u32) -> Result<u32, Low>
     Ok(value + black_box(1))
 }
 
+#[inline(never)]
+fn either(first: bool) -> Result<u32, Low>
+{
+    if first { read(70) } else { fail(70) }
+}
+
+/// Called twice, it has the same stack address and fails in the same expression with an error
+/// that reads the same. Only where it was called from tells the two apart.
+#[inline(never)]
+fn same_address(first: bool) -> Result<u32, Low>
+{
+    let value = either(first).or_else(|low| if first { Ok(0) } else { Err(low) })?; // BREAK: same_address
+    Ok(value + black_box(1))
+}
+
 /// Handles an error and fails on its own, so its caller's `?` passes on another one.
 #[inline(never)]
 fn instead(n: u32) -> Result<u32, Low>
@@ -322,6 +337,8 @@ fn apart()
     let _ = black_box(instead_of_mapped(40));
     let _ = black_box(recovered(45));
     let _ = black_box(by_turns(4, 60));
+    let _ = black_box(same_address(true));
+    let _ = black_box(same_address(false));
 }
 
 // ---- Library code ----

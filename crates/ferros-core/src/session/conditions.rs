@@ -294,9 +294,8 @@ impl Session
     ///
     /// Returns `true` when the stop is swallowed: it is not a panic trap, at least one
     /// enabled logical breakpoint or a trap of `catch err` is at `address`, and none of them
-    /// stops. Swallowed
-    /// hits are counted here because `handle_stop` will not run; other hits are counted
-    /// by `handle_stop`, and the breakpoint that stopped is kept for
+    /// stops. Swallowed hits are counted here because `handle_stop` will not run; other hits
+    /// are counted by `handle_stop`, and the breakpoint that stopped is kept for
     /// [`Session::breakpoint_hit`].
     pub(super) fn swallow_breakpoint_hit(&mut self, thread: ThreadId, address: Address) -> bool
     {

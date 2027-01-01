@@ -232,9 +232,9 @@ impl Session
     ///
     /// # Errors
     ///
-    /// [`DebuggerError::NotStopped`](crate::DebuggerError::NotStopped) while the process runs, or an error setting or removing a
-    /// trap. If setting one fails, those already set are removed and the mode is
-    /// [`ErrorCatchMode::Off`].
+    /// [`DebuggerError::NotStopped`](crate::DebuggerError::NotStopped) while the process runs, or
+    /// an error setting or removing a trap. If setting one fails, those already set are removed
+    /// and the mode is [`ErrorCatchMode::Off`].
     pub fn set_error_catch(&mut self, mode: ErrorCatchMode) -> Result<()>
     {
         self.require_not_running()?;
@@ -344,8 +344,10 @@ impl Session
             tracing::debug!("no traps for errors: listing images: {error}");
             return Ok(());
         }
-        self.scan_error_targets();
-        self.forget_unloaded_error_sites();
+        let gone = self.scan_error_targets();
+        if !gone.is_empty() {
+            self.forget_error_sites(|image| gone.contains(&image));
+        }
         for index in 0..self.error_returns.scanned.len() {
             let image = &self.error_returns.scanned[index];
             if image.armed {
@@ -365,8 +367,9 @@ impl Session
         Ok(())
     }
 
-    /// Find the places in every image that was not read yet, and forget images that are gone.
-    fn scan_error_targets(&mut self)
+    /// Find the places in every image that was not read yet. Returns the load addresses of those
+    /// that are gone, one that another image has taken included.
+    fn scan_error_targets(&mut self) -> Vec<u64>
     {
         let listed: Vec<(u64, BuildIdentity)> = self
             .loaded_images
@@ -376,6 +379,7 @@ impl Session
         let known = |image: &ScannedImage, &(load_address, build_id): &(u64, BuildIdentity)| {
             image.load_address == load_address && super::panics::same_scanned_image(image.build_id, build_id)
         };
+        let mut gone = Vec::new();
         self.error_returns
             .scanned
             .retain_mut(|image| match listed.iter().find(|listed| known(image, listed)) {
@@ -383,14 +387,17 @@ impl Session
                     image.build_id = image.build_id.or_later(*build_id);
                     true
                 }
-                None => false,
+                None => {
+                    gone.push(image.load_address);
+                    false
+                }
             });
         let new = listed
             .iter()
             .filter(|listed| !self.error_returns.scanned.iter().any(|image| known(image, listed)));
         let new: HashMap<u64, BuildIdentity> = new.copied().collect();
         if new.is_empty() {
-            return;
+            return gone;
         }
         let main = self.main_image_path();
         let libraries = self.library_images();
@@ -418,20 +425,16 @@ impl Session
                 targets,
             });
         }
+        gone
     }
 
-    /// Drop the traps of images that are no longer mapped, without a write to memory that may
-    /// be something else by now.
-    fn forget_unloaded_error_sites(&mut self)
+    /// Drop the traps of images that are `gone`, by load address, without a write to memory that
+    /// may be something else by now.
+    fn forget_error_sites(&mut self, gone: impl Fn(u64) -> bool)
     {
-        let mapped: HashSet<u64> = self
-            .loaded_images
-            .iter()
-            .map(|image| image.descriptor_load_address())
-            .collect();
-        let (kept, gone): (HashMap<_, _>, HashMap<_, _>) = std::mem::take(&mut self.error_returns.sites)
+        let (gone, kept): (HashMap<_, _>, HashMap<_, _>) = std::mem::take(&mut self.error_returns.sites)
             .into_iter()
-            .partition(|(_, image)| mapped.contains(image));
+            .partition(|(_, image)| gone(*image));
         self.error_returns.sites = kept;
         for address in gone.into_keys() {
             if self.logical.iter().all(|breakpoint| breakpoint.site_at(address).is_none())
@@ -450,7 +453,9 @@ impl Session
             return Ok(());
         }
         if self.load_images().is_ok() {
-            self.forget_unloaded_error_sites();
+            let images = self.loaded_images.iter();
+            let mapped: HashSet<u64> = images.map(|image| image.descriptor_load_address()).collect();
+            self.forget_error_sites(|image| !mapped.contains(&image));
         }
         let mut result = Ok(());
         // `release_site` keeps what `is_error_trap` still names.
@@ -503,6 +508,20 @@ impl Session
             }
             ErrorVerdict::Pass
         }))
+    }
+
+    /// Judge a place on the line that `thread` is stepped through, and whether the step goes on.
+    /// Counted, so that the same arrival is not recorded again.
+    pub(super) fn step_passes_error(&mut self, thread: ThreadId, address: Address) -> bool
+    {
+        if self.arrivals.is_counted(thread, address) {
+            return true;
+        }
+        let verdict = self.judge_error_hit(thread, address);
+        if verdict == Some(ErrorVerdict::Pass) {
+            self.arrivals.count(thread, address);
+        }
+        verdict != Some(ErrorVerdict::Stop)
     }
 
     fn judged_error(&mut self, thread: ThreadId, address: Address) -> Option<&mut ErrorStop>

@@ -9,8 +9,8 @@ use ferros_core::backend::{BackendError, ImageLoadNotifier, ImageRole, LaunchSpe
 use ferros_core::objfile::DwarfSection;
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat, MockObjectImage};
 use ferros_core::{
-    Address, BreakpointLocation, BuildIdentity, DebuggerError, ErrorCatchMode, MAX_ERROR_SITES, Session, SessionState,
-    StopEvent, arch,
+    Address, BreakpointLocation, BuildId, BuildIdentity, DebuggerError, ErrorCatchMode, MAX_ERROR_SITES, Session,
+    SessionState, StopEvent, arch,
 };
 
 use crate::backend_mock::helpers::THREAD;
@@ -328,4 +328,30 @@ fn a_library_is_trapped_when_it_loads_and_forgotten_when_it_goes()
     assert_eq!(session.error_catch_status().sites, 1);
     session.set_error_catch(ErrorCatchMode::Off).expect("off");
     assert!(!is_trapped(&mock, loader) && session.address_traps().is_empty());
+}
+
+/// The traps of the library that was there are not taken for the new one's.
+#[test]
+fn a_library_that_takes_the_place_of_another_is_trapped_anew()
+{
+    let program = Image::new(BASE, RESULT, 1);
+    let (first, second) = (Image::new(LIBRARY, RESULT, 3), Image::new(LIBRARY, RESULT, 2));
+    let build = |image: &Image, id: u8| LoadedImage {
+        build_id: BuildIdentity::Known(BuildId::new(&[id; 16]).expect("a build id")),
+        ..image.loaded()
+    };
+    let (mock, mut session) = process(&program);
+    let mock = first.map(mock).with_image(build(&first, 1));
+    launch(&mut session);
+    session.set_error_catch(ErrorCatchMode::Stop).expect("catch errors");
+    assert_eq!(session.error_catch_status().sites, 4);
+
+    mock.set_images(vec![program.loaded(), build(&second, 2)]);
+    (0..3).for_each(|index| mock.overwrite_memory(place(LIBRARY, index), &NOP));
+    session.resume().expect("resume");
+    session.interrupt().expect("interrupt");
+    session.wait(Some(Duration::from_secs(1))).expect("wait").expect("a stop");
+    assert_eq!(session.error_catch_status().sites, 3);
+    assert!(is_trapped(&mock, place(LIBRARY, 0)) && is_trapped(&mock, place(LIBRARY, 1)));
+    assert!(!is_trapped(&mock, place(LIBRARY, 2)));
 }

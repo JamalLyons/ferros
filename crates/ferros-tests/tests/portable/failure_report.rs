@@ -435,7 +435,7 @@ fn texts(value: &serde_json::Value, at: &str, found: &mut Vec<String>)
         serde_json::Value::Object(fields) => {
             for (name, value) in fields {
                 // Addresses, and a change as `old->new`, are no free text.
-                let is_fixed = ["kind", "output_tail", "address", "pc", "fault_address"].contains(&name.as_str());
+                let is_fixed = matches!(name.as_str(), "kind" | "output_tail" | "address" | "pc" | "fault_address");
                 if !is_fixed {
                     texts(value, &format!("{at}/{name}"), found);
                 }
@@ -564,14 +564,10 @@ fn output(line: impl Fn(usize) -> String) -> String
 
 fn log(number: usize) -> String
 {
-    format!(
-        "2027-01-01T12:00:{:02}.{:06}Z DEBUG queue::worker: polled shard={} pending={} waited={}us",
-        number % 60,
-        number * 7919 % 1_000_000,
-        number % 8,
-        number * 31 % 977,
-        number * 53 % 5003
-    )
+    let (second, micros) = (number % 60, number * 7919 % 1_000_000);
+    let (shard, pending) = (number % 8, number * 31 % 977);
+    let time = format!("2027-01-01T12:00:{second:02}.{micros:06}Z");
+    format!("{time} DEBUG queue::worker: polled shard={shard} pending={pending} jobs")
 }
 
 /// Eight threads that wait for each other, and the tasks they run.
@@ -673,21 +669,11 @@ fn chained() -> FailureReport
     origin.locals = (0..10)
         .map(|index| variable(&format!("field_{index}"), "&str", &format!("\"value of field {index}\"")))
         .collect();
-    let names = [
-        "parse_table",
-        "parse_file",
-        "load",
-        "load_profile",
-        "Profile::open",
-        "loads_the_profile",
-    ];
-    let outer = names.iter().enumerate();
-    let outer = outer.map(|(index, name)| {
-        place(
-            &format!("my_crate::config::{name}"),
-            &format!("src/config.rs:{}", 90 + index * 23),
-        )
-    });
+    let names = "parse_table parse_file load load_profile Profile::open loads_the_profile";
+    let outer = names
+        .split(' ')
+        .zip(4..)
+        .map(|(name, line)| place(&format!("my_crate::config::{name}"), &format!("src/config.rs:{}", line * 23)));
     let outer = ErrorPropagation::new(
         &error(
             "my_crate::config::ConfigError",
@@ -735,22 +721,21 @@ fn a_hang_keeps_its_threads()
 #[test]
 fn realistic_reports_lose_little()
 {
-    for (name, report) in [
-        ("panic, 4 KiB backtrace", Box::new(panicked())),
-        ("hang, 8 threads", Box::new(hung(false))),
-        ("hang, 8 threads, 4 KiB log", Box::new(hung(true))),
-        ("error chain, 8 frames, 10 variables", Box::new(chained())),
-    ] {
-        let before = tokens(&serde_json::to_string(&*report).expect("JSON"));
+    let reports: Vec<(&str, FailureReport)> = vec![
+        ("panic, 4 KiB backtrace", panicked()),
+        ("hang, 8 threads", hung(false)),
+        ("hang, 8 threads, 4 KiB log", hung(true)),
+        ("error chain, 8 frames, 10 variables", chained()),
+    ];
+    for (name, report) in reports {
+        let before = tokens(&serde_json::to_string(&report).expect("JSON"));
         let after = checked(&report, name);
         let mut cut = report.clone();
         cut.truncate();
-        println!(
-            "{name}: {before} -> {after}, output {} -> {} bytes, {:?}",
-            report.output_tail.len(),
-            cut.output_tail.len(),
-            cut.omitted
-        );
+        let (whole, left) = (report.output_tail.len(), cut.output_tail.len());
+        println!("{name}: {before} -> {after} tokens");
+        println!("{name}: output {whole} -> {left} bytes");
+        println!("{name}: {:?}", cut.omitted);
         // What failed is there as it was.
         assert_eq!(cut.test, report.test);
         assert_eq!(

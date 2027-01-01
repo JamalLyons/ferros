@@ -601,11 +601,11 @@ fn missing(text: &str, original: &str) -> Option<usize>
         (original.starts_with(start) && original.ends_with(end)).then(|| original.len() - start.len() - end.len())
     };
     for (at, _) in text.match_indices(" [") {
-        let start = &text[..at];
+        let (start, rest) = text.split_at(at);
         if fits(start, " [some bytes cut] ").is_some() {
             return None;
         }
-        let digits: String = text[at + 2..].chars().take_while(char::is_ascii_digit).collect();
+        let digits: String = rest.chars().skip(2).take_while(char::is_ascii_digit).collect();
         let Some(gone) = fits(start, &format!(" [{digits} bytes cut] ")) else {
             continue;
         };
@@ -678,7 +678,7 @@ fn a_variable_that_is_cut_twice_has_the_true_number()
     report.stop = Some(Box::new(stop));
     let report = truncated(report);
     let locals = report.stop.as_deref().unwrap().locals.as_ref().unwrap();
-    assert!(!locals.is_empty());
+    assert_ne!(locals.as_slice(), []);
     for local in locals {
         assert!(local.value.len() < 100, "cut to the second limit: {}", local.value);
         assert!(missing(&local.value, &long).unwrap() > 11_900, "{}", local.value);
@@ -752,7 +752,10 @@ fn paths_that_a_cut_makes_equal_are_counted()
     let mut report = failed();
     report.stop = Some(Box::new(AgentStop {
         operands: Some(AgentOperands(
-            paths.iter().map(|path| (path.clone(), path[1998..2003].to_owned())).collect(),
+            paths
+                .iter()
+                .map(|path| (path.clone(), path.chars().filter(|letter| "xyz".contains(*letter)).collect()))
+                .collect(),
         )),
         changed: Some(AgentDeltaChanges(paths.iter().cloned().map(change).collect())),
         ..agent_stop()
@@ -767,7 +770,7 @@ fn paths_that_a_cut_makes_equal_are_counted()
     let stop = report.stop.as_deref().unwrap();
     let operands = &stop.operands.as_ref().unwrap().0;
     let values: Vec<&str> = operands.iter().map(|(_, value)| value.as_str()).collect();
-    assert_eq!(values, [&paths[0][1998..2003], "1"]);
+    assert_eq!(values, ["x", "1"]);
     assert_eq!(missing(&operands[0].0, &paths[0]), missing(&operands[0].0, &paths[1]));
     assert_eq!(stop.changed.as_ref().unwrap().0.len(), 1);
     assert_eq!(report.omitted.stop_values, 4);

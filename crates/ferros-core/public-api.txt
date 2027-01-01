@@ -1941,6 +1941,7 @@ pub ferros_core::session::ErrorCatchStatus::untrapped: usize
 pub ferros_core::session::ErrorChain::frames: alloc::vec::Vec<ferros_core::ErrorChainFrame>
 pub ferros_core::session::ErrorChain::locals: alloc::vec::Vec<ferros_core::ErrorLocal>
 pub ferros_core::session::ErrorChain::omitted: usize
+pub ferros_core::session::ErrorChain::omitted_locals: usize
 pub ferros_core::session::ErrorChain::thread: ferros_core::ThreadId
 #[non_exhaustive] pub struct ferros_core::session::ErrorChainFrame
 pub ferros_core::session::ErrorChainFrame::error: ferros_core::FormattedValue
@@ -3704,6 +3705,7 @@ pub ferros_core::ErrorCatchStatus::untrapped: usize
 pub ferros_core::ErrorChain::frames: alloc::vec::Vec<ferros_core::ErrorChainFrame>
 pub ferros_core::ErrorChain::locals: alloc::vec::Vec<ferros_core::ErrorLocal>
 pub ferros_core::ErrorChain::omitted: usize
+pub ferros_core::ErrorChain::omitted_locals: usize
 pub ferros_core::ErrorChain::thread: ferros_core::ThreadId
 #[non_exhaustive] pub struct ferros_core::ErrorChainFrame
 pub ferros_core::ErrorChainFrame::error: ferros_core::FormattedValue

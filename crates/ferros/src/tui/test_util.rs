@@ -199,6 +199,7 @@ pub fn breakpoint_stop(stop_generation: u64, thread: ThreadId) -> Update
             line: Some(206),
         },
         watchpoint: None,
+        error: None,
         stop_generation: Some(stop_generation),
         notices: Vec::new(),
     };
@@ -253,6 +254,7 @@ pub fn panic_stop(stop_generation: u64, thread: ThreadId) -> Update
             line: Some(166),
         },
         watchpoint: None,
+        error: None,
         stop_generation: Some(stop_generation),
         notices: Vec::new(),
     };

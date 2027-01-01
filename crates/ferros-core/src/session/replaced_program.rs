@@ -79,7 +79,7 @@ impl Session
     {
         debug_assert_eq!(self.state, SessionState::Stopped);
         self.replaced = None;
-        self.error_returns.clear_record();
+        self.error_returns.replace_program();
         self.resolve_logical_breakpoints();
         // Every breakpoint's sites changed, also those that no longer resolve.
         self.breakpoint_changes = self.logical.clone();

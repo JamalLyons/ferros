@@ -201,6 +201,7 @@ fn stop_with_details_and_policy()
         pc: None,
         position: position(),
         watchpoint: None,
+        error: None,
         stop_generation: None,
         notices: Vec::new(),
     };

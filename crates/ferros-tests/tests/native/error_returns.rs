@@ -5,11 +5,12 @@ use std::collections::HashSet;
 use std::fs;
 use std::time::Duration;
 
+use ferros_controller::{Controller, ControllerOptions, ResumeMode, RunOutcome, Target};
 use ferros_core::{
-    BreakpointLocation, ErrorCatchMode, ErrorChain, HitCondition, LogMessage, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, Path,
-    Session, StopEvent, WatchAccess,
+    BreakpointLocation, ErrorCatchMode, ErrorChain, HitCondition, LaunchSpec, LogMessage, MAX_ERROR_CHAIN_FRAMES,
+    MAX_ERROR_HITS, Path, Session, StopEvent, WatchAccess,
 };
-use ferros_tests::harness::{self, Debuggee, TestContext};
+use ferros_tests::harness::{self, Debuggee, Tag, TestContext};
 use ferros_tests::question_marks::QuestionMarks;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -1127,5 +1128,136 @@ fn a_program_with_line_tables_only_shows_the_place_and_the_type()
             .collect();
         let line = QuestionMarks::line;
         assert_eq!(functions, [vec![line("read"), line("load")], vec![line("open")]]);
+    });
+}
+
+/// `mode` of the program under a controller, stopped at its entry. The tag ends the program with the test.
+fn controlled(t: &TestContext, program: &QuestionMarks, mode: &str) -> (Controller, Tag)
+{
+    let tag = t.tag();
+    let session = ferros_macos::new_session().expect("session");
+    let controller = Controller::spawn(session, ControllerOptions::default()).expect("spawn");
+    let spec = LaunchSpec::new(program.fixture.path()).arg(mode).arg(tag.as_str());
+    controller.start(Target::Launch(spec)).expect("launch");
+    (controller, tag)
+}
+
+fn continue_controlled(controller: &Controller) -> StopEvent
+{
+    controller
+        .continue_and_wait(Some(TIMEOUT))
+        .expect("continue")
+        .expect("a stop")
+}
+
+/// Issue #1531.
+#[test]
+fn a_controller_stops_at_each_error_in_the_programs_frame()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let (controller, _tag) = controlled(t, &program, "steps");
+        controller.set_error_catch(ErrorCatchMode::Stop).expect("catch errors");
+        for (function, marker, _) in STEPS {
+            let stop = continue_controlled(&controller);
+            let StopEvent::ErrorPropagated { error, pc, .. } = &stop else {
+                panic!("{stop:?}");
+            };
+            let details = controller.stop_details(stop.clone()).expect("details");
+            assert_eq!(details.pc, Some(*pc));
+            assert_eq!(details.position.line, Some(QuestionMarks::line(marker)), "{details:?}");
+            let found = details.error.expect("the error");
+            assert_eq!(error.as_ref(), Some(&found.error.text));
+            let (index, position) = found.origin.expect("the program's frame");
+            assert_eq!(position, details.position);
+            // The frame that variables are then read from.
+            assert!(index > 0);
+            assert_eq!(controller.status().expect("status").selected_frame, index);
+            let selected = controller.selected_frame().expect("the frame");
+            let name = selected.symbol.expect("a symbol").to_string();
+            assert!(name.contains(&format!("app::{function}")), "{name}");
+        }
+        assert_eq!(continue_controlled(&controller), StopEvent::Exited { code: 0 });
+    });
+}
+
+#[test]
+fn a_controller_reads_a_recording_after_the_exit_and_records_the_next_run()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let (controller, _tag) = controlled(t, &program, "steps");
+        controller.set_error_catch(ErrorCatchMode::Record).expect("record errors");
+        for _ in 0..2 {
+            assert_eq!(controller.error_chains(0, MAX_ERROR_HITS).expect("chains"), (0, Vec::new()));
+            assert_eq!(continue_controlled(&controller), StopEvent::Exited { code: 0 });
+            let (total, chains) = controller.error_chains(0, MAX_ERROR_HITS).expect("chains");
+            let found: Vec<_> = chains.iter().map(shown).collect();
+            assert_eq!((total, found), (1, vec![expected(STEPS)]));
+            let status = controller.error_catch_status().expect("status");
+            assert_eq!((status.recorded, status.truncated, status.untrapped), (STEPS.len(), false, 0));
+            controller.relaunch().expect("relaunch");
+        }
+    });
+}
+
+/// Each program's errors are read before the next one runs, whether or not the run to the
+/// `exec` has a deadline.
+#[test]
+fn a_controller_reads_the_old_programs_recording_at_an_exec()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        for deadline in [false, true] {
+            let (controller, _tag) = controlled(t, &program, "replaced");
+            controller.set_error_catch(ErrorCatchMode::Record).expect("record errors");
+            let stop = if deadline {
+                let outcome = controller.run_until_stop_or_deadline(ResumeMode::Continue, TIMEOUT);
+                match outcome.expect("the run ends") {
+                    RunOutcome::Stopped(stop) => stop,
+                    other => panic!("{other:?}"),
+                }
+            } else {
+                continue_controlled(&controller)
+            };
+            assert!(matches!(stop, StopEvent::Exec { .. }), "{stop:?}");
+            let chains = |expected: &[Vec<(String, u32, String)>]| {
+                let (total, chains) = controller.error_chains(0, MAX_ERROR_HITS).expect("chains");
+                let found: Vec<_> = chains.iter().map(shown).collect();
+                assert_eq!((total, found.as_slice()), (expected.len(), expected));
+                controller.error_catch_status().expect("status")
+            };
+            let status = chains(&[expected(&[("read", "read", "app::Low(1)")])]);
+            assert_eq!((status.recorded, status.truncated, status.untrapped), (1, false, 0));
+            assert!(status.sites > 10, "the new program is covered: {status:?}");
+            assert_eq!(continue_controlled(&controller), StopEvent::Exited { code: 0 });
+            let status = chains(&[expected(STEPS)]);
+            assert_eq!(status.recorded, STEPS.len());
+        }
+    });
+}
+
+/// `std` is optimized in each of them, which does not count.
+#[test]
+fn a_program_says_whether_its_own_code_is_optimized()
+{
+    harness::run(|t| {
+        let cases = vec![
+            (QuestionMarks::build(t, &[]), Some(false)),
+            (QuestionMarks::build(t, &["-Cdebuginfo=line-tables-only"]), Some(false)),
+            (QuestionMarks::build(t, &["-Copt-level=1"]), Some(true)),
+            (
+                QuestionMarks::build(t, &["-Copt-level=s", "-Cdebuginfo=line-tables-only"]),
+                Some(true),
+            ),
+            (QuestionMarks::build(t, &["-Cdebuginfo=0"]), None),
+            (QuestionMarks::build_with_optimized_library(t, "3"), Some(true)),
+            (QuestionMarks::build_with_optimized_library(t, "0"), Some(false)),
+        ];
+        for (index, (program, expected)) in cases.into_iter().enumerate() {
+            let (controller, _tag) = controlled(t, &program, "steps");
+            let optimized = controller.is_own_code_optimized().expect("an answer");
+            assert_eq!(optimized, expected, "case {index}");
+        }
     });
 }

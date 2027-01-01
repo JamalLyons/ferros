@@ -54,7 +54,7 @@
 //!   (set a breakpoint and continue instead), nor do the requests that answer once they are
 //!   done, such as launching, attaching and killing.
 //! - **Breakpoint edits while running**: adding, removing, enabling or disabling a
-//!   breakpoint interrupts a running continue, applies the change and resumes;
+//!   breakpoint, or what is done at a panic or an error, interrupts a running continue, applies the change and resumes;
 //!   [`Request::EditBreakpoints`] applies several under one interrupt. That
 //!   internal stop and its resume are not published. A real stop or exit that arrives
 //!   instead is published, and the program is not resumed. An interrupt already
@@ -62,6 +62,10 @@
 //!   step does not interrupt: it is applied when that step's stop arrives, before the
 //!   stop is published. Queued edits are applied only as a contiguous run at the front
 //!   of the queue, so a later edit is not served ahead of an earlier request.
+//! - **Errors passed up with `?`**: [`Requester::set_error_catch`] stops at each one or records
+//!   it, and is applied as a breakpoint edit is. A recording is the session's;
+//!   [`Requester::error_chains`] copies a page of it, in any state. It outlives the program,
+//!   until the next one runs or is launched.
 //! - **Notices**: warnings that go with a message instead of failing it ([`Notice`]): about
 //!   the process ([`Requester::process_notices`]), a stop ([`StopDetails::notices`]) or a
 //!   frame's variables ([`Requester::frame_notices`]).
@@ -211,6 +215,10 @@
 //!   `LogpointReport`, `LogSeries`, `LogRun`, `LogSample`, `MAX_COLLECT_DISTINCT`,
 //!   `MAX_COLLECT_RUNS`, `MAX_COLLECT_SAMPLES`, `ResolvedLocation`, `ValueCondition`,
 //!   `CompareOp`, `LogMessage`.
+//! - Errors passed up with `?` ([`Request::SetErrorCatch`], [`Request::ErrorChains`],
+//!   [`StopDetails::error`]): `ErrorCatchMode`, `ErrorCatchStatus`, `ErrorPropagation`, `ErrorChain`,
+//!   `ErrorChainFrame`, `ErrorLocal`, `FrameKey`, `FrameScopeId`, `MAX_ERROR_SITES`, `MAX_ERROR_HITS`,
+//!   `MAX_ERROR_CHAIN_FRAMES`, `MAX_ERROR_LOCALS`.
 //! - Frames, registers and memory: `StackFrame`, `StackTrace`, `FrameId`, `FrameKind`, `FrameOrigin`,
 //!   `FrameRegisters`, `Registers`, `Architecture`, `Address`, `MemoryPermissions`,
 //!   `MemoryRegion`, `MemoryRegionId`.
@@ -285,15 +293,17 @@ pub use ferros_core::values::{Query, QueryValue};
 pub use ferros_core::{
     Address, Architecture, AsyncFrame, AsyncFrameVariables, AsyncTask, AsyncTaskState, AsyncTasks, BackendError,
     BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, CheckStatus, ChildKind, CompareOp, CoroutineState,
-    DebuggerError, DetachMode, DiagnosticReport, DisassembledInstruction, Environment, FaultCause, FaultKind, FerrosInfo,
-    FormatOptions, FormattedValue, FrameId, FrameKind, FrameOrigin, FrameRegisters, FunctionSymbol, HitCondition, ImageRole,
-    LaunchSpec, LoadedImage, LogCollect, LogMessage, LogRun, LogSample, LogSeries, LogicalBreakpoint, LogicalBreakpointId,
-    LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS, MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY, MAX_PAGE,
-    MemoryPermissions, MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, Path, PathError, ProcessGroup, ProcessId,
-    ProcessOwnership, REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation, Result, Session,
-    SessionState, SourceFile, SourceLocation, SourceMap, SourceMapFinder, SourcePosition, SourcePrefix, StackFrame,
-    StackTrace, StdioSpec, StepFilter, StopEvent, SymbolFrame, Symbolication, SystemInfo, TargetInfo, TaskFuture, ThreadId,
-    ToolsInfo, ValueChildren, ValueCondition, ValueHandle, ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
+    DebuggerError, DetachMode, DiagnosticReport, DisassembledInstruction, Environment, ErrorCatchMode, ErrorCatchStatus,
+    ErrorChain, ErrorChainFrame, ErrorLocal, ErrorPropagation, FaultCause, FaultKind, FerrosInfo, FormatOptions,
+    FormattedValue, FrameId, FrameKey, FrameKind, FrameOrigin, FrameRegisters, FrameScopeId, FunctionSymbol, HitCondition,
+    ImageRole, LaunchSpec, LoadedImage, LogCollect, LogMessage, LogRun, LogSample, LogSeries, LogicalBreakpoint,
+    LogicalBreakpointId, LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS, MAX_COLLECT_SAMPLES,
+    MAX_DISASSEMBLY, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, MAX_ERROR_LOCALS, MAX_ERROR_SITES, MAX_PAGE, MemoryPermissions,
+    MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, Path, PathError, ProcessGroup, ProcessId, ProcessOwnership,
+    REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation, Result, Session, SessionState, SourceFile,
+    SourceLocation, SourceMap, SourceMapFinder, SourcePosition, SourcePrefix, StackFrame, StackTrace, StdioSpec, StepFilter,
+    StopEvent, SymbolFrame, Symbolication, SystemInfo, TargetInfo, TaskFuture, ThreadId, ToolsInfo, ValueChildren,
+    ValueCondition, ValueHandle, ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

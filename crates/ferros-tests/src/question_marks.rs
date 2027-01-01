@@ -94,6 +94,17 @@ fn steps()
     println!("{} {after}", result.is_err()); // BREAK: print
 }
 
+/// Passes an error up and becomes this program anew, with `steps`.
+fn replace_program()
+{
+    use std::os::unix::process::CommandExt;
+
+    let _ = black_box(read(1));
+    let program = std::env::current_exe().expect("the program's path");
+    let error = std::process::Command::new(program).arg("steps").args(std::env::args().skip(2)).exec();
+    panic!("{error}");
+}
+
 // ---- What must not be taken for an error ----
 
 macro_rules! fine {
@@ -780,6 +791,7 @@ fn main()
     let mode = std::env::args().nth(1).unwrap_or_default();
     match mode.as_str() {
         "steps" => steps(),
+        "replaced" => replace_program(),
         "fine" => fine(),
         "async" => println!("{:?}", run(serve(4)).is_err()),
         "apart" => apart(),

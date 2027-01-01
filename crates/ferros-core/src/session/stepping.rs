@@ -199,10 +199,7 @@ impl Session
         self.arrivals.resumed(request, over);
         self.carried_signals
             .retain(|(thread, _)| request.action_for(*thread) == ThreadAction::Suspend);
-        self.state = SessionState::Running;
-        self.last_stop = None;
-        self.reset_selected_frame();
-        self.invalidate_stack_cache();
+        self.leave_stop();
         Ok(())
     }
 
@@ -610,11 +607,18 @@ impl Session
 
     pub(super) fn enter_running(&mut self) -> Result<()>
     {
+        self.leave_stop();
+        Ok(())
+    }
+
+    /// The program runs: nothing of the last stop holds any more.
+    fn leave_stop(&mut self)
+    {
         self.state = SessionState::Running;
         self.last_stop = None;
+        self.error_returns.forget_replaced();
         self.reset_selected_frame();
         self.invalidate_stack_cache();
-        Ok(())
     }
 
     /// An event still queued from the last stop, taken without blocking, for `resume`

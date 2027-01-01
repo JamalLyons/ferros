@@ -9,8 +9,8 @@
 use ferros_core::backend::{StopEvent, WatchAccess};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{
-    BreakpointHit, BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, NoVariableInfo, Session,
-    SourcePosition, Watchpoint, WatchpointHit,
+    BreakpointHit, BreakpointLocation, ErrorPropagation, HitCondition, LogicalBreakpoint, LogicalBreakpointId,
+    NoVariableInfo, Session, SourcePosition, Watchpoint, WatchpointHit,
 };
 use ferros_core::types::{Address, FrameOrigin, StackFrame, ThreadId};
 use ferros_core::values::{
@@ -18,7 +18,7 @@ use ferros_core::values::{
     ValueLocation, ValueNode, Variable, VariableKind,
 };
 
-use crate::Notice;
+use crate::{Notice, Response};
 
 /// Where a [`RenderedValue`] lives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,7 +180,7 @@ pub struct StopDetails
 {
     /// For a breakpoint stop, the logical breakpoint hit at the stop's pc.
     pub breakpoint: Option<BreakpointHit>,
-    /// For a single-step or fault stop, the stopped thread's pc, when its registers can
+    /// For a single-step, fault, panic or error stop, the stopped thread's pc, when its registers can
     /// be read.
     pub pc: Option<Address>,
     /// For a breakpoint, single-step or watchpoint stop, the function and source line of
@@ -188,6 +188,9 @@ pub struct StopDetails
     pub position: SourcePosition,
     /// For a watchpoint stop, the watchpoint and the value before and after the access.
     pub watchpoint: Option<WatchpointHit>,
+    /// For a [`StopEvent::ErrorPropagated`] stop, the error with its type, or why its value is
+    /// not available, and the program's frame it is from.
+    pub error: Option<ErrorPropagation>,
     /// The session's stop generation when these details were read.
     pub stop_generation: Option<u64>,
     /// Warnings about this stop; empty when there is nothing to say.
@@ -490,6 +493,10 @@ pub(super) fn evaluate_node(
 /// (#586). Best effort: a stop with no function, or an unwind that fails, leaves frame `0`.
 pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
 {
+    // The session has selected the frame the error is from.
+    if matches!(event, StopEvent::ErrorPropagated { .. }) {
+        return;
+    }
     if let StopEvent::Panic { thread, .. } = event {
         match session.panic_origin(*thread) {
             Ok(Some((index, _))) => {
@@ -525,6 +532,17 @@ pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
     }
 }
 
+/// Answer [`Request::ErrorChains`](super::Request::ErrorChains). Only the page is copied: a
+/// chain can have dozens of variables, and the worker waits for the program meanwhile.
+pub(super) fn error_chains(session: &Session, start: usize, count: usize) -> Response
+{
+    let chains = session.error_chains();
+    Response::ErrorChains {
+        total: chains.len(),
+        chains: chains.iter().skip(start).take(count).cloned().collect(),
+    }
+}
+
 /// What the session knows about `event`.
 pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> (StopDetails, Option<Address>)
 {
@@ -555,6 +573,22 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> (StopDet
             StopDetails {
                 pc: Some(*pc),
                 position,
+                ..StopDetails::default()
+            }
+        }
+        StopEvent::ErrorPropagated { thread, pc, .. } => {
+            let error = session
+                .error_propagation()
+                .filter(|_| session.last_stop() == Some(event))
+                .cloned();
+            let origin = error.as_ref().and_then(|error| error.origin.clone());
+            if let Some((index, _)) = &origin {
+                frame_pc = pc_of_frame(session, *thread, *index);
+            }
+            StopDetails {
+                pc: Some(*pc),
+                position: origin.map_or_else(SourcePosition::default, |(_, position)| position),
+                error,
                 ..StopDetails::default()
             }
         }

@@ -635,6 +635,18 @@ impl BinaryImage
         (optimized || marks).then_some(optimized)
     }
 
+    /// Whether a Rust crate of the program itself in this image was compiled with optimization,
+    /// if the debug information tells ([`FrameIndex::says_own_code_optimized`]).
+    pub(crate) fn is_own_code_optimized(&self) -> Option<bool>
+    {
+        let sections = self.debug.as_ref().ok()?;
+        let dwarf = self.dwarf().ok()?;
+        let optimized = self.frame_index(dwarf).ok()?.says_own_code_optimized(dwarf)?;
+        // A crate that is left out could be optimized.
+        let knows_all = sections.marks_optimized && sections.incomplete.is_none();
+        (optimized || knows_all).then_some(optimized)
+    }
+
     fn frame_index(&self, dwarf: &OwnedDwarf) -> std::result::Result<&FrameIndex, &gimli::Error>
     {
         self.frame_index.get_or_init(|| FrameIndex::build(dwarf)).as_ref()
@@ -880,6 +892,94 @@ mod tests
         assert!(lost.contains("split-debuginfo") && lost.contains("cranelift"), "{lost}");
         assert!(!lost.contains("debug = 2"), "{lost}");
         assert!(missing(true, Some("the files are gone")).ends_with("is missing debug information: the files are gone"));
+    }
+
+    /// A DWARF 4 compile unit without code: its name, directory and producer, and what it notes
+    /// about optimization. Its abbreviations are at `table`.
+    fn unit(name: &str, directory: &str, producer: &str, optimized: Option<bool>, table: u8) -> Vec<u8>
+    {
+        let mut unit = vec![4, 0, table, 0, 0, 0, 8, if optimized.is_some() { 1 } else { 2 }];
+        for text in [name, directory, producer] {
+            unit.extend_from_slice(text.as_bytes());
+            unit.push(0);
+        }
+        unit.extend(optimized.map(u8::from));
+        let length = u32::try_from(unit.len()).expect("a short unit");
+        [length.to_le_bytes().as_slice(), &unit].concat()
+    }
+
+    fn is_own_code_optimized(units: &[Vec<u8>], marks_optimized: bool, incomplete: bool) -> Option<bool>
+    {
+        // DW_AT_name, DW_AT_comp_dir and DW_AT_producer (string), and in the first of the two
+        // DW_AT_APPLE_optimized (flag).
+        let abbrev = b"\x01\x11\x00\x03\x08\x1b\x08\x25\x08\xe1\x7f\x0c\x00\x00\
+                       \x02\x11\x00\x03\x08\x1b\x08\x25\x08\x00\x00\x00";
+        let sections = [
+            (DwarfSection::DebugInfo, units.concat()),
+            (DwarfSection::DebugAbbrev, abbrev.to_vec()),
+        ];
+        let debug = DebugSections {
+            dwarf: sections.into_iter().map(|(id, data)| (id, Arc::from(data))).collect(),
+            marks_optimized,
+            incomplete: incomplete.then(|| "a file is gone".to_owned()),
+            ..DebugSections::default()
+        };
+        let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
+        image.is_own_code_optimized()
+    }
+
+    /// Issue #1531: `std` and its dependencies are optimized in every program, and others can be.
+    #[test]
+    fn only_the_programs_own_crates_make_it_optimized()
+    {
+        const RUSTC: &str = "clang LLVM (rustc version 1.100.0)";
+        const STD: &str = "/rustc/0ef1bc38";
+        const DEPENDENCY: &str = "/home/me/.cargo/registry/src/index.crates.io-1/dep-1.0.0";
+        let own = |optimized| unit("src/main.rs/@/app.0123-cgu.0", "/work/app", RUSTC, optimized, 0);
+        let other = |name: &str, directory| unit(name, directory, RUSTC, Some(true), 0);
+        let answer = |units: &[Vec<u8>]| is_own_code_optimized(units, true, false);
+
+        assert_eq!(answer(&[own(Some(true))]), Some(true));
+        assert_eq!(answer(&[own(None)]), Some(false));
+        assert_eq!(answer(&[own(None), own(Some(false))]), Some(false));
+        assert_eq!(answer(&[own(None), other("src/lib.rs/@/0123", "/work/lib")]), Some(true));
+        let not_own = [
+            other("library/std/src/lib.rs/@/std.0123-cgu.0", STD),
+            other("/rust/deps/hashbrown-0.16.0/src/lib.rs/@/hashbrown.0123-cgu.0", STD),
+            other("src/lib.rs/@/dep.0123-cgu.0", DEPENDENCY),
+            other(&format!("{DEPENDENCY}/src/lib.rs/@/0123"), "/work/app"),
+            // As Cargo's `trim-paths` names it.
+            other(
+                "/cargo/registry/src/index.crates.io-1/dep-1.0.0/src/lib.rs/@/0123",
+                "/work/app",
+            ),
+            other("native.c", "/work/app"),
+        ];
+        for library in not_own {
+            assert_eq!(answer(std::slice::from_ref(&library)), None);
+            assert_eq!(answer(&[own(None), library]), Some(false));
+        }
+    }
+
+    #[test]
+    fn whether_a_program_is_optimized_is_not_known_when_a_part_does_not_tell()
+    {
+        let of = |producer, optimized, table| unit("src/main.rs/@/app.0123-cgu.0", "/work/app", producer, optimized, table);
+        let (plain, optimized) = (of("rustc", None, 0), of("rustc", Some(true), 0));
+        let cranelift = of("rustc version 1.100.0 with cranelift 0.138.0", None, 0);
+        let unreadable = of("rustc", None, 200);
+        for missing in [cranelift, unreadable] {
+            assert_eq!(is_own_code_optimized(&[plain.clone(), missing.clone()], true, false), None);
+            assert_eq!(is_own_code_optimized(&[missing, optimized.clone()], true, false), Some(true));
+        }
+        for (marks, incomplete) in [(false, false), (true, true), (false, true)] {
+            assert_eq!(is_own_code_optimized(std::slice::from_ref(&plain), marks, incomplete), None);
+            assert_eq!(
+                is_own_code_optimized(std::slice::from_ref(&optimized), marks, incomplete),
+                Some(true)
+            );
+        }
+        assert_eq!(is_own_code_optimized(&[], true, false), None);
     }
 
     /// Names the function at `FILE_BASE + 0x1000`, and counts how often it is asked.

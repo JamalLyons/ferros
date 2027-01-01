@@ -15,19 +15,19 @@ use ferros_core::{
 
 use crate::backend_mock::helpers::THREAD;
 
-const BASE: u64 = 0x1_0000_0000;
-const LIBRARY: u64 = 0x2_0000_0000;
-const CODE: u64 = 0x1000;
-const NOP: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
+pub(super) const BASE: u64 = 0x1_0000_0000;
+pub(super) const LIBRARY: u64 = 0x2_0000_0000;
+pub(super) const CODE: u64 = 0x1000;
+pub(super) const NOP: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
 /// `<Result<u64, u32> as FromResidual<Result<!, u32>>>::from_residual` in `core`.
-const RESULT: &str =
+pub(super) const RESULT: &str =
     "_RNvXsp_NtCsjSAAZcmtVt9_4core6resultINtB5_6ResultymEINtNtNtB7_3ops9try_trait12FromResidualIBy_zmEE13from_residualB7_";
 /// The same of an `Option`.
 const OPTION: &str =
     "_RNvXsK_NtCsjSAAZcmtVt9_4core6optionINtB5_6OptionmEINtNtNtB7_3ops9try_trait12FromResidualIBy_zEE13from_residualB7_";
 
 /// A file of `places` functions of four bytes each, called `name`, and how it is mapped.
-struct Image
+pub(super) struct Image
 {
     path: PathBuf,
     base: u64,
@@ -36,7 +36,7 @@ struct Image
 
 impl Image
 {
-    fn new(base: u64, name: &str, places: usize) -> Self
+    pub(super) fn new(base: u64, name: &str, places: usize) -> Self
     {
         let (mut file, path) = ferros_tests::scratch::create_file("ferros-mock-errors", "");
         // DWARF 4: a compile unit with children, then subprograms with an inline linkage name,
@@ -63,7 +63,7 @@ impl Image
         Self { path, base, size }
     }
 
-    fn loaded(&self) -> LoadedImage
+    pub(super) fn loaded(&self) -> LoadedImage
     {
         LoadedImage {
             path: self.path.clone(),
@@ -77,7 +77,7 @@ impl Image
         }
     }
 
-    fn map(&self, mock: MockBackend) -> MockBackend
+    pub(super) fn map(&self, mock: MockBackend) -> MockBackend
     {
         let mut bytes = MockObjectImage::new(0..1, 0, 0)
             .with_mapping(self.base, self.size)
@@ -97,13 +97,13 @@ impl Drop for Image
     }
 }
 
-fn place(base: u64, index: u64) -> Address
+pub(super) fn place(base: u64, index: u64) -> Address
 {
     Address::new(base + CODE + index * 4)
 }
 
 /// A process of `program`, stopped after its last place.
-fn process(program: &Image) -> (MockBackend, Session)
+pub(super) fn process(program: &Image) -> (MockBackend, Session)
 {
     let mut registers = arm64_registers();
     registers.pc = Address::new(program.base + program.size - 0x100);
@@ -119,14 +119,14 @@ fn launch(session: &mut Session)
     session.launch(&LaunchSpec::new("/mock/prog")).expect("launch");
 }
 
-fn is_trapped(mock: &MockBackend, address: Address) -> bool
+pub(super) fn is_trapped(mock: &MockBackend, address: Address) -> bool
 {
     let bytes = mock.peek_memory(address, 4).expect("code");
     assert!(bytes == NOP || bytes == arch::Arm64::TRAP_INSTRUCTION, "{bytes:x?}");
     bytes != NOP
 }
 
-fn hit(address: Address) -> MockStop
+pub(super) fn hit(address: Address) -> MockStop
 {
     MockStop::new(StopEvent::Breakpoint {
         thread: THREAD,
@@ -177,7 +177,11 @@ fn an_image_with_too_many_places_has_none_trapped_and_says_so()
     assert!(!is_trapped(&mock, place(BASE, 0)) && is_trapped(&mock, place(LIBRARY, 0)));
     session.set_error_catch(ErrorCatchMode::Off).expect("off");
     let status = session.error_catch_status();
-    assert_eq!((status.sites, status.untrapped), (0, 0));
+    assert_eq!(
+        (status.sites, status.untrapped),
+        (0, MAX_ERROR_SITES + 1),
+        "kept with the recording"
+    );
 }
 
 #[test]

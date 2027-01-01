@@ -136,8 +136,10 @@ pub(crate) fn normalize_path(path: &str) -> String
 /// file Cargo unpacked from a registry or git source (`.cargo/registry/`, `.cargo/git/`
 /// under any directory, or the remapped `/cargo/registry/`, `/cargo/git/` and
 /// `/cargo/deps/`), the standard library's (`/rustc/<hash>/` or a `rustlib/src/rust/`
-/// checkout). A short `file:line` suffix prefers the program's own files over these
-/// (issue #772). A `CARGO_HOME` with another name is not recognized.
+/// checkout). In a `CARGO_HOME` of another name they are known by the hash that Cargo ends the
+/// name of an index or a repository with: `registry/src/<index>-<hash>/` and
+/// `git/checkouts/<name>-<hash>/`. A short `file:line` suffix prefers the program's own files
+/// over these (issue #772).
 pub(crate) fn is_dependency_source(path: &str) -> bool
 {
     let parts = components(path);
@@ -147,7 +149,17 @@ pub(crate) fn is_dependency_source(path: &str) -> bool
         || parts
             .windows(2)
             .any(|pair| pair[0] == ".cargo" && matches!(pair[1], "registry" | "git"))
-        || parts.windows(3).any(|triple| triple == ["rustlib", "src", "rust"])
+        || parts.windows(3).any(|triple| {
+            triple == ["rustlib", "src", "rust"]
+                || (matches!(triple[..2], ["registry", "src"] | ["git", "checkouts"]) && ends_with_cargo_hash(triple[2]))
+        })
+}
+
+/// Whether `name` ends with `-` and a hash as Cargo writes it: 16 lower-case hexadecimal digits.
+fn ends_with_cargo_hash(name: &str) -> bool
+{
+    let hash = name.rsplit_once('-').map(|(_, hash)| hash);
+    hash.is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 /// Whether a normalized source path is one a build recorded without its directory, as Cargo's
@@ -269,6 +281,8 @@ mod tests
             "/home/ci/.cargo/git/checkouts/x-1/src/lib.rs",
             "/cargo/registry/src/index.crates.io-1/serde-1.0.0/src/lib.rs",
             "/cargo/deps/hashbrown-0.17.1/src/lib.rs",
+            "/opt/rust/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.0/src/lib.rs",
+            "/opt/rust/git/checkouts/serde-0123456789abcdef/1a2b3c4/src/lib.rs",
             "/rustc/0123abc/library/std/src/lib.rs",
             "/Users/me/.rustup/toolchains/stable/lib/rustlib/src/rust/library/core/src/lib.rs",
         ] {
@@ -279,6 +293,10 @@ mod tests
             "/Users/me/cargo/src/lib.rs",
             "src/lib.rs",
             "/w/registry/src/lib.rs",
+            "/w/registry/src/index-client/lib.rs",
+            "/w/registry/src/index-0123456789ABCDEF/lib.rs",
+            "/w/git/checkouts/lib-0123456789abcde/lib.rs",
+            "/w/src/checkouts/lib-0123456789abcdef/lib.rs",
             "/work/rustc/src/lib.rs",
         ] {
             assert!(!is_dependency_source(path), "{path}");

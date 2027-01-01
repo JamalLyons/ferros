@@ -892,6 +892,7 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::error_catch(&self) -> ferros_core::ErrorCatchMode
 pub fn ferros_core::session::Session::error_catch_status(&self) -> ferros_core::ErrorCatchStatus
 pub fn ferros_core::session::Session::error_propagation(&self) -> core::option::Option<&ferros_core::ErrorPropagation>
+pub fn ferros_core::session::Session::is_own_code_optimized(&mut self) -> ferros_core::error::Result<core::option::Option<bool>>
 pub fn ferros_core::session::Session::set_error_catch(&mut self, ferros_core::ErrorCatchMode) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::error_chains(&self) -> &[ferros_core::ErrorChain]
@@ -2498,6 +2499,7 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::error_catch(&self) -> ferros_core::ErrorCatchMode
 pub fn ferros_core::session::Session::error_catch_status(&self) -> ferros_core::ErrorCatchStatus
 pub fn ferros_core::session::Session::error_propagation(&self) -> core::option::Option<&ferros_core::ErrorPropagation>
+pub fn ferros_core::session::Session::is_own_code_optimized(&mut self) -> ferros_core::error::Result<core::option::Option<bool>>
 pub fn ferros_core::session::Session::set_error_catch(&mut self, ferros_core::ErrorCatchMode) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::error_chains(&self) -> &[ferros_core::ErrorChain]

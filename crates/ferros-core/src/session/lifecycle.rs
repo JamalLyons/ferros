@@ -247,10 +247,7 @@ impl Session
         self.late_steps.command_started();
         let started = self.continue_after_drain(&request, signal_policy);
         self.deferred = self.or_replaced(started)?;
-        self.state = SessionState::Running;
-        self.last_stop = None;
-        self.reset_selected_frame();
-        self.invalidate_stack_cache();
+        self.enter_running()?;
         let driven = self.drive_step_overs();
         self.defer_replaced(driven)
     }

@@ -162,7 +162,7 @@ On `"outcome": "passed"`, optional empty fields (`stop`, `error_chain`, `threads
 ### 2. `ferros-controller`
 
 - **Deadline-bounded execution** (built, #1530): `Controller::run_until_stop_or_deadline(mode, timeout)` returns a `RunOutcome`: `Stopped`, `Exited`, `TimedOut` (the deadline's own interrupt stopped the program) or `TimedOutRunning` (it could not be stopped). `Requester::resume_with_deadline(mode, timeout)` is the same without waiting: the run's other events (output, logpoints) can then be read, and a timeout is the event `ControllerEvent::TimedOut`. An interrupt a caller asked for stays `Stopped`. Details: [Interface Layer Design](interface-layer.md), "Deadlines".
-- **Error-chain retrieval:** Expose typed controller requests to configure `catch err` mode (`off | stop | record`) and read the recorded per-thread error chains after a stop or exit.
+- **Error-chain retrieval** (built, #1531): `Requester::set_error_catch` sets the mode in any state, `error_chains(start, count)` copies a page of the recorded chains and `error_catch_status` has the limits that were reached, after any stop, timeout or exit. `StopDetails::error` is the error of a stop. `is_own_code_optimized` says whether the program's own crates were optimized (`None`: cannot be told), for the notice that a `?` may be missing; ask it while the program is stopped, such as at its entry. Details: [Interface Layer Design](interface-layer.md), "Errors passed up with `?`".
 
 ### 3. `ferros-protocol`
 

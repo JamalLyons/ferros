@@ -260,17 +260,17 @@ fn passed_signals_and_recorded_errors_do_not_hold_off_the_deadline()
 
         let hang = Hang::launch(t, "errors");
         hang.controller
-            .with_session(|session| session.set_error_catch(ErrorCatchMode::Record))
-            .expect("controller alive")
+            .set_error_catch(ErrorCatchMode::Record)
             .expect("record errors");
-        let recorded = || {
-            hang.controller
-                .with_session(|session| session.error_chains().len())
-                .expect("controller alive")
-        };
+        let recorded = || hang.controller.error_catch_status().expect("status").recorded;
         while recorded() == 0 {
             hang.time_out();
         }
+        // Each round's error is one of its own, read while the program is stopped at a deadline.
+        let (total, chains) = hang.controller.error_chains(0, 1).expect("chains");
+        assert!(total > 0);
+        let line = hang.fixture.marker_line("passes_on");
+        assert_eq!(chains[0].frames[0].position.line, Some(line), "{chains:#?}");
         assert_ends_and_runs_again(&hang);
     });
 }

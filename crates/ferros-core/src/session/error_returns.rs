@@ -22,7 +22,11 @@
 //! An optimized build can also let several `?` of a function share their end, so that one error
 //! comes to two places. The second is passed over when the code leads from the first to it
 //! without a choice (`error_paths`). Otherwise it counts as another error, mostly without a
-//! line and a value.
+//! line and a value (issue #1573).
+//!
+//! The debug information of an optimized build can name a place on the stack for an error that
+//! the compiler did not store there, or not all of it. What is there reads as an error with wrong
+//! values. So an error that has one such place for the whole `?` is not shown (issue #1571).
 //!
 //! # Whose errors
 //!
@@ -56,8 +60,9 @@ use crate::breakpoints::BreakpointKind;
 use crate::error::Result;
 use crate::symbols::functions::{find_top, group_end};
 use crate::types::origin::normalize_path;
-use crate::types::{Address, BuildIdentity, FrameOrigin, FrameRegisters, StackFrame, SymbolName, ThreadId};
+use crate::types::{Address, BuildIdentity, FrameKind, FrameOrigin, FrameRegisters, StackFrame, SymbolName, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue};
+use crate::values::scope::has_one_place_in_memory;
 use crate::values::{Path, Variable};
 
 /// The function `?` calls to pass an error up.
@@ -687,7 +692,16 @@ impl Session
         let error = match user {
             // Nothing is made of it.
             UserFrame::None => FormattedValue::unavailable(None, "not read"),
-            _ => self.passed_error(thread, function, types.as_ref().map(|(from, _)| from.clone())),
+            _ => {
+                let type_name = types.as_ref().map(|(from, _)| from.clone());
+                let frame = trace.frames().get(function);
+                let pc = trace.lookup_address(function);
+                if frame.zip(pc).is_some_and(|(frame, pc)| self.can_be_stale(pc, frame.kind)) {
+                    FormattedValue::unavailable(type_name, "optimized: the compiler may not have stored it")
+                } else {
+                    self.passed_error(thread, function, type_name)
+                }
+            }
         };
         Ok(Hit {
             error,
@@ -695,6 +709,19 @@ impl Session
             stack,
             user,
             is_optimized: trace.frames().get(function).is_some_and(StackFrame::is_inlined),
+        })
+    }
+
+    /// Whether the argument of the frame of `kind` at `pc` can read as what was in its place before.
+    /// The compiler can leave out a store and keep the value in a register, and still name the
+    /// place on the stack (issue #1571).
+    fn can_be_stale(&self, pc: Address, kind: FrameKind) -> bool
+    {
+        let image = self.symbols.image_for_address(pc);
+        image.is_some_and(|image| {
+            let Some(pc) = image.file_address(pc) else { return false };
+            let frames = image.dwarf_frames(pc).ok().flatten();
+            image.is_optimized(pc) != Some(false) && frames.is_some_and(|frames| has_one_place_in_memory(&frames, kind))
         })
     }
 

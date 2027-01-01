@@ -484,6 +484,29 @@ fn an_optimized_function_in_between_is_not_trusted()
     }
 }
 
+/// The compiler did not store all of the error where the debug information says it is, so it
+/// would read as an error the program does not have.
+#[test]
+fn an_error_that_may_not_be_stored_is_not_shown()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build_with_stale_slot(t);
+        let d = record(t, &program, "");
+        let errors: Vec<_> = d
+            .error_chains()
+            .iter()
+            .flat_map(|chain| &chain.frames)
+            .map(|frame| &frame.error)
+            .collect();
+        assert_eq!(d.error_chains().len(), d.error_catch_status().recorded);
+        assert_ne!(d.error_catch_status().recorded, 0);
+        for error in errors {
+            assert!(!error.is_available() || error.text.contains("at: 200"), "{}", error.text);
+            assert_eq!(error.type_name.as_deref(), Some("app::Fail"));
+        }
+    });
+}
+
 #[test]
 fn errors_without_a_size_stay_in_one_chain()
 {

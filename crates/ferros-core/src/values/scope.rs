@@ -192,6 +192,37 @@ pub(crate) fn first_parameter_type(frames: &DwarfFrames<'_>) -> Option<DieOffset
     None
 }
 
+/// Whether the debug information gives the first argument of the frame of `kind` one place in
+/// memory for all of its code, and not one for each part of it. An optimized build can do that
+/// for a variable it no longer stores there, or not all of it.
+pub(crate) fn has_one_place_in_memory(frames: &DwarfFrames<'_>, kind: FrameKind) -> bool
+{
+    let unit = frames.unit;
+    let place = || {
+        let mut tree = unit.entries_tree(Some(frames.scope(kind)?)).ok()?;
+        let mut children = tree.root().ok()?.children();
+        while let Some(child) = children.next().ok()? {
+            if child.entry().tag() == gimli::DW_TAG_formal_parameter {
+                let location = child.entry().attr_value(gimli::DW_AT_location).ok()??;
+                return location.exprloc_value();
+            }
+        }
+        None
+    };
+    let Some(place) = place() else { return false };
+    let mut operations = place.operations(unit.encoding());
+    let mut is_address = false;
+    while let Ok(Some(operation)) = operations.next() {
+        match operation {
+            gimli::Operation::FrameOffset { .. } | gimli::Operation::RegisterOffset { .. } => is_address = true,
+            // A value that was computed, and not where one is.
+            gimli::Operation::StackValue => return false,
+            _ => {}
+        }
+    }
+    is_address
+}
+
 fn type_offset(unit: Unit<'_>, entry: &Entry<'_, '_>) -> Option<DieOffset>
 {
     let found = inherited_attribute(unit, entry, gimli::DW_AT_type, &|unit, attr| {

@@ -162,7 +162,7 @@ impl Serve
                 Ok(watchpoints) => vec![Update::Watchpoints(watchpoints)],
                 Err(error) => vec![Update::Message(format!("cannot read watchpoints: {error}"))],
             },
-            "catch" if !args.is_empty() => match self.debugger.controller.break_on_panic() {
+            "catch" if args.starts_with("panic") => match self.debugger.controller.break_on_panic() {
                 Ok(enabled) => vec![Update::BreakOnPanic(enabled)],
                 Err(error) => vec![Update::Message(format!("cannot read catch panic: {error}"))],
             },

@@ -616,7 +616,7 @@ impl Session
     {
         self.state = SessionState::Running;
         self.last_stop = None;
-        self.error_returns.forget_replaced();
+        self.error_returns.note_run();
         self.reset_selected_frame();
         self.invalidate_stack_cache();
     }

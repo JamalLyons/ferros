@@ -57,7 +57,7 @@ use super::{FrameScopeId, Session, SessionState, SourcePosition};
 use super::{MAX_ERROR_HITS, error_chains::ErrorChain};
 use crate::backend::StopEvent;
 use crate::breakpoints::BreakpointKind;
-use crate::error::Result;
+use crate::error::{DebuggerError, Result};
 use crate::symbols::functions::{find_top, group_end};
 use crate::types::origin::normalize_path;
 use crate::types::{Address, BuildIdentity, FrameKind, FrameOrigin, FrameRegisters, StackFrame, SymbolName, ThreadId};
@@ -91,6 +91,51 @@ pub enum ErrorCatchMode
     Record,
 }
 
+/// Whether the errors of a program are being recorded, or were.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum ErrorRecording
+{
+    /// [`ErrorCatchMode::Record`] was not set in this run of the program.
+    #[default]
+    Never,
+    /// It was set, and the program has not run since.
+    NotRun,
+    /// The program ran while it was set. It may have ended since, and the mode may have changed.
+    Ran,
+}
+
+/// What a program's debug information tells about its own code, for errors that are not seen
+/// ([`Session::is_own_code_optimized`] has what counts as its own).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum OwnCode
+{
+    /// There is none for it, as in a release build that does not ask for any. No `?` in it is
+    /// seen, also when there are traps in `std`.
+    NoDebugInfo,
+    /// None of it was compiled with optimization, as far as it has debug information.
+    Unoptimized,
+    /// At least a part was compiled with optimization, where the compiler may have removed a `?`.
+    Optimized,
+    /// It cannot be told whether it was optimized.
+    Unknown,
+}
+
+impl OwnCode
+{
+    /// As [`Session::is_own_code_optimized`] answers.
+    #[must_use]
+    pub const fn is_optimized(self) -> Option<bool>
+    {
+        match self {
+            Self::Optimized => Some(true),
+            Self::Unoptimized => Some(false),
+            Self::NoDebugInfo | Self::Unknown => None,
+        }
+    }
+}
+
 /// How far [`Session::set_error_catch`] reaches in the current process, and whether it still
 /// does. A count of places and never the list, which can have thousands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -113,6 +158,11 @@ pub struct ErrorCatchStatus
     /// later error is in it. That can be so with fewer than [`MAX_ERROR_HITS`] of them, after
     /// many errors inside libraries or one that could not be read.
     pub truncated: bool,
+    /// Whether there is a recording, which tells an empty one from none.
+    pub recording: ErrorRecording,
+    /// What is known about the program's own code; `None` until there was a process with
+    /// [`mode`](Self::mode) on. Kept once the program has ended.
+    pub own_code: Option<OwnCode>,
 }
 
 /// The error of a [`StopEvent::ErrorPropagated`] stop.
@@ -220,6 +270,9 @@ impl ErrorReturns
     {
         self.untrapped = 0;
         self.record = ErrorRecord::default();
+        if self.mode == ErrorCatchMode::Record {
+            self.record.recording = ErrorRecording::NotRun;
+        }
         self.replaced = None;
     }
 
@@ -233,9 +286,12 @@ impl ErrorReturns
     }
 
     /// The program runs.
-    pub(super) fn forget_replaced(&mut self)
+    pub(super) fn note_run(&mut self)
     {
         self.replaced = None;
+        if self.mode == ErrorCatchMode::Record {
+            self.record.recording = ErrorRecording::Ran;
+        }
     }
 
     /// The recording to show.
@@ -313,6 +369,7 @@ impl Session
         let changed = self.error_returns.mode != mode;
         if changed && mode == ErrorCatchMode::Record {
             self.error_returns.clear_record();
+            self.error_returns.record.recording = ErrorRecording::NotRun;
         }
         if changed {
             // Errors may have gone unseen in between.
@@ -334,6 +391,7 @@ impl Session
             }
             if self.error_returns.active() {
                 self.error_returns.note_untrapped();
+                self.note_own_code();
             }
             self.sync_image_load_hook();
         }
@@ -343,7 +401,7 @@ impl Session
     /// How much of the program [`set_error_catch`](Self::set_error_catch) covers, and what was
     /// left out of the recording that [`error_chains`](Self::error_chains) has. At a
     /// [`StopEvent::Exec`] the recording is the old program's. `sites`, and in
-    /// [`ErrorCatchMode::Stop`] also `untrapped`, are of the new one.
+    /// [`ErrorCatchMode::Stop`] also `untrapped` and `own_code`, are of the new one.
     #[must_use]
     pub fn error_catch_status(&self) -> ErrorCatchStatus
     {
@@ -358,6 +416,11 @@ impl Session
             },
             recorded: record.recorded,
             truncated: record.truncated,
+            recording: record.recording,
+            own_code: match state.mode {
+                ErrorCatchMode::Stop => state.record.own_code,
+                ErrorCatchMode::Off | ErrorCatchMode::Record => record.own_code,
+            },
         }
     }
 
@@ -435,6 +498,7 @@ impl Session
         let synced = if self.error_returns.active() {
             let armed = self.arm_error_sites();
             self.error_returns.note_untrapped();
+            self.note_own_code();
             armed
         } else {
             self.release_error_sites()
@@ -454,6 +518,25 @@ impl Session
         let state = std::mem::replace(&mut self.state, SessionState::Stopped);
         self.sync_error_sites();
         self.state = state;
+    }
+
+    /// Note what the program's debug information tells about its own code, for when it has ended.
+    fn note_own_code(&mut self)
+    {
+        if self.error_returns.record.own_code.is_some() {
+            return;
+        }
+        let own_code = match self.main_image() {
+            Ok(image) => match image.is_own_code_optimized() {
+                Some(true) => OwnCode::Optimized,
+                Some(false) => OwnCode::Unoptimized,
+                None if image.lacks_own_debug_info() => OwnCode::NoDebugInfo,
+                None => OwnCode::Unknown,
+            },
+            Err(DebuggerError::NoDebugInfo { .. }) => OwnCode::NoDebugInfo,
+            Err(_) => OwnCode::Unknown,
+        };
+        self.error_returns.record.own_code = Some(own_code);
     }
 
     fn arm_error_sites(&mut self) -> Result<()>

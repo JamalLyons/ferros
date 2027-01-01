@@ -14,7 +14,7 @@
 //!   `OutputDropped`, `BreakpointEventReason`, `BreakpointEvent`, `State`, `Status`,
 //!   `Ownership`, `QuitAction`, `Quit`.
 //! - `---- Breakpoints and execution settings ----`: `BreakpointDeleted`, `BreakpointToggled`,
-//!   `BreakpointsList`, `Catch`, `StepFilterLevel`, `StepFilter`,
+//!   `BreakpointsList`, `ErrorCatch`, `Catch`, `ErrorRecording`, `RecordedErrorChain`, `ErrorChains`, `StepFilterLevel`, `StepFilter`,
 //!   `SignalAction`, `SignalRule`, `Signals`.
 //! - `---- Target state ----`: `RegisterValue`, `RegisterSet`, `Memory`, `ThreadEntry`,
 //!   `ThreadStop`, `ThreadsList`, `ThreadSelected`, `Backtrace`, `FrameSelected`, `ImageRole`,
@@ -28,13 +28,15 @@ use ferros_controller as controller;
 use ferros_controller::{Released, RenderedValue};
 use ferros_core::backend::LoadedImage;
 use ferros_core::{
-    Architecture, BuildIdentity, DebuggerError, LogicalBreakpointId, ProcessId, ProcessOwnership, Registers, SessionState,
-    StopEvent, ThreadId,
+    Architecture, BuildIdentity, DebuggerError, ErrorCatchMode, ErrorCatchStatus, ErrorChain, LogicalBreakpointId,
+    ProcessId, ProcessOwnership, Registers, SessionState, StopEvent, ThreadId,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+use crate::agent::AgentViewOptions;
 use crate::breakpoint::Breakpoint;
+use crate::failure_report::ErrorPropagation;
 use crate::frame::{Frame, FrameOrigin};
 use crate::hex::HexAddress;
 use crate::notice::Notice;
@@ -600,12 +602,169 @@ pub struct BreakpointsList
     pub breakpoints: Vec<Breakpoint>,
 }
 
+/// What the session does where the program passes an error up with `?` (`err` of `catch`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCatch
+{
+    /// Nothing. The default.
+    Off,
+    /// Stop there (`error_propagated`).
+    On,
+    /// Record it for `catch err chains`, and run on.
+    Record,
+    /// A value this build does not know, as received ([`open`]).
+    #[serde(untagged)]
+    Unrecognized(String),
+}
+
+impl From<ErrorCatchMode> for ErrorCatch
+{
+    fn from(mode: ErrorCatchMode) -> Self
+    {
+        match mode {
+            ErrorCatchMode::Off => Self::Off,
+            ErrorCatchMode::Stop => Self::On,
+            ErrorCatchMode::Record => Self::Record,
+            // The engine's list is open.
+            other => Self::Unrecognized(format!("{other:?}").to_lowercase()),
+        }
+    }
+}
+
 /// Catchpoint settings (`catch`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Catch
 {
     /// Whether stopping on Rust panics is enabled.
     pub panic: bool,
+    /// What is done with an error passed up with `?`; absent from a ferros that does not say
+    /// (added after v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub err: Option<ErrorCatch>,
+    /// What `err` does not see in this program; empty when there is nothing to say (added after
+    /// v1 shipped; readers of v1 ignore it).
+    #[serde(default, with = "crate::notice", skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
+}
+
+/// What became of the recording that `catch err chains` reads (`recording`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorRecording
+{
+    /// `catch err record` was not used in this run of the program.
+    Never,
+    /// It is on, and the program has not run since. Each launch starts a new recording.
+    NotRun,
+    /// It is on. If the program has ended, it was on to the end.
+    On,
+    /// There were too many errors, or one could not be read: later ones are not in it.
+    Ended,
+    /// It was turned off. Later errors are not in it.
+    Off,
+    /// A value this build does not know, as received ([`open`]).
+    #[serde(untagged)]
+    Unrecognized(String),
+}
+
+impl From<&ErrorCatchStatus> for ErrorRecording
+{
+    fn from(status: &ErrorCatchStatus) -> Self
+    {
+        use ferros_core::ErrorRecording as Engine;
+
+        match status.recording {
+            Engine::Never => Self::Never,
+            _ if status.truncated => Self::Ended,
+            _ if status.mode != ErrorCatchMode::Record => Self::Off,
+            Engine::NotRun => Self::NotRun,
+            _ => Self::On,
+        }
+    }
+}
+
+/// One recorded error on its way up (`chains[]` of `error_chains`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct RecordedErrorChain
+{
+    /// Which one it is, counted from 1 in the order they started.
+    pub number: usize,
+    /// The thread it was passed up on.
+    pub thread_id: u64,
+    /// Its way, as `error_chain` of a [`FailureReport`](crate::FailureReport): outwards from the first
+    /// `?` that is proven to have passed on the same error. That need not be where the error is from.
+    pub error_chain: Vec<ErrorPropagation>,
+    /// How many variables of the function the chain started in are not in `locals`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted_locals: Option<usize>,
+}
+
+/// The errors recorded with `catch err record` (`error_chains` of `catch err chains`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ErrorChains
+{
+    /// What became of the recording.
+    pub recording: ErrorRecording,
+    /// How many chains there are. `chains` has the last of them.
+    pub total: usize,
+    /// The chains that started last, the newest one at the end.
+    pub chains: Vec<RecordedErrorChain>,
+    /// When there is none: why. It never means that the program had no error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_reason: Option<String>,
+    /// What may be missing; empty when there is nothing to say.
+    #[serde(default, with = "crate::notice", skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
+}
+
+impl ErrorChains
+{
+    /// The last `count` of `chains`, which are all of a recording with `status`.
+    #[must_use]
+    pub fn new(status: &ErrorCatchStatus, chains: &[ErrorChain], count: usize, options: &AgentViewOptions) -> Self
+    {
+        let recording = ErrorRecording::from(status);
+        let first = chains.len().saturating_sub(count);
+        let shown = chains.iter().enumerate().skip(first).map(|(index, chain)| {
+            let (error_chain, omitted_locals) = ErrorPropagation::from_chain(chain, options);
+            RecordedErrorChain {
+                number: index + 1,
+                thread_id: chain.thread.raw(),
+                error_chain,
+                omitted_locals: (omitted_locals > 0).then_some(omitted_locals),
+            }
+        });
+        Self {
+            total: chains.len(),
+            chains: shown.collect(),
+            empty_reason: chains.is_empty().then(|| recording.why_empty(status).to_owned()),
+            recording,
+            notices: Notice::for_error_chains(status),
+        }
+    }
+}
+
+impl ErrorRecording
+{
+    /// Why a recording like this has nothing.
+    fn why_empty(&self, status: &ErrorCatchStatus) -> &'static str
+    {
+        let ran = status.recording == ferros_core::ErrorRecording::Ran;
+        match self {
+            Self::Never => "nothing was recorded in this run: `catch err record` starts recording",
+            Self::NotRun => "the program has not run since the recording began; each launch begins a new one",
+            Self::Ended => "the recording ended before it had an error of the program's own code",
+            Self::Off if ran => "nothing was recorded before recording was turned off",
+            Self::Off => "recording was turned off before the program ran",
+            _ => {
+                "no error passed up with `?` was recorded. One that was returned without `?`, as with `return Err(..)`, is \
+                 not seen"
+            }
+        }
+    }
 }
 
 /// Which callees `step` runs over instead of entering (`step_filter` of `step-filter`).

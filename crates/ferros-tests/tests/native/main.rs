@@ -21,6 +21,7 @@ mod async_tokio_unstable;
 mod backtrace;
 mod breakpoints;
 mod cargo_targets;
+mod catch_err;
 mod child_processes;
 mod cli;
 mod cli_json;

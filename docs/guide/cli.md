@@ -249,7 +249,7 @@ Some commands wait for the program, and some work without one:
 | --- | --- |
 | `run`, `start`, `continue`, `next`, `step`, `finish`, `stepi` | Resume the program and wait until it stops. The response has `"type": "stop"`. |
 | `kill` | Ends the program and waits for that stop. The response has `"type": "stop"` too. |
-| `run`, `start`, `status`, `help`, `quit` | Still run after the program has ended. |
+| `run`, `start`, `status`, `catch`, `help`, `quit` | Still run after the program has ended, so `catch err chains` can show what was recorded. |
 
 A terminal stop (`exited` or `killed`) ends the program. From then on, commands that need a live process are skipped and reported together in one `not_attached` error line: `error.detail.skipped` lists them and `error.detail.reason` gives the stop reason. Relaunching with `run` or `start` makes later commands run normally again.
 
@@ -406,7 +406,7 @@ At an interactive prompt, Tab completes a command name or alias, and Enter on a 
 | `pin` |  | report an expression on every stop: pin &lt;path&gt; |
 | `unpin` |  | remove a pinned expression: unpin &lt;id \| path&gt; |
 | `pins` |  | list the pinned expressions |
-| `catch` |  | stop on Rust panics: catch [panic [on\|off]] |
+| `catch` |  | stop on panics, or on errors passed up with ?: catch [panic [on\|off]], catch err [on\|off\|record] |
 | `handle` |  | choose which signals stop the program: handle [&lt;signal&gt; [stop \| pass]] |
 | `registers` | `regs` | show the selected thread's registers |
 | `memory` | `x` | hexdump memory: memory &lt;address&gt; [len] |

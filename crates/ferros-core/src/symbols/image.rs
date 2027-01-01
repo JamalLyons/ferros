@@ -647,6 +647,18 @@ impl BinaryImage
         (optimized || knows_all).then_some(optimized)
     }
 
+    /// Whether the image is known to have no debug information for the program's own Rust crates,
+    /// as one that Cargo's release profile built. The toolchain's `std` can have some all the same.
+    pub(crate) fn lacks_own_debug_info(&self) -> bool
+    {
+        if let Some(error) = self.debug_error() {
+            return matches!(error, DebuggerError::NoDebugInfo { .. });
+        }
+        // What cannot be read is not missing.
+        let Ok(dwarf) = self.dwarf() else { return false };
+        self.frame_index(dwarf).is_ok_and(|index| !index.may_have_own_code(dwarf))
+    }
+
     fn frame_index(&self, dwarf: &OwnedDwarf) -> std::result::Result<&FrameIndex, &gimli::Error>
     {
         self.frame_index.get_or_init(|| FrameIndex::build(dwarf)).as_ref()

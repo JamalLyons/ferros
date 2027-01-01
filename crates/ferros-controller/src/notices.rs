@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
-use ferros_core::session::{ErrorCatchStatus, Session, SourcePosition};
+use ferros_core::session::{ErrorCatchStatus, ErrorRecording, OwnCode, Session, SourcePosition};
 use ferros_core::types::{Address, ThreadId};
 
 /// A warning about what a message says. [`Display`](fmt::Display) is the line a text front
@@ -41,7 +41,8 @@ impl Notice
 
     /// What `status` says that [`Requester::error_chains`](crate::Requester::error_chains) may
     /// not have: errors after the recording ended ([`NoticeCode::ErrorCaptureCapped`]) and
-    /// errors at places without a trap ([`NoticeCode::ErrorSitesUntrapped`]).
+    /// errors at places without a trap ([`NoticeCode::ErrorSitesUntrapped`]), which are all of the
+    /// program's own when it has no debug information ([`OwnCode::NoDebugInfo`]).
     #[must_use]
     pub fn for_error_catch(status: &ErrorCatchStatus) -> Vec<Self>
     {
@@ -65,6 +66,28 @@ impl Notice
                     status.untrapped
                 ),
             ));
+        }
+        if status.own_code == Some(OwnCode::NoDebugInfo) {
+            notices.push(Self::new(
+                NoticeCode::ErrorSitesUntrapped,
+                "the program has no debug information for its own code, so ferros does not see its `?`: build it with \
+                 `debug = \"line-tables-only\"` or more in its Cargo profile",
+            ));
+        }
+        notices
+    }
+
+    /// Every notice that goes with a list of recorded errors, in this order: those of
+    /// [`for_error_catch`](Self::for_error_catch), then, when the program ran, the one of
+    /// [`for_short_error_chain`](Self::for_short_error_chain). Works after the program has ended.
+    #[must_use]
+    pub fn for_error_chains(status: &ErrorCatchStatus) -> Vec<Self>
+    {
+        let mut notices = Self::for_error_catch(status);
+        if status.recording == ErrorRecording::Ran
+            && let Some(own_code) = status.own_code.filter(|own_code| *own_code != OwnCode::NoDebugInfo)
+        {
+            notices.extend(Self::for_short_error_chain(own_code.is_optimized()));
         }
         notices
     }
@@ -357,7 +380,7 @@ impl Notices
 #[cfg(test)]
 mod tests
 {
-    use ferros_core::session::ErrorCatchStatus;
+    use ferros_core::session::{ErrorCatchStatus, ErrorRecording, OwnCode};
 
     use super::{Notice, NoticeCode};
 
@@ -394,6 +417,27 @@ mod tests
         let [untrapped] = Notice::for_error_catch(&status).try_into().unwrap();
         assert_eq!(untrapped.code, NoticeCode::ErrorSitesUntrapped);
         assert!(untrapped.message.contains("not watched: up to 12"), "{untrapped}");
+    }
+
+    #[test]
+    fn a_list_of_recorded_errors_says_what_it_may_lack()
+    {
+        let codes = |own_code, recording| {
+            let mut status = ErrorCatchStatus::default();
+            (status.own_code, status.recording) = (own_code, recording);
+            let notices = Notice::for_error_chains(&status);
+            notices.into_iter().map(|notice| notice.code).collect::<Vec<_>>()
+        };
+        let ran = ErrorRecording::Ran;
+        assert_eq!(codes(Some(OwnCode::Unoptimized), ran), []);
+        assert_eq!(codes(Some(OwnCode::Optimized), ran), [NoticeCode::ErrorChainUncertain]);
+        assert_eq!(codes(Some(OwnCode::Unknown), ran), [NoticeCode::ErrorChainUncertain]);
+        // Whether it was optimized does not matter when none of it is seen.
+        assert_eq!(codes(Some(OwnCode::NoDebugInfo), ran), [NoticeCode::ErrorSitesUntrapped]);
+        assert_eq!(codes(None, ran), []);
+        for recording in [ErrorRecording::Never, ErrorRecording::NotRun] {
+            assert_eq!(codes(Some(OwnCode::Optimized), recording), []);
+        }
     }
 
     /// It is a warning about what cannot be known, in both wordings.

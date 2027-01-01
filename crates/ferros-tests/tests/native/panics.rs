@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use ferros_core::{BreakpointLocation, StopEvent};
-use ferros_protocol::payloads::Catch;
+use ferros_protocol::payloads::{Catch, ErrorCatch};
 use ferros_protocol::{Message, ResponseData, StopReason};
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::{fixture, transcript};
@@ -361,7 +361,14 @@ fn json_mode_reports_panic_stop_reason_and_detail()
             Message::Response(resp) if resp.command == "catch" => Some(&resp.data),
             _ => None,
         });
-        assert_eq!(catch_resp, Some(&ResponseData::Catch(Catch { panic: true })));
+        assert_eq!(
+            catch_resp,
+            Some(&ResponseData::Catch(Catch {
+                panic: true,
+                err: Some(ErrorCatch::Off),
+                notices: Vec::new()
+            }))
+        );
 
         let panic_stop = messages.iter().find_map(|msg| match msg {
             Message::Response(resp) if resp.command == "continue" => match &resp.data {

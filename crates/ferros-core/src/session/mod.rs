@@ -133,7 +133,9 @@ pub use self::disassemble::{DisassembledInstruction, MAX_DISASSEMBLY};
 pub use self::error_chains::{
     ErrorChain, ErrorChainFrame, ErrorLocal, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, MAX_ERROR_LOCALS,
 };
-pub use self::error_returns::{ErrorCatchMode, ErrorCatchStatus, ErrorPropagation, MAX_ERROR_SITES};
+pub use self::error_returns::{
+    ErrorCatchMode, ErrorCatchStatus, ErrorPropagation, ErrorRecording, MAX_ERROR_SITES, OwnCode,
+};
 pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
 pub use self::thread_stops::ThreadStopReason;
 pub use self::unverified_compiler::UnverifiedCompiler;

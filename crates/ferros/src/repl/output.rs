@@ -12,7 +12,7 @@
 //! In source order:
 //!
 //! - `---- Renderer ----`: `AsyncRenderContext`, `Text`.
-//! - `---- Process and breakpoints ----`: `line`, `released`, `started`, `relaunched`, `requested`,
+//! - `---- Process and breakpoints ----`: `line`, `catch`, `error_chains`, `released`, `started`, `relaunched`, `requested`,
 //!   `condition_updated`, `conditions_suffix`, `added`, `breakpoints`, `format_log_report`,
 //!   `site_line`, `describe_position`, `describe_stop`, `watchpoints`, `signal_text`, `fault_head`,
 //!   `with_position`, `source_text`.
@@ -29,9 +29,9 @@ use std::fmt::Write as _;
 
 use ferros_controller::Notice;
 use ferros_protocol::payloads::{
-    Backtrace, BreakpointToggled, Catch, Globals, Help, HiddenFrames, ImagesList, Locals, Memory, Ownership, Print,
-    QueryAnswer, QueryResult, Quit, QuitAction, RegisterSet, SignalAction, Signals, Started, State, Status, StepFilter,
-    StepFilterLevel, ThreadSelected, ThreadsList,
+    Backtrace, BreakpointToggled, Catch, ErrorCatch, ErrorChains, ErrorRecording, Globals, Help, HiddenFrames, ImagesList,
+    Locals, Memory, Ownership, Print, QueryAnswer, QueryResult, Quit, QuitAction, RegisterSet, SignalAction, Signals,
+    Started, State, Status, StepFilter, StepFilterLevel, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::stop::{describe_fault, describe_signal};
 use ferros_protocol::{
@@ -121,10 +121,8 @@ impl Text<'_>
             }
             ResponseData::WatchpointDeleted(deleted) => line(&mut text, format_args!("deleted watchpoint {}", deleted.id)),
             ResponseData::WatchpointsList(list) => watchpoints(&mut text, &list.watchpoints),
-            ResponseData::Catch(Catch { panic }) => {
-                let state = if *panic { "on" } else { "off" };
-                line(&mut text, format_args!("catch panic: {state}"));
-            }
+            ResponseData::Catch(settings) => catch(&mut text, args, settings),
+            ResponseData::ErrorChains(recorded) => error_chains(&mut text, recorded),
             ResponseData::StepFilter(StepFilter { step_filter }) => {
                 let level = match step_filter {
                     StepFilterLevel::Unrecognized(level) => level.clone(),
@@ -234,6 +232,87 @@ fn line(text: &mut String, args: std::fmt::Arguments<'_>)
 {
     let _ = text.write_fmt(args);
     text.push('\n');
+}
+
+/// `catch`: both settings, or the one that `args` names, and what `catch err` does not see.
+fn catch(text: &mut String, args: &str, settings: &Catch)
+{
+    let named = args.split_whitespace().next();
+    if named != Some("err") {
+        line(
+            text,
+            format_args!("catch panic: {}", if settings.panic { "on" } else { "off" }),
+        );
+    }
+    if named != Some("panic")
+        && let Some(err) = &settings.err
+    {
+        let state = match err {
+            ErrorCatch::Off => "off",
+            ErrorCatch::On => "on",
+            ErrorCatch::Record => "record",
+            ErrorCatch::Unrecognized(state) => state,
+        };
+        line(text, format_args!("catch err: {state}"));
+    }
+    text.push_str(&notices::lines(&settings.notices));
+}
+
+/// `catch err chains`: a head, then each chain with its errors and the functions each went
+/// through, and the variables of the first one; then the notices.
+fn error_chains(text: &mut String, recorded: &ErrorChains)
+{
+    if let Some(reason) = &recorded.empty_reason {
+        line(text, format_args!("no error chains: {reason}"));
+    } else {
+        let (shown, total) = (recorded.chains.len(), recorded.total);
+        let which = if shown < total {
+            format!("the last {shown} of {total}")
+        } else {
+            total.to_string()
+        };
+        let state = match &recorded.recording {
+            ErrorRecording::Off => " (recording is off)",
+            ErrorRecording::Ended => " (the recording has ended)",
+            _ => "",
+        };
+        line(text, format_args!("error chains: {which}, the newest last{state}"));
+    }
+    for chain in &recorded.chains {
+        line(text, format_args!("chain {} (thread {})", chain.number, chain.thread_id));
+        for entry in &chain.error_chain {
+            let type_name = entry.type_name.as_ref().map_or_else(String::new, |name| format!(" ({name})"));
+            line(text, format_args!("  error: {}{type_name}", entry.error));
+            for (index, frame) in entry.frames.iter().enumerate() {
+                let omitted = frame.omitted_before;
+                if omitted > 0 {
+                    let plural = if omitted == 1 { "" } else { "s" };
+                    line(
+                        text,
+                        format_args!("    ({omitted} function{plural} before this one not shown)"),
+                    );
+                }
+                let function = frame.function.as_deref().unwrap_or("<unknown function>");
+                match &frame.at {
+                    Some(at) => line(text, format_args!("    {function} at {at}")),
+                    None => line(text, format_args!("    {function}")),
+                }
+                // They are of the first function only.
+                for local in entry.locals.iter().filter(|_| index == 0) {
+                    let type_name = local.type_name.as_ref().map_or_else(String::new, |name| format!(": {name}"));
+                    line(text, format_args!("      {}{type_name} = {}", local.name, local.value));
+                }
+            }
+        }
+        if let Some(omitted) = chain.omitted_locals {
+            let plural = if omitted == 1 { "" } else { "s" };
+            line(
+                text,
+                format_args!("  ({omitted} more variable{plural} of its first function not shown)"),
+            );
+        }
+    }
+    text.push_str(&notices::lines(&recorded.notices));
 }
 
 /// What `handle` prints: `<name> (<number>): stop|pass` per signal.
@@ -1647,6 +1726,50 @@ mod tests
             rendered,
             "* task 1 idle app::leaf at /w/src/main.rs:69\n  task 2 running (thread 77) \"bg\" app::worker\n"
         );
+    }
+
+    /// The setting that was asked for, or both, and what is not known is not shown as off.
+    #[test]
+    fn catch_shows_the_setting_it_was_asked_for()
+    {
+        let text = Text { background_io: &[] };
+        let data = |json: &str| ResponseData::Catch(serde_json::from_str(json).expect("settings"));
+        let both = data(r#"{"panic":true,"err":"record","notices":[{"code":"c","message":"m"}]}"#);
+        assert_eq!(
+            text.render("catch", "", &both),
+            "catch panic: on\ncatch err: record\nnote: m\n"
+        );
+        assert_eq!(text.render("catch", "panic on", &both), "catch panic: on\nnote: m\n");
+        assert_eq!(text.render("catch", "err record", &both), "catch err: record\nnote: m\n");
+        let old = data(r#"{"panic":false}"#);
+        assert_eq!(text.render("catch", "", &old), "catch panic: off\n");
+    }
+
+    #[test]
+    fn error_chains_render_what_is_missing()
+    {
+        let text = Text { background_io: &[] };
+        let render = |json: serde_json::Value| {
+            let list = serde_json::from_value(json).expect("chains");
+            text.render("catch", "err chains", &ResponseData::ErrorChains(list))
+        };
+        let cut = serde_json::json!({
+            "recording": "ended", "total": 2, "notices": [{"code": "error_capture_capped", "message": "m"}],
+            "chains": [{
+                "number": 2, "thread_id": 7, "omitted_locals": 1,
+                "error_chain": [{"error": "<unavailable: optimized>", "frames": [
+                    {"omitted_before": 1, "function": "app::f", "at": "src/main.rs:4"}, {},
+                ]}],
+            }],
+        });
+        assert_eq!(
+            render(cut),
+            "error chains: the last 1 of 2, the newest last (the recording has ended)\nchain 2 (thread 7)\n  error: \
+             <unavailable: optimized>\n    (1 function before this one not shown)\n    app::f at src/main.rs:4\n    \
+             <unknown function>\n  (1 more variable of its first function not shown)\nnote: m\n"
+        );
+        let empty = serde_json::json!({"recording": "never", "total": 0, "chains": [], "empty_reason": "why"});
+        assert_eq!(render(empty), "no error chains: why\n");
     }
 
     #[test]

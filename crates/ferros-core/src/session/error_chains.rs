@@ -58,7 +58,7 @@ use std::collections::HashMap;
 #[cfg(doc)]
 use super::ErrorCatchMode;
 use super::error_paths::Goal;
-use super::error_returns::is_made_by_question_mark;
+use super::error_returns::{ErrorRecording, OwnCode, is_made_by_question_mark};
 use super::{FrameKey, FrameScopeId, Session, SourcePosition};
 use crate::symbols::functions::normalized_path;
 use crate::types::origin::normalize_path;
@@ -260,6 +260,9 @@ pub(super) struct ErrorRecord
     pub(super) truncated: bool,
     /// The most places that had no trap at a time.
     pub(super) untrapped: usize,
+    pub(super) recording: ErrorRecording,
+    /// What is known about the program, also when nothing is recorded.
+    pub(super) own_code: Option<OwnCode>,
 }
 
 impl ErrorRecord

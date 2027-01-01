@@ -42,7 +42,7 @@ For clients configured with JSON (`mcpServers`):
 | `tasks` | `chains` | Async (Tokio) tasks grouped by identical await chain (`chains` defaults to `true`; `false` lists every task). |
 | `expand_value` | `handle`, `start`, `count` | Expand a page of a value's children by `children_handle`, or by an agent record's `h` such as `"7.1"` (default 16 from 0, up to 4096). |
 | `query` | `query`, `start` | Filter, project and count a collection in the selected frame, read-only and within budgets: `m \| where is Err`, `keys`, `len`, `map`, `first`, `slice`, `min`, `max`, `variants`. A partial result names a `cursor` to pass as `start`. |
-| `command` | `command`, `args` | Any other ferros command in CLI syntax (`pin acc`, `unpin 1`, `pins`, `frame 2`, `delete 1`, `catch panic`). |
+| `command` | `command`, `args` | Any other ferros command in CLI syntax (`pin acc`, `unpin 1`, `pins`, `frame 2`, `delete 1`, `catch panic`). `catch` with `err on` stops at each `?` that passes an `Err` up; `err record` and then `err chains` list the functions each error went through, also after the program has exited. |
 | `quit` | | End the session. |
 
 Each result is the `ferros rpc` payload as JSON (`type` and `data`), as text and as `structuredContent`. A Ferros error sets `isError` and keeps Ferros's `code`, `message` and `detail.remedy` ([error codes](https://ferros.jamallyons.com/docs/error-codes/)). Program output received since the previous call is in `program_output`.

@@ -32,7 +32,7 @@ Its tools follow the order of a debugging session:
 | Search a collection | `query` |
 | See async tasks | `tasks` |
 | Handle a program that keeps running | `wait`, `interrupt` |
-| Run any other Ferros command (`pin`, `frame`, `catch panic`) | `command` |
+| Run any other Ferros command (`pin`, `frame`, `catch panic`, `catch err record`) | `command` |
 | End the session | `quit` |
 
 A resume tool returns the stop it leads to, with the stopped line's values and the locals, so one call answers "where did it stop, and with what". `view: "agent"` makes that record compact, `delta: true` reports only what changed, and `tasks` groups tasks by await chain unless `chains` is `false`.
@@ -69,6 +69,11 @@ Stop where a panic happens, with the line's values, the locals and your own fram
 ferros launch --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 --view agent' -c quit ./target/debug/my_app
 ```
 
+See which functions passed an `Err` up with `?`, without stopping (ferros 0.1.1 and newer):
+```sh
+ferros launch --json -c 'catch err record' -c continue -c 'catch err chains' ./target/debug/my_app
+```
+
 Check an invariant in one call (stops only when the condition holds):
 ```sh
 ferros launch --json -c 'break src/parse.rs:42 if count > 100' -c 'continue --show operands,locals --view agent' -c quit ./target/debug/my_app -- args
@@ -96,7 +101,31 @@ Each command answers with one line. The program's own stdout and stderr arrive a
 
 A crash has the reason `signal` or `fault`. `signal_name` names the signal, such as `SIGABRT`. For a `fault`, `fault_address` is the address the program could not access, while `pc` is the address of the code that tried; `fault_cause` says why: `unmapped`, `not_permitted` or `misaligned`. When the two addresses are equal, the program tried to run code at a bad address, usually by calling a bad function pointer; only then does the agent view have `pc` too. `stack_overflow: true` means that the thread used all of its stack. `location` is the innermost frame in the program's own code, such as the line that made the bad call. When neither unwind information nor the instructions show which frame that is, as after a return to an overwritten address, `location` is the innermost frame that is certain instead: it can be in the standard library or a dependency, its file and line can be missing, and without such a frame `location` is missing too (`null` in the v1 view). Only hand-written assembly that breaks the platform's calling rules or describes itself wrongly, or a C `goto *p` to a bad address after a call through a pointer, can make it wrong. `bt` then shows the frames it can still find, and one may be left out between them.
 
+An error passed up with `?` has the reason `error_propagated`, while `catch err on` is set (Ferros 0.1.1 and newer). `error` has its `value` and `type_name`, and `unavailable_reason` when it could not be read; in the agent view the text is in `detail`. [Where an error comes from](#where-an-error-comes-from) has the rest.
+
 A stop can carry `notices`, warnings with a `code` and a `message`. `source_stale` means that the source file changed after the program was built, so `source_line` may be the text of another line: rebuild and launch again. `no_variable_info` comes with `locals`, or with a stop that brings the locals: the frame's crate was built without variable information, so an empty list does not mean that the function has no variables. Its message names the Cargo setting to change, with an "if" when Ferros cannot tell whether Cargo built the code, and none for the toolchain's own crates and code in other languages. `unverified_compiler` comes once, with the start, the first stop or the first `locals`: the program was built with a Rust release newer than the last one this Ferros was verified with. Its values are usually right; if a standard library value shows as raw fields, that is the likely reason. `source_not_found` comes with the first stop in a file whose directory the build removed (Cargo's `trim-paths`), when no file was found for it: there is no `source_line`, and the message names the paths tried. Pass `--source-map .=DIR` with the project's directory.
+
+### Where an error comes from
+
+When a function returns an `Err`, the message at the end does not say where it began. Let Ferros 0.1.1 or newer record it, and read the list after the program has exited:
+
+```sh
+ferros launch --json -c 'catch err record' -c continue -c 'catch err chains' ./target/debug/my_app
+```
+
+The last command answers with `"type":"error_chains"`:
+
+```json
+{"recording":"on","total":1,"chains":[{"number":1,"thread_id":6403,"error_chain":[{"error":"core::num::error::ParseIntError { kind: InvalidDigit }","type":"core::num::error::ParseIntError","frames":[{"function":"app::parse_port","at":"src/main.rs:16"}],"locals":[{"name":"text","value":"\" 80a\"","type":"&str"},{"name":"trimmed","value":"\"80a\"","type":"&str"}]},{"error":"BadPort(core::num::error::ParseIntError { kind: InvalidDigit })","type":"app::ConfigError","frames":[{"function":"app::load","at":"src/main.rs:22"}]}]}]}
+```
+
+- `chains` has the 5 chains that started last, the newest at the end; `catch err chains 20` asks for 20. `total` counts all of them.
+- `error_chain` goes outwards from the first `?` known to have passed on that error. Where a `?` converted it, a new entry starts. `locals` are the variables of the first function. `omitted_before` on a frame counts functions left out before it.
+- **The first function need not be where the error began.** After a `match`, and at every `?` in optimized code, the error goes on as a new chain: read the chains before it too.
+- **An empty list never means that there was no error.** `empty_reason` says why it is empty. `catch err` sees `?` on a `Result`, not `return Err(..)`, a `match` that returns the error, `?` on an `Option`, or a `?` that the compiler removed.
+- `notices` says what can be missing: `error_capture_capped` (only the first errors of the run were recorded), `error_sites_untrapped` (some code is not watched, such as your own when it has no debug information) and `error_chain_uncertain` (an optimized build, or one where Ferros cannot tell).
+
+`catch err on` stops at each `?` instead, with the function that has it selected. An error that is handled later stops the program too, so prefer `record` when you do not know the code. [Breakpoints](/docs/breakpoints/#follow-an-error-up-the-call-stack) has the details.
 
 ### The agent view
 

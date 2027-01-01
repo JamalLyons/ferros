@@ -216,7 +216,8 @@
 //!   `MAX_COLLECT_RUNS`, `MAX_COLLECT_SAMPLES`, `ResolvedLocation`, `ValueCondition`,
 //!   `CompareOp`, `LogMessage`.
 //! - Errors passed up with `?` ([`Request::SetErrorCatch`], [`Request::ErrorChains`],
-//!   [`StopDetails::error`]): `ErrorCatchMode`, `ErrorCatchStatus`, `ErrorPropagation`, `ErrorChain`,
+//!   [`StopDetails::error`]): `ErrorCatchMode`, `ErrorCatchStatus`, `ErrorRecording`, `OwnCode`,
+//!   `ErrorPropagation`, `ErrorChain`,
 //!   `ErrorChainFrame`, `ErrorLocal`, `FrameKey`, `FrameScopeId`, `MAX_ERROR_SITES`, `MAX_ERROR_HITS`,
 //!   `MAX_ERROR_CHAIN_FRAMES`, `MAX_ERROR_LOCALS`.
 //! - Frames, registers and memory: `StackFrame`, `StackTrace`, `FrameId`, `FrameKind`, `FrameOrigin`,
@@ -294,16 +295,16 @@ pub use ferros_core::{
     Address, Architecture, AsyncFrame, AsyncFrameVariables, AsyncTask, AsyncTaskState, AsyncTasks, BackendError,
     BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, CheckStatus, ChildKind, CompareOp, CoroutineState,
     DebuggerError, DetachMode, DiagnosticReport, DisassembledInstruction, Environment, ErrorCatchMode, ErrorCatchStatus,
-    ErrorChain, ErrorChainFrame, ErrorLocal, ErrorPropagation, FaultCause, FaultKind, FerrosInfo, FormatOptions,
-    FormattedValue, FrameId, FrameKey, FrameKind, FrameOrigin, FrameRegisters, FrameScopeId, FunctionSymbol, HitCondition,
-    ImageRole, LaunchSpec, LoadedImage, LogCollect, LogMessage, LogRun, LogSample, LogSeries, LogicalBreakpoint,
-    LogicalBreakpointId, LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS, MAX_COLLECT_SAMPLES,
-    MAX_DISASSEMBLY, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, MAX_ERROR_LOCALS, MAX_ERROR_SITES, MAX_PAGE, MemoryPermissions,
-    MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, Path, PathError, ProcessGroup, ProcessId, ProcessOwnership,
-    REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation, Result, Session, SessionState, SourceFile,
-    SourceLocation, SourceMap, SourceMapFinder, SourcePosition, SourcePrefix, StackFrame, StackTrace, StdioSpec, StepFilter,
-    StopEvent, SymbolFrame, Symbolication, SystemInfo, TargetInfo, TaskFuture, ThreadId, ToolsInfo, ValueChildren,
-    ValueCondition, ValueHandle, ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
+    ErrorChain, ErrorChainFrame, ErrorLocal, ErrorPropagation, ErrorRecording, FaultCause, FaultKind, FerrosInfo,
+    FormatOptions, FormattedValue, FrameId, FrameKey, FrameKind, FrameOrigin, FrameRegisters, FrameScopeId, FunctionSymbol,
+    HitCondition, ImageRole, LaunchSpec, LoadedImage, LogCollect, LogMessage, LogRun, LogSample, LogSeries,
+    LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, LogpointReport, MAX_COLLECT_DISTINCT, MAX_COLLECT_RUNS,
+    MAX_COLLECT_SAMPLES, MAX_DISASSEMBLY, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, MAX_ERROR_LOCALS, MAX_ERROR_SITES,
+    MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, OwnCode, Path, PathError, ProcessGroup,
+    ProcessId, ProcessOwnership, REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation, Result,
+    Session, SessionState, SourceFile, SourceLocation, SourceMap, SourceMapFinder, SourcePosition, SourcePrefix, StackFrame,
+    StackTrace, StdioSpec, StepFilter, StopEvent, SymbolFrame, Symbolication, SystemInfo, TargetInfo, TaskFuture, ThreadId,
+    ToolsInfo, ValueChildren, ValueCondition, ValueHandle, ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

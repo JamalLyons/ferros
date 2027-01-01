@@ -19,8 +19,8 @@ use crate::frame::{FrameKind, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSo
 use crate::notice::{Notice, NoticeCode};
 use crate::params::{BacktraceParams, BreakParams, decode};
 use crate::payloads::{
-    BreakpointEventReason, BuildIdInfo, DeltaFallback, ExitReason, HiddenFrames, ImageRole, OutputStream, Ownership,
-    QueryAnswer, QuitAction, SignalAction, State, StepFilterLevel,
+    BreakpointEventReason, BuildIdInfo, DeltaFallback, ErrorCatch, ErrorRecording, ExitReason, HiddenFrames, ImageRole,
+    OutputStream, Ownership, QueryAnswer, QuitAction, SignalAction, State, StepFilterLevel,
 };
 use crate::stop::{FaultCause, FaultKind, Stop, StopReason};
 use crate::variable::VariableScope;
@@ -276,6 +276,8 @@ fn every_open_list_keeps_an_unknown_name()
     open_name(&QuitAction::Unrecognized(text()));
     open_name(&StepFilterLevel::Unrecognized(text()));
     open_name(&SignalAction::Unrecognized(text()));
+    open_name(&ErrorCatch::Unrecognized(text()));
+    open_name(&ErrorRecording::Unrecognized(text()));
     open_name(&ImageRole::Unrecognized(text()));
     open_name(&DeltaFallback::Unrecognized(text()));
     open_name(&TestOutcome::Unrecognized(text()));

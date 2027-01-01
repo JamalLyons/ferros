@@ -182,7 +182,7 @@ Built, #1532.
      - If `Fault` / fatal `Signal`: capture `AgentStop`, terminate cleanly, and classify as `crashed`.
      - If `TimedOut`: interrupt, collect all threads' user frames and `tasks --chains`, kill the child cleanly, and classify as `timed_out`.
      - If `Exited`: inspect exit code and captured libtest summary (`0 passed; 0 failed` -> `no_test_matched`; exit `0` -> `passed`; non-zero with captured panic -> `panicked`; non-zero without panic -> `returned_err` with recorded `error_chain`).
-- **REPL / RPC exposure for `catch err`:** Extend the existing `catch` command (`catch err [on|off|record]`) and corresponding RPC method so interactive and JSON-RPC users can use `catch err` directly.
+- **REPL / RPC exposure for `catch err`** (built, #1534): `catch err [on|off|record]` in the REPL, `--json` and `ferros rpc`, and `catch err chains [n]`, which reads the recording in the shape of the report's `error_chain`. There is no config key beside `catch_panic`: `on` also stops at errors that are handled later, and the key would change the terminal UI and DAP, which are frozen.
 
 ### 5. `ferros-mcp`
 

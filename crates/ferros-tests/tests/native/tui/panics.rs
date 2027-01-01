@@ -3,6 +3,7 @@
 //! user's line and the unwind hint (`docs/design/tui.md`, T4).
 
 use ferros_tests::fixture;
+use ferros_tests::question_marks::QuestionMarks;
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
 
 use super::run;
@@ -43,6 +44,29 @@ fn p_then_continue_stops_on_the_panic_with_the_panicked_strip_and_the_users_fram
             tui.dump()
         );
 
+        tui.send_keys(b"qy");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}
+
+/// Issue #1534: `:catch err` works as a typed command, and the `catch panic` row stays as it is.
+#[test]
+fn a_typed_catch_err_stops_at_the_error_in_the_programs_function()
+{
+    run(|t| {
+        let tag = t.tag();
+        let program = QuestionMarks::build(t, &[]);
+        let mut tui = TuiScreen::launch_args(&tag, &program.fixture, &[], &["steps"]);
+        tui.wait_for(r"STOPPED +at entry", TIMEOUT);
+        tui.send_keys(b":catch err\r");
+        tui.wait_for(r"7 Console•", TIMEOUT);
+        tui.wait_for(r"catch panic: off", TIMEOUT);
+        tui.send_keys(b"7");
+        tui.wait_for(r"catch err: on", TIMEOUT);
+        tui.send_keys(b"c");
+        tui.wait_for(r"STOPPED +error passed up", TIMEOUT);
+        let line = QuestionMarks::line("read");
+        tui.wait_for(&format!(r"▶ \d+ +\S+ +app\.rs:{line}│"), TIMEOUT);
         tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });

@@ -801,6 +801,7 @@ pub ferros_protocol::envelope::ResponseData::BreakpointToggled(ferros_protocol::
 pub ferros_protocol::envelope::ResponseData::BreakpointsList(ferros_protocol::payloads::BreakpointsList)
 pub ferros_protocol::envelope::ResponseData::Catch(ferros_protocol::payloads::Catch)
 pub ferros_protocol::envelope::ResponseData::Disassembly(ferros_protocol::disassembly::Disassembly)
+pub ferros_protocol::envelope::ResponseData::ErrorChains(ferros_protocol::payloads::ErrorChains)
 pub ferros_protocol::envelope::ResponseData::FrameSelected(ferros_protocol::payloads::FrameSelected)
 pub ferros_protocol::envelope::ResponseData::Globals(ferros_protocol::payloads::Globals)
 pub ferros_protocol::envelope::ResponseData::Help(ferros_protocol::payloads::Help)
@@ -829,7 +830,7 @@ pub ferros_protocol::envelope::ResponseData::Watchpoint(ferros_protocol::watchpo
 pub ferros_protocol::envelope::ResponseData::WatchpointDeleted(ferros_protocol::watchpoint::WatchpointDeleted)
 pub ferros_protocol::envelope::ResponseData::WatchpointsList(ferros_protocol::watchpoint::WatchpointsList)
 impl ferros_protocol::envelope::ResponseData
-pub const ferros_protocol::envelope::ResponseData::NAMES: [&str; 34]
+pub const ferros_protocol::envelope::ResponseData::NAMES: [&str; 35]
 pub enum ferros_protocol::envelope::ResponseKind
 pub ferros_protocol::envelope::ResponseKind::Response
 pub struct ferros_protocol::envelope::ErrorEnvelope
@@ -1212,6 +1213,22 @@ impl core::convert::From<ferros_controller::observe::DeltaFallback> for ferros_p
 pub fn ferros_protocol::payloads::DeltaFallback::from(ferros_controller::observe::DeltaFallback) -> Self
 impl core::fmt::Display for ferros_protocol::payloads::DeltaFallback
 pub fn ferros_protocol::payloads::DeltaFallback::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum ferros_protocol::payloads::ErrorCatch
+pub ferros_protocol::payloads::ErrorCatch::Off
+pub ferros_protocol::payloads::ErrorCatch::On
+pub ferros_protocol::payloads::ErrorCatch::Record
+pub ferros_protocol::payloads::ErrorCatch::Unrecognized(alloc::string::String)
+impl core::convert::From<ferros_core::session::error_returns::ErrorCatchMode> for ferros_protocol::payloads::ErrorCatch
+pub fn ferros_protocol::payloads::ErrorCatch::from(ferros_core::session::error_returns::ErrorCatchMode) -> Self
+pub enum ferros_protocol::payloads::ErrorRecording
+pub ferros_protocol::payloads::ErrorRecording::Ended
+pub ferros_protocol::payloads::ErrorRecording::Never
+pub ferros_protocol::payloads::ErrorRecording::NotRun
+pub ferros_protocol::payloads::ErrorRecording::Off
+pub ferros_protocol::payloads::ErrorRecording::On
+pub ferros_protocol::payloads::ErrorRecording::Unrecognized(alloc::string::String)
+impl core::convert::From<&ferros_core::session::error_returns::ErrorCatchStatus> for ferros_protocol::payloads::ErrorRecording
+pub fn ferros_protocol::payloads::ErrorRecording::from(&ferros_core::session::error_returns::ErrorCatchStatus) -> Self
 pub enum ferros_protocol::payloads::ExitReason
 pub ferros_protocol::payloads::ExitReason::Exited
 pub ferros_protocol::payloads::ExitReason::Killed
@@ -1300,6 +1317,8 @@ pub ferros_protocol::payloads::BreakpointsList::breakpoints: alloc::vec::Vec<fer
 impl core::convert::From<&[ferros_core::session::breakpoints::LogicalBreakpoint]> for ferros_protocol::payloads::BreakpointsList
 pub fn ferros_protocol::payloads::BreakpointsList::from(&[ferros_core::session::breakpoints::LogicalBreakpoint]) -> Self
 pub struct ferros_protocol::payloads::Catch
+pub ferros_protocol::payloads::Catch::err: core::option::Option<ferros_protocol::payloads::ErrorCatch>
+pub ferros_protocol::payloads::Catch::notices: alloc::vec::Vec<ferros_controller::notices::Notice>
 pub ferros_protocol::payloads::Catch::panic: bool
 pub struct ferros_protocol::payloads::Continued
 pub ferros_protocol::payloads::Continued::all_threads: bool
@@ -1312,6 +1331,14 @@ pub ferros_protocol::payloads::DeltaChange::children_handle: core::option::Optio
 pub ferros_protocol::payloads::DeltaChange::new: alloc::string::String
 pub ferros_protocol::payloads::DeltaChange::old: alloc::string::String
 pub ferros_protocol::payloads::DeltaChange::path: alloc::string::String
+#[non_exhaustive] pub struct ferros_protocol::payloads::ErrorChains
+pub ferros_protocol::payloads::ErrorChains::chains: alloc::vec::Vec<ferros_protocol::payloads::RecordedErrorChain>
+pub ferros_protocol::payloads::ErrorChains::empty_reason: core::option::Option<alloc::string::String>
+pub ferros_protocol::payloads::ErrorChains::notices: alloc::vec::Vec<ferros_controller::notices::Notice>
+pub ferros_protocol::payloads::ErrorChains::recording: ferros_protocol::payloads::ErrorRecording
+pub ferros_protocol::payloads::ErrorChains::total: usize
+impl ferros_protocol::payloads::ErrorChains
+pub fn ferros_protocol::payloads::ErrorChains::new(&ferros_core::session::error_returns::ErrorCatchStatus, &[ferros_core::session::error_chains::ErrorChain], usize, &ferros_protocol::agent::AgentViewOptions) -> Self
 pub struct ferros_protocol::payloads::Exited
 pub ferros_protocol::payloads::Exited::detail: core::option::Option<alloc::string::String>
 pub ferros_protocol::payloads::Exited::exit_code: core::option::Option<i32>
@@ -1460,6 +1487,11 @@ pub ferros_protocol::payloads::Quit::action: ferros_protocol::payloads::QuitActi
 pub ferros_protocol::payloads::Quit::pid: core::option::Option<u32>
 impl core::convert::From<core::option::Option<ferros_controller::types::Released>> for ferros_protocol::payloads::Quit
 pub fn ferros_protocol::payloads::Quit::from(core::option::Option<ferros_controller::types::Released>) -> Self
+#[non_exhaustive] pub struct ferros_protocol::payloads::RecordedErrorChain
+pub ferros_protocol::payloads::RecordedErrorChain::error_chain: alloc::vec::Vec<ferros_protocol::failure_report::ErrorPropagation>
+pub ferros_protocol::payloads::RecordedErrorChain::number: usize
+pub ferros_protocol::payloads::RecordedErrorChain::omitted_locals: core::option::Option<usize>
+pub ferros_protocol::payloads::RecordedErrorChain::thread_id: u64
 pub struct ferros_protocol::payloads::RegisterSet
 pub ferros_protocol::payloads::RegisterSet::architecture: alloc::string::String
 pub ferros_protocol::payloads::RegisterSet::fp: ferros_protocol::hex::HexAddress
@@ -1882,6 +1914,7 @@ pub ferros_protocol::ResponseData::BreakpointToggled(ferros_protocol::payloads::
 pub ferros_protocol::ResponseData::BreakpointsList(ferros_protocol::payloads::BreakpointsList)
 pub ferros_protocol::ResponseData::Catch(ferros_protocol::payloads::Catch)
 pub ferros_protocol::ResponseData::Disassembly(ferros_protocol::disassembly::Disassembly)
+pub ferros_protocol::ResponseData::ErrorChains(ferros_protocol::payloads::ErrorChains)
 pub ferros_protocol::ResponseData::FrameSelected(ferros_protocol::payloads::FrameSelected)
 pub ferros_protocol::ResponseData::Globals(ferros_protocol::payloads::Globals)
 pub ferros_protocol::ResponseData::Help(ferros_protocol::payloads::Help)
@@ -1910,7 +1943,7 @@ pub ferros_protocol::ResponseData::Watchpoint(ferros_protocol::watchpoint::Watch
 pub ferros_protocol::ResponseData::WatchpointDeleted(ferros_protocol::watchpoint::WatchpointDeleted)
 pub ferros_protocol::ResponseData::WatchpointsList(ferros_protocol::watchpoint::WatchpointsList)
 impl ferros_protocol::envelope::ResponseData
-pub const ferros_protocol::envelope::ResponseData::NAMES: [&str; 34]
+pub const ferros_protocol::envelope::ResponseData::NAMES: [&str; 35]
 pub enum ferros_protocol::ResponseKind
 pub ferros_protocol::ResponseKind::Response
 #[non_exhaustive] pub enum ferros_protocol::StopReason

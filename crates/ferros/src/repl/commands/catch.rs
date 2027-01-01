@@ -139,6 +139,10 @@ mod tests
     #[test]
     fn parses_catch_arguments()
     {
+        const BAD: &[&str] = &[
+            "off", "panic maybe", "panic record", "throw", "err stop", "err On", "err on off", "err chains 0",
+            "err chains all", "err chains 1 2", "chains", "error",
+        ];
         assert_eq!(parse_args(""), Ok(CatchAction::Status));
         assert_eq!(parse_args("panic"), Ok(CatchAction::SetPanic(true)));
         assert_eq!(parse_args("panic on"), Ok(CatchAction::SetPanic(true)));
@@ -149,20 +153,7 @@ mod tests
         assert_eq!(parse_args("err off"), Ok(CatchAction::SetErr(ErrorCatchMode::Off)));
         assert_eq!(parse_args("err chains"), Ok(CatchAction::Chains(DEFAULT_CHAINS)));
         assert_eq!(parse_args("err chains 1000"), Ok(CatchAction::Chains(1000)));
-        for bad in [
-            "off",
-            "panic maybe",
-            "panic record",
-            "throw",
-            "err stop",
-            "err On",
-            "err on off",
-            "err chains 0",
-            "err chains all",
-            "err chains 1 2",
-            "chains",
-            "error",
-        ] {
+        for bad in BAD {
             let error = parse_args(bad).expect_err(bad);
             assert_eq!(error.0.code, ferros_protocol::ErrorCode::InvalidArgument, "{bad}");
         }

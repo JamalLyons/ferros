@@ -30,6 +30,7 @@ pub use ferros_controller::ErrorChain
 pub use ferros_controller::ErrorChainFrame
 pub use ferros_controller::ErrorLocal
 pub use ferros_controller::ErrorPropagation
+pub use ferros_controller::ErrorRecording
 pub use ferros_controller::FaultCause
 pub use ferros_controller::FaultKind
 pub use ferros_controller::FerrosInfo
@@ -69,6 +70,7 @@ pub use ferros_controller::MemoryRegion
 pub use ferros_controller::MemoryRegionId
 pub use ferros_controller::NEW_ISSUE_URL
 pub use ferros_controller::OutputHandoff
+pub use ferros_controller::OwnCode
 pub use ferros_controller::Path
 pub use ferros_controller::PathError
 pub use ferros_controller::ProcessGroup
@@ -535,6 +537,7 @@ pub ferros_controller::Notice::code: ferros_controller::NoticeCode
 pub ferros_controller::Notice::message: alloc::string::String
 impl ferros_controller::Notice
 pub fn ferros_controller::Notice::for_error_catch(&ferros_core::session::error_returns::ErrorCatchStatus) -> alloc::vec::Vec<Self>
+pub fn ferros_controller::Notice::for_error_chains(&ferros_core::session::error_returns::ErrorCatchStatus) -> alloc::vec::Vec<Self>
 pub fn ferros_controller::Notice::for_short_error_chain(core::option::Option<bool>) -> core::option::Option<Self>
 pub fn ferros_controller::Notice::new(ferros_controller::NoticeCode, impl core::convert::Into<alloc::string::String>) -> Self
 impl core::fmt::Display for ferros_controller::Notice

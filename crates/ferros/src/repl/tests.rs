@@ -917,14 +917,13 @@ fn every_command_returns_its_structured_payload()
     assert!(matches!(ok(run("catch")), Data::Catch(catch) if !catch.panic));
     assert!(matches!(ok(run("catch panic")), Data::Catch(catch) if catch.panic));
     assert!(matches!(ok(run("catch panic off")), Data::Catch(catch) if !catch.panic));
-    for (mode, expected) in [
-        ("on", ErrorCatch::On),
-        ("record", ErrorCatch::Record),
-        ("off", ErrorCatch::Off),
-    ] {
-        let data = ok(run(&format!("catch err {mode}")));
-        assert!(matches!(data, Data::Catch(catch) if !catch.panic && catch.err == Some(expected)));
-    }
+    let err = |data| match data {
+        Data::Catch(catch) => catch.err,
+        other => panic!("not the catch settings: {other:?}"),
+    };
+    assert_eq!(err(ok(run("catch err"))), Some(ErrorCatch::On));
+    assert_eq!(err(ok(run("catch err record"))), Some(ErrorCatch::Record));
+    assert_eq!(err(ok(run("catch err off"))), Some(ErrorCatch::Off));
     assert!(run("catch err stop").is_err());
     assert!(matches!(
         ok(run("catch err chains")),

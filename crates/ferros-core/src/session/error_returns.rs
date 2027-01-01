@@ -360,7 +360,7 @@ impl Session
     ///
     /// # Errors
     ///
-    /// [`DebuggerError::NotStopped`](crate::DebuggerError::NotStopped) while the process runs, or
+    /// [`DebuggerError::NotStopped`] while the process runs, or
     /// an error setting or removing a trap. If setting one fails, those already set are removed
     /// and the mode is [`ErrorCatchMode::Off`].
     pub fn set_error_catch(&mut self, mode: ErrorCatchMode) -> Result<()>
@@ -438,8 +438,8 @@ impl Session
     ///
     /// # Errors
     ///
-    /// [`DebuggerError::NotAttached`](crate::DebuggerError::NotAttached) without a process, so ask
-    /// before it ends, [`DebuggerError::NotStopped`](crate::DebuggerError::NotStopped) while it
+    /// [`DebuggerError::NotAttached`] without a process, so ask
+    /// before it ends, [`DebuggerError::NotStopped`] while it
     /// runs, or an error reading the main executable.
     pub fn is_own_code_optimized(&mut self) -> Result<Option<bool>>
     {

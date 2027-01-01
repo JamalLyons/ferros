@@ -18,11 +18,12 @@ where
     harness::run(body);
 }
 
-/// Each command with the text it printed, the program's own output included. Every command has to
+/// The text that each of `commands`, separated by `; `, printed, the program's own output included. Every command has to
 /// succeed.
-fn text(t: &TestContext, program: &QuestionMarks, args: &[&str], commands: &[&str]) -> Vec<String>
+fn text(t: &TestContext, program: &QuestionMarks, args: &[&str], commands: &str) -> Vec<String>
 {
-    let out = transcript::launch_batch(&t.tag(), &program.fixture, args, commands);
+    let commands: Vec<&str> = commands.split("; ").collect();
+    let out = transcript::launch_batch(&t.tag(), &program.fixture, args, &commands);
     assert!(out.status.success(), "{out:?}");
     let replies: Vec<String> = out.stdout.split("(ferros) ").skip(1).map(str::to_owned).collect();
     assert_eq!(replies.len(), commands.len(), "{out:?}");
@@ -33,10 +34,11 @@ fn text(t: &TestContext, program: &QuestionMarks, args: &[&str], commands: &[&st
     replies.collect()
 }
 
-/// The `data` of each answer in `--json` batch mode. Every command has to succeed.
-fn answers(t: &TestContext, program: &QuestionMarks, args: &[&str], commands: &[&str]) -> Vec<Value>
+/// The `data` of the answer to each of `commands`, separated by `; `, in `--json` batch mode. Every command has to succeed.
+fn answers(t: &TestContext, program: &QuestionMarks, args: &[&str], commands: &str) -> Vec<Value>
 {
-    let out = transcript::launch_batch_with(&t.tag(), &program.fixture, &["--json"], args, commands, None);
+    let commands: Vec<&str> = commands.split("; ").collect();
+    let out = transcript::launch_batch_with(&t.tag(), &program.fixture, &["--json"], args, &commands, None);
     assert!(out.status.success(), "{out:?}");
     let lines = out
         .stdout
@@ -82,25 +84,16 @@ fn codes(answer: &Value) -> Vec<&str>
 #[test]
 fn each_question_mark_stops_in_the_programs_function_in_text()
 {
+    const SHOWN: &[&str] = &["app::load", "operands:\n  n: u32 = 5", "frames:\n", "app::open", "locals:\n"];
+
     run(|t| {
         let program = QuestionMarks::build(t, &[]);
         let replies = text(
             t,
             &program,
             &["steps"],
-            &[
-                "catch",
-                "catch err",
-                "catch panic",
-                "catch",
-                "continue",
-                "frame",
-                "print n",
-                "continue --show operands,locals,bt:3",
-                "continue",
-                "continue",
-                "catch err chains",
-            ],
+            "catch; catch err; catch panic; catch; continue; frame; print n; continue --show operands,locals,bt:3; \
+             continue; continue; catch err chains",
         );
         assert_eq!(replies[0], "catch panic: off\ncatch err: off\n");
         assert_eq!(replies[1], "catch err: on\n");
@@ -116,7 +109,7 @@ fn each_question_mark_stops_in_the_programs_function_in_text()
         assert!(replies[5].contains(&at(&program, "app::read", "read")), "{}", replies[5]);
         assert!(replies[6].contains('5'), "{}", replies[6]);
         let shown = &replies[7];
-        for part in ["app::load", "operands:\n  n: u32 = 5", "frames:\n", "app::open", "locals:\n"] {
+        for part in SHOWN {
             assert!(shown.contains(part), "{part}: {shown}");
         }
         assert!(replies[8].contains(r#"with ?: "High(Low(5))""#), "{}", replies[8]);
@@ -136,14 +129,8 @@ fn a_recording_is_read_after_the_exit_in_text_and_json()
 {
     run(|t| {
         let program = QuestionMarks::build(t, &[]);
-        let commands = [
-            "catch err record",
-            "continue",
-            "catch err chains",
-            "catch err off",
-            "catch err chains 1",
-        ];
-        let replies = text(t, &program, &["steps"], &commands);
+        let commands = "catch err record; continue; catch err chains; catch err off; catch err chains 1";
+        let replies = text(t, &program, &["steps"], commands);
         assert_eq!(replies[0], "catch err: record\n");
         assert!(!replies[1].contains("stopped"), "{}", replies[1]);
         let (head, chain) = replies[2].split_once('\n').expect("lines");
@@ -162,7 +149,7 @@ fn a_recording_is_read_after_the_exit_in_text_and_json()
         assert_eq!(head, "error chains: 1, the newest last (recording is off)");
         assert!(same.ends_with(chain), "{same}");
 
-        let data = answers(t, &program, &["steps"], &commands);
+        let data = answers(t, &program, &["steps"], commands);
         assert_eq!(data[0], json!({"type": "catch", "panic": false, "err": "record"}));
         let place = |function: &str, marker: &str| {
             let (file, line) = program.location(marker);
@@ -196,8 +183,8 @@ fn errors_of_async_functions_are_stopped_at_and_recorded()
 {
     run(|t| {
         let program = QuestionMarks::build(t, &[]);
-        let commands = ["catch err", "continue", "continue --view agent --show locals", "continue"];
-        let data = answers(t, &program, &["async"], &commands);
+        let commands = "catch err; continue; continue --view agent --show locals; continue";
+        let data = answers(t, &program, &["async"], commands);
         let stop = &data[1];
         assert_eq!(
             (&stop["reason"], &stop["error"]["value"]),
@@ -220,13 +207,13 @@ fn errors_of_async_functions_are_stopped_at_and_recorded()
         let locals = agent["locals"].as_array().expect("locals");
         assert!(locals.iter().any(|local| local["name"] == "first"), "{agent}");
 
-        let data = answers(t, &program, &["async"], &["catch err record", "continue", "catch err chains"]);
+        let data = answers(t, &program, &["async"], "catch err record; continue; catch err chains");
         let chain = functions(&data[2]["chains"][0]);
         assert!(
             chain[0][0].starts_with("app::fetch") && chain[0][1].starts_with("app::serve"),
             "{chain:?}"
         );
-        let replies = text(t, &program, &["async"], &["catch err record", "continue", "catch err chains"]);
+        let replies = text(t, &program, &["async"], "catch err record; continue; catch err chains");
         assert!(
             replies[2].contains("error: app::Low(4) (app::Low)\n    app::fetch"),
             "{}",
@@ -240,24 +227,19 @@ fn errors_of_async_functions_are_stopped_at_and_recorded()
 #[test]
 fn other_ways_to_return_an_error_are_not_seen_and_an_empty_list_does_not_deny_them()
 {
+    const PARTS: &str = "`return Err(..)`; a `match`; `Option`; optimized; debug information; inside a library";
+
     run(|t| {
         let program = QuestionMarks::build(t, &[]);
-        let commands = ["catch err", "continue"];
-        assert_eq!(answers(t, &program, &["fine"], &commands)[1]["reason"], "exited");
-        let data = answers(t, &program, &["fine"], &["catch err record", "continue", "catch err chains"]);
+        let commands = "catch err; continue";
+        assert_eq!(answers(t, &program, &["fine"], commands)[1]["reason"], "exited");
+        let data = answers(t, &program, &["fine"], "catch err record; continue; catch err chains");
         assert_eq!((&data[2]["recording"], &data[2]["total"]), (&json!("on"), &json!(0)));
         let reason = data[2]["empty_reason"].as_str().expect("a reason");
         assert!(reason.contains("return Err(..)"), "{reason}");
         assert_eq!(codes(&data[2]), Vec::<&str>::new(), "nothing else is missing in this build");
-        let replies = text(t, &program, &["steps"], &["help catch"]);
-        for part in [
-            "`return Err(..)`",
-            "a `match`",
-            "`Option`",
-            "optimized",
-            "debug information",
-            "inside a library",
-        ] {
+        let replies = text(t, &program, &["steps"], "help catch");
+        for part in PARTS.split("; ") {
             assert!(replies[0].contains(part), "{part}: {}", replies[0]);
         }
     });
@@ -269,12 +251,7 @@ fn an_error_inside_a_library_is_shown_at_the_programs_call()
 {
     run(|t| {
         let program = QuestionMarks::build(t, &[]);
-        let data = answers(
-            t,
-            &program,
-            &["library"],
-            &["catch err record", "continue", "catch err chains 1"],
-        );
+        let data = answers(t, &program, &["library"], "catch err record; continue; catch err chains 1");
         let chain = functions(&data[2]["chains"][0]);
         assert_eq!(
             chain.last().and_then(|frames| frames.last()),
@@ -290,32 +267,26 @@ fn an_error_inside_a_library_is_shown_at_the_programs_call()
 #[test]
 fn an_empty_list_says_why_it_is_empty()
 {
+    const EXPECTED: &[(&str, &str)] = &[
+        ("never", "nothing was recorded in this run"),
+        ("not_run", "has not run since"),
+        ("off", "turned off before the program ran"),
+        ("on", "no error passed up with `?` was recorded"),
+        ("not_run", "has not run since"),
+        ("off", "turned off before the program ran"),
+        ("off", "nothing was recorded before recording was turned off"),
+        ("not_run", "has not run since"),
+    ];
+
     run(|t| {
         let program = QuestionMarks::build(t, &[]);
-        let commands = [
-            "catch err chains",
-            "catch err record",
-            "catch err chains",
-            "catch err off",
-            "catch err chains",
-            "catch err record",
-            "catch err record",
-            "continue",
-            "catch err chains",
-            "run",
-            "catch err chains",
-            "catch err on",
-            "catch err chains",
-            "catch err record",
-            "continue",
-            "catch err off",
-            "catch err chains",
-            "catch err record",
-            "catch err chains",
-        ];
-        let data = answers(t, &program, &["fine"], &commands);
+        let commands = "catch err chains; catch err record; catch err chains; catch err off; catch err chains; catch err \
+                        record; catch err record; continue; catch err chains; run; catch err chains; catch err on; catch \
+                        err chains; catch err record; continue; catch err off; catch err chains; catch err record; catch \
+                        err chains";
+        let data = answers(t, &program, &["fine"], commands);
         let mut reasons = Vec::new();
-        for (answer, command) in data.iter().zip(commands) {
+        for (answer, command) in data.iter().zip(commands.split("; ")) {
             if command == "catch err chains" {
                 assert_eq!((&answer["total"], &answer["chains"]), (&json!(0), &json!([])));
                 reasons.push((
@@ -324,19 +295,9 @@ fn an_empty_list_says_why_it_is_empty()
                 ));
             }
         }
-        let states: Vec<_> = reasons.iter().map(|(state, _)| *state).collect();
-        assert_eq!(states, ["never", "not_run", "off", "on", "not_run", "off", "off", "not_run"]);
-        let parts = [
-            "nothing was recorded in this run",
-            "has not run since",
-            "turned off before the program ran",
-            "no error passed up with `?` was recorded",
-            "has not run since",
-            "turned off before the program ran",
-            "nothing was recorded before recording was turned off",
-            "has not run since",
-        ];
-        for ((_, reason), part) in reasons.iter().zip(parts) {
+        assert_eq!(reasons.len(), EXPECTED.len());
+        for ((state, reason), (expected, part)) in reasons.iter().zip(EXPECTED) {
+            assert_eq!(state, expected, "{reason}");
             assert!(reason.contains(part), "{part}: {reason}");
         }
     });
@@ -348,8 +309,8 @@ fn what_is_left_out_of_a_recording_is_said()
 {
     run(|t| {
         let program = QuestionMarks::build(t, &[]);
-        let commands = ["catch err record", "continue", "catch err chains"];
-        let replies = text(t, &program, &["deep"], &commands);
+        let commands = "catch err record; continue; catch err chains";
+        let replies = text(t, &program, &["deep"], commands);
         // `read`, then twelve times `deep`: the last eight are kept.
         let cut = format!(
             "    (5 functions before this one not shown)\n    {}",
@@ -361,17 +322,12 @@ fn what_is_left_out_of_a_recording_is_said()
             "{}",
             replies[2]
         );
-        let data = answers(t, &program, &["deep"], &commands);
+        let data = answers(t, &program, &["deep"], commands);
         let chain = &data[2]["chains"][0];
         assert_eq!(chain["error_chain"][0]["frames"][0]["omitted_before"], 5, "{chain}");
         assert_eq!(chain["omitted_locals"], 2, "{chain}");
 
-        let data = answers(
-            t,
-            &program,
-            &["many"],
-            &[&commands[..], &["catch", "catch err chains 300"]].concat(),
-        );
+        let data = answers(t, &program, &["many"], &format!("{commands}; catch; catch err chains 300"));
         let last = &data[2];
         assert_eq!((&last["recording"], &last["total"]), (&json!("ended"), &json!(256)));
         assert_eq!(codes(last), ["error_capture_capped"]);
@@ -385,7 +341,7 @@ fn what_is_left_out_of_a_recording_is_said()
         assert_eq!(last["chains"][4]["error_chain"][0]["error"], "app::Low(256)");
         assert_eq!(codes(&data[3]), ["error_capture_capped"], "{}", data[3]);
         assert_eq!(data[4]["chains"].as_array().map(Vec::len), Some(256));
-        let replies = text(t, &program, &["many"], &commands);
+        let replies = text(t, &program, &["many"], commands);
         let head = "error chains: the last 5 of 256, the newest last (the recording has ended)\n";
         assert!(replies[2].starts_with(head), "{}", replies[2]);
         assert!(replies[2].contains("note: ferros stopped recording errors passed up with `?` (recorded: 256)"));
@@ -397,17 +353,18 @@ fn what_is_left_out_of_a_recording_is_said()
 #[test]
 fn a_list_says_what_the_build_hides()
 {
+    const BUILDS: &[(&[&str], &[&str])] = &[
+        (&[], &[]),
+        (&["-Cdebuginfo=line-tables-only"], &[]),
+        (&["-Copt-level=3"], &["error_chain_uncertain"]),
+        (&["-Cdebuginfo=0"], &["error_sites_untrapped"]),
+    ];
+
     run(|t| {
-        let commands = ["catch err record", "continue", "catch err chains", "catch err on"];
-        let builds: [(&[&str], &[&str]); 4] = [
-            (&[], &[]),
-            (&["-Cdebuginfo=line-tables-only"], &[]),
-            (&["-Copt-level=3"], &["error_chain_uncertain"]),
-            (&["-Cdebuginfo=0"], &["error_sites_untrapped"]),
-        ];
-        for (flags, expected) in builds {
+        let commands = "catch err record; continue; catch err chains; catch err on";
+        for &(flags, expected) in BUILDS {
             let program = QuestionMarks::build(t, flags);
-            let data = answers(t, &program, &["steps"], &commands);
+            let data = answers(t, &program, &["steps"], commands);
             assert_eq!(codes(&data[2]), expected, "{flags:?}: {}", data[2]);
             let blind = flags == ["-Cdebuginfo=0"];
             for setting in [&data[0], &data[3]] {
@@ -431,27 +388,11 @@ fn every_order_of_modes_keeps_the_users_breakpoints()
         let program = QuestionMarks::build(t, &[]);
         let line = QuestionMarks::line("load");
         let place = format!("break app.rs:{line}");
-        let commands = [
-            &place,
-            "break core::result::Result::from_residual",
-            "disable 2",
-            "catch err on",
-            "continue",
-            "continue",
-            "catch err record",
-            "catch err on",
-            "catch err off",
-            "catch err on",
-            "continue",
-            "catch err record",
-            "continue",
-            "run",
-            "catch",
-            "catch err off",
-            "continue",
-            "breakpoints",
-            "continue",
-        ];
+        let commands = format!(
+            "{place}; break core::result::Result::from_residual; disable 2; catch err on; continue; continue; catch err \
+             record; catch err on; catch err off; catch err on; continue; catch err record; continue; run; catch; catch \
+             err off; continue; breakpoints; continue"
+        );
         let data = answers(t, &program, &["steps"], &commands);
         let at = |answer: &Value| (answer["reason"].clone(), answer["location"]["line"].clone());
         assert_eq!(at(&data[4]), (json!("breakpoint"), json!(line)));
@@ -477,18 +418,8 @@ fn steps_across_a_question_mark_stop_at_the_error_and_go_on()
     run(|t| {
         let program = QuestionMarks::build(t, &[]);
         let start = format!("break app.rs:{}", QuestionMarks::line("open"));
-        let commands = [
-            &start,
-            "continue",
-            "catch err",
-            "next",
-            "finish",
-            "finish",
-            "continue",
-            "continue",
-            "catch err off",
-            "next",
-        ];
+        let commands =
+            format!("{start}; continue; catch err; next; finish; finish; continue; continue; catch err off; next");
         let data = answers(t, &program, &["steps"], &commands);
         let at = |answer: &Value| (answer["reason"].clone(), answer["location"]["line"].clone());
         let error = |marker| (json!("error_propagated"), json!(QuestionMarks::line(marker)));
@@ -501,10 +432,12 @@ fn steps_across_a_question_mark_stop_at_the_error_and_go_on()
         assert_eq!(data[9]["reason"], "single_step", "{}", data[9]);
 
         // Recording does not change where a step ends.
-        let walk = [&start, "continue", "catch err record", "next", "next", "step", "finish"];
-        let without = [&start, "continue", "catch err off", "next", "next", "step", "finish"];
-        let lines = |commands: &[&str]| answers(t, &program, &["steps"], commands).iter().map(at).collect::<Vec<_>>();
-        assert_eq!(lines(&walk), lines(&without));
+        let lines = |mode: &str| {
+            let commands = format!("{start}; continue; catch err {mode}; next; next; step; finish");
+            let data = answers(t, &program, &["steps"], &commands);
+            data.iter().map(at).collect::<Vec<_>>()
+        };
+        assert_eq!(lines("record"), lines("off"));
     });
 }
 
@@ -514,15 +447,8 @@ fn a_recording_is_read_on_both_sides_of_an_exec()
 {
     run(|t| {
         let program = QuestionMarks::build(t, &[]);
-        let commands = [
-            "catch err record",
-            "continue",
-            "catch err chains",
-            "continue",
-            "catch err chains",
-            "catch",
-        ];
-        let data = answers(t, &program, &["replaced"], &commands);
+        let commands = "catch err record; continue; catch err chains; continue; catch err chains; catch";
+        let data = answers(t, &program, &["replaced"], commands);
         assert_eq!(data[1]["reason"], "exec");
         assert_eq!(functions(&data[2]["chains"][0]), [["app::read"]]);
         assert_eq!(data[3]["reason"], "exited");

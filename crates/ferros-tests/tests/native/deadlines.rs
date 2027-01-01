@@ -4,6 +4,7 @@
 //! No test asks for a program to be stopped within a time, only that it is not stopped before
 //! its deadline: a deadline that does not work fails as a hang.
 #![cfg(target_os = "macos")]
+#![allow(clippy::large_stack_arrays, reason = "short lists of cases")]
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -50,7 +51,7 @@ impl Hang
         let pid = controller.start(Target::Launch(spec)).expect("launch");
         Self {
             controller,
-            pid: u32::try_from(pid.raw()).expect("a pid"),
+            pid: pid.raw(),
             fixture,
             gate,
             _tag: tag,
@@ -148,8 +149,8 @@ fn a_busy_loop_times_out_then_steps_and_runs_on()
         // Nothing of the deadline is left to stop a later step.
         for _ in 0..3 {
             let step = ResumeMode::StepInstruction(thread);
-            let stop = hang.controller.resume_and_wait(step, Some(LONG)).expect("step");
-            assert_eq!(stop, Some(StopEvent::SingleStep { thread }));
+            let stepped = hang.controller.resume_and_wait(step, Some(LONG)).expect("step");
+            assert_eq!(stepped, Some(StopEvent::SingleStep { thread }));
         }
         assert_ends_and_runs_again(&hang);
     });
@@ -296,47 +297,85 @@ fn no_breakpoint_hit_is_lost_or_called_a_timeout_near_the_deadline()
     });
 }
 
-/// Programs that end at about their deadline: each ends as itself, in that run or in the next.
+/// The stops of a program up to its end, `first` being the deadline of its first run, without
+/// those a deadline made, and how many it made.
+fn stops_with_deadline(controller: &Controller, first: Duration) -> (Vec<String>, usize)
+{
+    let (mut stops, mut timed_out, mut timeout) = (Vec::new(), 0, first);
+    loop {
+        let outcome = controller
+            .run_until_stop_or_deadline(ResumeMode::Continue, timeout)
+            .expect("the run ends");
+        timeout = LONG;
+        match outcome {
+            RunOutcome::TimedOut(StopEvent::Interrupted { .. }) => timed_out += 1,
+            RunOutcome::Stopped(StopEvent::Breakpoint { .. }) => stops.push("breakpoint".to_owned()),
+            RunOutcome::Stopped(StopEvent::Exec { .. }) => stops.push("exec".to_owned()),
+            RunOutcome::Exited(end) => {
+                stops.push(format!("{end:?}"));
+                return (stops, timed_out);
+            }
+            other => panic!("{other:?} after {stops:?}, deadline {first:?}"),
+        }
+    }
+}
+
+/// Run `spec` many times, each with a deadline at another moment: every stop in `expected` is
+/// reported as itself, in that run or in the next.
+fn sweep_deadlines(t: &TestContext, spec: LaunchSpec, breakpoint: Option<&str>, expected: &[&str])
+{
+    let tag = t.tag();
+    let controller =
+        Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
+    if let Some(function) = breakpoint {
+        controller
+            .set_breakpoint(BreakpointLocation::Function(function.to_owned()))
+            .expect("set a pending breakpoint");
+    }
+    controller.start(Target::Launch(spec.arg(tag.as_str()))).expect("launch");
+    let started = Instant::now();
+    assert_eq!(stops_with_deadline(&controller, LONG).0, expected);
+    let whole = started.elapsed();
+
+    let mut timed_out = 0;
+    for part in 0..20 {
+        controller.relaunch().expect("relaunch");
+        // Up to a little more than the whole program takes.
+        let (stops, timeouts) = stops_with_deadline(&controller, whole * part / 16);
+        assert_eq!(stops, expected, "deadline {part} of 16 of {whole:?}");
+        timed_out += timeouts;
+    }
+    eprintln!("{expected:?} in {whole:?}: {timed_out} of 20 timed out");
+}
+
 #[test]
 fn no_exit_is_lost_or_called_a_timeout_near_the_deadline()
 {
     harness::run(|t| {
-        let fixture = fixture!("exit_code");
-        let tag = t.tag();
-        let controller =
-            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
-        controller
-            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
-            .expect("launch");
-        let started = Instant::now();
-        let outcome = controller
-            .run_until_stop_or_deadline(ResumeMode::Continue, LONG)
-            .expect("the run ends");
-        assert!(
-            matches!(outcome, RunOutcome::Exited(StopEvent::Exited { code: 7 })),
-            "{outcome:?}"
-        );
-        let whole = started.elapsed();
+        let ends = LaunchSpec::new(fixture!("exit_code").path());
+        sweep_deadlines(t, ends, None, &["Exited { code: 7 }"]);
+    });
+}
 
-        let mut timed_out = 0;
-        for part in 0..24_u32 {
-            controller.relaunch().expect("relaunch");
-            // Around the time the whole run takes.
-            let timeout = whole * (part + 8) / 20;
-            let outcome = controller
-                .run_until_stop_or_deadline(ResumeMode::Continue, timeout)
-                .expect("the run ends");
-            let end = match outcome {
-                RunOutcome::Exited(end) => Some(end),
-                RunOutcome::TimedOut(StopEvent::Interrupted { .. }) => {
-                    timed_out += 1;
-                    controller.continue_and_wait(Some(LONG)).expect("the program runs on")
-                }
-                other => panic!("{other:?}"),
-            };
-            assert_eq!(end, Some(StopEvent::Exited { code: 7 }), "deadline {timeout:?}");
-        }
-        eprintln!("{timed_out} of 24 timed out");
+#[test]
+fn no_new_program_is_lost_or_called_a_timeout_near_the_deadline()
+{
+    harness::run(|t| {
+        let ends = fixture!("exit_code");
+        let replaces = LaunchSpec::new(fixture!("exec_program").path())
+            .arg("exec")
+            .arg(ends.path().to_str().expect("a UTF-8 path"));
+        sweep_deadlines(t, replaces, None, &["exec", "Exited { code: 7 }"]);
+    });
+}
+
+#[test]
+fn no_library_load_is_lost_or_called_a_timeout_near_the_deadline()
+{
+    harness::run(|t| {
+        // The breakpoint is set once the library is loaded, in the middle of the run.
+        let loads = LaunchSpec::new(fixture!("dlopen_lib").path());
+        sweep_deadlines(t, loads, Some("dlopen_lib::loaded_fn"), &["breakpoint", "Exited { code: 0 }"]);
     });
 }
 

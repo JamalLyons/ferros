@@ -75,7 +75,8 @@ fn a_program_that_hangs_is_stopped_at_its_deadline()
             matches!(outcome, RunOutcome::TimedOut(StopEvent::Interrupted { .. })),
             "{outcome:?}"
         );
-        assert!(!controller.threads().expect("threads of a stopped program").0.is_empty());
+        let (threads, _) = controller.threads().expect("threads of a stopped program");
+        assert_eq!(threads.len(), 1);
     });
 }
 

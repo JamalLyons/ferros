@@ -403,6 +403,7 @@ fn an_interrupt_queued_behind_a_live_edit_is_not_resumed_over()
 /// sent for the run after that resume, so the edit resumes quietly, the `Resume` is served on a running program as it would have been
 /// without the edit (`NotStopped`), and the interrupt then publishes the only `Stopped`.
 #[test]
+#[allow(clippy::large_stack_arrays, reason = "three requests")]
 fn an_interrupt_queued_behind_a_resume_does_not_claim_a_live_edit_stop()
 {
     for resuming in [

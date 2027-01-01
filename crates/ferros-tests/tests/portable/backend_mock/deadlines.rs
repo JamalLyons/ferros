@@ -5,6 +5,8 @@
 //! worker's loop from [`MockBackend::before_next_wait`] or
 //! [`MockBackend::before_next_interrupt`]. No test needs the deadline to pass within a time.
 
+#![allow(clippy::large_stack_arrays, reason = "short lists of cases")]
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};

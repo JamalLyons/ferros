@@ -71,7 +71,6 @@ impl TypeTable
         let found = match &ty.kind {
             TypeKind::Base(encoding) => is_never(&ty, *encoding),
             TypeKind::Struct(fields) | TypeKind::Tuple(fields) => any(&fields.members),
-            TypeKind::Enum(layout) if any(&layout.members) => true,
             // An entry that only leaves its variants out would still give a size.
             TypeKind::Enum(layout) if layout.variants.is_empty() => layout.discriminant.is_none() && ty.size == Some(0),
             TypeKind::Enum(layout) => layout.variants.iter().all(|variant| any(&variant.members)),
@@ -156,13 +155,15 @@ mod tests
         structure(&mut b, "Nested", 4, &[int, private]);
         structure(&mut b, "(u32, !)", 4, &[int, never]);
         enumeration(&mut b, "AllGone", 0, &[never, private]);
+        let pair = structure(&mut b, "Pair", 4, &[int, void]);
+        enumeration(&mut b, "AllPairs", 4, &[pair, pair]);
         array(&mut b, "Two", void, &[Some(2)]);
         wrapper(&mut b, "Alias", DW_TAG_typedef, void);
         wrapper(&mut b, "Const", DW_TAG_const_type, never);
         let table = b.table();
 
         for text in [
-            "!", "Void", "Private", "Nested", "(u32, !)", "AllGone", "Two", "Alias", "Const",
+            "!", "Void", "Private", "Nested", "(u32, !)", "AllGone", "AllPairs", "Two", "Alias", "Const",
         ] {
             let id = table.type_named(text).expect(text);
             assert!(table.is_uninhabited(id), "{text}");
@@ -181,7 +182,8 @@ mod tests
         structure(&mut b, "Infallible", 0, &[]);
         base(&mut b, "Never", 0, DW_ATE_unsigned);
         let void = enumeration(&mut b, "Void", 0, &[]);
-        structure(&mut b, "Unit", 0, &[]);
+        let unit = structure(&mut b, "Unit", 0, &[]);
+        enumeration(&mut b, "Single", 0, &[unit]);
         enumeration(&mut b, "Either", 4, &[void, int]);
         // Has a size, so its variants were left out.
         enumeration(&mut b, "Incomplete", 4, &[]);
@@ -206,6 +208,7 @@ mod tests
             "Infallible",
             "Never",
             "Unit",
+            "Single",
             "Either",
             "Incomplete",
             "None",
@@ -241,18 +244,23 @@ mod tests
         for index in 0..40 {
             wide = structure(&mut b, &format!("Wide{index}"), 0, &[wide, wide]);
         }
-        // Deeper than the search goes.
-        let mut deep = enumeration(&mut b, "Void", 0, &[]);
+        // Deeper than the search goes, through each kind of type it follows.
+        let void = enumeration(&mut b, "Void", 0, &[]);
+        let (mut fields, mut elements, mut aliases) = (void, void, void);
         for index in 0..=MAX_DEPTH {
-            deep = structure(&mut b, &format!("Deep{index}"), 0, &[deep]);
+            fields = structure(&mut b, &format!("Fields{index}"), 0, &[fields]);
+            elements = array(&mut b, &format!("Elements{index}"), elements, &[Some(1)]);
+            aliases = wrapper(&mut b, &format!("Aliases{index}"), DW_TAG_typedef, aliases);
         }
         let table = b.table();
 
-        let deepest = format!("Deep{MAX_DEPTH}");
-        for text in ["Node", "Own", "Left", "Right", "Alias", "Wide39", &deepest] {
+        for text in ["Node", "Own", "Left", "Right", "Alias", "Wide39"] {
             assert!(!table.is_uninhabited(table.type_named(text).expect(text)), "{text}");
         }
-        let shallow = table.type_named(&format!("Deep{}", MAX_DEPTH - 2)).expect("shallow");
-        assert!(table.is_uninhabited(shallow));
+        for text in ["Fields", "Elements", "Aliases"] {
+            let proven = |index| table.is_uninhabited(table.type_named(&format!("{text}{index}")).expect(text));
+            assert!(!proven(MAX_DEPTH), "{text}");
+            assert!(proven(MAX_DEPTH - 2), "{text}");
+        }
     }
 }

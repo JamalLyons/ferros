@@ -965,10 +965,7 @@ fn no_program_starts_that_need_not_or_must_not()
             stderr.contains("cannot tell which test binary has a test that matches `other`"),
             "{stderr}"
         );
-        assert!(
-            stderr.contains("not asked: it does not show that it uses Rust's test harness"),
-            "{stderr}"
-        );
+        assert!(stderr.contains("traced.rs says `test_runner`"), "{stderr}");
         assert!(!started.exists(), "a program with an unknown `main` was started");
     });
 }
@@ -1001,9 +998,18 @@ fn a_main_of_its_own_is_not_taken_for_the_harness()
             "[package]\nname = \"m\"\nversion = \"0.7.0\"\nedition = \"2021\"\n\n[dependencies]\nrenamed = { package = \
              \"test\", path = \"../t\" }\n",
         );
+        let runner = "#![feature(custom_test_frameworks, test)]\n#![test_runner(run)]\nextern crate test;\nfn run(_: \
+                      &[&test::TestDescAndFn]) { std::fs::write(\"started\", \"\").unwrap(); }\n#[test]\nfn listed() {}\n";
+        write(&dir.join("m/tests/runner.rs"), runner);
         for flags in ["", " --config build.rustflags=[\"-Clink-dead-code\"]"] {
-            let (stderr, commands) = assert_offers(&ferros_in(&dir, &format!("test chosen{flags} -c continue")));
-            assert_eq!(commands.len(), 4, "{stderr}");
+            let mut command = ferros_command_in(&dir, &format!("test chosen{flags} -c continue"));
+            // For the unstable features of `runner`.
+            let output = command.env("RUSTC_BOOTSTRAP", "1").output().expect("run ferros");
+            let (stderr, commands) = assert_offers(&output);
+            assert_eq!(commands.len(), 5, "{stderr}");
+            // Before the reasons: this is what must not happen.
+            assert!(!dir.join("m/started").exists(), "a `main` of its own was started");
+            assert!(stderr.contains("m/tests/runner.rs says `test_runner`"), "{stderr}");
             for name in ["module", "test", "dependency"] {
                 let source = format!("m/tests/{name}.rs says `no_main`");
                 assert!(stderr.contains(&source), "{name}: {stderr}");
@@ -1100,6 +1106,19 @@ fn offered_commands_keep_the_features_and_the_one_target()
             assert!(!stderr.contains(CAUTION), "{stderr}");
             assert!(commands.contains(&format!("test --lib {flags} in_")), "{commands:?}");
         }
+        // A pattern or an ID for `--package` can mean `m` too, and so can a pattern to exclude.
+        for flags in ["--package *", "--workspace --exclude x*"] {
+            let (stderr, commands) = assert_offers(&ferros_in(&dir, &format!("test in_ {flags} -c continue")));
+            assert!(stderr.contains(CAUTION), "{stderr}");
+            let command = commands
+                .iter()
+                .find(|command| command.contains("--lib"))
+                .expect("the library");
+            assert!(assert_ran(&ferros_in(&dir, &format!("{command} -c continue"))).contains("in_lib ran"));
+        }
+        let (stderr, commands) = assert_offers(&ferros_in(&dir, "test in_ --package n@0.1.0 -c continue"));
+        assert!(commands.contains(&"test --lib --package n in_".to_owned()), "{stderr}");
+
         // In the member's own directory only that member is selected, and its flags are enough.
         let (stderr, commands) = assert_offers(&ferros_in(&dir.join("n"), "test in_ -c continue"));
         assert!(!stderr.contains("--package"), "{stderr}");
@@ -1154,10 +1173,7 @@ fn a_test_binary_that_gives_no_answer_is_no_binary_without_the_test()
                 "exit",
                 "could not be asked: it printed something else than a list of its tests",
             ),
-            (
-                "count",
-                "could not be asked: it printed something else than a list of its tests",
-            ),
+            ("count", "could not be asked: it printed a second count line"),
             ("flood", "could not be asked: it printed more than 16 MiB"),
             ("burst", "could not be asked: it printed more than 16 MiB"),
         ] {

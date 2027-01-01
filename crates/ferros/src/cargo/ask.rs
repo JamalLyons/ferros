@@ -54,9 +54,9 @@ pub enum Harness
 ///
 /// - Its manifest does not set `harness = false`.
 /// - Its crate root does not say `no_main`. Such a crate has a `main` of its own under the
-///   harness too, and can still hold all of libtest (`-C link-dead-code`).
-/// - The program holds libtest's parser of the command line and its runner. That rules out a
-///   nightly `#![test_runner]`.
+///   harness too, and can still hold all of libtest (`-C link-dead-code`). The same goes for
+///   `test_runner`, with which a nightly crate runs its tests itself.
+/// - The program holds libtest's parser of the command line and its runner.
 pub fn harness(executable: &Executable, flag: &str) -> Harness
 {
     let unread = |path: &Path, error: String| Harness::Unknown(format!("cannot read {}: {error}", path.display()));
@@ -71,10 +71,11 @@ pub fn harness(executable: &Executable, flag: &str) -> Harness
         return Harness::Off;
     }
     match std::fs::read_to_string(&executable.source) {
-        Ok(source) if source.contains("no_main") => {
-            return Harness::Unknown(format!("{} says `no_main`", executable.source.display()));
+        Ok(source) => {
+            if let Some(word) = ["no_main", "test_runner"].into_iter().find(|word| source.contains(word)) {
+                return Harness::Unknown(format!("{} says `{word}`", executable.source.display()));
+            }
         }
-        Ok(_) => {}
         Err(error) => return unread(&executable.source, error.to_string()),
     }
     let (parser, runner) = (Cell::new(false), Cell::new(false));
@@ -164,7 +165,15 @@ pub fn ask(
                     .filter(|entry| runs(&start.args, entry))
                     .collect::<Vec<_>>()
             })
-            .ok_or_else(|| Silence::Failed("it printed something else than a list of its tests".to_owned()))
+            .ok_or_else(|| {
+                let second = output.lines().filter_map(counts).count() > 1;
+                let what = if second {
+                    "a second count line"
+                } else {
+                    "something else than a list of its tests"
+                };
+                Silence::Failed(format!("it printed {what}"))
+            })
     };
     let listed = list(None)?;
     // The list does not mark ignored tests, so ask which they are, unless the command line
@@ -515,6 +524,19 @@ mod tests
         let off = |flag, name| harness_is_off(&manifest, flag, name);
         assert!(off("--lib", "any") && off("--test", "a") && off("--bin", "b"));
         assert!(!off("--test", "b") && !off("--test", "c") && !off("--bin", "a") && !off("--example", "a"));
+    }
+
+    #[test]
+    fn a_program_without_libtest_is_not_taken_for_one_that_has_it()
+    {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let executable = Executable {
+            manifest: here.join("Cargo.toml"),
+            source: here.join("src/setup.rs"),
+            path: "/bin/sh".into(),
+            ..Executable::default()
+        };
+        assert!(matches!(harness(&executable, "--test"), Harness::Unknown(_)));
     }
 
     #[test]

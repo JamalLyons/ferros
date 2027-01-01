@@ -71,7 +71,7 @@ note: ferros test: debugging `ferros test --lib`, the only one of 3 test binarie
 
 If none has a match, or several have, the error lists them with a command for each. Arguments after `--`, such as `--exact`, `--skip` and `--ignored`, count as they do in the run. An ignored test is found too, and a second line gives the command that runs it.
 
-The command keeps your flags for Cargo and the packages you selected. Only when two packages have a target of that kind and name does it name the package with `--package`. Cargo then builds that package without the others, which can change its features, so the command can fail or have other tests. The error says so.
+The command keeps your flags for Cargo and the packages you selected. Only when two packages have a target of that kind and name does it name the package with `--package`. When your own `--package` or `--exclude` is a pattern or a package ID, every package it could mean counts. Cargo then builds that package without the others, which can change its features, so the command can fail or have other tests. The error says so.
 
 To ask, Ferros starts the test binary with `--list`, as Cargo would start it but without the debugger. That does not run a test, but it does run code that comes before `main`, such as a constructor.
 

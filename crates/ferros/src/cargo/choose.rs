@@ -122,14 +122,19 @@ fn selected_targets(target: &TestTarget, candidates: &[Executable], metadata: &V
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let defaults = list(&metadata["workspace_default_members"]);
+    let packages = list(&metadata["packages"]);
+    // `--package` also takes patterns and package IDs. Any member may be meant by those. An
+    // `--exclude` that is no plain name leaves nothing out here, for the same reason.
+    let only = target.package.package.as_ref();
+    let only = only.filter(|only| packages.iter().any(|package| text(&package["name"]) == **only));
     let selected = |package: &Value| {
         let name = text(&package["name"]);
         if candidates.iter().any(|candidate| candidate.package == name) {
             true
         } else if target.workspace {
             !target.exclude.contains(&name)
-        } else if let Some(only) = &target.package.package {
-            *only == name
+        } else if target.package.package.is_some() {
+            only.is_none_or(|only| *only == name)
         } else {
             defaults.contains(&package["id"])
         }
@@ -140,7 +145,7 @@ fn selected_targets(target: &TestTarget, candidates: &[Executable], metadata: &V
         (executable.package.clone(), flag, name.map(str::to_owned))
     };
     let mut targets: Vec<Target> = candidates.iter().map(named).collect();
-    for package in list(&metadata["packages"]).iter().filter(|package| selected(package)) {
+    for package in packages.iter().filter(|package| selected(package)) {
         for target in list(&package["targets"]) {
             let kind: Vec<String> = list(&target["kind"]).iter().map(text).collect();
             if kind.iter().any(|kind| kind == "custom-build") {

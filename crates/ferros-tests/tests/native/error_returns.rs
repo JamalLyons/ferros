@@ -10,8 +10,11 @@ use ferros_core::{
     BreakpointLocation, ErrorCatchMode, ErrorChain, HitCondition, LaunchSpec, LogMessage, MAX_ERROR_CHAIN_FRAMES,
     MAX_ERROR_HITS, Path, Session, StopEvent, WatchAccess,
 };
+use ferros_protocol::agent::AgentViewOptions;
+use ferros_protocol::{FailureReport, Stop, TestOutcome};
 use ferros_tests::harness::{self, Debuggee, Tag, TestContext};
 use ferros_tests::question_marks::QuestionMarks;
+use serde_json::{Value, json};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const FROM_RESIDUAL: &str = "core::result::Result::from_residual";
@@ -709,6 +712,76 @@ fn a_long_chain_keeps_its_last_frames_and_its_first_variables()
                 .all(|frame| *frame == expected(&[("deep", "deep", "app::Low(3)")])[0])
         );
         assert!(chain.locals.iter().any(|local| local.name == "twice"), "{:?}", chain.locals);
+
+        // A report says how many came before, and shows no variables of a function it lacks.
+        let mut report = FailureReport::new("deep", TestOutcome::ReturnedErr);
+        report.set_error_chain(chain, &AgentViewOptions::default());
+        let [entry] = report.error_chain.as_slice() else {
+            panic!("{report:#?}");
+        };
+        assert_eq!((entry.error.as_str(), entry.frames.len()), ("app::Low(3)", 8));
+        assert_eq!(entry.frames[0].omitted_before, chain.omitted);
+        assert!(entry.frames[1..].iter().all(|frame| frame.omitted_before == 0));
+        assert_eq!((entry.locals.len(), report.omitted.chain_locals), (0, chain.locals.len()));
+        assert!(report.truncated);
+    });
+}
+
+/// Issue #1532: the JSON of a stop at a real `?`, and of a recorded error in a report.
+#[test]
+fn a_stop_and_a_report_say_what_error_was_passed_up_and_where()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let (controller, _tag) = controlled(t, &program, "steps");
+        controller.set_error_catch(ErrorCatchMode::Stop).expect("catch errors");
+        let event = continue_controlled(&controller);
+        let details = controller.stop_details(event.clone()).expect("details");
+        let stop = Stop::from(&event).with_details(&details);
+        let json = serde_json::to_value(&stop).expect("JSON");
+        assert_eq!(
+            (&json["reason"], &json["terminal"]),
+            (&"error_propagated".into(), &false.into())
+        );
+        assert_eq!(json["error"], json!({"value": "app::Low(5)", "type_name": "app::Low"}));
+        assert_eq!(json["detail"], "app::Low(5)");
+        assert_eq!(json["location"]["function"], "app::read");
+        assert_eq!(json["location"]["line"], QuestionMarks::line("read"));
+
+        let d = record(t, &program, "steps");
+        let (file, line) = program.location("read");
+        let directory = std::path::Path::new(&file)
+            .parent()
+            .expect("a directory")
+            .display()
+            .to_string();
+        let options = AgentViewOptions {
+            full: false,
+            base_dir: Some(directory),
+        };
+        let mut report = FailureReport::new("steps", TestOutcome::ReturnedErr);
+        report.set_error_chain(&d.error_chains()[0], &options);
+        let json: Value = serde_json::from_str(&report.to_line()).expect("JSON");
+        let [low, high] = json["error_chain"].as_array().expect("the chain").as_slice() else {
+            panic!("one entry for each error: {json}");
+        };
+        let name = std::path::Path::new(&file).file_name().expect("a file").to_string_lossy();
+        let at = |marker| format!("{name}:{}", QuestionMarks::line(marker));
+        assert_eq!(at("read"), format!("{name}:{line}"));
+        assert_eq!((&low["error"], &low["type"]), (&"app::Low(5)".into(), &"app::Low".into()));
+        assert_eq!(
+            low["frames"],
+            json!([
+                {"function": "app::read", "at": at("read")},
+                {"function": "app::load", "at": at("load")},
+            ])
+        );
+        let locals = low["locals"].as_array().expect("the variables of `read`");
+        assert!(!locals.is_empty(), "{low}");
+        assert!(locals.iter().all(|local| local["type"].is_string()), "{low}");
+        assert_eq!(high["error"], r#""High(Low(5))""#);
+        assert_eq!(high["frames"], json!([{"function": "app::open", "at": at("open")}]));
+        assert_eq!((high.get("locals"), json.get("truncated")), (None, None));
     });
 }
 

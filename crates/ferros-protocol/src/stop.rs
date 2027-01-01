@@ -6,7 +6,7 @@
 //! the source text.
 
 use ferros_controller::StopDetails;
-use ferros_core::StopEvent;
+use ferros_core::{FormattedValue, StopEvent};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -41,6 +41,9 @@ pub enum StopReason
     /// The process replaced its program and is stopped before the new one runs (added after
     /// v1 shipped).
     Exec,
+    /// The program passed an error up with `?` while `catch err` was set to stop there (added
+    /// after v1 shipped).
+    ErrorPropagated,
     /// The process exited.
     Exited,
     /// The process was killed by a signal.
@@ -55,7 +58,7 @@ pub enum StopReason
 impl StopReason
 {
     /// Every reason this build knows, in contract order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Breakpoint,
         Self::Panic,
         Self::SingleStep,
@@ -64,6 +67,7 @@ impl StopReason
         Self::Fault,
         Self::Interrupted,
         Self::Exec,
+        Self::ErrorPropagated,
         Self::Exited,
         Self::Killed,
         Self::Other,
@@ -241,6 +245,32 @@ impl From<&ferros_core::SourcePosition> for SourcePosition
     }
 }
 
+/// The error of an `error_propagated` stop (`error` of a `stop`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PropagatedError
+{
+    /// The error as text (or `<unavailable: reason>`).
+    pub value: String,
+    /// Its type, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_name: Option<String>,
+    /// Why the error could not be read; absent when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+}
+
+impl From<&FormattedValue> for PropagatedError
+{
+    fn from(error: &FormattedValue) -> Self
+    {
+        Self {
+            value: error.text.clone(),
+            type_name: error.type_name.clone(),
+            unavailable_reason: error.unavailable.clone(),
+        }
+    }
+}
+
 /// One stop of the target (`stop`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stop
@@ -265,12 +295,13 @@ pub struct Stop
     /// For `exited`: the exit status.
     pub exit_code: Option<i32>,
     /// For `fault`, `other`, and `panic`: the description or decoded panic message. For
+    /// `error_propagated`: the error, as in `error`. For
     /// `breakpoint`: why the breakpoint's value condition could not be evaluated, when
     /// that is why it stopped. For `exec`: the new program's path, when known. For
     /// `killed`: why, when ferros knows more than the signal.
     pub detail: Option<String>,
-    /// The function and source line of the pc, when known. For `panic`, `interrupted` and
-    /// `fault`: of the innermost frame in the program's own code, when the pc is not in it.
+    /// The function and source line of the pc, when known. For `panic`, `interrupted`, `fault`
+    /// and `error_propagated`: of the innermost frame in the program's own code, when the pc is not in it.
     pub location: Option<SourcePosition>,
     /// The source line's text, trailing whitespace trimmed, when readable.
     pub source_line: Option<String>,
@@ -296,6 +327,9 @@ pub struct Stop
     /// For `fault`: the thread ran out of stack. Absent, meaning no or not known, unless
     /// `true` (added after v1 shipped; readers of v1 ignore it).
     pub stack_overflow: bool,
+    /// For `error_propagated`: the error that was passed up (added after v1 shipped; readers
+    /// of v1 ignore it).
+    pub error: Option<Box<PropagatedError>>,
     /// What a resume's `show` added: its fields sit at the top level of the `stop`
     /// object, each absent when not asked for (added after v1 shipped; readers of v1
     /// ignore them).
@@ -383,6 +417,8 @@ struct StopV1
     pub fault_cause: Option<FaultCause>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stack_overflow: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Box<PropagatedError>>,
     #[serde(flatten, deserialize_with = "read_bundle", skip_serializing_if = "Option::is_none")]
     pub bundle: Option<Box<StopBundle>>,
     #[serde(skip)]
@@ -468,6 +504,7 @@ impl Stop
             fault_address: None,
             fault_cause: None,
             stack_overflow: false,
+            error: None,
             bundle: None,
             agent: None,
         }
@@ -491,6 +528,9 @@ impl Stop
         if let Some(hit) = &details.watchpoint {
             self.watchpoint = Some(WatchpointHit::from(hit));
         }
+        if let Some(found) = &details.error {
+            self.set_error(PropagatedError::from(&found.error));
+        }
         if details.position != ferros_core::SourcePosition::default() {
             self.location = Some(SourcePosition::from(&details.position));
         }
@@ -499,6 +539,14 @@ impl Stop
         }
         self.add_notices(&details.notices);
         self
+    }
+
+    /// The error that was passed up, also as the text of `detail`: the agent view and a client
+    /// that does not know the reason have it there.
+    fn set_error(&mut self, error: PropagatedError)
+    {
+        self.detail = Some(error.value.clone());
+        self.error = Some(Box::new(error));
     }
 
     /// Add `notices` after the ones the stop has, skipping any it has already.
@@ -595,6 +643,19 @@ impl From<&StopEvent> for Stop
                 detail: program.as_ref().map(|program| program.display().to_string()),
                 ..Self::new(StopReason::Exec)
             },
+            StopEvent::ErrorPropagated { pc, error, .. } => {
+                // The reason it cannot be read is in the stop's details.
+                let error = match error {
+                    Some(text) => FormattedValue::new(None, text.clone()),
+                    None => FormattedValue::unavailable(None, "the error could not be read"),
+                };
+                let mut stop = Self {
+                    pc: Some(HexAddress::from(*pc)),
+                    ..Self::new(StopReason::ErrorPropagated)
+                };
+                stop.set_error(PropagatedError::from(&error));
+                stop
+            }
             StopEvent::Exited { code } => Self {
                 exit_code: Some(*code),
                 ..Self::new(StopReason::Exited)

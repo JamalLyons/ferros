@@ -558,6 +558,38 @@ fn a_panic_stop_is_an_exception_and_exception_info_describes_it()
     assert_eq!(infos[1]["message"], "thread 8 is not stopped at an exception");
 }
 
+/// No request of an editor turns these stops on, but one is an exception like any other.
+#[test]
+fn a_stop_at_an_error_is_an_exception_too()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::ErrorPropagated {
+        thread: THREAD,
+        pc: Address::new(CODE),
+        error: Some("Low(5)".to_owned()),
+    }));
+    let messages = serve_paced(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog"})),
+            ("configurationDone", Value::Null),
+        ]),
+        "\"stopped\"",
+        requests(vec![("exceptionInfo", json!({"threadId": 7})), ("terminate", Value::Null)]),
+    );
+    let stopped = events(&messages, "stopped");
+    assert_eq!(stopped[0]["body"]["reason"], "exception", "{messages:#?}");
+    assert_eq!(
+        response(&messages, "exceptionInfo")["body"],
+        json!({
+            "exceptionId": "error_propagated",
+            "description": "error passed up with ?: Low(5)",
+            "breakMode": "always",
+        })
+    );
+}
+
 #[test]
 fn disconnect_detaches_an_attached_process()
 {

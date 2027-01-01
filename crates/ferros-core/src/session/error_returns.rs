@@ -341,7 +341,8 @@ impl Session
 
     /// How much of the program [`set_error_catch`](Self::set_error_catch) covers, and what was
     /// left out of the recording that [`error_chains`](Self::error_chains) has. At a
-    /// [`StopEvent::Exec`] that is the old program's, and `sites` are those in the new one.
+    /// [`StopEvent::Exec`] the recording is the old program's. `sites`, and in
+    /// [`ErrorCatchMode::Stop`] also `untrapped`, are of the new one.
     #[must_use]
     pub fn error_catch_status(&self) -> ErrorCatchStatus
     {

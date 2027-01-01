@@ -64,6 +64,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # `tests/portable/backend_mock/` parses JSON on every OS; the macOS-only dependency above does not
 # reach the Linux build.
 serde_json = "1.0"
+# `tests/native/token_budget.rs` (#1267) and `tests/portable/failure_report.rs` (#1532) count
+# tokens with `o200k_base`.
+tiktoken-rs = "0.12.1"
 
 # `tests/native/repl_pty.rs` drives the interactive (rustyline) REPL through a pseudo-terminal
 # with portable-pty, a dependency above.
@@ -72,8 +75,6 @@ serde_json = "1.0"
 # prove a launch does not leak a debugger descriptor into the program. `launch_errors.rs`
 # asks whether it runs as root (`user`).
 nix = { version = "0.30.1", default-features = false, features = ["fs", "user"] }
-# `tests/native/token_budget.rs` counts observation tokens with `o200k_base` (#1267).
-tiktoken-rs = "0.12.1"
 
 [lints]
 workspace = true

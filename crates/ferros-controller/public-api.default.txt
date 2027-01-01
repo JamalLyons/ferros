@@ -148,13 +148,16 @@ pub ferros_controller::NodeEvaluation::Invalid(ferros_core::values::path::PathEr
 pub ferros_controller::NodeEvaluation::NotFound
 pub ferros_controller::NodeEvaluation::Value(ferros_core::values::tree::ValueNode)
 #[non_exhaustive] pub enum ferros_controller::NoticeCode
+pub ferros_controller::NoticeCode::ErrorCaptureCapped
+pub ferros_controller::NoticeCode::ErrorChainUncertain
+pub ferros_controller::NoticeCode::ErrorSitesUntrapped
 pub ferros_controller::NoticeCode::NoVariableInfo
 pub ferros_controller::NoticeCode::SourceNotFound
 pub ferros_controller::NoticeCode::SourceStale
 pub ferros_controller::NoticeCode::Unrecognized(alloc::string::String)
 pub ferros_controller::NoticeCode::UnverifiedCompiler
 impl ferros_controller::NoticeCode
-pub const ferros_controller::NoticeCode::ALL: [Self; 4]
+pub const ferros_controller::NoticeCode::ALL: [Self; 7]
 pub fn ferros_controller::NoticeCode::as_str(&self) -> &str
 impl core::convert::From<alloc::string::String> for ferros_controller::NoticeCode
 pub fn ferros_controller::NoticeCode::from(alloc::string::String) -> Self
@@ -531,6 +534,8 @@ pub struct ferros_controller::Notice
 pub ferros_controller::Notice::code: ferros_controller::NoticeCode
 pub ferros_controller::Notice::message: alloc::string::String
 impl ferros_controller::Notice
+pub fn ferros_controller::Notice::for_error_catch(&ferros_core::session::error_returns::ErrorCatchStatus) -> alloc::vec::Vec<Self>
+pub fn ferros_controller::Notice::for_short_error_chain(core::option::Option<bool>) -> core::option::Option<Self>
 pub fn ferros_controller::Notice::new(ferros_controller::NoticeCode, impl core::convert::Into<alloc::string::String>) -> Self
 impl core::fmt::Display for ferros_controller::Notice
 pub fn ferros_controller::Notice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

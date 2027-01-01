@@ -347,6 +347,14 @@ fn a_crashed_thread_is_marked_with_what_happened()
         (StopEvent::Signal { thread, signal: 40 }, "signal 40"),
         (fault(false), "fault"),
         (fault(true), "stack overflow"),
+        (
+            StopEvent::ErrorPropagated {
+                thread,
+                pc: Address::from(0x1000),
+                error: None,
+            },
+            "error",
+        ),
     ] {
         let mut state =
             AppState::new("launched process 4242").with_signal_names(|signal| (signal == 6).then_some("SIGABRT"));

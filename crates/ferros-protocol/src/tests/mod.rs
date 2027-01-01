@@ -3,6 +3,7 @@
 
 mod conversions;
 mod envelopes;
+mod failure_report;
 mod notices;
 mod objects;
 mod open;

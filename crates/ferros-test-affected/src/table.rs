@@ -255,7 +255,7 @@ fn code(path: &str) -> Row
         return Row::Tests(
             protocol
                 .chain(cli())
-                .chain([areas(&["error_codes"]), binary("portable")])
+                .chain([areas(&["error_codes", "error_returns"]), binary("portable")])
                 .collect(),
         );
     }
@@ -398,7 +398,7 @@ mod tests
             "package(=ferros)",
             "package(=ferros-protocol)",
             &engine_only,
-            "error_codes",
+            "error_codes|error_returns",
             "ferros-tests::portable",
         ] {
             assert!(protocol.contains(user), "{user} is not in {protocol}");

@@ -937,6 +937,80 @@ pub fn ferros_protocol::error::ErrorObject::from(ferros_core::error::backend::Ba
 impl core::error::Error for ferros_protocol::error::ErrorObject
 impl core::fmt::Display for ferros_protocol::error::ErrorObject
 pub fn ferros_protocol::error::ErrorObject::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub mod ferros_protocol::failure_report
+pub enum ferros_protocol::failure_report::ReportKind
+pub ferros_protocol::failure_report::ReportKind::FailureReport
+#[non_exhaustive] pub enum ferros_protocol::failure_report::TestOutcome
+pub ferros_protocol::failure_report::TestOutcome::Crashed
+pub ferros_protocol::failure_report::TestOutcome::NoTestMatched
+pub ferros_protocol::failure_report::TestOutcome::Panicked
+pub ferros_protocol::failure_report::TestOutcome::Passed
+pub ferros_protocol::failure_report::TestOutcome::ReturnedErr
+pub ferros_protocol::failure_report::TestOutcome::TimedOut
+pub ferros_protocol::failure_report::TestOutcome::Unrecognized(alloc::string::String)
+impl ferros_protocol::failure_report::TestOutcome
+pub const ferros_protocol::failure_report::TestOutcome::ALL: [Self; 6]
+pub const fn ferros_protocol::failure_report::TestOutcome::is_passed(&self) -> bool
+#[non_exhaustive] pub struct ferros_protocol::failure_report::BlockedThread
+pub ferros_protocol::failure_report::BlockedThread::bt_hidden: core::option::Option<ferros_protocol::payloads::HiddenFrames>
+pub ferros_protocol::failure_report::BlockedThread::frames: core::option::Option<alloc::vec::Vec<ferros_protocol::agent::AgentFrame>>
+pub ferros_protocol::failure_report::BlockedThread::name: core::option::Option<alloc::string::String>
+pub ferros_protocol::failure_report::BlockedThread::thread_id: u64
+impl ferros_protocol::failure_report::BlockedThread
+pub fn ferros_protocol::failure_report::BlockedThread::new(u64, core::option::Option<alloc::string::String>) -> Self
+pub fn ferros_protocol::failure_report::BlockedThread::with_frames(self, &[ferros_protocol::frame::Frame], ferros_protocol::payloads::HiddenFrames, &ferros_protocol::agent::AgentViewOptions) -> Self
+#[non_exhaustive] pub struct ferros_protocol::failure_report::ErrorFrame
+pub ferros_protocol::failure_report::ErrorFrame::at: core::option::Option<alloc::string::String>
+pub ferros_protocol::failure_report::ErrorFrame::function: core::option::Option<alloc::string::String>
+pub ferros_protocol::failure_report::ErrorFrame::omitted_before: usize
+impl ferros_protocol::failure_report::ErrorFrame
+pub const fn ferros_protocol::failure_report::ErrorFrame::new(core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ferros_protocol::failure_report::ErrorPropagation
+pub ferros_protocol::failure_report::ErrorPropagation::error: alloc::string::String
+pub ferros_protocol::failure_report::ErrorPropagation::frames: alloc::vec::Vec<ferros_protocol::failure_report::ErrorFrame>
+pub ferros_protocol::failure_report::ErrorPropagation::locals: alloc::vec::Vec<ferros_protocol::agent::AgentValue>
+pub ferros_protocol::failure_report::ErrorPropagation::type_name: core::option::Option<alloc::string::String>
+impl ferros_protocol::failure_report::ErrorPropagation
+pub fn ferros_protocol::failure_report::ErrorPropagation::new(&ferros_core::values::format::FormattedValue, alloc::vec::Vec<ferros_protocol::failure_report::ErrorFrame>) -> Self
+#[non_exhaustive] pub struct ferros_protocol::failure_report::FailureReport
+pub ferros_protocol::failure_report::FailureReport::attempts: core::option::Option<u32>
+pub ferros_protocol::failure_report::FailureReport::duration_ms: core::option::Option<u64>
+pub ferros_protocol::failure_report::FailureReport::error_chain: alloc::vec::Vec<ferros_protocol::failure_report::ErrorPropagation>
+pub ferros_protocol::failure_report::FailureReport::exit_code: core::option::Option<i32>
+pub ferros_protocol::failure_report::FailureReport::kind: ferros_protocol::failure_report::ReportKind
+pub ferros_protocol::failure_report::FailureReport::notices: alloc::vec::Vec<ferros_controller::notices::Notice>
+pub ferros_protocol::failure_report::FailureReport::omitted: ferros_protocol::failure_report::Omitted
+pub ferros_protocol::failure_report::FailureReport::outcome: ferros_protocol::failure_report::TestOutcome
+pub ferros_protocol::failure_report::FailureReport::output_tail: alloc::string::String
+pub ferros_protocol::failure_report::FailureReport::stop: core::option::Option<alloc::boxed::Box<ferros_protocol::agent::AgentStop>>
+pub ferros_protocol::failure_report::FailureReport::task_chains: core::option::Option<ferros_protocol::async_task::AsyncTaskChains>
+pub ferros_protocol::failure_report::FailureReport::test: alloc::string::String
+pub ferros_protocol::failure_report::FailureReport::threads: alloc::vec::Vec<ferros_protocol::failure_report::BlockedThread>
+pub ferros_protocol::failure_report::FailureReport::truncated: bool
+pub ferros_protocol::failure_report::FailureReport::version: u32
+impl ferros_protocol::failure_report::FailureReport
+pub fn ferros_protocol::failure_report::FailureReport::new(impl core::convert::Into<alloc::string::String>, ferros_protocol::failure_report::TestOutcome) -> Self
+pub fn ferros_protocol::failure_report::FailureReport::set_error_chain(&mut self, &ferros_core::session::error_chains::ErrorChain, &ferros_protocol::agent::AgentViewOptions)
+pub fn ferros_protocol::failure_report::FailureReport::set_output(&mut self, &[u8])
+pub fn ferros_protocol::failure_report::FailureReport::to_line(&self) -> alloc::string::String
+impl ferros_protocol::failure_report::FailureReport
+pub fn ferros_protocol::failure_report::FailureReport::truncate(&mut self)
+#[non_exhaustive] pub struct ferros_protocol::failure_report::Omitted
+pub ferros_protocol::failure_report::Omitted::chain_locals: usize
+pub ferros_protocol::failure_report::Omitted::notices: usize
+pub ferros_protocol::failure_report::Omitted::output: bool
+pub ferros_protocol::failure_report::Omitted::stop_frames: usize
+pub ferros_protocol::failure_report::Omitted::stop_values: usize
+pub ferros_protocol::failure_report::Omitted::task_groups: usize
+pub ferros_protocol::failure_report::Omitted::tasks: usize
+pub ferros_protocol::failure_report::Omitted::thread_frames: usize
+pub ferros_protocol::failure_report::Omitted::threads: usize
+impl ferros_protocol::failure_report::Omitted
+pub fn ferros_protocol::failure_report::Omitted::is_empty(&self) -> bool
+pub const ferros_protocol::failure_report::MAX_CHAIN_FRAMES: usize
+pub const ferros_protocol::failure_report::MAX_OUTPUT_TAIL_BYTES: usize
+pub const ferros_protocol::failure_report::MAX_REPORT_TOKENS: usize
+pub fn ferros_protocol::failure_report::estimated_tokens(&str) -> usize
 pub mod ferros_protocol::frame
 pub enum ferros_protocol::frame::FrameKind
 pub ferros_protocol::frame::FrameKind::Inlined
@@ -1489,6 +1563,7 @@ impl core::convert::From<ferros_core::backend::types::FaultKind> for ferros_prot
 pub fn ferros_protocol::stop::FaultKind::from(ferros_core::backend::types::FaultKind) -> Self
 #[non_exhaustive] pub enum ferros_protocol::stop::StopReason
 pub ferros_protocol::stop::StopReason::Breakpoint
+pub ferros_protocol::stop::StopReason::ErrorPropagated
 pub ferros_protocol::stop::StopReason::Exec
 pub ferros_protocol::stop::StopReason::Exited
 pub ferros_protocol::stop::StopReason::Fault
@@ -1501,8 +1576,14 @@ pub ferros_protocol::stop::StopReason::SingleStep
 pub ferros_protocol::stop::StopReason::Unrecognized(alloc::string::String)
 pub ferros_protocol::stop::StopReason::Watchpoint
 impl ferros_protocol::stop::StopReason
-pub const ferros_protocol::stop::StopReason::ALL: [Self; 11]
+pub const ferros_protocol::stop::StopReason::ALL: [Self; 12]
 pub fn ferros_protocol::stop::StopReason::is_terminal(&self) -> bool
+pub struct ferros_protocol::stop::PropagatedError
+pub ferros_protocol::stop::PropagatedError::type_name: core::option::Option<alloc::string::String>
+pub ferros_protocol::stop::PropagatedError::unavailable_reason: core::option::Option<alloc::string::String>
+pub ferros_protocol::stop::PropagatedError::value: alloc::string::String
+impl core::convert::From<&ferros_core::values::format::FormattedValue> for ferros_protocol::stop::PropagatedError
+pub fn ferros_protocol::stop::PropagatedError::from(&ferros_core::values::format::FormattedValue) -> Self
 pub struct ferros_protocol::stop::SourcePosition
 pub ferros_protocol::stop::SourcePosition::file: core::option::Option<alloc::string::String>
 pub ferros_protocol::stop::SourcePosition::function: core::option::Option<alloc::string::String>
@@ -1518,6 +1599,7 @@ pub ferros_protocol::stop::Stop::agent: core::option::Option<alloc::boxed::Box<f
 pub ferros_protocol::stop::Stop::breakpoint_id: core::option::Option<u64>
 pub ferros_protocol::stop::Stop::bundle: core::option::Option<alloc::boxed::Box<ferros_protocol::stop::StopBundle>>
 pub ferros_protocol::stop::Stop::detail: core::option::Option<alloc::string::String>
+pub ferros_protocol::stop::Stop::error: core::option::Option<alloc::boxed::Box<ferros_protocol::stop::PropagatedError>>
 pub ferros_protocol::stop::Stop::exit_code: core::option::Option<i32>
 pub ferros_protocol::stop::Stop::fault_address: core::option::Option<ferros_protocol::hex::HexAddress>
 pub ferros_protocol::stop::Stop::fault_cause: core::option::Option<ferros_protocol::stop::FaultCause>
@@ -1833,6 +1915,7 @@ pub enum ferros_protocol::ResponseKind
 pub ferros_protocol::ResponseKind::Response
 #[non_exhaustive] pub enum ferros_protocol::StopReason
 pub ferros_protocol::StopReason::Breakpoint
+pub ferros_protocol::StopReason::ErrorPropagated
 pub ferros_protocol::StopReason::Exec
 pub ferros_protocol::StopReason::Exited
 pub ferros_protocol::StopReason::Fault
@@ -1845,7 +1928,7 @@ pub ferros_protocol::StopReason::SingleStep
 pub ferros_protocol::StopReason::Unrecognized(alloc::string::String)
 pub ferros_protocol::StopReason::Watchpoint
 impl ferros_protocol::stop::StopReason
-pub const ferros_protocol::stop::StopReason::ALL: [Self; 11]
+pub const ferros_protocol::stop::StopReason::ALL: [Self; 12]
 pub fn ferros_protocol::stop::StopReason::is_terminal(&self) -> bool
 pub enum ferros_protocol::SymbolLanguage
 pub ferros_protocol::SymbolLanguage::C
@@ -1861,6 +1944,17 @@ pub ferros_protocol::SymbolSource::SymbolTable
 pub ferros_protocol::SymbolSource::Unrecognized(alloc::string::String)
 impl core::convert::From<ferros_core::types::symbols::SymbolSource> for ferros_protocol::frame::SymbolSource
 pub fn ferros_protocol::frame::SymbolSource::from(ferros_core::types::symbols::SymbolSource) -> Self
+#[non_exhaustive] pub enum ferros_protocol::TestOutcome
+pub ferros_protocol::TestOutcome::Crashed
+pub ferros_protocol::TestOutcome::NoTestMatched
+pub ferros_protocol::TestOutcome::Panicked
+pub ferros_protocol::TestOutcome::Passed
+pub ferros_protocol::TestOutcome::ReturnedErr
+pub ferros_protocol::TestOutcome::TimedOut
+pub ferros_protocol::TestOutcome::Unrecognized(alloc::string::String)
+impl ferros_protocol::failure_report::TestOutcome
+pub const ferros_protocol::failure_report::TestOutcome::ALL: [Self; 6]
+pub const fn ferros_protocol::failure_report::TestOutcome::is_passed(&self) -> bool
 pub enum ferros_protocol::VariableScope
 pub ferros_protocol::VariableScope::Argument
 pub ferros_protocol::VariableScope::Local
@@ -1914,6 +2008,14 @@ impl ferros_protocol::async_task::AsyncTasksList
 pub fn ferros_protocol::async_task::AsyncTasksList::with_stop(self, u64) -> Self
 impl core::convert::From<&ferros_core::async_rt::AsyncTasks> for ferros_protocol::async_task::AsyncTasksList
 pub fn ferros_protocol::async_task::AsyncTasksList::from(&ferros_core::async_rt::AsyncTasks) -> Self
+#[non_exhaustive] pub struct ferros_protocol::BlockedThread
+pub ferros_protocol::BlockedThread::bt_hidden: core::option::Option<ferros_protocol::payloads::HiddenFrames>
+pub ferros_protocol::BlockedThread::frames: core::option::Option<alloc::vec::Vec<ferros_protocol::agent::AgentFrame>>
+pub ferros_protocol::BlockedThread::name: core::option::Option<alloc::string::String>
+pub ferros_protocol::BlockedThread::thread_id: u64
+impl ferros_protocol::failure_report::BlockedThread
+pub fn ferros_protocol::failure_report::BlockedThread::new(u64, core::option::Option<alloc::string::String>) -> Self
+pub fn ferros_protocol::failure_report::BlockedThread::with_frames(self, &[ferros_protocol::frame::Frame], ferros_protocol::payloads::HiddenFrames, &ferros_protocol::agent::AgentViewOptions) -> Self
 pub struct ferros_protocol::Breakpoint
 pub ferros_protocol::Breakpoint::collect: bool
 pub ferros_protocol::Breakpoint::collect_where: core::option::Option<alloc::string::String>
@@ -1965,6 +2067,12 @@ impl ferros_protocol::envelope::ErrorEnvelope
 pub fn ferros_protocol::envelope::ErrorEnvelope::new(core::option::Option<ferros_protocol::envelope::RequestId>, core::option::Option<alloc::string::String>, ferros_protocol::error::ErrorObject) -> Self
 impl core::convert::From<ferros_protocol::envelope::ErrorEnvelope> for ferros_protocol::envelope::Message
 pub fn ferros_protocol::envelope::Message::from(ferros_protocol::envelope::ErrorEnvelope) -> Self
+#[non_exhaustive] pub struct ferros_protocol::ErrorFrame
+pub ferros_protocol::ErrorFrame::at: core::option::Option<alloc::string::String>
+pub ferros_protocol::ErrorFrame::function: core::option::Option<alloc::string::String>
+pub ferros_protocol::ErrorFrame::omitted_before: usize
+impl ferros_protocol::failure_report::ErrorFrame
+pub const fn ferros_protocol::failure_report::ErrorFrame::new(core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>) -> Self
 pub struct ferros_protocol::ErrorObject
 pub ferros_protocol::ErrorObject::code: ferros_protocol::error::ErrorCode
 pub ferros_protocol::ErrorObject::detail: core::option::Option<alloc::boxed::Box<ferros_protocol::error::ErrorDetail>>
@@ -1984,6 +2092,13 @@ pub fn ferros_protocol::error::ErrorObject::from(ferros_core::error::backend::Ba
 impl core::error::Error for ferros_protocol::error::ErrorObject
 impl core::fmt::Display for ferros_protocol::error::ErrorObject
 pub fn ferros_protocol::error::ErrorObject::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct ferros_protocol::ErrorPropagation
+pub ferros_protocol::ErrorPropagation::error: alloc::string::String
+pub ferros_protocol::ErrorPropagation::frames: alloc::vec::Vec<ferros_protocol::failure_report::ErrorFrame>
+pub ferros_protocol::ErrorPropagation::locals: alloc::vec::Vec<ferros_protocol::agent::AgentValue>
+pub ferros_protocol::ErrorPropagation::type_name: core::option::Option<alloc::string::String>
+impl ferros_protocol::failure_report::ErrorPropagation
+pub fn ferros_protocol::failure_report::ErrorPropagation::new(&ferros_core::values::format::FormattedValue, alloc::vec::Vec<ferros_protocol::failure_report::ErrorFrame>) -> Self
 pub struct ferros_protocol::Event
 pub ferros_protocol::Event::data: ferros_protocol::envelope::EventData
 pub ferros_protocol::Event::kind: ferros_protocol::envelope::EventKind
@@ -1992,6 +2107,29 @@ impl ferros_protocol::envelope::Event
 pub fn ferros_protocol::envelope::Event::new(ferros_protocol::envelope::EventData) -> Self
 impl core::convert::From<ferros_protocol::envelope::Event> for ferros_protocol::envelope::Message
 pub fn ferros_protocol::envelope::Message::from(ferros_protocol::envelope::Event) -> Self
+#[non_exhaustive] pub struct ferros_protocol::FailureReport
+pub ferros_protocol::FailureReport::attempts: core::option::Option<u32>
+pub ferros_protocol::FailureReport::duration_ms: core::option::Option<u64>
+pub ferros_protocol::FailureReport::error_chain: alloc::vec::Vec<ferros_protocol::failure_report::ErrorPropagation>
+pub ferros_protocol::FailureReport::exit_code: core::option::Option<i32>
+pub ferros_protocol::FailureReport::kind: ferros_protocol::failure_report::ReportKind
+pub ferros_protocol::FailureReport::notices: alloc::vec::Vec<ferros_controller::notices::Notice>
+pub ferros_protocol::FailureReport::omitted: ferros_protocol::failure_report::Omitted
+pub ferros_protocol::FailureReport::outcome: ferros_protocol::failure_report::TestOutcome
+pub ferros_protocol::FailureReport::output_tail: alloc::string::String
+pub ferros_protocol::FailureReport::stop: core::option::Option<alloc::boxed::Box<ferros_protocol::agent::AgentStop>>
+pub ferros_protocol::FailureReport::task_chains: core::option::Option<ferros_protocol::async_task::AsyncTaskChains>
+pub ferros_protocol::FailureReport::test: alloc::string::String
+pub ferros_protocol::FailureReport::threads: alloc::vec::Vec<ferros_protocol::failure_report::BlockedThread>
+pub ferros_protocol::FailureReport::truncated: bool
+pub ferros_protocol::FailureReport::version: u32
+impl ferros_protocol::failure_report::FailureReport
+pub fn ferros_protocol::failure_report::FailureReport::new(impl core::convert::Into<alloc::string::String>, ferros_protocol::failure_report::TestOutcome) -> Self
+pub fn ferros_protocol::failure_report::FailureReport::set_error_chain(&mut self, &ferros_core::session::error_chains::ErrorChain, &ferros_protocol::agent::AgentViewOptions)
+pub fn ferros_protocol::failure_report::FailureReport::set_output(&mut self, &[u8])
+pub fn ferros_protocol::failure_report::FailureReport::to_line(&self) -> alloc::string::String
+impl ferros_protocol::failure_report::FailureReport
+pub fn ferros_protocol::failure_report::FailureReport::truncate(&mut self)
 pub struct ferros_protocol::Frame
 pub ferros_protocol::Frame::fp: ferros_protocol::hex::HexAddress
 pub ferros_protocol::Frame::function: core::option::Option<alloc::string::String>
@@ -2049,6 +2187,12 @@ pub ferros_protocol::Instruction::symbol: core::option::Option<alloc::string::St
 pub ferros_protocol::Instruction::symbol_offset: core::option::Option<u64>
 impl core::convert::From<&ferros_core::session::disassemble::DisassembledInstruction> for ferros_protocol::disassembly::Instruction
 pub fn ferros_protocol::disassembly::Instruction::from(&ferros_core::session::disassemble::DisassembledInstruction) -> Self
+pub struct ferros_protocol::PropagatedError
+pub ferros_protocol::PropagatedError::type_name: core::option::Option<alloc::string::String>
+pub ferros_protocol::PropagatedError::unavailable_reason: core::option::Option<alloc::string::String>
+pub ferros_protocol::PropagatedError::value: alloc::string::String
+impl core::convert::From<&ferros_core::values::format::FormattedValue> for ferros_protocol::stop::PropagatedError
+pub fn ferros_protocol::stop::PropagatedError::from(&ferros_core::values::format::FormattedValue) -> Self
 pub struct ferros_protocol::Request
 pub ferros_protocol::Request::args: core::option::Option<ferros_protocol::envelope::RequestArgs>
 pub ferros_protocol::Request::command: alloc::string::String
@@ -2083,6 +2227,7 @@ pub ferros_protocol::Stop::agent: core::option::Option<alloc::boxed::Box<ferros_
 pub ferros_protocol::Stop::breakpoint_id: core::option::Option<u64>
 pub ferros_protocol::Stop::bundle: core::option::Option<alloc::boxed::Box<ferros_protocol::stop::StopBundle>>
 pub ferros_protocol::Stop::detail: core::option::Option<alloc::string::String>
+pub ferros_protocol::Stop::error: core::option::Option<alloc::boxed::Box<ferros_protocol::stop::PropagatedError>>
 pub ferros_protocol::Stop::exit_code: core::option::Option<i32>
 pub ferros_protocol::Stop::fault_address: core::option::Option<ferros_protocol::hex::HexAddress>
 pub ferros_protocol::Stop::fault_cause: core::option::Option<ferros_protocol::stop::FaultCause>

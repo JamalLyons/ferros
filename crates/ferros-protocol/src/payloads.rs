@@ -841,7 +841,7 @@ pub struct ThreadStop
 {
     /// The kind of stop.
     pub reason: crate::stop::StopReason,
-    /// The pc of a breakpoint or panic stop.
+    /// The pc of a breakpoint, panic or `error_propagated` stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pc: Option<HexAddress>,
     /// The logical breakpoint a breakpoint stop is at.

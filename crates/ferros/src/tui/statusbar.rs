@@ -321,6 +321,7 @@ fn event_reason(model: &Model, signals: SignalNames, event: &StopEvent) -> Strin
             None => "trap".to_owned(),
         },
         StopEvent::Panic { .. } => "panic".to_owned(),
+        StopEvent::ErrorPropagated { .. } => "error passed up".to_owned(),
         StopEvent::SingleStep { .. } => "step".to_owned(),
         StopEvent::Watchpoint { .. } => match &model.details.watchpoint {
             Some(hit) => format!(

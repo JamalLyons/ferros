@@ -89,7 +89,7 @@ All wire additions are **strictly additive** to Ferros JSON contract v1 (`skip_s
 
 ### 1. New `StopReason` variant
 
-Add `StopReason::ErrorPropagated` (`"error_propagated"`) to `ferros-protocol` alongside `Panic` and `Breakpoint`, with optional `error` summary detail on `Stop` / `AgentStop`.
+Add `StopReason::ErrorPropagated` (`"error_propagated"`) to `ferros-protocol` alongside `Panic` and `Breakpoint`, with the optional field `error` (value, type, or why it could not be read) on `Stop`. `AgentStop` has no new field: its `detail`, which has the message of a panic, has the text of the error (built, #1532).
 
 ### 2. `failure_report` payload (`ferros-protocol`)
 
@@ -103,7 +103,6 @@ Emitted as one JSON line by `ferros test --report` and returned directly by MCP 
   "outcome": "returned_err",
   "exit_code": 101,
   "duration_ms": 412,
-  "stop": null,
   "error_chain": [
     {
       "error": "Io(Error { kind: WriteZero, message: \"buffer full\" })",
@@ -118,24 +117,22 @@ Emitted as one JSON line by `ferros test --report` and returned directly by MCP 
       ]
     }
   ],
-  "threads": [],
-  "task_chains": null,
-  "output_tail": "Error: Custom { kind: WriteZero, error: \"buffer full\" }\n",
-  "notices": [],
-  "truncated": false
+  "output_tail": "Error: Custom { kind: WriteZero, error: \"buffer full\" }\n"
 }
 ```
 
-Field rules:
+Field rules (built, #1532; the full table and the order of truncation are in [Interface Layer Design](interface-layer.md#failure-report-1532)):
+- `exit_code`, `duration_ms`: always there, `null` when not known. After a signal or a timeout the test program has no exit code, so `exit_code` is `null`; the `124` of a timeout is the exit status of `ferros`.
 - `outcome`: open string enum — `"passed" | "panicked" | "returned_err" | "timed_out" | "crashed" | "no_test_matched"`.
-- `stop`: the existing `AgentStop` struct **unchanged** (omitted when `null` or `outcome == "passed"`).
-- `error_chain`: omitted when empty; ordered from deepest origin `?` to outermost propagation in the last chain observed on the failing thread (capped to a bounded number of entries; locals attached to the origin entry only to stay within the token budget).
-- `threads`: present on `timed_out` (and optionally `crashed` when multi-threaded); each entry carries thread id, name (when known), and capped user frames with `bt_hidden`. Never includes fabricated mutex-owner fields.
+- `stop`: the existing `AgentStop` struct **unchanged** (omitted when there is none).
+- `error_chain`: omitted when empty; ordered from deepest origin `?` to outermost propagation in the last chain observed on the failing thread. An entry is one value of the error with the frames it went through; a conversion starts a new entry. At most 8 frames in all: the origin and the outermost ones, and `omitted_before` on the frame after a gap. Locals are on the origin entry only, and left out when the engine no longer has the origin frame.
+- `threads`: present on `timed_out` (and optionally `crashed` when multi-threaded); each entry carries thread id, name (when known), and capped user frames (`null` when the stack could not be read) with `bt_hidden`. Never includes fabricated mutex-owner fields.
 - `task_chains`: present on `timed_out` when a supported async runtime (e.g., Tokio) is detected; reuses the existing `async_task_chains` group shape.
 - `output_tail`: bounded UTF-8 tail of captured test stdout/stderr (omitted on `passed` unless requested).
-- `notices`: standard protocol `Notice` array (e.g., `no_variable_info`, `source_stale`, `error_capture_capped`, `unverified_compiler`).
-- `truncated`: `true` whenever any cap (output bytes, error hit cap, thread/frame cap) dropped data.
-- **Reserved extension fields (not implemented in initial pass, accounted for in schema versioning):** optional `attempt` / `attempts` count for future `--repeat-until-fail <n>` flaky-test support.
+- `notices`: standard protocol `Notice` array (e.g., `no_variable_info`, `source_stale`, `unverified_compiler`), with three new codes: `error_capture_capped` (the recording ended early), `error_sites_untrapped` (places without a trap) and `error_chain_uncertain` (an optimized build with a short or empty chain).
+- `omitted`: how much each list lost; absent when nothing did.
+- `truncated`: `true` whenever any cap (output bytes, error hit cap, thread/frame cap) dropped data; absent otherwise.
+- **Reserved extension fields (not implemented in initial pass, accounted for in schema versioning):** optional `attempts` count for future `--repeat-until-fail <n>` flaky-test support.
 
 On `"outcome": "passed"`, optional empty fields (`stop`, `error_chain`, `threads`, `task_chains`, `output_tail`, `notices`) are omitted so a passing report stays one compact line:
 
@@ -165,6 +162,8 @@ On `"outcome": "passed"`, optional empty fields (`stop`, `error_chain`, `threads
 - **Error-chain retrieval** (built, #1531): `Requester::set_error_catch` sets the mode in any state, `error_chains(start, count)` copies a page of the recorded chains and `error_catch_status` has the limits that were reached, after any stop, timeout or exit. `StopDetails::error` is the error of a stop. `is_own_code_optimized` says whether the program's own crates were optimized (`None`: cannot be told), for the notice that a `?` may be missing; ask it while the program is stopped, such as at its entry. Details: [Interface Layer Design](interface-layer.md), "Errors passed up with `?`".
 
 ### 3. `ferros-protocol`
+
+Built, #1532.
 
 - Add `StopReason::ErrorPropagated` (`"error_propagated"`) to `StopReason` (and `StopReason::ALL`).
 - Add `FailureReport`, `TestOutcome`, `ErrorPropagation`, and `BlockedThread` types in a dedicated protocol module, reusing `AgentStop`, `AgentFrame`, `AgentValue`, `AsyncTaskChains`, and `Notice` unchanged.
@@ -204,7 +203,7 @@ Every engine and front-end behavior lands with automated tests matching reposito
    - `enums.rs` unit tests for uninhabited-variant / tagless `Result<Infallible, E>` residual formatting (**covers C1**).
    - `session/error_returns.rs` unit tests on `MockBackend`: `stop` vs. `record` mode, `FrameKey` chain linking, hit-cap truncation, `SiteOwner` preservation with overlapping user breakpoints, and cleanup on disable/detach (**covers C2, C3, C4**).
    - `ferros-controller` unit tests on `MockBackend` for deadline expiration + automatic interrupt without race leaks (**covers C6**).
-   - `ferros-protocol` serialization/deserialization round-trip tests for `StopReason::ErrorPropagated` and `FailureReport`, plus a **golden token-budget test** verifying worst-case reports stay under the configured cap (**covers C8, C10**).
+   - `ferros-protocol` serialization/deserialization round-trip tests for `StopReason::ErrorPropagated` and `FailureReport`, plus a **golden token-budget test** (`crates/ferros-tests/tests/portable/failure_report.rs`, where the tokenizer is) verifying worst-case reports stay under the configured cap (**covers C8, C10**).
 2. **Real-process integration fixture (`crates/ferros-tests`):**
    - Add one multi-case fixture binary (built as a Cargo test target) covering:
      1. passing test (**C7**)
@@ -228,7 +227,7 @@ Every engine and front-end behavior lands with automated tests matching reposito
 1. **Release placement:** `0.1.0` stays scoped to #1388 / #1514 / #1515; this spec lands in **`0.1.1`**.
 2. **Front-end scope:** Targets Engine, JSON v1 Protocol, CLI (`--report` / `--json`), RPC, and `ferros-mcp` only. TUI and DAP are frozen and excluded from parity requirements.
 3. **Default timeout and exit code:** `--timeout` defaults to `30s`; timeout exits with code `124` (matching GNU `timeout`).
-4. **Budget caps:** 256 recorded `?` hits per run, last 8 chain frames (origin locals only), 4 KiB `output_tail`, and a ~2,000-token ceiling enforced by the golden test.
+4. **Budget caps:** 256 recorded `?` hits per run, last 8 chain frames (origin locals only), 4 KiB `output_tail`, and a ~2,000-token ceiling enforced by the golden test. The ceiling comes first: the crate counts with an upper bound, so about 2.5 KiB of plain output fit when there is little else.
 5. **`#[should_panic]` grace timeout:** `5s` grace window after a caught panic in `--report` mode so a panic-during-drop deadlock still resolves as `timed_out` with the panic attached.
 6. **`--repeat-until-fail <n>`:** Schema reserves optional `attempts`; CLI/MCP implementation waits until after the `C13` unprompted adoption eval.
 7. **`catch err` large-binary guard:** Benchmark `from_residual` site arming on a workspace-sized binary during implementation of `session/error_returns.rs`; enforce a site-count safety guard and never list sites on the wire.

@@ -15,6 +15,8 @@ The contract is specified in [`docs/design/interface-layer.md`](../../docs/desig
   `snake_case` codes with their JSON-RPC numbers, mapped from `DebuggerError` / `BackendError`.
 - `breakpoint`, `frame`, `variable`: the other core objects, built from `LogicalBreakpoint`,
   `StackFrame` and the controller's `RenderedValue`.
+- `failure_report`: the `failure_report` record of one test run. `to_line` keeps it within 2,000 tokens
+  (`failure_report/truncate.rs` has the limits and the order, `failure_report/tokens.rs` the count).
 - `payloads`: every other response and event payload (`status`, `registers`, `threads_list`,
   `continued`, `exited`, `output`, ...).
 - `open`: how these types read a message from a newer ferros: unknown fields are ignored, and an

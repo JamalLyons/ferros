@@ -1054,7 +1054,8 @@ impl Requester
     /// What is done with errors passed up with `?`, how much of the program that covers, and
     /// whether a recording is complete ([`Request::ErrorCatchStatus`]). Works in any state; once
     /// the program has ended, `recorded`, `truncated` and `untrapped` are those of its run, and
-    /// at a [`StopEvent::Exec`] those of the program that is gone.
+    /// at a [`StopEvent::Exec`] those of the program that is gone (in [`ErrorCatchMode::Stop`],
+    /// `untrapped` is already the new program's).
     ///
     /// # Errors
     ///

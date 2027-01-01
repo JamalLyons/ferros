@@ -135,7 +135,7 @@ jobs:
     - name: Test ferros-utils
       run: cargo test -p ferros-utils --all-features
     # The ferros-tests suites that launch no process: backend_mock, unwind_eh_frame,
-    # public_enums and error_code_page, merged into one `portable` binary. None is gated on macOS.
+    # public_enums, error_code_page and failure_report, merged into one `portable` binary. None is gated on macOS.
     - name: Test portable ferros-tests
       run: cargo test -p ferros-tests --test portable
 

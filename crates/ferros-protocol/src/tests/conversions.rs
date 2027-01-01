@@ -12,6 +12,7 @@ use ferros_core::{
 };
 
 use super::golden;
+use crate::agent::AgentViewOptions;
 use crate::breakpoint::{Breakpoint, BreakpointLocation};
 use crate::envelope::EventData;
 use crate::error::{ErrorCode, ErrorDetail, ErrorObject};
@@ -178,6 +179,32 @@ fn stop_from_every_stop_event()
         reason: "odd".into(),
     });
     assert_eq!(other.detail.as_deref(), Some("odd"));
+}
+
+/// The error is in `error`, and as text in `detail`, where the agent view has it.
+#[test]
+fn stop_from_an_error_passed_up()
+{
+    let stop = |error: Option<&str>| {
+        Stop::from(StopEvent::ErrorPropagated {
+            thread: THREAD,
+            pc: Address::new(0x2000),
+            error: error.map(str::to_owned),
+        })
+    };
+    golden(
+        &stop(Some("Low(5)")),
+        r#"{"reason":"error_propagated","terminal":false,"thread_id":259,"pc":"0x2000","breakpoint_id":null,"signal":null,"suppressed":null,"fault_kind":null,"exit_code":null,"detail":"Low(5)","location":null,"source_line":null,"error":{"value":"Low(5)"}}"#,
+    );
+    golden(
+        &stop(Some("Low(5)")).into_agent_view(&AgentViewOptions::default()).agent,
+        r#"{"reason":"error_propagated","detail":"Low(5)"}"#,
+    );
+    let unread = stop(None);
+    assert_eq!(unread.detail.as_deref(), Some("<unavailable: the error could not be read>"));
+    let error = unread.error.unwrap();
+    assert_eq!(Some(error.value), unread.detail);
+    assert_eq!(error.unavailable_reason.as_deref(), Some("the error could not be read"));
 }
 
 #[test]

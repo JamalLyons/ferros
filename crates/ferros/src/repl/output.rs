@@ -569,6 +569,10 @@ pub fn describe_stop(stop: &Stop) -> String
             }
             text
         }
+        StopReason::ErrorPropagated => {
+            let error = stop.detail.as_deref().unwrap_or("<unavailable>");
+            with_position(on_thread(format!("stopped: error passed up with ?: {error}")), stop)
+        }
         // After a source-level step, show where it landed, as a breakpoint stop does.
         StopReason::SingleStep => match stop.pc {
             Some(pc) => with_position(on_thread(format!("stopped: step at {pc}")), stop),
@@ -1527,6 +1531,35 @@ mod tests
         let mut bare = Stop::new(StopReason::Panic);
         bare.thread_id = Some(9);
         assert_eq!(describe_stop(&bare), "stopped: panic (thread 9)");
+    }
+
+    #[test]
+    fn a_stop_at_an_error_shows_it_and_the_line_of_its_question_mark()
+    {
+        let mut stop = Stop::from(ferros_core::StopEvent::ErrorPropagated {
+            thread: ferros_core::ThreadId::new(9),
+            pc: ferros_core::Address::new(0x1000),
+            error: Some("Low(5)".to_owned()),
+        });
+        stop.location = Some(SourcePosition {
+            function: Some("app::read".into()),
+            file: Some("/w/app.rs".into()),
+            line: Some(14),
+        });
+        stop.source_line = Some("    let page = load()?;".into());
+        assert_eq!(
+            describe_stop(&stop),
+            "stopped: error passed up with ?: Low(5) (thread 9)\n  app::read at /w/app.rs:14\n  14      let page = load()?;"
+        );
+        let unread = Stop::from(ferros_core::StopEvent::ErrorPropagated {
+            thread: ferros_core::ThreadId::new(9),
+            pc: ferros_core::Address::new(0x1000),
+            error: None,
+        });
+        assert_eq!(
+            describe_stop(&unread),
+            "stopped: error passed up with ?: <unavailable: the error could not be read> (thread 9)"
+        );
     }
 
     #[test]

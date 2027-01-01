@@ -54,6 +54,11 @@ path = "crashes.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-hangs"
+path = "hangs.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-loop_counter"
 path = "loop_counter.rs"
 test = false

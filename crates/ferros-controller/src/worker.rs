@@ -15,7 +15,7 @@
 //!
 //! - `---- Worker state ----`: `QUEUED_PER_SLICE`, `MAX_WAIT_FAILURES`, `MIN_WAIT_RETRY_DELAY`,
 //!   `MAX_WAIT_RETRY_DELAY`, `Worker`, `Flow`.
-//! - `---- Serving ----`: `impl Worker` (the loop, stops, requests, run control, `run_to`).
+//! - `---- Serving ----`: `impl Worker` (the loop, stops, the run's deadline, requests, run control, `run_to`).
 //! - `---- Request helpers ----`: `wait_retry_delay`, `is_step`, `as_read`, `renders_values`, `is_edit_message`.
 
 use std::collections::VecDeque;
@@ -32,6 +32,7 @@ use ferros_core::session::{
 };
 use ferros_core::values::FormatOptions;
 
+use super::deadline::Deadline;
 use super::events::EventSender;
 use super::notices::{self, Compiler, MissingSources, Notices};
 use super::observe::Observer;
@@ -82,6 +83,8 @@ pub(super) struct Worker
     /// An interrupt was issued while running and its stop has not been observed. No
     /// second interrupt is issued until then.
     interrupt_outstanding: bool,
+    /// The time limit of the outstanding run, when it has one. Dropped with the run.
+    deadline: Option<Deadline>,
     /// A breakpoint edit's internal stop, kept unpublished for a request queued ahead of
     /// a queued [`Request::Interrupt`] (see [`super::breakpoints::Outcome::Hold`]). The
     /// interrupt publishes it if the process is still stopped when it is served.
@@ -168,6 +171,7 @@ impl Worker
             deferred: VecDeque::new(),
             user_interrupt: false,
             interrupt_outstanding: false,
+            deadline: None,
             held_stop: None,
             run_to: None,
             run_to_hit: None,
@@ -205,12 +209,17 @@ impl Worker
                 }
                 continue;
             }
-            let idle = self.idle_until.saturating_duration_since(Instant::now());
+            let idle = self.until_deadline(self.idle_until.saturating_duration_since(Instant::now()));
             if idle.is_zero() {
                 // The slice is due. Wait before taking more requests, so requests that
                 // keep arriving cannot hold back the stop; then serve what queued up.
                 self.wait_slice();
-                for _ in 0..QUEUED_PER_SLICE {
+                self.meet_deadline();
+                for served in 0..QUEUED_PER_SLICE {
+                    // Nor may they hold back the deadline.
+                    if served > 0 && self.until_deadline(Duration::MAX).is_zero() {
+                        break;
+                    }
                     let Some(message) = self.pop_ready().or_else(|| self.inbox.try_recv().ok()) else {
                         break;
                     };
@@ -335,6 +344,7 @@ impl Worker
         self.resume_mode = None;
         self.user_interrupt = false;
         self.interrupt_outstanding = false;
+        self.deadline = None;
         self.held_stop = None;
         self.wait_failures = 0;
         self.wait_failed_reported = false;
@@ -344,7 +354,8 @@ impl Worker
     fn wait_slice(&mut self)
     {
         let started = Instant::now();
-        let waited = self.session.wait(Some(self.options.wait_slice));
+        let slice = self.until_deadline(self.options.wait_slice);
+        let waited = self.session.wait(Some(slice));
         let logged = self.publish_logs();
         let reported = self.publish_log_reports();
         let changed = self.publish_breakpoint_changes();
@@ -360,7 +371,7 @@ impl Worker
             Ok(None) => {
                 self.wait_failures = 0;
                 self.wait_failed_reported = false;
-                self.idle_until = started.checked_add(self.options.wait_slice).unwrap_or(started);
+                self.idle_until = started.checked_add(slice).unwrap_or(started);
             }
             Ok(Some(event)) => {
                 self.wait_failures = 0;
@@ -373,6 +384,55 @@ impl Worker
             }
             Err(error) => self.handle_wait_error(error, started),
         }
+    }
+
+    /// `longest`, or the time until the run's deadline needs the worker when that is less.
+    fn until_deadline(&self, longest: Duration) -> Duration
+    {
+        self.deadline
+            .as_ref()
+            .and_then(Deadline::left)
+            .map_or(longest, |left| left.min(longest))
+    }
+
+    /// Act on the run's deadline if it passed and the wait before this found no stop:
+    /// interrupt the program, once, and say so if it then does not stop.
+    fn meet_deadline(&mut self)
+    {
+        let Some(deadline) = self.deadline.as_mut().filter(|_| self.running) else {
+            return;
+        };
+        let grace = self.options.deadline_stop_timeout;
+        if deadline.must_interrupt() {
+            let sent = if self.interrupt_outstanding {
+                Ok(())
+            } else {
+                self.session.interrupt()
+            };
+            // An interrupt fails when the program has just ended, or cannot be stopped. The
+            // next waits tell which.
+            if let Err(error) = &sent {
+                tracing::debug!("the interrupt at the deadline failed: {error}");
+            }
+            self.interrupt_outstanding |= sent.is_ok();
+            deadline.interrupted(sent.err(), grace);
+            self.idle_until = Instant::now();
+        } else if let Some(error) = deadline.give_up(grace) {
+            let _ = self.publish.send(ControllerEvent::TimedOutRunning(error));
+        }
+    }
+
+    /// Whether `event`, which ended the run, is the stop of its deadline's interrupt and no
+    /// caller asked for one. The run's deadline is over either way.
+    fn take_timeout(&mut self, event: &StopEvent) -> bool
+    {
+        let stopping = self.deadline.take().is_some_and(|deadline| deadline.is_stopping());
+        if !stopping || self.user_interrupt || !matches!(event, StopEvent::Interrupted { .. }) {
+            return false;
+        }
+        // An interrupt sent while that stop was on its way is answered by it.
+        self.deferred.extend(self.inbox.try_iter());
+        !super::breakpoints::interrupt_is_queued(&self.deferred)
     }
 
     /// Handle an error from [`Session::wait`], keeping `self.running` aligned with
@@ -461,6 +521,7 @@ impl Worker
         let _ = self.publish_logs();
         let _ = self.publish_log_reports();
         let _ = self.publish_breakpoint_changes();
+        let timed_out = self.take_timeout(&event);
         self.held_stop = None;
         self.user_interrupt = false;
         self.interrupt_outstanding = false;
@@ -477,7 +538,11 @@ impl Worker
             }
             inspect::select_stop_frame(&mut self.session, &event);
             self.settle_output();
-            ControllerEvent::Stopped(event)
+            if timed_out {
+                ControllerEvent::TimedOut(event)
+            } else {
+                ControllerEvent::Stopped(event)
+            }
         };
         let _ = self.publish.send(event);
     }
@@ -563,6 +628,9 @@ impl Worker
                 None => Err(DebuggerError::NotAttached),
             },
             Request::Resume(mode) => self.resume(mode).map(|()| Response::Resumed),
+            Request::ResumeWithDeadline { mode, timeout } => {
+                self.resume_with_deadline(mode, timeout).map(|()| Response::Resumed)
+            }
             Request::RunTo(location) => self.run_to(location).map(|()| Response::Resumed),
             Request::Interrupt => {
                 if self.running {
@@ -815,6 +883,7 @@ impl Worker
                 self.resume_mode = None;
                 self.user_interrupt = false;
                 self.interrupt_outstanding = false;
+                self.deadline = None;
                 self.wait_failures = 0;
                 self.wait_failed_reported = false;
             }
@@ -948,6 +1017,7 @@ impl Worker
                 running: self.running,
                 user_interrupt: &mut self.user_interrupt,
                 interrupt_outstanding: &mut self.interrupt_outstanding,
+                deadline: self.deadline.as_ref(),
                 wait_slice: self.options.wait_slice,
                 wait_failures: &mut self.wait_failures,
                 wait_failed_reported: &mut self.wait_failed_reported,
@@ -1040,9 +1110,20 @@ impl Worker
         self.at_entry = false;
         self.running = true;
         self.held_stop = None;
+        self.deadline = None;
         self.run_to_hit = None;
         self.resume_mode = Some(mode);
         let _ = self.publish.send(ControllerEvent::Continued { thread });
+        Ok(())
+    }
+
+    /// [`Request::ResumeWithDeadline`]. The time starts before the resume, which can itself
+    /// take a while: it steps threads over the breakpoints they are at.
+    fn resume_with_deadline(&mut self, mode: ResumeMode, timeout: Duration) -> Result<()>
+    {
+        let started = Instant::now();
+        self.resume(mode)?;
+        self.deadline = Some(Deadline::new(started, timeout));
         Ok(())
     }
 

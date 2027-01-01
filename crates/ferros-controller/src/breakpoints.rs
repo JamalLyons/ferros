@@ -11,10 +11,12 @@
 //! A real stop or a process exit that arrives instead is published and the program is
 //! not resumed. An interrupt the user already requested is the same: that stop is
 //! published, not resumed over, and the worker does not interrupt a second time while
-//! one is still outstanding. A queued interrupt owns the stop only when no request that
+//! one is still outstanding. The interrupt of a run's deadline ([`super::deadline`]) counts as
+//! the user's here: the program is not resumed over its stop. A queued interrupt owns the stop only when no request that
 //! resumes, detaches, kills or restarts is queued ahead of it.
 //!
-//! An interrupt queued behind a [`Request::Resume`] was sent for the run after that
+//! An interrupt queued behind a request that resumes ([`Request::Resume`],
+//! [`Request::ResumeWithDeadline`], [`Request::RunTo`]) was sent for the run after that
 //! resume: the edit resumes quietly and the interrupt publishes the only `Stopped`. An
 //! interrupt queued behind a request that needs or ends the stopped process
 //! ([`Request::Detach`], [`Request::Release`], [`Request::Kill`], [`Request::Start`],
@@ -22,7 +24,8 @@
 //! the edit's stop is not published. That request is served against the stop, as it
 //! would have been had the edit not run. When it ends the session the interrupt gets
 //! [`DebuggerError::NotAttached`]; when it fails and the process is still stopped the
-//! interrupt publishes the held stop, once.
+//! interrupt publishes the held stop, once. A run with a deadline has that stop published at
+//! once instead: its caller waits for the one event that ends it, and a detach publishes none.
 //!
 //! An edit during a source step or an instruction step does not interrupt. The worker
 //! holds the request and applies it when that step's stop arrives, before the stop is
@@ -41,6 +44,7 @@ use ferros_core::backend::StopEvent;
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{Session, SessionState};
 
+use super::deadline::Deadline;
 use super::{Message, Request, Response, inspect};
 
 /// How many wait slices an interrupt's stop is given before the edit fails.
@@ -63,6 +67,8 @@ pub(super) struct Edit<'a>
     /// Some interrupt (the user's, or an earlier edit's) has been issued and its stop
     /// has not been observed. A further interrupt must not be issued.
     pub(super) interrupt_outstanding: &'a mut bool,
+    /// The time limit of the outstanding run, if it has one.
+    pub(super) deadline: Option<&'a Deadline>,
     /// [`super::ControllerOptions::wait_slice`], used to bound the interrupt wait.
     pub(super) wait_slice: Duration,
     /// Consecutive failed [`Session::wait`] calls that left the session running.
@@ -237,15 +243,22 @@ fn finish_edit(edit: &mut Edit<'_>, request: Request, event: StopEvent) -> Outco
     // The user's interrupt, if they asked before this edit observed the stop, owns an
     // `Interrupted` result. A stop that is not `Interrupted` won the race either way.
     let mut user_stop = *edit.user_interrupt;
-    *edit.user_interrupt = false;
     let result = apply(edit.session, request);
     // An interrupt sent while this edit waited is still queued. Its stop is this one:
     // the program must not run again before the user's interrupt is answered.
     let queued = coalesce(edit);
     user_stop |= matches!(queued, Queued::Interrupt);
-    if event.is_terminal() || user_stop || !matches!(event, StopEvent::Interrupted { .. }) {
+    *edit.user_interrupt = user_stop;
+    // The stop of an interrupt the run's deadline sent ends the run too.
+    user_stop |= edit.deadline.is_some_and(Deadline::is_stopping);
+    let hold = matches!(queued, Queued::Hold);
+    if event.is_terminal()
+        || user_stop
+        || !matches!(event, StopEvent::Interrupted { .. })
+        || (hold && edit.deadline.is_some())
+    {
         Outcome::Stop { event, result }
-    } else if matches!(queued, Queued::Hold) {
+    } else if hold {
         Outcome::Hold { event, result }
     } else {
         Outcome::Resume { event, result }
@@ -358,7 +371,7 @@ enum Queued
 /// arrives after this drain is served on its own. Returns what the rest of the queue
 /// asks of the stop just observed.
 ///
-/// An interrupt behind a [`Request::Resume`] was sent for the run after that request,
+/// An interrupt behind a request that [`resumes`] was sent for the run after that request,
 /// so it does not claim this stop: the edit resumes quietly, the resume is served as it
 /// would have been without the edit, and the interrupt then stops the program itself.
 /// An interrupt behind a [`holds_stop`] request does not claim this stop either, but
@@ -392,11 +405,33 @@ fn coalesce(edit: &mut Edit<'_>) -> Queued
         }
         if holds_stop(request) {
             hold = true;
-        } else if matches!(**request, Request::Resume(_)) && !hold {
+        } else if resumes(request) && !hold {
             return Queued::Nothing;
         }
     }
     Queued::Nothing
+}
+
+/// Whether an interrupt in `queue` was sent for the run that just stopped: none behind a
+/// request that starts another run, or that needs or ends the stopped process.
+pub(super) fn interrupt_is_queued(queue: &VecDeque<Message>) -> bool
+{
+    queue
+        .iter()
+        .map_while(|message| match message {
+            Message::Request(request, _) if !resumes(request) && !holds_stop(request) => Some(request),
+            _ => None,
+        })
+        .any(|request| matches!(**request, Request::Interrupt))
+}
+
+/// Whether `request` lets the stopped program run.
+fn resumes(request: &Request) -> bool
+{
+    matches!(
+        request,
+        Request::Resume(_) | Request::ResumeWithDeadline { .. } | Request::RunTo(_)
+    )
 }
 
 /// Whether `request` needs the process stopped to succeed, or ends the session, so a

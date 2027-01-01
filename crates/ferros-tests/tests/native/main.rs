@@ -33,6 +33,7 @@ mod dap_breakpoints;
 mod dap_inspect;
 mod dap_panics;
 mod dap_zed;
+mod deadlines;
 mod debuginfo;
 mod disassemble;
 mod dlopen_breakpoints;

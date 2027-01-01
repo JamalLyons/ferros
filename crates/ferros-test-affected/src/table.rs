@@ -14,6 +14,7 @@ const ENGINE_ONLY_AREAS: &[&str] = &[
     "breakpoints",
     "child_processes",
     "code_writes",
+    "deadlines",
     "debuginfo",
     "disassemble",
     "error_codes",

@@ -44,6 +44,12 @@
 //! - **Waiting**: while the program runs, the worker waits in slices of
 //!   [`ControllerOptions::wait_slice`] and serves requests between them, so an
 //!   [`Interrupter`] on any thread can stop the program.
+//! - **Deadlines**: a run can have a time limit ([`Request::ResumeWithDeadline`],
+//!   [`Controller::run_until_stop_or_deadline`]). The worker interrupts a program that still
+//!   runs when it passes, once, and publishes that stop as [`ControllerEvent::TimedOut`]. Any
+//!   other stop or exit, and an interrupt a caller asked for, is published as without a
+//!   limit. The worker keeps the limit itself, between its waits, so there is no timer thread,
+//!   and the limit goes with the run: it cannot stop a later one.
 //! - **Breakpoint edits while running**: adding, removing, enabling or disabling a
 //!   breakpoint interrupts a running continue, applies the change and resumes;
 //!   [`Request::EditBreakpoints`] applies several under one interrupt. That
@@ -65,6 +71,7 @@
 //! resumes; it does not wait for an event first, which would never come. Every
 //! successful resume publishes [`ControllerEvent::Continued`]. The worker then
 //! publishes one of [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`],
+//! [`ControllerEvent::TimedOut`] (only for a run with a deadline),
 //! [`ControllerEvent::WaitStopped`] or [`ControllerEvent::WaitFailed`] for that run,
 //! unless a [`Request::Kill`] ends it first.
 //! A [`Request::Kill`] always publishes its own [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end
@@ -235,7 +242,7 @@
 //!   exchanges with the worker).
 //! - `handle.rs`: [`Controller`], [`Interrupter`] and [`Requester`], which send requests.
 //! - `worker.rs`: the worker thread that owns the session. `breakpoints.rs` applies
-//!   breakpoint edits while running, `inspect.rs` holds inspection payloads, `notices.rs`
+//!   breakpoint edits while running, `deadline.rs` keeps the time limit of a run, `inspect.rs` holds inspection payloads, `notices.rs`
 //!   the warnings that go with a message, `events.rs` is the bounded event channel and
 //!   `stdio.rs` reads captured output.
 //!
@@ -255,6 +262,7 @@
 )]
 
 mod breakpoints;
+mod deadline;
 mod events;
 mod handle;
 mod inspect;
@@ -300,7 +308,7 @@ pub use self::stdio::{OUTPUT_DRAIN_TIMEOUT, Output, OutputStream};
 #[cfg(any(test, feature = "test-util"))]
 pub use self::types::SessionTask;
 pub use self::types::{
-    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
-    DEFAULT_WAIT_SLICE, NamedThread, ReadRequest, Released, Request, Response, ResumeMode, Stamped, Status, StepEditPolicy,
-    Target, ThreadInfo,
+    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, DEFAULT_DEADLINE_STOP_TIMEOUT,
+    DEFAULT_MAX_QUEUED_OUTPUT_BYTES, DEFAULT_WAIT_SLICE, NamedThread, ReadRequest, Released, Request, Response, ResumeMode,
+    RunOutcome, Stamped, Status, StepEditPolicy, Target, ThreadInfo,
 };

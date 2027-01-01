@@ -40,6 +40,7 @@ fn all_fixtures() -> Vec<Fixture>
         fixture!("exit_code"),
         fixture!("forked_child"),
         fixture!("frameless_stack"),
+        fixture!("hangs"),
         fixture!("hello"),
         fixture!("hot_loop"),
         fixture!("join_worker"),

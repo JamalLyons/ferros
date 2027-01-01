@@ -34,7 +34,7 @@ use ferros_core::{
 use crate::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, DeltaObservation, Evaluation, NamedThread,
     NodeEvaluation, Notice, Pin, PinId, PinnedValue, ReadRequest, Released, RenderedValue, Request, Response, ResumeMode,
-    Stamped, Status, StopDetails, Target, ThreadInfo, events, worker,
+    RunOutcome, Stamped, Status, StopDetails, Target, ThreadInfo, events, worker,
 };
 #[cfg(any(test, feature = "test-util"))]
 use crate::{NoticePlace, OutputStream, SessionTask};
@@ -272,14 +272,15 @@ impl Controller
         self.events.set_wake(wake);
     }
 
-    /// Wait for the next [`ControllerEvent::Stopped`] or [`ControllerEvent::Exited`],
-    /// skipping intermediate events (`Continued`, `Output`, `OutputDropped`, `Log`,
-    /// `BreakpointChanged`). Returns `Ok(None)` when `timeout` elapses first.
+    /// Wait for the next [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`] or
+    /// [`ControllerEvent::TimedOut`], skipping intermediate events (`Continued`, `Output`, `OutputDropped`, `Log`,
+    /// `BreakpointChanged`). Returns `Ok(None)` when `timeout` elapses first; the program
+    /// then runs on.
     ///
     /// # Errors
     ///
-    /// The error carried by [`ControllerEvent::WaitFailed`] or
-    /// [`ControllerEvent::WaitStopped`], or
+    /// The error carried by [`ControllerEvent::WaitFailed`],
+    /// [`ControllerEvent::WaitStopped`] or [`ControllerEvent::TimedOutRunning`], or
     /// [`DebuggerError::ControllerStopped`] when the worker has ended and every event was
     /// read.
     pub fn wait_for_stop(&self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
@@ -291,8 +292,14 @@ impl Controller
                 (Some(_), Some(deadline)) => Some(deadline.saturating_duration_since(Instant::now())),
             };
             match self.next_event(remaining)? {
-                Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(Some(event)),
-                Some(ControllerEvent::WaitFailed(error) | ControllerEvent::WaitStopped(error)) => return Err(error),
+                Some(
+                    ControllerEvent::Stopped(event) | ControllerEvent::Exited(event) | ControllerEvent::TimedOut(event),
+                ) => return Ok(Some(event)),
+                Some(
+                    ControllerEvent::WaitFailed(error)
+                    | ControllerEvent::WaitStopped(error)
+                    | ControllerEvent::TimedOutRunning(error),
+                ) => return Err(error),
                 Some(_) => {}
                 None => return Ok(None),
             }
@@ -315,7 +322,80 @@ impl Controller
     {
         let _ = self.drain_events();
         self.resume(mode)?;
+        self.skip_earlier_runs()?;
         self.wait_for_stop(timeout)
+    }
+
+    /// Resume the program with `mode` and wait until it stops, ends, or has run for
+    /// `timeout`; in the last case, interrupt it ([`Request::ResumeWithDeadline`], which has
+    /// the details). Unlike [`resume_and_wait`](Self::resume_and_wait), which leaves the
+    /// program running when its timeout passes, this leaves it stopped, and says whose stop it
+    /// is.
+    ///
+    /// The interrupt comes at the deadline, or as soon as the worker is done with what it is
+    /// at: a breakpoint hit or a library load it is handling, a request another thread sent,
+    /// or, at the start of the run, stepping a thread over a breakpoint on an instruction
+    /// that blocks (at most [`STEP_OVER_TIMEOUT`](ferros_core::session::STEP_OVER_TIMEOUT)).
+    /// The call then also waits for the program to stop, at most
+    /// [`ControllerOptions::deadline_stop_timeout`].
+    ///
+    /// The run's other events (output, logpoints) are skipped. To see them, send
+    /// [`resume_with_deadline`](Requester::resume_with_deadline) and read
+    /// [`next_event`](Self::next_event); the worker keeps the time there too.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use ferros_controller::mock::{MockBackend, MockObjectFormat};
+    /// use ferros_controller::{
+    ///     Controller, ControllerOptions, LaunchSpec, ResumeMode, RunOutcome, Session, Target,
+    /// };
+    ///
+    /// // Nothing is scripted: this program runs until it is interrupted.
+    /// let session = Session::new(Box::new(MockBackend::new()), MockObjectFormat::shared());
+    /// let controller = Controller::spawn(session, ControllerOptions::default())?;
+    /// controller.start(Target::Launch(LaunchSpec::new("/bin/hangs")))?;
+    /// match controller.run_until_stop_or_deadline(ResumeMode::Continue, Duration::from_millis(20))? {
+    ///     RunOutcome::TimedOut(_) => assert!(!controller.status()?.running),
+    ///     other => panic!("the program hangs, but the run ended with {other:?}"),
+    /// }
+    /// # Ok::<(), ferros_controller::DebuggerError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As for [`resume_and_wait`](Self::resume_and_wait). Passing the deadline is not an
+    /// error.
+    pub fn run_until_stop_or_deadline(&self, mode: ResumeMode, timeout: Duration) -> Result<RunOutcome>
+    {
+        let _ = self.drain_events();
+        self.resume_with_deadline(mode, timeout)?;
+        self.skip_earlier_runs()?;
+        loop {
+            // Without a limit of its own: every run ends with one of these events, or with the
+            // worker.
+            match self.events.recv().ok_or_else(disconnected)? {
+                ControllerEvent::Stopped(event) => return Ok(RunOutcome::Stopped(event)),
+                ControllerEvent::Exited(event) => return Ok(RunOutcome::Exited(event)),
+                ControllerEvent::TimedOut(event) => return Ok(RunOutcome::TimedOut(event)),
+                ControllerEvent::TimedOutRunning(error) => return Ok(RunOutcome::TimedOutRunning(error)),
+                ControllerEvent::WaitFailed(error) | ControllerEvent::WaitStopped(error) => return Err(error),
+                _ => {}
+            }
+        }
+    }
+
+    /// After a successful resume, discard the events up to its
+    /// [`ControllerEvent::Continued`]: an earlier run may have stopped between the caller's
+    /// [`drain_events`](Self::drain_events) and the resume. The worker publishes that event
+    /// before it answers, so this does not wait.
+    fn skip_earlier_runs(&self) -> Result<()>
+    {
+        while !matches!(
+            self.events.recv().ok_or_else(disconnected)?,
+            ControllerEvent::Continued { .. }
+        ) {}
+        Ok(())
     }
 
     /// Continue execution ([`ResumeMode::Continue`]) and wait for the next stop or exit.
@@ -522,6 +602,23 @@ impl Requester
     pub fn resume(&self, mode: ResumeMode) -> Result<()>
     {
         match self.request(Request::Resume(mode))? {
+            Response::Resumed => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Let the program run for at most `timeout` ([`Request::ResumeWithDeadline`]): one that
+    /// has not stopped by then is interrupted, and that stop is published as
+    /// [`ControllerEvent::TimedOut`]. [`Controller::run_until_stop_or_deadline`] also waits for
+    /// the run to end.
+    ///
+    /// # Errors
+    ///
+    /// As for [`resume`](Self::resume). A failed request leaves the deadline of a run in
+    /// progress as it was.
+    pub fn resume_with_deadline(&self, mode: ResumeMode, timeout: Duration) -> Result<()>
+    {
+        match self.request(Request::ResumeWithDeadline { mode, timeout })? {
             Response::Resumed => Ok(()),
             other => Err(unexpected(&other)),
         }
@@ -1868,5 +1965,39 @@ impl Requester
             let _ = reply.send(Err(disconnected()));
         }
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// A program that still ran when `resume_and_wait` was called can stop just before the
+    /// resume is served. Its stop is then queued ahead of the new run's `Continued`.
+    #[test]
+    fn a_stop_from_before_the_resume_is_not_taken_for_the_new_runs()
+    {
+        let (requests, _inbox) = mpsc::channel();
+        let (publish, events) = events::channel(1024, None);
+        let worker = std::thread::current().id();
+        let controller = Controller {
+            requester: Requester {
+                requests,
+                worker_id: worker,
+            },
+            events,
+            worker: None,
+        };
+        for event in [
+            ControllerEvent::Stopped(StopEvent::Interrupted { thread: None }),
+            ControllerEvent::Continued { thread: None },
+            ControllerEvent::Exited(StopEvent::Exited { code: 0 }),
+        ] {
+            assert!(publish.send(event), "the controller reads events");
+        }
+        controller.skip_earlier_runs().expect("the run started");
+        let stop = controller.wait_for_stop(None).expect("a stop");
+        assert_eq!(stop, Some(StopEvent::Exited { code: 0 }));
     }
 }

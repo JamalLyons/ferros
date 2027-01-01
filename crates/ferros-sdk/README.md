@@ -39,6 +39,23 @@ fn main() -> ferros_sdk::Result<()>
 }
 ```
 
+## A program that may hang
+
+`continue_and_wait(Some(timeout))` gives up after `timeout` and leaves the program running. To stop a program that hangs and look at it, give the run a deadline:
+
+```rust,ignore
+use std::time::Duration;
+
+use ferros_sdk::{ResumeMode, RunOutcome};
+
+match controller.run_until_stop_or_deadline(ResumeMode::Continue, Duration::from_secs(30))? {
+    RunOutcome::TimedOut(_) => println!("hangs: {:#?}", controller.threads()?),
+    RunOutcome::Stopped(stop) | RunOutcome::Exited(stop) => println!("{stop:?}"),
+    // Cannot be stopped (`TimedOutRunning`), or an outcome a later version adds.
+    other => println!("{other:?}"),
+}
+```
+
 ## Recording a trace
 
 A JSONL trace of every backend call and stop helps with a bug report, and `ReplayBackend` can replay it on any OS. `FERROS_RECORD_TRACE` is read only by the `ferros` CLI; `ferros_sdk::native*` ignore it. To record from your own program, add `ferros-core` with the `record` feature and `ferros-macos`, wrap the backend in `RecordingBackend`, and pass the session to `Controller::spawn`:

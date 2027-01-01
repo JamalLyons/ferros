@@ -9,11 +9,12 @@
 //!
 //! In source order:
 //!
-//! - `---- Constants ----`: `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`.
+//! - `---- Constants ----`: `DEFAULT_WAIT_SLICE`, `DEFAULT_DEADLINE_STOP_TIMEOUT`,
+//!   `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`.
 //! - `---- Spawn and status ----`: `Target`, `ControllerOptions`, `StepEditPolicy`, `ResumeMode`, `Released`,
 //!   `BreakpointSpec`, `BreakpointEdits`, `Status`, `SessionTask`.
 //! - `---- Requests, responses and events ----`: `Request`, `ReadRequest`, `Stamped`, `NamedThread`, `ThreadInfo`,
-//!   `Response`, `ControllerEvent`.
+//!   `Response`, `ControllerEvent`, `RunOutcome`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -48,6 +49,9 @@ use crate::{
 /// Default length of each [`Session::wait`] slice while the program runs.
 pub const DEFAULT_WAIT_SLICE: Duration = Duration::from_millis(50);
 
+/// Default of [`ControllerOptions::deadline_stop_timeout`].
+pub const DEFAULT_DEADLINE_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Default of [`ControllerOptions::max_queued_output_bytes`]: 1 MiB of approximate
 /// queued [`ControllerEvent::Output`] memory (text plus [`OUTPUT_EVENT_OVERHEAD`] per
 /// event) kept before oldest output is dropped.
@@ -76,6 +80,11 @@ pub struct ControllerOptions
     /// Longest single [`Session::wait`] while the program runs; requests (an interrupt)
     /// are served between slices.
     pub wait_slice: Duration,
+    /// How long the program has to stop once the deadline of its run
+    /// ([`Request::ResumeWithDeadline`]) passed and it was interrupted, before it is
+    /// reported as still running ([`ControllerEvent::TimedOutRunning`]). It normally stops
+    /// at once. Default [`DEFAULT_DEADLINE_STOP_TIMEOUT`].
+    pub deadline_stop_timeout: Duration,
     /// Longest wait for captured output before an event that must follow it: until the
     /// streams reach end of file before [`ControllerEvent::Exited`], until they are
     /// settled before [`ControllerEvent::Stopped`] (`stdio.rs` has the rules).
@@ -148,6 +157,7 @@ impl fmt::Debug for ControllerOptions
         f.debug_struct("ControllerOptions")
             .field("suppress_on_continue", &self.suppress_on_continue)
             .field("wait_slice", &self.wait_slice)
+            .field("deadline_stop_timeout", &self.deadline_stop_timeout)
             .field("output_drain_timeout", &self.output_drain_timeout)
             .field("max_queued_output_bytes", &self.max_queued_output_bytes)
             .field("event_wake", &self.event_wake.as_ref().map(|_| ".."))
@@ -166,6 +176,7 @@ impl Default for ControllerOptions
         Self {
             suppress_on_continue: Vec::new(),
             wait_slice: DEFAULT_WAIT_SLICE,
+            deadline_stop_timeout: DEFAULT_DEADLINE_STOP_TIMEOUT,
             output_drain_timeout: stdio::OUTPUT_DRAIN_TIMEOUT,
             max_queued_output_bytes: DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
             event_wake: None,
@@ -199,6 +210,14 @@ impl ControllerOptions
     pub fn wait_slice(mut self, wait_slice: Duration) -> Self
     {
         self.wait_slice = wait_slice;
+        self
+    }
+
+    /// Set [`deadline_stop_timeout`](Self::deadline_stop_timeout).
+    #[must_use]
+    pub fn deadline_stop_timeout(mut self, timeout: Duration) -> Self
+    {
+        self.deadline_stop_timeout = timeout;
         self
     }
 
@@ -542,6 +561,30 @@ pub enum Request
     /// Let the stopped program run. Answered with [`Response::Resumed`] once it runs;
     /// its stop is published as an event.
     Resume(ResumeMode),
+    /// [`Request::Resume`] for at most `timeout`: a program still running then is
+    /// interrupted, and that stop is published as [`ControllerEvent::TimedOut`] instead of
+    /// [`ControllerEvent::Stopped`]. Answered with [`Response::Resumed`] once it runs.
+    ///
+    /// The time is measured on a monotonic clock from when the request is served. It covers
+    /// everything until the run's event: stepping over the breakpoints threads are at,
+    /// breakpoint hits that do not stop (conditions, logpoints, ignore counts), signals
+    /// passed on, library loads, recorded errors, and breakpoint edits made meanwhile.
+    ///
+    /// - A stop or exit that comes first, or wins against the interrupt, is published as
+    ///   itself. The deadline then ends with the run and cannot stop a later one.
+    /// - The program is interrupted once. When [`Request::Interrupt`] also asked for the
+    ///   stop, before the deadline or after, it is published as
+    ///   [`ControllerEvent::Stopped`].
+    /// - A program that does not stop is published as [`ControllerEvent::TimedOutRunning`].
+    /// - `timeout` zero interrupts the program as soon as it runs; it may run for a moment.
+    ///   One too long for the clock ([`Duration::MAX`]) is no limit.
+    ResumeWithDeadline
+    {
+        /// How to let the program run.
+        mode: ResumeMode,
+        /// How long it may run.
+        timeout: Duration,
+    },
     /// Continue the stopped program to `location` once: set a breakpoint there, let every
     /// thread run, and delete that breakpoint when this run stops or ends, wherever it
     /// stopped. Answered with [`Response::Resumed`] once it runs; its stop is published as
@@ -1279,6 +1322,19 @@ pub enum ControllerEvent
     Stopped(StopEvent),
     /// The program ended ([`StopEvent::is_terminal`]), on its own or by a kill.
     Exited(StopEvent),
+    /// The program stopped because the deadline of its run passed
+    /// ([`Request::ResumeWithDeadline`]), in place of [`Stopped`](Self::Stopped): the
+    /// interrupt the controller sent stopped it, and nobody else asked for one. The event is a
+    /// [`StopEvent::Interrupted`]. The program is stopped as after any other stop. What
+    /// another thread ran into at that same moment is queued: the next resume publishes it,
+    /// and [`Request::Threads`] names it until then.
+    TimedOut(StopEvent),
+    /// The deadline of the program's run passed, and it still runs: interrupting it failed
+    /// with this error, or it did not stop within
+    /// [`ControllerOptions::deadline_stop_timeout`]. Published once. The run is not over: a
+    /// stop or exit that still comes is published as usual, and `kill` and shutting down
+    /// still work.
+    TimedOutRunning(DebuggerError),
     /// Waiting for the running program failed repeatedly and the program can no longer
     /// be followed. The session is still running; `kill` and shutting down still work.
     WaitFailed(DebuggerError),
@@ -1307,4 +1363,45 @@ pub enum ControllerEvent
         /// Number of output text bytes dropped at this point.
         bytes: u64,
     },
+}
+
+/// How a run with a deadline ended
+/// ([`Controller::run_until_stop_or_deadline`](crate::Controller::run_until_stop_or_deadline)).
+#[derive(Debug)]
+#[must_use]
+#[non_exhaustive]
+pub enum RunOutcome
+{
+    /// The program stopped before the deadline, or something other than the deadline's
+    /// interrupt stopped it ([`ControllerEvent::Stopped`]): a breakpoint, a signal, a crash,
+    /// or an interrupt a caller asked for.
+    Stopped(StopEvent),
+    /// The program ended, on its own or by a kill ([`ControllerEvent::Exited`]).
+    Exited(StopEvent),
+    /// The deadline passed and the controller stopped the program
+    /// ([`ControllerEvent::TimedOut`]). It can be inspected and resumed.
+    TimedOut(StopEvent),
+    /// The deadline passed and the program could not be stopped
+    /// ([`ControllerEvent::TimedOutRunning`]). It still runs.
+    TimedOutRunning(DebuggerError),
+}
+
+impl RunOutcome
+{
+    /// Whether the deadline passed, with the program stopped for it or not.
+    #[must_use]
+    pub const fn timed_out(&self) -> bool
+    {
+        matches!(self, Self::TimedOut(_) | Self::TimedOutRunning(_))
+    }
+
+    /// The stop or exit that ended the run; `None` while the program still runs.
+    #[must_use]
+    pub const fn stop(&self) -> Option<&StopEvent>
+    {
+        match self {
+            Self::Stopped(event) | Self::Exited(event) | Self::TimedOut(event) => Some(event),
+            Self::TimedOutRunning(_) => None,
+        }
+    }
 }

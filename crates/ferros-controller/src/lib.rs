@@ -49,7 +49,10 @@
 //!   runs when it passes, once, and publishes that stop as [`ControllerEvent::TimedOut`]. Any
 //!   other stop or exit, and an interrupt a caller asked for, is published as without a
 //!   limit. The worker keeps the limit itself, between its waits, so there is no timer thread,
-//!   and the limit goes with the run: it cannot stop a later one.
+//!   and the limit goes with the run: it cannot stop a later one. Any [`ResumeMode`] can have
+//!   one: a step over a call that blocks hangs as a continue does. [`Request::RunTo`] has none
+//!   (set a breakpoint and continue instead), nor do the requests that answer once they are
+//!   done, such as launching, attaching and killing.
 //! - **Breakpoint edits while running**: adding, removing, enabling or disabling a
 //!   breakpoint interrupts a running continue, applies the change and resumes;
 //!   [`Request::EditBreakpoints`] applies several under one interrupt. That

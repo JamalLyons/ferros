@@ -11,8 +11,8 @@
 //! A real stop or a process exit that arrives instead is published and the program is
 //! not resumed. An interrupt the user already requested is the same: that stop is
 //! published, not resumed over, and the worker does not interrupt a second time while
-//! one is still outstanding. The interrupt of a run's deadline ([`super::deadline`]) counts as
-//! the user's here: the program is not resumed over its stop. A queued interrupt owns the stop only when no request that
+//! one is still outstanding. The program is not resumed over the stop of a run's deadline
+//! ([`super::deadline`]) either. A queued interrupt owns the stop only when no request that
 //! resumes, detaches, kills or restarts is queued ahead of it.
 //!
 //! An interrupt queued behind a request that resumes ([`Request::Resume`],

@@ -480,6 +480,22 @@ fn large_errors_stay_in_one_chain()
     });
 }
 
+/// A function that is inline does not return from the thread's frame, so the next error in the
+/// same frame is another one even if nothing is asked between the two.
+#[test]
+fn errors_of_an_unrolled_loop_are_all_seen()
+{
+    const CHAINS: &[&[Frame]] = &[
+        &[("always_fails", "unrolled_first", "app::Low(7)")],
+        &[("always_fails", "unrolled_second", "8")],
+    ];
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &["-Copt-level=2"]);
+        let d = record(t, &program, "unrolled");
+        assert_chains(&d, CHAINS);
+    });
+}
+
 /// `finish` waits at the place of a `?`. The record fills up meanwhile, and a library loads.
 #[test]
 fn a_finish_that_returns_to_an_error_ends_there_when_a_full_record_gives_up_its_traps()

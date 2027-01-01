@@ -147,7 +147,7 @@ enum Commands
     ///
     /// Builds the tests and launches one test binary with `[FILTER] --nocapture`, then the
     /// arguments after `--`. When the project has several, FILTER picks the only one with a
-    /// matching test: each is started once without the debugger to list its tests. `--lib`,
+    /// matching test: each is started without the debugger to list its tests. `--lib`,
     /// `--bin`, `--test`, `--bench` or `--example` names one instead. The tests get the working directory,
     /// environment and library path `cargo test` gives them. Doctests are not debugged.
     Test

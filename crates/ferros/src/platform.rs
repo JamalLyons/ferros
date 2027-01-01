@@ -536,7 +536,8 @@ pub fn end_helper(helper: &mut Child)
     {
         let leader = ProcessId::new(helper.id());
         // The group outlives its leader, and its number is not given out again while it has
-        // a member. An empty one is gone, which is fine.
+        // a member. An empty one is gone, which is fine: the system does not reuse a number
+        // this soon.
         let _ = ferros_macos::processes::kill_process_group(leader);
     }
     let _ = helper.kill();

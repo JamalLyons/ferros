@@ -52,11 +52,10 @@ pub(super) fn start(
 ) -> Result<Start, CargoError>
 {
     let build = &Build::Test(target.clone());
-    let members = metadata["packages"].as_array().map_or(0, Vec::len);
     let question = Question {
         target,
         words,
-        packages: members > 1 || candidates.iter().any(|c| c.package != candidates[0].package),
+        packages: candidates.iter().any(|c| c.package != candidates[0].package),
     };
     let reports = runner::reports(
         cargo,

@@ -57,7 +57,7 @@ Checked by `lifecycle::termination::attached_program_survives_sigterm_and_sighup
 
 The program gets what `cargo run` or `cargo test` would give it: the same build, working directory, environment and library path ([Command reference](/docs/cli/#subcommands)).
 
-What differs: the program's input depends on the front end ([The program's input and output](/docs/processes/#the-programs-input-and-output)), a test binary also gets `--nocapture`, doctests are not debugged, arguments must be UTF-8, and a project that sets its own Cargo runner is refused.
+What differs: the program's input depends on the front end ([The program's input and output](/docs/processes/#the-programs-input-and-output)), a test binary also gets `--nocapture`, a filter can start [each test binary](/docs/cli/#which-test-binary-has-the-test) without the debugger first to list its tests, doctests are not debugged, arguments must be UTF-8, and a project that sets its own Cargo runner is refused.
 
 Checked by `cargo_targets::run_sets_what_cargo_sets_and_ferros_flags_win`, `cargo_targets::workspace_test_reads_its_package_directory` and `cargo_targets::program_linking_a_dylib_starts`.
 

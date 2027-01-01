@@ -149,6 +149,10 @@ fn test_launches_the_test_binary_with_the_filter()
             "--nocapture shows output: {stdout}"
         );
         assert!(stdout.contains("1 passed"), "{stdout}");
+        assert!(
+            !stderr.contains("note: ferros test"),
+            "the only test binary is not asked: {stderr}"
+        );
         assert!(!stdout.contains("fails_when_run"), "the filter left it out: {stdout}");
         assert!(stdout.contains("process exited with status 0"), "{stdout}");
     });
@@ -713,6 +717,7 @@ extern "C" fn before_main()
         Ok("abort") => { eprintln!("no \x1b[31mluck"); std::process::abort() }
         Ok("exit") => std::process::exit(0),
         Ok("chatter") => println!("weather: test\nnot_there: test\n\n7 tests, 0 benchmarks"),
+        Ok("burst") => print!("0 tests, 0 benchmarks\n{}", "x\n".repeat(9 << 20)),
         Ok("flood") => loop { println!("{}", "x".repeat(4000)); },
         _ => {}
     }
@@ -879,6 +884,10 @@ fn equal_target_names_in_a_workspace_and_a_dylib()
             assert!(assert_ran(&output).contains(ran), "{command}");
             assert!(!text(&output.stderr).contains("debugging"), "one candidate is not asked");
         }
+        // A target was named, so nothing is asked, even when two packages have it.
+        let (stderr, commands) = assert_offers(&ferros_in(&dir, "test --test it only_m --workspace -c continue"));
+        assert!(stderr.contains("the build produced 2 test binaries; pick one:"), "{stderr}");
+        assert_eq!(commands.len(), 2, "{commands:?}");
         for name in ["only_m", "only_n"] {
             let stdout = assert_ran(&ferros_in(&dir, &format!("test {name} -c continue")));
             assert!(stdout.contains(&format!("{name} ran")), "{stdout}");
@@ -930,8 +939,8 @@ fn no_program_starts_that_need_not_or_must_not()
         );
         assert_eq!(commands.len(), 3, "{commands:?}");
 
-        // A harness of the crate's own is libtest's `main` only in name: Cargo knows no more of
-        // it than of `it`. It is not started either, and it could have the test.
+        // Cargo.toml does not tell a crate with a `#![test_runner]` of its own from `it`. It is
+        // not started either, and since it could have the test, `it` is not picked.
         std::fs::remove_file(&started).expect("remove the trace");
         let custom = format!(
             "#![feature(custom_test_frameworks)]\n#![test_runner(run)]\nfn run(_: &[&dyn Fn()]) {{}}\n{BEFORE_MAIN}"
@@ -1001,6 +1010,7 @@ fn a_test_binary_that_gives_no_answer_is_no_binary_without_the_test()
                 "could not be asked: it printed something else than a list of its tests",
             ),
             ("flood", "could not be asked: it printed more than 16 MiB"),
+            ("burst", "could not be asked: it printed more than 16 MiB"),
         ] {
             let args = format!("test chosen --env BEFORE_MAIN={what} -c continue");
             let (stderr, mut commands) = assert_offers(&ferros_in(&dir, &args));

@@ -143,7 +143,10 @@ pub ferros_macos::processes::ProcessEntry::pid: ferros_core::types::process::Pro
 pub ferros_macos::processes::ProcessEntry::start_time: core::option::Option<std::time::SystemTime>
 pub ferros_macos::processes::ProcessEntry::uid: u32
 pub ferros_macos::processes::ProcessEntry::user: alloc::string::String
+pub fn ferros_macos::processes::kill_process_group(ferros_core::types::process::ProcessId) -> core::io::error::Result<()>
 pub fn ferros_macos::processes::list_processes() -> core::io::error::Result<alloc::vec::Vec<ferros_macos::processes::ProcessEntry>>
+pub mod ferros_macos::programs
+pub fn ferros_macos::programs::has_symbol(&std::path::Path, impl core::ops::function::Fn(&str) -> bool) -> core::io::error::Result<bool>
 pub mod ferros_macos::pty
 pub struct ferros_macos::pty::PtyCapture
 impl ferros_macos::pty::PtyCapture
@@ -237,6 +240,14 @@ pub enum ferros_macos::terminal::TerminalInput
 pub ferros_macos::terminal::TerminalInput::HungUp
 pub ferros_macos::terminal::TerminalInput::Idle
 pub ferros_macos::terminal::TerminalInput::Ready
+pub struct ferros_macos::terminal::EndingSignals
+impl ferros_macos::terminal::EndingSignals
+pub fn ferros_macos::terminal::EndingSignals::arrived(&self) -> bool
+pub fn ferros_macos::terminal::EndingSignals::hold() -> core::io::error::Result<Self>
+impl core::fmt::Debug for ferros_macos::terminal::EndingSignals
+pub fn ferros_macos::terminal::EndingSignals::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for ferros_macos::terminal::EndingSignals
+pub fn ferros_macos::terminal::EndingSignals::drop(&mut self)
 pub struct ferros_macos::terminal::Foreground
 impl ferros_macos::terminal::Foreground
 pub fn ferros_macos::terminal::Foreground::give(&mut self, ferros_core::types::process::ProcessId) -> core::io::error::Result<()>

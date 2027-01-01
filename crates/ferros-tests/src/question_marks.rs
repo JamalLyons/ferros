@@ -429,6 +429,18 @@ async fn handle_later(n: u32) -> Result<u32, App>
     Ok(value + black_box(1))
 }
 
+#[inline(never)]
+fn replace(result: Result<u32, App>) -> Result<u32, App>
+{
+    if result.is_err() { Err(App::Disabled) } else { result }
+}
+
+async fn handle_replaced(n: u32) -> Result<u32, App>
+{
+    let value = replace(Store.cached_later(n).await)?; // BREAK: handle_replaced
+    Ok(value + black_box(1))
+}
+
 fn converted_apart()
 {
     let _ = black_box(handle(1));
@@ -437,6 +449,7 @@ fn converted_apart()
     let _ = black_box(handle_match(4));
     let _ = black_box(handle_alike(5));
     let _ = black_box(run(handle_later(6)));
+    let _ = black_box(run(handle_replaced(7)));
 }
 
 #[inline(never)]

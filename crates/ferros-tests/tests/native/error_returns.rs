@@ -237,6 +237,8 @@ fn converted_errors_that_were_handled_are_not_joined_to_later_ones()
         &[("handle_alike", "handle_alike", "Disabled")],
         &[("<app::Store>::cached_later::{closure#0}", "cached_later", "app::Low(6)")],
         &[("handle_later::{closure#0}", "handle_later", "Disabled")],
+        &[("<app::Store>::cached_later::{closure#0}", "cached_later", "app::Low(7)")],
+        &[("handle_replaced::{closure#0}", "handle_replaced", "Disabled")],
     ];
     harness::run(|t| {
         let program = QuestionMarks::build(t, &[]);
@@ -308,7 +310,7 @@ fn an_inlined_error_is_seen_once_in_the_function_with_the_question_mark(opt_leve
         let program = QuestionMarks::build(t, &[&format!("-Copt-level={opt_level}")]);
         let mut d = t.launch_with_args(&program.fixture, &["inlined"]);
         d.set_error_catch(ErrorCatchMode::Stop).expect("catch errors");
-        let mut functions = Vec::new();
+        let (mut functions, mut numbers) = (Vec::new(), Vec::new());
         loop {
             let stop = run_on(&mut d);
             if stop.is_terminal() {
@@ -317,6 +319,10 @@ fn an_inlined_error_is_seen_once_in_the_function_with_the_question_mark(opt_leve
             assert!(matches!(stop, StopEvent::ErrorPropagated { .. }), "{stop:?}");
             let (index, position) = d.error_propagation().and_then(|found| found.origin.clone()).expect("a frame");
             assert_eq!(d.selected_frame(), index);
+            let error = d.error_propagation().expect("the error").error.clone();
+            if position.function.as_deref() == Some("app::number") {
+                numbers.push(error.text);
+            }
             functions.push((position.function.unwrap_or_default(), position.line.unwrap_or_default()));
         }
         let once: Vec<_> = ONCE
@@ -324,6 +330,8 @@ fn an_inlined_error_is_seen_once_in_the_function_with_the_question_mark(opt_leve
             .map(|&(function, marker)| (function.to_owned(), QuestionMarks::line(marker)))
             .collect();
         assert_eq!(functions, once);
+        // Read from `from_residual`, which the conversion is inline in.
+        assert_eq!(numbers, ["10", "11"]);
 
         let d = record(t, &program, "inlined");
         assert_eq!(d.error_catch_status().recorded, ONCE.len());

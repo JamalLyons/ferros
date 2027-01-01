@@ -17,6 +17,11 @@
 //!   can return the callee's whole `Result`. Two `?` it merged have one place, and the debug
 //!   information may then not say which line it is, or what the error is.
 //!
+//! An optimized build can also let several `?` of a function share their end, so that one error
+//! comes to two places. The second is passed over when the code leads from the first to it
+//! without a choice (`error_paths`). Otherwise it counts as another error, mostly without a
+//! line and a value.
+//!
 //! # Whose errors
 //!
 //! Precompiled `std` and dependencies use `?` inside too. Such a hit belongs to the innermost
@@ -34,19 +39,20 @@
 //! At most [`MAX_ERROR_SITES`] traps, so that a large program stays fast to start. An image
 //! whose places do not fit gets none, and [`ErrorCatchStatus::untrapped`] says how many it has.
 //! A run records [`MAX_ERROR_HITS`] hits. The next one takes the traps out, so a program that
-//! makes errors all the time goes on at full speed, and sets [`ErrorCatchStatus::truncated`].
+//! makes errors all the time goes on at full speed (after a source step, if one is under way), and sets [`ErrorCatchStatus::truncated`].
 
 use std::collections::{HashMap, HashSet};
 
 use super::error_chains::{ErrorRecord, Hit, Place, UserFrame};
+use super::error_paths::is_from_residual;
 use super::exits::SiteOwner;
+use super::{FrameScopeId, Session, SessionState, SourcePosition};
 #[cfg(doc)]
 use super::{MAX_ERROR_HITS, error_chains::ErrorChain};
-use super::{Session, SessionState, SourcePosition};
 use crate::backend::StopEvent;
 use crate::breakpoints::BreakpointKind;
 use crate::error::Result;
-use crate::symbols::functions::{find_top, group_end, normalize};
+use crate::symbols::functions::{find_top, group_end};
 use crate::types::origin::normalize_path;
 use crate::types::{Address, BuildIdentity, FrameOrigin, FrameRegisters, StackFrame, SymbolName, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue};
@@ -64,8 +70,9 @@ pub const MAX_ERROR_SITES: usize = 50_000;
 /// Frames read to find the program's own code.
 const MAX_FRAMES: usize = 64;
 
-/// What a session does when the program passes an error up with `?`.
+/// What a session does when the program passes an error up with `?`. More may come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum ErrorCatchMode
 {
     /// Nothing. The default.
@@ -133,6 +140,15 @@ struct ErrorStop
     found: ErrorPropagation,
 }
 
+/// A place where a thread passed up an error, and the call of the function with the `?`.
+#[derive(PartialEq)]
+struct Passed
+{
+    address: Address,
+    cfa: Address,
+    scope: FrameScopeId,
+}
+
 /// What an arrival at a trap of `catch err` comes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ErrorVerdict
@@ -151,6 +167,8 @@ pub(super) struct ErrorReturns
     sites: HashMap<Address, u64>,
     scanned: Vec<ScannedImage>,
     stop: Option<ErrorStop>,
+    /// Where each thread passed up an error last.
+    passed: HashMap<ThreadId, Passed>,
     pub(super) record: ErrorRecord,
 }
 
@@ -178,6 +196,7 @@ impl ErrorReturns
         self.sites.clear();
         self.scanned.clear();
         self.stop = None;
+        self.passed.clear();
         self.record.retain_threads(&[]);
     }
 
@@ -205,6 +224,7 @@ impl ErrorReturns
     pub(super) fn retain_threads(&mut self, threads: &[ThreadId])
     {
         self.record.retain_threads(threads);
+        self.passed.retain(|thread, _| threads.contains(thread));
     }
 }
 
@@ -335,7 +355,7 @@ impl Session
     }
 
     /// Take the traps out of the running program once its recording is full. Not in the middle
-    /// of a source step, whose own traps may be at the same places.
+    /// of a source step, which can wait for a return to one of these places.
     pub(super) fn end_full_error_record(&mut self)
     {
         if self.error_returns.active() || !self.error_returns.any() {
@@ -513,6 +533,9 @@ impl Session
         // One stop of the program, so its stack is read once.
         Some(self.with_stopped_process(|session| {
             let hit = session.error_hit(thread);
+            if hit.as_ref().is_ok_and(|hit| session.is_rest_of_last(thread, address, hit)) {
+                return ErrorVerdict::Pass;
+            }
             if session.error_returns.mode == ErrorCatchMode::Stop {
                 return session.stop_at_error(thread, address, hit);
             }
@@ -525,6 +548,34 @@ impl Session
             }
             ErrorVerdict::Pass
         }))
+    }
+
+    /// Whether `hit` of `thread` at `address` is more of the `?` that it passed last. An
+    /// optimized build can share the end of several `?` of a function: a thread then comes from
+    /// the place of its own one to the shared one.
+    ///
+    /// It is when the thread was sure to come here, in the same call of the function. A `?`
+    /// returns from it, so no other can be on the way.
+    fn is_rest_of_last(&mut self, thread: ThreadId, address: Address, hit: &Hit) -> bool
+    {
+        let question = hit.stack.first();
+        let here = question.and_then(|question| {
+            Some(Passed {
+                address,
+                cfa: question.cfa?,
+                scope: self.place_scope(question)?,
+            })
+        });
+        let last = self.error_returns.passed.remove(&thread);
+        let Some(here) = here else { return false };
+        let is_rest = last.is_some_and(|last| {
+            last.cfa == here.cfa
+                && last.scope == here.scope
+                && last.address != address
+                && self.surely_reaches(last.address, address)
+        });
+        self.error_returns.passed.insert(thread, here);
+        is_rest
     }
 
     /// Whether `thread` is at an error that is stopped at and that the user's breakpoints there
@@ -601,6 +652,7 @@ impl Session
     {
         let trace = self.stack_trace_with_registers_for(thread, MAX_FRAMES)?;
         // What the function itself calls can be inline at its first instruction.
+        // So can the conversion, which is not where the `?` is.
         let function = trace.frames().iter().position(is_from_residual).unwrap_or(0);
         let places = trace.frames().iter().enumerate().skip(function + 1);
         let stack = places.map(|(index, frame)| Place {
@@ -636,6 +688,7 @@ impl Session
             types,
             stack,
             user,
+            is_optimized: trace.frames().get(function).is_some_and(StackFrame::is_inlined),
         })
     }
 
@@ -681,14 +734,6 @@ pub(super) fn is_made_by_question_mark(variable: &Variable) -> bool
         && ["Result<!,", "Result<core::convert::Infallible,"]
             .iter()
             .any(|made| ty.contains(made))
-}
-
-/// Whether `frame` is of the function with the trap. The name has no path when the debug
-/// information gives it none.
-fn is_from_residual(frame: &StackFrame) -> bool
-{
-    let name = frame.symbol.as_ref().and_then(|symbol| normalize(symbol.display_name()));
-    name.is_some_and(|name| name.last().is_some_and(|last| last == "from_residual"))
 }
 
 fn frame_position(frame: &StackFrame) -> SourcePosition

@@ -32,6 +32,7 @@ pub fn ferros_core::arch::Arm64::set_pc(&self, &mut ferros_core::Registers, ferr
 pub fn ferros_core::arch::Arm64::set_sp(&self, &mut ferros_core::Registers, ferros_core::Address)
 pub fn ferros_core::arch::Arm64::sp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
+pub fn ferros_core::arch::Arm64::successors(&self, ferros_core::Address, &[u8]) -> core::option::Option<alloc::vec::Vec<ferros_core::Address>>
 pub fn ferros_core::arch::Arm64::trap_instruction(&self) -> &'static [u8]
 pub fn ferros_core::arch::Arm64::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
 #[non_exhaustive] pub struct ferros_core::arch::DecodedInstruction
@@ -62,6 +63,7 @@ pub fn ferros_core::arch::Arch::set_pc(&self, &mut ferros_core::Registers, ferro
 pub fn ferros_core::arch::Arch::set_sp(&self, &mut ferros_core::Registers, ferros_core::Address)
 pub fn ferros_core::arch::Arch::sp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arch::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
+pub fn ferros_core::arch::Arch::successors(&self, ferros_core::Address, &[u8]) -> core::option::Option<alloc::vec::Vec<ferros_core::Address>>
 pub fn ferros_core::arch::Arch::trap_instruction(&self) -> &'static [u8]
 pub fn ferros_core::arch::Arch::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
 impl ferros_core::arch::Arch for ferros_core::arch::Arm64
@@ -81,6 +83,7 @@ pub fn ferros_core::arch::Arm64::set_pc(&self, &mut ferros_core::Registers, ferr
 pub fn ferros_core::arch::Arm64::set_sp(&self, &mut ferros_core::Registers, ferros_core::Address)
 pub fn ferros_core::arch::Arm64::sp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
+pub fn ferros_core::arch::Arm64::successors(&self, ferros_core::Address, &[u8]) -> core::option::Option<alloc::vec::Vec<ferros_core::Address>>
 pub fn ferros_core::arch::Arm64::trap_instruction(&self) -> &'static [u8]
 pub fn ferros_core::arch::Arm64::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
 pub fn ferros_core::arch::for_architecture(ferros_core::Architecture) -> ferros_core::BackendResult<&'static dyn ferros_core::arch::Arch>
@@ -664,7 +667,7 @@ pub ferros_core::session::BreakpointLocation::Line::file: alloc::string::String
 pub ferros_core::session::BreakpointLocation::Line::line: u32
 impl core::fmt::Display for ferros_core::BreakpointLocation
 pub fn ferros_core::BreakpointLocation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub enum ferros_core::session::ErrorCatchMode
+#[non_exhaustive] pub enum ferros_core::session::ErrorCatchMode
 pub ferros_core::session::ErrorCatchMode::Off
 pub ferros_core::session::ErrorCatchMode::Record
 pub ferros_core::session::ErrorCatchMode::Stop
@@ -1029,6 +1032,7 @@ pub fn ferros_core::spi::Arch::set_pc(&self, &mut ferros_core::Registers, ferros
 pub fn ferros_core::spi::Arch::set_sp(&self, &mut ferros_core::Registers, ferros_core::Address)
 pub fn ferros_core::spi::Arch::sp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::spi::Arch::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
+pub fn ferros_core::spi::Arch::successors(&self, ferros_core::Address, &[u8]) -> core::option::Option<alloc::vec::Vec<ferros_core::Address>>
 pub fn ferros_core::spi::Arch::trap_instruction(&self) -> &'static [u8]
 pub fn ferros_core::spi::Arch::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
 impl ferros_core::arch::Arch for ferros_core::arch::Arm64
@@ -1048,6 +1052,7 @@ pub fn ferros_core::arch::Arm64::set_pc(&self, &mut ferros_core::Registers, ferr
 pub fn ferros_core::arch::Arm64::set_sp(&self, &mut ferros_core::Registers, ferros_core::Address)
 pub fn ferros_core::arch::Arm64::sp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
+pub fn ferros_core::arch::Arm64::successors(&self, ferros_core::Address, &[u8]) -> core::option::Option<alloc::vec::Vec<ferros_core::Address>>
 pub fn ferros_core::arch::Arm64::trap_instruction(&self) -> &'static [u8]
 pub fn ferros_core::arch::Arm64::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
 pub trait ferros_core::spi::Backend: core::marker::Send
@@ -1821,7 +1826,7 @@ pub fn ferros_core::error::DebuggerError::from(ferros_core::BackendError) -> Sel
 pub enum ferros_core::DetachMode
 pub ferros_core::DetachMode::LeaveSuspended
 pub ferros_core::DetachMode::Resume
-pub enum ferros_core::ErrorCatchMode
+#[non_exhaustive] pub enum ferros_core::ErrorCatchMode
 pub ferros_core::ErrorCatchMode::Off
 pub ferros_core::ErrorCatchMode::Record
 pub ferros_core::ErrorCatchMode::Stop

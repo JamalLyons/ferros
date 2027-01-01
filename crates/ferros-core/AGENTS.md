@@ -43,6 +43,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `error_returns.rs`: `catch err` (`Session::set_error_catch`): traps on every copy of `Result::from_residual`, which `?` calls for an `Err`; the stop, the error's value and the program's frame it is from.
 - `error_chains.rs`: what `ErrorCatchMode::Record` keeps (`Session::error_chains`): which `?` goes on with the last one, by frame, call position and error.
+- `error_paths.rs`: what the code proves about an error's way: whether the `Err` a call returned is the one a `?` passes on, and whether two places are one `?`.
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
 - `async_frames.rs`: `Session::async_frames` (and the place-based `async_frames_at`) and `AsyncFrame`: a future's logical async call chain as frame metadata (function, `CoroutineState`, `.await` file and line, address); `Session::async_frame_variables` reads a frame's locals, upvars and awaitee on demand.
 - `async_stepping.rs`: await-aware continuation traps for `line_stepping` (`next`, `step`, `finish`) across `.await` suspension points, filtered by coroutine pointer across OS worker threads and concurrent tasks.

@@ -1,6 +1,6 @@
 //! 64-bit ARM (AArch64).
 
-use super::{Arch, DecodedInstruction, UndefinedReturnAddress};
+use super::{Arch, DecodedInstruction, UndefinedReturnAddress, arm64_flow};
 use crate::error::backend::{BackendError, BackendResult};
 use crate::types::{Address, Architecture, Registers, vector_register};
 
@@ -173,6 +173,12 @@ impl Arch for Arm64
         let blra = word & 0xffff_f800 == 0xd73f_0800;
         let blraz = word & 0xffff_f81f == 0xd63f_081f;
         (bl || blr || blra || blraz).then(|| pc + 4)
+    }
+
+    fn successors(&self, pc: Address, instruction: &[u8]) -> Option<Vec<Address>>
+    {
+        let found = arm64_flow::successors(pc.value(), u32::from_le_bytes(instruction.try_into().ok()?))?;
+        Some(found.into_iter().map(Address::new).collect())
     }
 
     fn pc(&self, registers: &Registers) -> Address
@@ -368,6 +374,33 @@ mod tests
             assert_eq!(arch.call_return_address(pc, &word.to_le_bytes()), None);
         }
         assert_eq!(arch.call_return_address(pc, &[0x94]), None);
+    }
+
+    #[test]
+    fn successors_are_those_of_each_kind_of_branch()
+    {
+        let arch = Arm64::new();
+        let pc = Address::new(0x1_0000_4000);
+        let at = |offset: i64| pc.value().checked_add_signed(offset).map(Address::new).unwrap();
+        for (name, word, expected) in [
+            ("nop", 0xd503_201f_u32, Some(vec![at(4)])),
+            ("mov x0, x1", 0xaa01_03e0, Some(vec![at(4)])),
+            ("svc #0x80", 0xd400_1001, Some(vec![at(4)])),
+            ("bl +0x100", 0x9400_0040, Some(vec![at(4)])),
+            ("blr x8", 0xd63f_0100, Some(vec![at(4)])),
+            ("b +0x100", 0x1400_0040, Some(vec![at(0x100)])),
+            ("b -8", 0x17ff_fffe, Some(vec![at(-8)])),
+            ("b.ne +0x10", 0x5400_0081, Some(vec![at(0x10), at(4)])),
+            ("cbz w0, +0x10", 0x3400_0080, Some(vec![at(0x10), at(4)])),
+            ("tbnz w0, #0, +0x10", 0x3700_0080, Some(vec![at(0x10), at(4)])),
+            ("ret", 0xd65f_03c0, Some(vec![])),
+            ("brk #1", 0xd420_0020, Some(vec![])),
+            ("udf #0", 0, Some(vec![])),
+            ("br x8", 0xd61f_0100, None),
+        ] {
+            assert_eq!(arch.successors(pc, &word.to_le_bytes()), expected, "{name}");
+        }
+        assert_eq!(arch.successors(pc, &[0x1f]), None, "a part of an instruction");
     }
 
     /// Issue #120 (4): the arm64e pointer-authenticated calls return to `pc + 4`; their

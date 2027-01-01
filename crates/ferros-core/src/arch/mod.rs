@@ -85,6 +85,18 @@ pub trait Arch: Send + Sync + std::fmt::Debug
         None
     }
 
+    /// Where a thread can go on after it executes `instruction` at `pc`: one address for an
+    /// instruction that is followed by the next and for a direct jump, two for a conditional
+    /// branch, none for a return or a trap. A call goes on behind itself, as if it returned.
+    /// `None` when that is not known: for a jump through a register, or an instruction that is
+    /// not recognized.
+    ///
+    /// The default recognizes nothing. This is instruction decoding only.
+    fn successors(&self, _pc: Address, _instruction: &[u8]) -> Option<Vec<Address>>
+    {
+        None
+    }
+
     /// Program counter held in `registers`.
     ///
     /// # Preconditions

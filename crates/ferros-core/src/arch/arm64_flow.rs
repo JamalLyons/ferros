@@ -403,6 +403,23 @@ pub(crate) fn ends_flow(insn: u32) -> bool
     matches!(control(insn), Some(Next::Jump(_) | Next::End)) || branch(insn).is_some()
 }
 
+/// Where control can go after `insn` at `at`: nowhere after a return or a trap. `None` for a
+/// jump through a register. A call goes on behind itself.
+pub(crate) fn successors(at: u64, insn: u32) -> Option<Vec<u64>>
+{
+    let next = at.checked_add(4)?;
+    match control(insn) {
+        Some(Next::Jump(offset)) => Some(vec![at.checked_add_signed(offset)?]),
+        Some(Next::Either(offset)) => Some(vec![at.checked_add_signed(offset)?, next]),
+        Some(Next::End) => Some(Vec::new()),
+        Some(Next::Register(_)) => None,
+        Some(Next::Following) | None => match branch(insn) {
+            Some(Branch::JumpRegister(_)) => None,
+            _ => Some(vec![next]),
+        },
+    }
+}
+
 /// The registers that some instruction from `start` to `end` may write, reached or not: bit `n`
 /// for `x<n>` and for V`n`. `None` when there are too many to read, or one cannot be read.
 pub(crate) fn written_between(start: u64, end: u64, read_code: impl Fn(u64) -> Option<u32>) -> Option<(u32, u32)>

@@ -9,38 +9,41 @@
 //! - Every frame outside it is the same, at the same instruction. A [`FrameKey`] alone is not
 //!   enough: the next call of a function can have the stack address of the last.
 //! - That caller was then in a call of the expression the `?` is on. The compiler gives `?` the
-//!   position its whole expression starts at. A call that starts there too (`low()?`,
-//!   `low().map_err(..)?`) is the one. Another call is in the expression if it is not before
-//!   that position in the source and not after the `?` in the code, as the one in
-//!   `low().await?`. Without a column this is not known, and a new chain starts. Code of `std`
-//!   that passes errors on for its caller, as `collect` does, has no such expression.
+//!   position its whole expression starts at, so the call is not before that. Without a column
+//!   this is not known, and a new chain starts.
 //!
-//! The error has to be the same one as well: it needs the type the last `?` made of it, and
-//! when that did not convert it, it has to read the same. Without this, an error that `or_else`
-//! handled could be taken for the one of the next time round a loop. An expression that changes
-//! the error on the way (`map_err`, or `context` as `anyhow` has it) is known by the calls in
-//! it, and is let off if no function of the program is between the two and nothing it calls
-//! can replace the error.
+//! That leaves an expression or a function that handled the first error and came up with
+//! another. So the code has to show that the `Err` the call returned is the one that gets to
+//! this `?`, as it is or changed by a method such as `map_err` (`error_paths`): there is no
+//! other way for the thread to go, and it calls nothing that could put another error in its
+//! place. This is how an error that was converted is followed.
 //!
-//! An error passed on inside `std` has no value to compare, as `std` comes without variable
-//! information. Its type is enough, and the chain shows the program's call of `std` only once.
+//! It takes more when there are functions between the two that passed the error on without
+//! `?`. The error has to have the same type and read the same, and each function of the
+//! program among them has to hand on what it was returned, which the code shows the same way.
 //!
-//! When the error cannot be read, in an optimized build or one without variable information, a
-//! new chain starts. An error that went up through several functions is then several chains,
-//! one after the other, and never one chain of two errors.
+//! Optimized code shows none of this at the `?`, nor do the adapters with which `std` passes
+//! errors on, as `collect` does. There the error has to have the same type and read the same. In
+//! optimized code an error that was converted, or cannot be read, starts a new chain.
 //!
-//! What is left is an error that was handled, and another of the same type from the same
-//! expression: one that reads the same, or after a conversion with `From`, whose result is not
-//! seen.
+//! `std` comes without variable information, so an error that was passed on inside it cannot
+//! be compared. It goes on when it has the type that the next `?` passes on or, if the names in
+//! the program do not say that, when the code shows it. The chain has the program's call of
+//! `std` once, with the error that came out of it.
+//!
+//! So an error that went up through several functions can be several chains, one after the
+//! other, and a chain with two errors is rare. It takes a second error after the first was
+//! handled that the code puts in its place without a choice or a call, as in
+//! `{ let _ = first(); Err(second) }?`, or one that reads the same in optimized code.
 
 use std::collections::HashMap;
 
 #[cfg(doc)]
 use super::ErrorCatchMode;
+use super::error_paths::{Goal, can_be_polled};
 use super::error_returns::is_made_by_question_mark;
 use super::{FrameKey, FrameScopeId, Session, SourcePosition};
-use crate::symbols::functions::normalize;
-use crate::types::origin::{is_std_symbol, normalize_path};
+use crate::types::origin::normalize_path;
 use crate::types::{Address, FrameKind, FrameOrigin, SymbolName, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue};
 
@@ -57,15 +60,6 @@ pub const MAX_ERROR_LOCALS: usize = 32;
 /// but each one stops the program for a moment.
 const MAX_FOREIGN_HITS: usize = 1024;
 
-/// What turns one error into another, and never an `Ok` into an error.
-const MAPPERS: &[&str] = &["map_err", "context", "with_context", "wrap_err", "wrap_err_with"];
-
-/// What can put another error in the place of one.
-const RECOVERERS: &[&str] = &["or", "or_else"];
-
-/// Most code looked through for one of [`MAPPERS`].
-const MAX_EXPRESSION_CODE: usize = 1024;
-
 /// How much of a recorded variable is shown.
 const LOCAL_OPTIONS: FormatOptions = FormatOptions {
     max_depth: 4,
@@ -73,11 +67,17 @@ const LOCAL_OPTIONS: FormatOptions = FormatOptions {
 };
 
 /// One error on its way up through the functions that passed it on with `?`.
+///
+/// One error can be several chains, one after the other, when the code does not prove that it is
+/// one: in optimized code when the error was converted or cannot be read, and after a function
+/// that did more than hand it on. Two errors in one chain are rare but possible (see the
+/// module's documentation in the source).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ErrorChain
 {
-    /// The thread it happened on.
+    /// The thread it happened on. An error that another thread or task is handed goes on there as
+    /// a new chain.
     pub thread: ThreadId,
     /// Where it was passed on, from the first `?` outwards: the last
     /// [`MAX_ERROR_CHAIN_FRAMES`] of them, and at least one.
@@ -149,6 +149,8 @@ pub(super) struct Hit
     /// The function with the `?` and its callers.
     pub(super) stack: Vec<Place>,
     pub(super) user: UserFrame,
+    /// Whether the function is inline where its `?` is.
+    pub(super) is_optimized: bool,
 }
 
 /// The innermost frame of the program's own code.
@@ -283,83 +285,44 @@ impl Session
             return false;
         }
         let call = &rest[0];
-        let starts_it = question.at.is_some() && call.at == question.at;
         let is_inside = match (&question.at, &call.at) {
-            _ if question.origin == FrameOrigin::Std => true,
             (Some((file, line, column)), Some((of_call, call_line, call_column))) => {
-                file == of_call && (line, column) <= (call_line, call_column) && call.pc < question.pc
+                file == of_call && (line, column) <= (call_line, call_column)
             }
             _ => false,
         };
-        if !starts_it && !is_inside {
+        // `std` passes errors on for its caller in more ways than an expression.
+        if !is_inside && question.origin != FrameOrigin::Std {
             return false;
         }
-        let same_error = match (&last.types, &next.types) {
-            (Some((from, to)), Some((passed, _))) => {
-                // Precompiled `std` does not say what its variables are.
-                let unknown = last.stack[0].origin == FrameOrigin::Std && !last.error.is_available();
-                let unchanged = last.error.is_available() && last.error.text == next.error.text;
-                to == passed && (from != to || unchanged || unknown)
-            }
-            _ => false,
-        };
-        same_error || (between.iter().all(|place| place.origin == FrameOrigin::Std) && self.maps_error(call.pc, question.pc))
-    }
-
-    /// Whether the code after the call at `call`, up to the `?` at `question`, changes the error
-    /// and cannot put another one in its place: it calls one of [`MAPPERS`], and nothing else
-    /// but code of `std` that is none of [`RECOVERERS`].
-    fn maps_error(&mut self, call: Address, question: Address) -> bool
-    {
-        let size = question.value().checked_sub(call.value());
-        let size = size.and_then(|size| usize::try_from(size).ok());
-        let Some(size) = size.filter(|size| *size <= MAX_EXPRESSION_CODE) else {
-            return false;
-        };
-        let (Ok(arch), Ok(code)) = (self.arch(), self.read_memory(call, size)) else {
-            return false;
-        };
-        let Some(own) = self.symbols.symbolicate(call).map(|found| found.frames.len()) else {
-            return false;
-        };
-        let mut maps = false;
-        let mut offset = 0;
-        while let Some(rest) = code.get(offset..).filter(|rest| !rest.is_empty()) {
-            let at = call + offset as u64;
-            let Ok(instruction) = arch.decode_instruction(at, rest) else {
-                return false;
+        let in_std = |place: &Place| place.origin == FrameOrigin::Std;
+        let function = &last.stack[0];
+        let called = between.last().unwrap_or(function);
+        let is_sure = self.keeps_error(call, polls(called), Goal::Question(question));
+        if in_std(function) && between.iter().all(in_std) {
+            return match (&last.types, &next.types) {
+                (Some((_, made)), Some((passed, _))) => made == passed,
+                // The older name mangling does not say the types.
+                _ => is_sure,
             };
-            let length = instruction.length.max(1);
-            let is_call = rest
-                .get(..length)
-                .is_some_and(|bytes| arch.call_return_address(at, bytes).is_some());
-            // The frame of a called function is its own, and an inlined one has a frame here.
-            let mut names = Vec::new();
-            if is_call && offset > 0 {
-                let called = instruction.branch_target.and_then(|target| self.symbols.symbolicate(target));
-                let Some(called) = called.and_then(|found| found.frames.into_iter().next_back()) else {
-                    return false;
-                };
-                names.push(called.symbol);
-            }
-            let here = self.symbols.symbolicate(at).map(|found| found.frames).unwrap_or_default();
-            let inlined = here.len().saturating_sub(own);
-            names.extend(here.into_iter().take(inlined).map(|frame| frame.symbol));
-            for name in &names {
-                let path = normalize(name.display_name()).unwrap_or_default();
-                let last = path.last().map(String::as_str).unwrap_or_default();
-                let is_mapper = MAPPERS.contains(&last);
-                if RECOVERERS.contains(&last) || !(is_mapper || is_std_symbol(name.display_name())) {
-                    return false;
-                }
-                maps |= is_mapper;
-            }
-            offset += length;
         }
-        maps
+        if between.is_empty() && is_sure {
+            return true;
+        }
+        let is_same =
+            last.error.is_available() && last.error.type_name == next.error.type_name && last.error.text == next.error.text;
+        if !is_same || !(is_sure || next.is_optimized || in_std(question)) {
+            return false;
+        }
+        // Each function of the program in between has to hand its callee's error on.
+        let inner = std::iter::once(function).chain(between);
+        inner
+            .zip(between)
+            .filter(|(_, place)| place.origin == FrameOrigin::User)
+            .all(|(called, place)| self.keeps_error(place, polls(called), Goal::Caller))
     }
 
-    fn place_scope(&self, place: &Place) -> Option<FrameScopeId>
+    pub(super) fn place_scope(&self, place: &Place) -> Option<FrameScopeId>
     {
         self.frame_scope(place.pc, place.kind, place.symbol.as_ref())
     }
@@ -380,6 +343,12 @@ impl Session
             })
             .collect()
     }
+}
+
+/// Whether the call of the function at `place` is one an `.await` makes.
+fn polls(place: &Place) -> bool
+{
+    place.symbol.as_ref().is_some_and(can_be_polled)
 }
 
 #[cfg(test)]
@@ -413,6 +382,7 @@ mod tests
             types: None,
             stack: vec![place],
             user: UserFrame::Unknown,
+            is_optimized: false,
         };
         let (ended, alive) = (ThreadId::new(1), ThreadId::new(2));
         let mut record = ErrorRecord::default();

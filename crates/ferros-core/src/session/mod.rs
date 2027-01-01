@@ -90,6 +90,7 @@ mod breakpoints;
 mod conditions;
 mod disassemble;
 mod error_chains;
+mod error_paths;
 mod error_returns;
 mod exits;
 mod frames;

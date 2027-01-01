@@ -540,6 +540,64 @@ fn inlined()
     }
 }
 
+// Each changes the type of the value, so that an optimized build keeps its `?`.
+
+#[inline(never)]
+fn wide(n: u32) -> Result<u64, Low>
+{
+    let value = fail(n)?; // BREAK: wide
+    Ok(u64::from(value) + 1)
+}
+
+#[inline(never)]
+fn wider(n: u32) -> Result<(u64, u64), Low>
+{
+    let value = wide(n)?; // BREAK: wider
+    Ok((value, value))
+}
+
+#[inline(never)]
+fn fail_big_apart(n: u32) -> Result<u32, Big>
+{
+    fail_big(n)
+}
+
+#[inline(never)]
+fn wide_big(n: u32) -> Result<u64, Big>
+{
+    let value = fail_big_apart(n)?; // BREAK: wide_big
+    Ok(u64::from(value) + 1)
+}
+
+#[inline(never)]
+fn wider_big(n: u32) -> Result<(u64, u64), Big>
+{
+    let value = wide_big(n)?; // BREAK: wider_big
+    Ok((value, value))
+}
+
+#[inline(never)]
+fn wide_either(first: bool) -> Result<u64, Low>
+{
+    if first { wide(70) } else if black_box(first) { Ok(0) } else { Err(Low(70)) }
+}
+
+/// As `same_address`.
+#[inline(never)]
+fn wider_same_address(first: bool) -> Result<(u64, u64), Low>
+{
+    let value = match wide_either(first) { Err(_) if first => Ok(0), other => other }?; // BREAK: wider_same_address
+    Ok((value, value))
+}
+
+fn widened()
+{
+    let _ = black_box(wider(5));
+    let _ = black_box(wider_big(60));
+    let _ = black_box(wider_same_address(true));
+    let _ = black_box(wider_same_address(false));
+}
+
 /// Fails more often than is recorded, and then loads a library.
 #[inline(never)]
 fn convert(n: u32) -> Low
@@ -708,6 +766,7 @@ fn main()
         "converted_apart" => converted_apart(),
         "converted_together" => converted_together(),
         "inlined" => inlined(),
+        "widened" => widened(),
         "finished" => println!("{}", finished(20).is_err()),
         "library" => println!("{:?} {:?}", parse(&["1", "x"]).is_err(), missing().is_err()),
         "many" => many(300),

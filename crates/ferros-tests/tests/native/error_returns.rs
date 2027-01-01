@@ -342,6 +342,26 @@ fn an_inlined_error_is_seen_once_at_opt_level_2()
     an_inlined_error_is_seen_once_in_the_function_with_the_question_mark("2");
 }
 
+/// Optimized code does not show that two errors are one. They have to read the same, and where
+/// the callers are still has to fit.
+#[test]
+fn optimized_errors_are_joined_when_they_can_be_read_and_are_the_same()
+{
+    const GONE: &str = "<unavailable: optimized out>";
+    const CHAINS: &[&[Frame]] = &[
+        &[("wide", "wide", "app::Low(5)"), ("wider", "wider", "app::Low(5)")],
+        &[("wide_big", "wide_big", GONE)],
+        &[("wider_big", "wider_big", GONE)],
+        &[("wide", "wide", "app::Low(70)")],
+        &[("wider_same_address", "wider_same_address", "app::Low(70)")],
+    ];
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &["-Copt-level=1"]);
+        let d = record(t, &program, "widened");
+        assert_chains(&d, CHAINS);
+    });
+}
+
 /// `finish` waits at the place of a `?`. The record fills up meanwhile, and a library loads.
 #[test]
 fn a_finish_that_returns_to_an_error_ends_there_when_a_full_record_gives_up_its_traps()

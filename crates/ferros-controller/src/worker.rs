@@ -215,9 +215,9 @@ impl Worker
                 // keep arriving cannot hold back the stop; then serve what queued up.
                 self.wait_slice();
                 self.meet_deadline();
-                for served in 0..QUEUED_PER_SLICE {
+                for _ in 0..QUEUED_PER_SLICE {
                     // Nor may they hold back the deadline.
-                    if served > 0 && self.until_deadline(Duration::MAX).is_zero() {
+                    if self.until_deadline(Duration::MAX).is_zero() {
                         break;
                     }
                     let Some(message) = self.pop_ready().or_else(|| self.inbox.try_recv().ok()) else {

@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use ferros_controller::{Controller, ControllerEvent, ControllerOptions, Request, Response, ResumeMode, RunOutcome, Target};
+use ferros_controller::{
+    Controller, ControllerEvent, ControllerOptions, Request, Response, ResumeMode, RunOutcome, SessionTask, Target,
+};
 use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockState, MockStop, arm64_registers};
 use ferros_core::backend::{BackendError, DetachMode, LaunchSpec, StopEvent};
 use ferros_core::objfile::mock::MockObjectFormat;
@@ -517,6 +519,7 @@ fn a_stop_that_comes_after_the_program_was_given_up_is_still_the_deadlines()
     let mock = mock();
     mock.drop_interrupts();
     let controller = launched_impatiently(&mock);
+    let started = Instant::now();
     controller
         .resume_with_deadline(ResumeMode::Continue, SOON)
         .expect("resume with a deadline");
@@ -525,7 +528,8 @@ fn a_stop_that_comes_after_the_program_was_given_up_is_still_the_deadlines()
     let ControllerEvent::TimedOutRunning(error) = &event else {
         panic!("{event:?}");
     };
-    assert!(error.to_string().contains("did not stop"), "{error}");
+    assert!(started.elapsed() >= 2 * SOON, "given up too early");
+    assert!(error.to_string().contains("did not stop within 20ms"), "{error}");
     assert_runs_on(&controller);
     assert_eq!(interrupts(&mock), 1);
 
@@ -547,6 +551,35 @@ fn a_program_that_was_given_up_ends_a_plain_wait_with_the_reason()
     assert!(
         matches!(&waited, Err(error) if error.to_string().contains("did not stop")),
         "{waited:?}"
+    );
+}
+
+#[test]
+fn a_program_that_takes_a_while_to_stop_still_timed_out()
+{
+    let mock = mock();
+    let slow = mock.clone();
+    // The first waits after the interrupt find nothing.
+    mock.before_next_interrupt(move || slow.hold_scripted_stops(3));
+    let controller = launched(&mock);
+    let outcome = run(&controller, SOON);
+    assert!(matches!(outcome, RunOutcome::TimedOut(_)), "{outcome:?}");
+    assert_eq!(interrupts(&mock), 1);
+}
+
+#[test]
+fn a_program_that_cannot_be_waited_for_ends_the_run_with_the_error()
+{
+    let mock = mock();
+    // As many failures in a row as the worker puts up with.
+    for _ in 0..5 {
+        mock.fail_next(MockCallKind::Wait, BackendError::Unsupported("wait failed".to_owned()));
+    }
+    let controller = launched(&mock);
+    let outcome = controller.run_until_stop_or_deadline(ResumeMode::Continue, FAR);
+    assert!(
+        matches!(&outcome, Err(error) if error.to_string().contains("wait failed")),
+        "{outcome:?}"
     );
 }
 
@@ -588,6 +621,57 @@ fn a_deadline_does_not_wait_for_the_end_of_a_long_wait_slice()
             .iter()
             .all(|call| !matches!(call, MockCall::Wait(Some(wait)) if *wait > SOON && *wait >= FAR))
     );
+}
+
+#[test]
+fn a_deadline_that_is_not_near_costs_no_waits()
+{
+    let mock = mock();
+    let controller = spawn_with(&mock, ControllerOptions::new().wait_slice(FAR));
+    controller.start(launch()).expect("launch");
+    controller
+        .resume_with_deadline(ResumeMode::Continue, FAR)
+        .expect("resume with a deadline");
+    assert_continued(&controller);
+    assert_runs_on(&controller);
+    // The mock answers at once; the worker then sleeps until a request comes.
+    // (The resume itself asks once, without waiting, for a stop that is queued.)
+    let waits = mock
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, MockCall::Wait(Some(wait)) if !wait.is_zero()))
+        .count();
+    assert_eq!(waits, 1);
+}
+
+#[test]
+fn requests_that_keep_the_worker_busy_do_not_hold_off_the_deadline()
+{
+    let mock = mock();
+    let controller = launched(&mock);
+    let requester = controller.requester();
+    let (seen, interrupts_seen) = mpsc::channel();
+    let counted = mock.clone();
+    // Ten requests at once, each of which takes as long as the program may run.
+    mock.before_next_wait(move || {
+        std::thread::spawn(move || {
+            for _ in 0..10 {
+                let (mock, seen) = (counted.clone(), seen.clone());
+                let _answer = requester.submit(Request::WithSession(SessionTask::new(move |_| {
+                    std::thread::sleep(SOON);
+                    let _ = seen.send(interrupts(&mock));
+                })));
+            }
+        })
+        .join()
+        .expect("send the requests");
+    });
+    let outcome = run(&controller, SOON);
+    assert!(matches!(outcome, RunOutcome::TimedOut(_)), "{outcome:?}");
+    // The program was interrupted before the last of them, not after all ten.
+    let seen: Vec<_> = interrupts_seen.iter().collect();
+    assert_eq!(seen.len(), 10);
+    assert_eq!(seen.last(), Some(&1), "{seen:?}");
 }
 
 #[test]

@@ -31,7 +31,7 @@ struct Hang
     /// The program ends once this file exists.
     gate: PathBuf,
     /// Kills what is left of the program when the test ends.
-    _tag: Tag,
+    tag: Tag,
 }
 
 impl Hang
@@ -54,7 +54,7 @@ impl Hang
             pid: pid.raw(),
             fixture,
             gate,
-            _tag: tag,
+            tag,
         }
     }
 
@@ -117,6 +117,19 @@ impl Hang
                 return thread;
             }
         }
+    }
+
+    /// Drop the controller, which ends the program. The tag must outlive the check: dropping
+    /// it kills the program too.
+    #[track_caller]
+    fn drop_controller(self)
+    {
+        let Self {
+            controller, pid, tag, ..
+        } = self;
+        drop(controller);
+        assert!(harness::wait_until_gone(pid, LONG), "the program is left behind");
+        drop(tag);
     }
 
     /// Let the program end by itself, without a deadline.
@@ -193,9 +206,7 @@ fn a_deadlock_times_out_with_both_threads_at_their_locks()
                 break;
             }
         }
-        let pid = hang.pid;
-        drop(hang);
-        assert!(harness::wait_until_gone(pid, LONG), "the program is left behind");
+        hang.drop_controller();
     });
 }
 
@@ -387,8 +398,6 @@ fn a_program_that_still_runs_under_a_deadline_is_gone_after_drop()
         hang.controller
             .resume_with_deadline(ResumeMode::Continue, LONG)
             .expect("resume with a deadline");
-        let pid = hang.pid;
-        drop(hang);
-        assert!(harness::wait_until_gone(pid, LONG), "the program is left behind");
+        hang.drop_controller();
     });
 }

@@ -58,7 +58,7 @@ match controller.run_until_stop_or_deadline(ResumeMode::Continue, Duration::from
 
 ## Where an error came from
 
-`catch err` sees an error each time `?` passes it up in a function that returns a `Result`. Record them, and read the chains after the program has stopped or ended:
+`catch err` sees an error each time `?` passes it up in a function that returns a `Result`. Record them, and read the chains after the program has stopped or ended. A program that replaces itself (`exec`) starts a new recording, so read the old one at that stop, `StopEvent::Exec`, before you resume:
 
 ```rust,ignore
 use ferros_sdk::{ErrorCatchMode, MAX_ERROR_HITS, ResumeMode};
@@ -71,7 +71,8 @@ let (_, chains) = controller.error_chains(0, MAX_ERROR_HITS)?;
 for frame in chains.iter().flat_map(|chain| &chain.frames) {
     println!("{:?}: {}", frame.position, frame.error.text);
 }
-if controller.error_catch_status()?.truncated || optimized != Some(false) {
+let status = controller.error_catch_status()?;
+if status.truncated || status.untrapped > 0 || optimized != Some(false) {
     println!("some errors may be missing");
 }
 ```

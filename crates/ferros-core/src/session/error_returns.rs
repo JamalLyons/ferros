@@ -103,7 +103,8 @@ pub struct ErrorCatchStatus
     /// recording is full.
     pub sites: usize,
     /// Places that have no trap because there are too many ([`MAX_ERROR_SITES`]). Errors
-    /// passed up there are not seen.
+    /// passed up there are not seen. While recording, and for the recording afterwards, the most
+    /// there were at a time. Kept once the program has ended.
     pub untrapped: usize,
     /// Errors recorded in this run, at most [`MAX_ERROR_HITS`].
     pub recorded: usize,
@@ -178,7 +179,11 @@ pub(super) struct ErrorReturns
     stop: Option<ErrorStop>,
     /// Where each thread passed up an error last.
     passed: HashMap<ThreadId, Passed>,
+    /// Places that had no trap when the traps were last looked after to stop at them.
+    untrapped: usize,
     pub(super) record: ErrorRecord,
+    /// The recording of the program that an `exec` replaced, until the new one runs.
+    replaced: Option<ErrorRecord>,
 }
 
 impl ErrorReturns
@@ -212,7 +217,43 @@ impl ErrorReturns
     /// A new program starts a new recording.
     pub(super) fn clear_record(&mut self)
     {
+        self.untrapped = 0;
         self.record = ErrorRecord::default();
+        self.replaced = None;
+    }
+
+    /// The process replaced its program. What the old one did can be read until the new one
+    /// runs, and nothing is added to it.
+    pub(super) fn replace_program(&mut self)
+    {
+        let replaced = std::mem::take(&mut self.record);
+        self.clear_record();
+        self.replaced = Some(replaced);
+    }
+
+    /// The program runs.
+    pub(super) fn forget_replaced(&mut self)
+    {
+        self.replaced = None;
+    }
+
+    /// The recording to show.
+    pub(super) fn shown(&self) -> &ErrorRecord
+    {
+        self.replaced.as_ref().unwrap_or(&self.record)
+    }
+
+    /// Note how many places have no trap, after the traps were looked after.
+    fn note_untrapped(&mut self)
+    {
+        let missed = self.scanned.iter().filter(|image| !image.armed);
+        let missed = missed.map(|image| image.targets.len()).sum();
+        match self.mode {
+            ErrorCatchMode::Off => {}
+            ErrorCatchMode::Stop => self.untrapped = missed,
+            // A library with errors that were not seen can be gone again.
+            ErrorCatchMode::Record => self.record.untrapped = self.record.untrapped.max(missed),
+        }
     }
 
     /// The images are to be read again. The traps stay until then.
@@ -258,6 +299,7 @@ impl Session
     /// Recording runs on by itself. It starts anew when the mode changes to
     /// [`ErrorCatchMode::Record`] and with each new program, and
     /// [`error_chains`](Self::error_chains) has it until then, also once the program has ended.
+    /// At a [`StopEvent::Exec`] it still has that of the old program, until the new one runs.
     ///
     /// # Errors
     ///
@@ -289,23 +331,31 @@ impl Session
                 }
                 return Err(error);
             }
+            if self.error_returns.active() {
+                self.error_returns.note_untrapped();
+            }
             self.sync_image_load_hook();
         }
         Ok(())
     }
 
-    /// How much of the program [`set_error_catch`](Self::set_error_catch) covers.
+    /// How much of the program [`set_error_catch`](Self::set_error_catch) covers, and what was
+    /// left out of the recording that [`error_chains`](Self::error_chains) has. At a
+    /// [`StopEvent::Exec`] that is the old program's, and `sites` are those in the new one.
     #[must_use]
     pub fn error_catch_status(&self) -> ErrorCatchStatus
     {
         let state = &self.error_returns;
-        let missed = state.scanned.iter().filter(|image| !image.armed && state.active());
+        let record = state.shown();
         ErrorCatchStatus {
             mode: state.mode,
             sites: state.sites.len(),
-            untrapped: missed.map(|image| image.targets.len()).sum(),
-            recorded: state.record.recorded,
-            truncated: state.record.truncated,
+            untrapped: match state.mode {
+                ErrorCatchMode::Stop => state.untrapped,
+                ErrorCatchMode::Off | ErrorCatchMode::Record => record.untrapped,
+            },
+            recorded: record.recorded,
+            truncated: record.truncated,
         }
     }
 
@@ -314,7 +364,7 @@ impl Session
     ///
     /// The program's own code is that of its Rust crates in the main executable, other than the
     /// standard library, which always comes optimized, and dependencies that Cargo fetched
-    /// ([`FrameOrigin::User`]).
+    /// ([`FrameOrigin::User`]). A dependency vendored into the workspace counts as its own.
     ///
     /// - `Some(true)`: at least one of them was. It need not be the one of interest.
     /// - `Some(false)`: none was, of those with debug information. One without leaves no trace.
@@ -381,7 +431,9 @@ impl Session
             return;
         }
         let synced = if self.error_returns.active() {
-            self.arm_error_sites()
+            let armed = self.arm_error_sites();
+            self.error_returns.note_untrapped();
+            armed
         } else {
             self.release_error_sites()
         };

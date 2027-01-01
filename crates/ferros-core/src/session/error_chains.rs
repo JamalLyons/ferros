@@ -256,6 +256,8 @@ pub(super) struct ErrorRecord
     foreign: usize,
     /// There was more to record.
     pub(super) truncated: bool,
+    /// The most places that had no trap at a time.
+    pub(super) untrapped: usize,
 }
 
 impl ErrorRecord
@@ -270,11 +272,14 @@ impl ErrorRecord
 impl Session
 {
     /// The errors recorded in this run, or in the last one if it has ended, in the order they
-    /// were first passed up ([`ErrorCatchMode::Record`]).
+    /// were first passed up ([`ErrorCatchMode::Record`]). At a
+    /// [`StopEvent::Exec`](crate::StopEvent::Exec) they are those of the old program, until the
+    /// new one runs. An [`ErrorChainFrame::key`] is then of no use but to tell them apart: it
+    /// names a call in the old program.
     #[must_use]
     pub fn error_chains(&self) -> &[ErrorChain]
     {
-        &self.error_returns.record.chains
+        &self.error_returns.shown().chains
     }
 
     pub(super) fn record_error(&mut self, thread: ThreadId, hit: Hit)

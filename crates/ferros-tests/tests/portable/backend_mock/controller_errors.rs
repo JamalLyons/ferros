@@ -11,7 +11,7 @@ use ferros_core::backend::mock::{MockBackend, MockCallKind, MockStop, arm64_regi
 use ferros_core::backend::{BackendError, LaunchSpec, StopEvent};
 use ferros_core::{Address, DebuggerError};
 
-use super::error_returns::{BASE, CODE, Image, NOP, RESULT, hit, is_trapped, place, process};
+use super::error_returns::{BASE, CODE, Image, LIBRARY, NOP, RESULT, hit, is_trapped, place, process};
 use crate::backend_mock::helpers::THREAD;
 
 const STACK: Address = Address::new(0x3_0000_0000);
@@ -322,14 +322,123 @@ fn a_full_recording_says_that_it_ended_and_is_read_in_pages()
 }
 
 #[test]
-fn places_without_a_trap_are_counted()
+fn places_without_a_trap_are_counted_to_the_next_launch()
 {
-    let program = Image::new(BASE, RESULT, MAX_ERROR_SITES + 1);
-    let (_, controller) = controller(&program, ControllerOptions::default());
-    start(&controller);
-    controller.set_error_catch(ErrorCatchMode::Stop).expect("stop");
-    let status = controller.error_catch_status().expect("status");
-    assert_eq!((status.sites, status.untrapped), (0, MAX_ERROR_SITES + 1));
+    for mode in [ErrorCatchMode::Stop, ErrorCatchMode::Record] {
+        let program = Image::new(BASE, RESULT, 2);
+        let library = Image::new(LIBRARY, RESULT, MAX_ERROR_SITES + 1);
+        let (mock, controller) = controller(&program, ControllerOptions::default());
+        let mock = library.map(mock).with_image(library.loaded());
+        start(&controller);
+        controller.set_error_catch(mode).expect("catch errors");
+        let untrapped = || {
+            let status = controller.error_catch_status().expect("status");
+            (status.untrapped, status.truncated)
+        };
+        assert_eq!(untrapped(), (MAX_ERROR_SITES + 1, false));
+        if mode == ErrorCatchMode::Record {
+            for _ in 0..MAX_ERROR_HITS {
+                script_recorded(&mock);
+            }
+            script_error(&mock);
+            let interrupted = StopEvent::Interrupted { thread: Some(THREAD) };
+            mock.script(MockStop::new(interrupted.clone()));
+            assert_eq!(run(&controller), Some(interrupted));
+            assert_eq!(untrapped(), (MAX_ERROR_SITES + 1, true), "after truncation");
+        }
+        script_exit(&mock);
+        assert_eq!(run(&controller), Some(EXIT));
+        assert_eq!(
+            untrapped(),
+            (MAX_ERROR_SITES + 1, mode == ErrorCatchMode::Record),
+            "after the exit"
+        );
+
+        mock.set_images(vec![program.loaded()]);
+        relaunch(&mock, &controller);
+        assert_eq!(untrapped(), (0, false), "another program");
+    }
+}
+
+/// A library that came and went had errors that were not seen.
+#[test]
+fn a_recording_keeps_the_places_of_a_library_that_is_gone()
+{
+    let program = Image::new(BASE, RESULT, 2);
+    let library = Image::new(LIBRARY, RESULT, MAX_ERROR_SITES + 1);
+    for (mode, expected) in [(ErrorCatchMode::Stop, 0), (ErrorCatchMode::Record, MAX_ERROR_SITES + 1)] {
+        let (mock, controller) = controller(&program, ControllerOptions::default());
+        let mock = library.map(mock).with_image(library.loaded());
+        controller.set_error_catch(mode).expect("catch errors");
+        start(&controller);
+        let interrupted = StopEvent::Interrupted { thread: Some(THREAD) };
+        for images in [vec![program.loaded(), library.loaded()], vec![program.loaded()]] {
+            mock.set_images(images);
+            mock.script(MockStop::new(interrupted.clone()));
+            assert_eq!(run(&controller), Some(interrupted.clone()));
+        }
+        assert_eq!(
+            controller.error_catch_status().expect("status").untrapped,
+            expected,
+            "{mode:?}"
+        );
+    }
+}
+
+/// The recording of the old program, with its limits, is read at the stop of an `exec`, and
+/// nothing of it is left once the new one runs, however it is resumed.
+#[test]
+fn the_old_programs_recording_is_read_until_the_new_one_runs()
+{
+    for next in [Some(ResumeMode::Continue), Some(ResumeMode::StepInstruction(THREAD)), None] {
+        let program = Image::new(BASE, RESULT, 2);
+        let library = Image::new(LIBRARY, RESULT, MAX_ERROR_SITES + 1);
+        let (mock, controller) = controller(&program, ControllerOptions::default());
+        let mock = library.map(mock).with_image(library.loaded());
+        controller.set_error_catch(ErrorCatchMode::Record).expect("record");
+        start(&controller);
+        for _ in 0..MAX_ERROR_HITS {
+            script_recorded(&mock);
+        }
+        script_error(&mock);
+        let replaced = StopEvent::Exec {
+            thread: THREAD,
+            program: None,
+        };
+        let interrupted = StopEvent::Interrupted { thread: Some(THREAD) };
+        mock.script(MockStop::new(interrupted.clone()));
+        assert_eq!(run(&controller), Some(interrupted));
+        mock.set_images(vec![program.loaded()]);
+        mock.overwrite_memory(place(BASE, 0), &NOP.repeat(2));
+        mock.script(MockStop::new(replaced.clone()));
+        assert_eq!(run(&controller), Some(replaced));
+        let status = controller.error_catch_status().expect("status");
+        assert_eq!((status.truncated, status.untrapped), (true, MAX_ERROR_SITES + 1));
+        assert_eq!(recorded(&controller), MAX_ERROR_HITS, "at the exec");
+        // The new program is covered from its start.
+        assert_eq!(status.sites, 2);
+        assert!(is_trapped(&mock, place(BASE, 0)));
+
+        let Some(next) = next else {
+            controller.kill().expect("kill");
+            assert_eq!(recorded(&controller), MAX_ERROR_HITS, "the new program never ran");
+            continue;
+        };
+        controller.resume(next).expect("resume");
+        let status = controller.error_catch_status().expect("status");
+        assert_eq!((status.recorded, status.truncated, status.untrapped), (0, false, 0));
+        assert_eq!(recorded(&controller), 0, "the new program runs");
+        if next != ResumeMode::Continue {
+            mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }));
+            let step = controller.wait_for_stop(Some(LONG)).expect("wait");
+            assert_eq!(step, Some(StopEvent::SingleStep { thread: THREAD }));
+            controller.resume(ResumeMode::Continue).expect("resume");
+        }
+        script_recorded(&mock);
+        script_exit(&mock);
+        assert_eq!(controller.wait_for_stop(Some(LONG)).expect("wait"), Some(EXIT));
+        assert_eq!(recorded(&controller), 1, "after the exit");
+    }
 }
 
 /// Which code counts is a test of `ferros-core` (`symbols::image`) and of real programs

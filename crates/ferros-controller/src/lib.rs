@@ -65,7 +65,7 @@
 //! - **Errors passed up with `?`**: [`Requester::set_error_catch`] stops at each one or records
 //!   it, and is applied as a breakpoint edit is. A recording is the session's;
 //!   [`Requester::error_chains`] copies a page of it, in any state. It outlives the program,
-//!   until the next one starts.
+//!   until the next one runs or is launched.
 //! - **Notices**: warnings that go with a message instead of failing it ([`Notice`]): about
 //!   the process ([`Requester::process_notices`]), a stop ([`StopDetails::notices`]) or a
 //!   frame's variables ([`Requester::frame_notices`]).

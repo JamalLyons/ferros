@@ -735,8 +735,9 @@ pub enum Request
     ErrorCatchStatus,
     /// The errors recorded in this run, or in the last one if it has ended, in the order they
     /// were first passed up, paged ([`Session::error_chains`]). Works in any state. They are
-    /// kept until the mode changes to [`ErrorCatchMode::Record`], or a launch, an attach or an
-    /// `exec` begins a new program. Answered with [`Response::ErrorChains`].
+    /// kept until the mode changes to [`ErrorCatchMode::Record`] or a launch or an attach begins
+    /// a new program. After an `exec` they are kept until the new program is resumed from
+    /// [`StopEvent::Exec`]. Answered with [`Response::ErrorChains`].
     ErrorChains
     {
         /// First chain.

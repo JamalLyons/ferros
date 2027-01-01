@@ -16,7 +16,7 @@ use ferros_core::{
 use crate::backend_mock::helpers::THREAD;
 
 pub(super) const BASE: u64 = 0x1_0000_0000;
-const LIBRARY: u64 = 0x2_0000_0000;
+pub(super) const LIBRARY: u64 = 0x2_0000_0000;
 pub(super) const CODE: u64 = 0x1000;
 pub(super) const NOP: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
 /// `<Result<u64, u32> as FromResidual<Result<!, u32>>>::from_residual` in `core`.
@@ -63,7 +63,7 @@ impl Image
         Self { path, base, size }
     }
 
-    fn loaded(&self) -> LoadedImage
+    pub(super) fn loaded(&self) -> LoadedImage
     {
         LoadedImage {
             path: self.path.clone(),
@@ -77,7 +77,7 @@ impl Image
         }
     }
 
-    fn map(&self, mock: MockBackend) -> MockBackend
+    pub(super) fn map(&self, mock: MockBackend) -> MockBackend
     {
         let mut bytes = MockObjectImage::new(0..1, 0, 0)
             .with_mapping(self.base, self.size)
@@ -177,7 +177,11 @@ fn an_image_with_too_many_places_has_none_trapped_and_says_so()
     assert!(!is_trapped(&mock, place(BASE, 0)) && is_trapped(&mock, place(LIBRARY, 0)));
     session.set_error_catch(ErrorCatchMode::Off).expect("off");
     let status = session.error_catch_status();
-    assert_eq!((status.sites, status.untrapped), (0, 0));
+    assert_eq!(
+        (status.sites, status.untrapped),
+        (0, MAX_ERROR_SITES + 1),
+        "kept with the recording"
+    );
 }
 
 #[test]

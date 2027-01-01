@@ -336,11 +336,7 @@ impl Session
             }
             tracing::debug!(?event, "retaining a queued stop instead of stepping");
             self.deferred = Some(event);
-            self.state = SessionState::Running;
-            self.last_stop = None;
-            self.reset_selected_frame();
-            self.invalidate_stack_cache();
-            return Ok(());
+            return self.enter_running();
         }
         self.retry_line_cleanup()?;
         self.retry_handler_cleanup()?;

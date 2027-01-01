@@ -17,7 +17,7 @@
 //!   can return the callee's whole `Result`. Two `?` it merged have one place, and the debug
 //!   information may then not say which line it is, or what the error is.
 //! - `?` in the later rounds of a loop that the compiler unrolled: the debug information describes
-//!   all copies as one, whose start is that of the first.
+//!   all copies as one, whose start is that of the first (issue #1570).
 //!
 //! An optimized build can also let several `?` of a function share their end, so that one error
 //! comes to two places. The second is passed over when the code leads from the first to it

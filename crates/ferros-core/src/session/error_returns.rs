@@ -518,6 +518,13 @@ impl Session
         }))
     }
 
+    /// Whether `thread` is at an error that is stopped at and that the user's breakpoints there
+    /// have counted.
+    pub(super) fn is_counted_error_stop(&mut self, thread: ThreadId, address: Address) -> bool
+    {
+        self.judged_error(thread, address).is_some_and(|stop| stop.counted)
+    }
+
     fn judged_error(&mut self, thread: ThreadId, address: Address) -> Option<&mut ErrorStop>
     {
         let generation = self.stop_generation;

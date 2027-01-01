@@ -309,6 +309,10 @@ impl Session
         if self.arrivals.is_counted(thread, address) {
             return true;
         }
+        // The same for an error that is stopped at, once the breakpoints there have had their say.
+        if self.is_counted_error_stop(thread, address) {
+            return false;
+        }
         if self.panic_trap_enabled_at(address) {
             return false;
         }

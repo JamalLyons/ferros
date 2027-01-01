@@ -14,6 +14,7 @@
 //! overridden ([`own_runner`], [`matching_cfg_runners`]).
 
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -99,11 +100,70 @@ pub(super) fn start(
     args: &[String],
 ) -> Result<Start, CargoError>
 {
-    let triple = triple_in(metadata, &chosen.path).or_else(|| host(cargo));
-    if let Some(triple) = &triple
-        && let Some(own) = own_runner(cargo, build, triple)?
+    let run_args = build.run_args(chosen);
+    let reports = reports(cargo, build, std::slice::from_ref(chosen), metadata, &run_args, args, || {
+        vec![run_args.clone()]
+    })?;
+    reports.start_of(build, &chosen.path)
+}
+
+/// What Cargo says it starts.
+pub(super) struct Reports
+{
+    starts: Vec<Start>,
+    /// Cargo's own messages, for when a program is missing.
+    stderr: String,
+}
+
+impl Reports
+{
+    /// The report for `program`, or the only one.
+    pub(super) fn start_of(self, build: &Build, program: &Path) -> Result<Start, CargoError>
     {
-        return Err(refuse(build, triple, &own, &build.run_args(chosen), args));
+        reported(self.starts, program).ok_or_else(|| {
+            eprint!("{}", self.stderr);
+            CargoError::NoExecutable(format!(
+                "{}: cargo {} did not start {}",
+                build.command_name(),
+                build.subcommand(),
+                program.display()
+            ))
+        })
+    }
+
+    /// The report for `program` itself.
+    pub(super) fn find(&self, program: &Path) -> Option<&Start>
+    {
+        self.starts.iter().find(|start| start.program == program)
+    }
+}
+
+/// Run `cargo` with `run_args`, then the programs' `args`, and return what it starts. Nothing
+/// is started, and Cargo has nothing to compile when `run_args` selects what was built.
+///
+/// `built` is the executables this may start. `ways_out` is the Cargo arguments that run each
+/// of them alone, for the refusal of a project with a runner of its own.
+pub(super) fn reports(
+    cargo: &OsString,
+    build: &Build,
+    built: &[Executable],
+    metadata: &Value,
+    run_args: &[OsString],
+    args: &[String],
+    ways_out: impl Fn() -> Vec<Vec<OsString>>,
+) -> Result<Reports, CargoError>
+{
+    let mut triples: Vec<Option<String>> = built.iter().map(|executable| triple_in(metadata, &executable.path)).collect();
+    triples.dedup();
+    for triple in &mut triples {
+        if triple.is_none() {
+            *triple = host(cargo);
+        }
+        if let Some(triple) = triple
+            && let Some(own) = own_runner(cargo, build, triple)?
+        {
+            return Err(refuse(build, triple, &own, &ways_out(), args));
+        }
     }
 
     let ferros = std::env::current_exe().map_err(|error| CargoError::Spawn(format!("this ferros executable: {error}")))?;
@@ -112,17 +172,17 @@ pub(super) fn start(
         .ok_or_else(|| CargoError::Spawn(format!("the path {} is not valid UTF-8", ferros.display())))?;
     let runner = format!("{ANY_TARGET_RUNNER}=[{}, {}]", toml_string(ferros), toml_string(REPORT));
     let output = Command::new(cargo)
-        .args(build.run_args(chosen))
+        .args(run_args)
         .args(["--config", &runner, "--"])
         .args(args)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| spawn_error(cargo, &error))?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     if !output.status.success() {
         if let Some(own) = matching_cfg_runners(&stderr) {
-            let triple = triple.as_deref().unwrap_or("<triple>");
-            return Err(refuse(build, triple, &own, &build.run_args(chosen), args));
+            let triple = triples.first().and_then(Option::as_deref).unwrap_or("<triple>");
+            return Err(refuse(build, triple, &own, &ways_out(), args));
         }
         // Held back until now: it repeats the build's output.
         eprint!("{stderr}");
@@ -133,25 +193,20 @@ pub(super) fn start(
             output.status
         )));
     }
-    let start = reported(&String::from_utf8_lossy(&output.stdout), &chosen.path).ok_or_else(|| {
-        eprint!("{stderr}");
-        CargoError::NoExecutable(format!(
-            "{}: cargo {} did not start {}",
-            build.command_name(),
-            build.subcommand(),
-            chosen.path.display()
-        ))
-    })?;
-    Ok(Start {
-        env: changed(start.env, |name| std::env::var(name).ok()),
-        ..start
-    })
+    let starts = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Start>(line).ok())
+        .map(|start| Start {
+            env: changed(start.env, |name| std::env::var(name).ok()),
+            ..start
+        })
+        .collect();
+    Ok(Reports { starts, stderr })
 }
 
-/// The report for `program` among the lines in `stdout`, or the only report.
-fn reported(stdout: &str, program: &Path) -> Option<Start>
+/// The report for `program` among `starts`, or the only report.
+fn reported(mut starts: Vec<Start>, program: &Path) -> Option<Start>
 {
-    let mut starts: Vec<Start> = stdout.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
     let index = starts.iter().position(|start| start.program == program);
     match index {
         Some(index) => Some(starts.swap_remove(index)),
@@ -240,24 +295,33 @@ fn matching_cfg_runners(stderr: &str) -> Option<OwnRunner>
 }
 
 /// The error for a project with a runner of its own, and the command that replaces it: the
-/// one Ferros would have run (`cargo` with `run_args`, then the program's `args`).
-fn refuse(build: &Build, triple: &str, own: &OwnRunner, run_args: &[OsString], args: &[String]) -> CargoError
+/// one Ferros would have run (`cargo` with `ways_out`, then the program's `args`), or one for
+/// each test binary when Ferros would first have asked them for their tests.
+fn refuse(build: &Build, triple: &str, own: &OwnRunner, ways_out: &[Vec<OsString>], args: &[String]) -> CargoError
 {
     let value = if own.string {
         "\"ferros launch\""
     } else {
         "[\"ferros\",\"launch\"]"
     };
-    let mut words: Vec<String> = run_args.iter().map(|arg| arg.display().to_string()).collect();
-    words.extend(["--config".to_owned(), format!("target.{}.runner={value}", bare_key(triple))]);
-    if !args.is_empty() {
-        words.push("--".to_owned());
-        words.extend(args.iter().cloned());
-    }
-    let replace = words.iter().map(|word| shell_word(word)).collect::<Vec<_>>().join(" ");
+    let commands = ways_out.iter().fold(String::new(), |mut commands, run_args| {
+        let mut words: Vec<String> = run_args.iter().map(|arg| arg.display().to_string()).collect();
+        words.extend(["--config".to_owned(), format!("target.{}.runner={value}", bare_key(triple))]);
+        if !args.is_empty() {
+            words.push("--".to_owned());
+            words.extend(args.iter().cloned());
+        }
+        let _ = write!(commands, "\n  cargo {}", shell_words(&words));
+        commands
+    });
+    let which = if ways_out.len() > 1 {
+        ", and did not ask the test binaries for their tests"
+    } else {
+        ""
+    };
     CargoError::OwnRunner(format!(
-        "{}: Cargo already starts this project's programs with another runner, {}. Ferros does not replace it by itself. \
-         To debug without it, replace it for one command (Ferros's options go after `launch`):\n  cargo {replace}",
+        "{}: Cargo already starts this project's programs with another runner, {}. Ferros does not replace it by \
+         itself{which}. To debug without it, replace it for one command (Ferros's options go after `launch`):{commands}",
         build.command_name(),
         own.setting,
     ))
@@ -297,6 +361,12 @@ fn host(cargo: &OsString) -> Option<String>
 fn toml_string(text: &str) -> String
 {
     Value::from(text).to_string().replace('\u{7f}', "\\u007F")
+}
+
+/// `words` as a shell command line.
+pub(super) fn shell_words(words: &[String]) -> String
+{
+    words.iter().map(|word| shell_word(word)).collect::<Vec<_>>().join(" ")
 }
 
 /// `word` as one word of a shell command line.
@@ -378,7 +448,7 @@ mod tests
                 string,
             };
             let run_args = ["run", "--bin", "it's"].map(OsString::from);
-            refuse(&build, "t", &own, &run_args, &["a b".to_owned()]).to_string()
+            refuse(&build, "t", &own, &[run_args.to_vec()], &["a b".to_owned()]).to_string()
         };
         let command = |value: &str| format!("\n  cargo run --bin 'it'\\''s' --config 'target.t.runner={value}' -- 'a b'");
         assert!(text(true).ends_with(&command("\"ferros launch\"")), "{}", text(true));
@@ -394,12 +464,11 @@ mod tests
             cwd: "/w/m".into(),
             env: vec![("CARGO_PKG_NAME".to_owned(), "m".to_owned())],
         };
-        let line = |program: &str| serde_json::to_string(&start(program)).expect("JSON");
-        let stdout = format!("{}\nnoise\n{}\n", line("/t/one"), line("/t/two"));
-        assert_eq!(reported(&stdout, Path::new("/t/two")), Some(start("/t/two")));
-        assert_eq!(reported(&stdout, Path::new("/t/three")), None);
-        assert_eq!(reported(&line("/t/one"), Path::new("/t/three")), Some(start("/t/one")));
-        assert_eq!(reported("", Path::new("/t/one")), None);
+        let both = || vec![start("/t/one"), start("/t/two")];
+        assert_eq!(reported(both(), Path::new("/t/two")), Some(start("/t/two")));
+        assert_eq!(reported(both(), Path::new("/t/three")), None);
+        assert_eq!(reported(vec![start("/t/one")], Path::new("/t/three")), Some(start("/t/one")));
+        assert_eq!(reported(Vec::new(), Path::new("/t/one")), None);
     }
 
     #[test]

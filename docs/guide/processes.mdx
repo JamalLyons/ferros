@@ -277,7 +277,7 @@ With `--terminal`, the keys follow the terminal foreground. While the program ru
 ferros test --stop-at-main tests::parses_empty_input
 ```
 
-A package can have several test binaries: the library's unit tests, a binary's, and one for each file under `tests/`. `ferros test` then lists them with the flag that picks each, such as `--lib`, `--bin app` or `--test integration`.
+A package can have several test binaries: the library's unit tests, a binary's, and one for each file under `tests/`. Give a filter, and `ferros test` debugs the one that has a matching test ([how it picks](/docs/cli/#which-test-binary-has-the-test)). When none or several have one, or without a filter, it lists them with the flag that picks each, such as `--lib`, `--bin app` or `--test integration`.
 
 Arguments after `--` go to the test binary, such as `-- --test-threads=1`.
 

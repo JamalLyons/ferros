@@ -7,6 +7,7 @@
 //! only place in the `ferros` CLI crate that switches on the target operating system.
 
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::time::SystemTime;
 use std::{fmt, io};
 
@@ -473,6 +474,94 @@ impl Drop for SignalWatch
                 let _ = thread.join();
             }
         }
+    }
+}
+
+/// Holds back the signals that end ferros (Ctrl-C, `SIGTERM`, `SIGHUP`) while helper
+/// processes run that must be ended first ([`EndingSignals::arrived`]). Dropping it lets a
+/// held signal end ferros. On an OS without support nothing is held back.
+pub struct EndingSignals
+{
+    #[cfg(target_os = "macos")]
+    held: Option<ferros_macos::terminal::EndingSignals>,
+}
+
+impl EndingSignals
+{
+    /// Hold the signals back from now on.
+    pub fn hold() -> Self
+    {
+        Self {
+            #[cfg(target_os = "macos")]
+            held: ferros_macos::terminal::EndingSignals::hold()
+                .inspect_err(|error| ferros_utils::warn!("cannot hold back the signals that end ferros: {error}"))
+                .ok(),
+        }
+    }
+
+    /// Whether ferros was told to end.
+    #[allow(clippy::unused_self, reason = "held back only on macOS")]
+    pub fn arrived(&self) -> bool
+    {
+        #[cfg(target_os = "macos")]
+        {
+            self.held.as_ref().is_some_and(ferros_macos::terminal::EndingSignals::arrived)
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+}
+
+/// Start `command` in a process group of its own, in the background of the terminal:
+/// [`end_helper`] then reaches the processes it starts too, and Ctrl-C does not.
+///
+/// # Errors
+///
+/// The program could not be started.
+pub fn start_helper(command: &mut Command) -> io::Result<Child>
+{
+    #[cfg(target_os = "macos")]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    command.spawn()
+}
+
+/// End `helper`, if it still runs, and every process left in the group [`start_helper`] gave
+/// it, and collect its status.
+pub fn end_helper(helper: &mut Child)
+{
+    #[cfg(target_os = "macos")]
+    {
+        let leader = ProcessId::new(helper.id());
+        // The group outlives its leader, and its number is not given out again while it has
+        // a member. An empty one is gone, which is fine.
+        let _ = ferros_macos::processes::kill_process_group(leader);
+    }
+    let _ = helper.kill();
+    let _ = helper.wait();
+}
+
+/// Whether the program file `path` has a symbol whose name `wanted` accepts.
+///
+/// # Errors
+///
+/// The file could not be read as a program, or the OS has no support for it in ferros yet.
+pub fn has_symbol(path: &Path, wanted: impl Fn(&str) -> bool) -> io::Result<bool>
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::programs::has_symbol(path, wanted)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, wanted);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("reading a program's symbols is not supported on {}", std::env::consts::OS),
+        ))
     }
 }
 

@@ -3,13 +3,16 @@
 //! that names the `--bin` / `--test` flag for each, unless the package sets `default-run`.
 //! The program runs as `cargo run` or `cargo test` runs it (#1396): the same directory,
 //! environment and library path, which Cargo hands over through its `runner` setting.
+//! With a filter, `ferros test` asks several test binaries which has the test (#1533).
 //! The other way round, Cargo and nextest start `ferros launch` themselves (#1395).
 #![cfg(target_os = "macos")]
 
 use std::ffi::OsString;
 use std::io::Write as _;
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
@@ -685,5 +688,436 @@ fn a_cargo_build_without_variable_information_names_each_crate_once()
             .collect();
         assert_eq!(notes, expected);
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}
+
+/// Code for a test crate that runs before its `main`, as some libraries do: it appends a line to
+/// the file `started` in the package, then does what the variable `BEFORE_MAIN` says.
+const BEFORE_MAIN: &str = r#"
+#[used]
+#[link_section = "__DATA,__mod_init_func"]
+static BEFORE_MAIN: extern "C" fn() = before_main;
+
+extern "C" fn before_main()
+{
+    use std::io::Write;
+    let mut started = std::fs::File::options().create(true).append(true).open("started").unwrap();
+    writeln!(started, "{}", std::process::id()).unwrap();
+    match std::env::var("BEFORE_MAIN").as_deref() {
+        Ok("hang") => {
+            let child = std::process::Command::new("/bin/sleep").arg("600").spawn().unwrap();
+            writeln!(started, "{}", child.id()).unwrap();
+            loop { std::thread::sleep(std::time::Duration::from_secs(600)); }
+        }
+        Ok("abort") => { eprintln!("no \x1b[31mluck"); std::process::abort() }
+        Ok("exit") => std::process::exit(0),
+        Ok("chatter") => println!("weather: test\nnot_there: test\n\n7 tests, 0 benchmarks"),
+        Ok("flood") => loop { println!("{}", "x".repeat(4000)); },
+        _ => {}
+    }
+}
+"#;
+
+/// Assert that `output` is an error about the choice of a test binary, before any launch, and
+/// return its text and the commands it offers, each without the leading `ferros `.
+fn assert_offers(output: &Output) -> (String, Vec<String>)
+{
+    let stderr = assert_refused(output);
+    let commands = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ferros "))
+        .map(str::to_owned)
+        .collect();
+    (stderr, commands)
+}
+
+/// `ferros test FILTER` with several test binaries debugs the only one that has the test, and
+/// says so on stderr (#1533). The other arguments of the test binary count: `--exact`,
+/// `--skip`, `--ignored`. An ignored test is found too, with the command that runs it.
+#[test]
+fn a_filter_picks_the_only_test_binary_with_the_test()
+{
+    run(|t| {
+        let it = "#[test]\nfn save() {}\n#[test]\n#[ignore]\nfn slow_one() { println!(\"slow_one ran\"); }\n";
+        let more = "#[test]\nfn save_twice() {}\n";
+        let dir = cargo_project(t, &[("tests/it.rs", it), ("tests/more.rs", more)]);
+
+        let output = ferros_in(&dir, "test prints_in --json -c continue");
+        let stdout = assert_json_lines(&output);
+        assert!(stdout.contains("output of prints_in_a_test"), "{stdout}");
+        let note = "note: ferros test: debugging `ferros test --bin app`, the only one of 3 test binaries with a test that \
+                    matches `prints_in`: prints_in_a_test\n";
+        assert!(text(&output.stderr).ends_with(note), "{}", text(&output.stderr));
+
+        // `save` is in the name of two tests, and the whole name of one.
+        let (stderr, _) = assert_offers(&ferros_in(&dir, "test save -c continue"));
+        assert!(stderr.contains("2 test binaries have a test that matches `save`"), "{stderr}");
+        for (args, name) in [
+            ("--exact", "save"),
+            ("--format=pretty --skip save_t", "save"),
+            ("--skip it -q", ""),
+        ] {
+            let output = ferros_in(&dir, &format!("test save -c continue -- {args}"));
+            if name.is_empty() {
+                assert_offers(&output);
+            } else {
+                assert!(assert_ran(&output).contains("1 passed"), "{args}");
+                assert!(
+                    text(&output.stderr).contains("`ferros test --test it`"),
+                    "{}",
+                    text(&output.stderr)
+                );
+            }
+        }
+
+        let output = ferros_in(&dir, "test slow_one -c continue");
+        assert!(assert_ran(&output).contains("1 ignored"));
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains(": slow_one (ignored)\n"), "{stderr}");
+        let (_, command) = stderr.split_once("to run it: ferros ").expect("the way to run it");
+        assert_eq!(command.trim(), "test --test it slow_one -- --ignored");
+        let output = ferros_in(&dir, &command.replace(" -- ", " -c continue -- "));
+        assert!(assert_ran(&output).contains("slow_one ran"));
+        // The same without the target: now the list has only ignored tests, and they run.
+        let output = ferros_in(&dir, "test slow -c continue -- --ignored");
+        assert!(assert_ran(&output).contains("slow_one ran"));
+        assert!(!text(&output.stderr).contains("(ignored)"), "{}", text(&output.stderr));
+        let (stderr, _) = assert_offers(&ferros_in(&dir, "test prints_in -c continue -- --ignored"));
+        assert!(stderr.contains("no test binary has a test that matches `prints_in` (with `--ignored`)"));
+    });
+}
+
+/// The stdout of a successful `--json` session, in which every line is JSON.
+fn assert_json_lines(output: &Output) -> String
+{
+    let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    for line in stdout.lines() {
+        serde_json::from_str::<Value>(line).unwrap_or_else(|error| panic!("{error}: {line}\n{stderr}"));
+    }
+    stdout
+}
+
+/// Without a match every test binary is listed, and with several each match, with the command
+/// that debugs it, flags for Cargo included (#1533).
+#[test]
+fn no_match_and_several_matches_offer_commands_that_work()
+{
+    run(|t| {
+        let it = "#[test]\nfn shared() { println!(\"it ran\"); }\n";
+        let more = "mod deep {\n#[test]\nfn shared() { println!(\"deep ran\"); }\n}\n";
+        let dir = cargo_project(t, &[("tests/it.rs", it), ("tests/more.rs", more)]);
+
+        let (stderr, mut commands) = assert_offers(&ferros_in(&dir, "test absent -c continue"));
+        assert!(
+            stderr.contains("error: ferros test: no test binary has a test that matches `absent`; the command for each"),
+            "{stderr}"
+        );
+        commands.sort();
+        assert_eq!(commands, ["test --bin app", "test --test it", "test --test more"]);
+        let output = ferros_in(&dir, "test absent --json -c continue");
+        let error: Value = serde_json::from_str(text(&output.stdout).trim()).expect("one JSON line");
+        assert_eq!(error["error"]["code"], "invalid_argument", "{error}");
+
+        // The commands keep the flags for Cargo and the arguments of the test binary.
+        let flags = "--config profile.test.debug=1 --cargo-arg=--ignore-rust-version";
+        let (stderr, mut commands) =
+            assert_offers(&ferros_in(&dir, &format!("test {flags} shared -c continue -- --skip absent")));
+        assert!(
+            stderr.contains("2 test binaries have a test that matches `shared` (with `--skip absent`); pick one:"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("\n      deep::shared"), "{stderr}");
+        commands.sort();
+        let expected = |name: &str| format!("test --test {name} {flags} shared -- --skip absent");
+        assert_eq!(commands, [expected("it"), expected("more")]);
+        for (command, ran) in commands.iter().zip(["it ran", "deep ran"]) {
+            let output = ferros_in(&dir, &command.replace(" shared ", " shared -c continue "));
+            assert!(assert_ran(&output).contains(ran), "{command}");
+        }
+    });
+}
+
+/// Two packages of a workspace have a test target of the same name: each offered command debugs
+/// the one it is listed for, and a test only one of them has picks that one. The test programs
+/// need the standard library as a `dylib`, so they only answer when they are started as Cargo
+/// starts them (#1533).
+#[test]
+fn equal_target_names_in_a_workspace_and_a_dylib()
+{
+    run(|t| {
+        let test = |own: &str| {
+            format!(
+                "#[test]\nfn both() {{ println!(\"{{}} ran\", env!(\"CARGO_PKG_NAME\")); }}\n#[test]\nfn only_{own}() {{ \
+                 println!(\"only_{own} ran\"); }}\n"
+            )
+        };
+        let dir = workspace(t, &[("tests/it.rs", &test("m"))]);
+        write(
+            &dir.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"m\", \"n\"]\nresolver = \"2\"\n",
+        );
+        write(
+            &dir.join("n/Cargo.toml"),
+            "[package]\nname = \"n\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(&dir.join("n/tests/it.rs"), &test("n"));
+        write(
+            &dir.join(".cargo/config.toml"),
+            "[build]\nrustflags = [\"-C\", \"prefer-dynamic\"]\n",
+        );
+
+        let (_, mut commands) = assert_offers(&ferros_in(&dir, "test both --workspace -c continue"));
+        commands.sort();
+        assert_eq!(
+            commands,
+            ["test --test it --package m both", "test --test it --package n both"]
+        );
+        for (command, ran) in commands.iter().zip(["m ran", "n ran"]) {
+            let output = ferros_in(&dir, &format!("{command} -c continue"));
+            assert!(assert_ran(&output).contains(ran), "{command}");
+            assert!(!text(&output.stderr).contains("debugging"), "one candidate is not asked");
+        }
+        for name in ["only_m", "only_n"] {
+            let stdout = assert_ran(&ferros_in(&dir, &format!("test {name} -c continue")));
+            assert!(stdout.contains(&format!("{name} ran")), "{stdout}");
+        }
+    });
+}
+
+/// A target with `harness = false` runs its own `main` whatever its arguments, so it is never
+/// started to ask it, and a match elsewhere is still taken. With a target named, or with no
+/// filter, no test binary is started to ask it (#1533).
+#[test]
+fn no_program_starts_that_need_not_or_must_not()
+{
+    run(|t| {
+        let traced = format!("#[test]\nfn chosen() {{}}\n{BEFORE_MAIN}");
+        let own = format!("fn main() {{}}\n{BEFORE_MAIN}");
+        let dir = workspace(t, &[("tests/traced.rs", &traced), ("tests/own/main.rs", &own)]);
+        write(&dir.join("m/tests/it.rs"), "#[test]\nfn other() {}\n");
+        write(
+            &dir.join("m/Cargo.toml"),
+            "[package]\nname = \"m\"\nversion = \"0.7.0\"\nedition = \"2021\"\n\n[[test]]\nname = \"own\"\nharness = \
+             false\n",
+        );
+        let started = dir.join("m/started");
+
+        assert_ran(&ferros_in(&dir, "test --test it other -c continue"));
+        let (_, commands) = assert_offers(&ferros_in(&dir, "test -c continue"));
+        assert_eq!(commands.len(), 3, "{commands:?}");
+        assert!(!started.exists(), "a test binary was started without need");
+
+        let output = ferros_in(&dir, "test chosen -c continue");
+        assert!(assert_ran(&output).contains("1 passed"));
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains("debugging `ferros test --test traced`"), "{stderr}");
+        assert!(
+            stderr.contains("`ferros test --test own` was not asked: it has `harness = false`"),
+            "{stderr}"
+        );
+        // Asked for its tests, asked which are ignored, and debugged: that is `traced` alone.
+        let lines = std::fs::read_to_string(&started).expect("traced started");
+        assert_eq!(lines.lines().count(), 3, "{lines}");
+
+        // No match: the error names the one that was not asked.
+        let (stderr, commands) = assert_offers(&ferros_in(&dir, "test absent -c continue"));
+        assert!(stderr.contains("no test binary has a test that matches `absent`"), "{stderr}");
+        assert!(
+            stderr.contains("--test own\n      not asked: it has `harness = false`"),
+            "{stderr}"
+        );
+        assert_eq!(commands.len(), 3, "{commands:?}");
+
+        // A harness of the crate's own is libtest's `main` only in name: Cargo knows no more of
+        // it than of `it`. It is not started either, and it could have the test.
+        std::fs::remove_file(&started).expect("remove the trace");
+        let custom = format!(
+            "#![feature(custom_test_frameworks)]\n#![test_runner(run)]\nfn run(_: &[&dyn Fn()]) {{}}\n{BEFORE_MAIN}"
+        );
+        write(&dir.join("m/tests/traced.rs"), &custom);
+        // The feature is unstable, and the pinned toolchain is a stable one.
+        let mut command = ferros_command_in(&dir, "test other -c continue");
+        let output = command.env("RUSTC_BOOTSTRAP", "1").output().expect("run ferros");
+        let (stderr, _) = assert_offers(&output);
+        assert!(
+            stderr.contains("cannot tell which test binary has a test that matches `other`"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("not asked: it does not show that it uses Rust's test harness"),
+            "{stderr}"
+        );
+        assert!(!started.exists(), "a program with an unknown `main` was started");
+    });
+}
+
+/// A package with a test `chosen` in `tests/it.rs` and a second test binary that runs
+/// [`BEFORE_MAIN`].
+fn project_with_code_before_main(t: &TestContext) -> PathBuf
+{
+    let odd = format!("#[test]\nfn in_odd() {{}}\n{BEFORE_MAIN}");
+    workspace(t, &[("tests/it.rs", "#[test]\nfn chosen() {}\n"), ("tests/odd.rs", &odd)])
+}
+
+/// The processes that [`BEFORE_MAIN`] wrote down in `dir`'s package.
+fn started_in(dir: &Path) -> Vec<String>
+{
+    let lines = std::fs::read_to_string(dir.join("m/started")).unwrap_or_default();
+    lines.lines().map(str::to_owned).collect()
+}
+
+/// Assert that each process in `pids` ends soon.
+fn assert_gone(pids: &[String])
+{
+    for pid in pids {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .expect("kill")
+            .success()
+        {
+            assert!(Instant::now() < deadline, "process {pid} is still there");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// A test binary whose code before `main` ends it or prints without end could have the test:
+/// it is named with the reason, and no other is picked. Lines it prints that look like a list
+/// are not taken for tests, and the program gets `--env` as in the run (#1533).
+#[test]
+fn a_test_binary_that_gives_no_answer_is_no_binary_without_the_test()
+{
+    run(|t| {
+        let dir = project_with_code_before_main(t);
+        for (what, why) in [
+            ("abort", "could not be asked: it ended with signal: 6 (SIGABRT): no [31mluck"),
+            (
+                "exit",
+                "could not be asked: it printed something else than a list of its tests",
+            ),
+            ("flood", "could not be asked: it printed more than 16 MiB"),
+        ] {
+            let args = format!("test chosen --env BEFORE_MAIN={what} -c continue");
+            let (stderr, mut commands) = assert_offers(&ferros_in(&dir, &args));
+            assert!(
+                stderr.contains("cannot tell which test binary has a test that matches `chosen`"),
+                "{stderr}"
+            );
+            assert!(stderr.contains(&format!("--test odd chosen\n      {why}")), "{stderr}");
+            assert!(stderr.contains("--test it chosen\n      chosen"), "{stderr}");
+            commands.sort();
+            assert_eq!(commands, ["test --test it chosen", "test --test odd chosen"]);
+        }
+        let output = ferros_in(&dir, "test chosen --env BEFORE_MAIN=chatter -c continue");
+        assert!(assert_ran(&output).contains("1 passed"));
+        let (stderr, _) = assert_offers(&ferros_in(&dir, "test not_there --env BEFORE_MAIN=chatter -c continue"));
+        assert!(
+            stderr.contains("no test binary has a test that matches `not_there`"),
+            "{stderr}"
+        );
+        assert_gone(&started_in(&dir));
+    });
+}
+
+/// A test binary that hangs before `main` is ended with its children after the time limit, and
+/// named (#1533).
+#[test]
+fn a_hanging_test_binary_is_ended_and_named()
+{
+    run(|t| {
+        let dir = project_with_code_before_main(t);
+        let (stderr, _) = assert_offers(&ferros_in(&dir, "test chosen --env BEFORE_MAIN=hang -c continue"));
+        assert!(
+            stderr.contains("note: ferros test: waiting up to 10 s for the test binary"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("--test odd chosen\n      could not be asked: no answer within 10 s"),
+            "{stderr}"
+        );
+        let pids = started_in(&dir);
+        assert_eq!(pids.len(), 2, "the program and its child: {pids:?}");
+        assert_gone(&pids);
+    });
+}
+
+/// Ctrl-C and `SIGTERM` while a test binary is asked end ferros by that signal, and the test
+/// binary with its children first (#1533).
+#[test]
+fn a_signal_while_asking_leaves_nothing_running()
+{
+    run(|t| {
+        let dir = project_with_code_before_main(t);
+        for (name, number) in [("-INT", 2), ("-TERM", 15)] {
+            let ferros = ferros_command_in(&dir, "test chosen --env BEFORE_MAIN=hang -c continue")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("run ferros");
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while started_in(&dir).len() < 2 {
+                assert!(Instant::now() < deadline, "the test binary never started");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let sent = Command::new("/bin/kill").args([name, &ferros.id().to_string()]).status();
+            assert!(sent.expect("kill").success());
+            let output = ferros.wait_with_output().expect("ferros output");
+            assert_eq!(output.status.signal(), Some(number), "{}", text(&output.stderr));
+            assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
+            assert_gone(&started_in(&dir));
+            std::fs::remove_file(dir.join("m/started")).expect("remove the trace");
+        }
+    });
+}
+
+/// A benchmark counts when the run would run it: once as a test, and alone with `--bench`
+/// (#1533).
+#[test]
+fn a_benchmark_counts_when_the_run_would_run_it()
+{
+    run(|t| {
+        let speed = "#![feature(test)]\nextern crate test;\n#[bench]\nfn quick(b: &mut test::Bencher) { b.iter(|| 1); \
+                     }\n#[test]\nfn plain() {}\n";
+        let dir = workspace(t, &[("tests/speed.rs", speed), ("tests/it.rs", "#[test]\nfn other() {}\n")]);
+        // `#[bench]` is unstable, and the pinned toolchain is a stable one.
+        let session = |args: &str| {
+            let mut command = ferros_command_in(&dir, args);
+            command.env("RUSTC_BOOTSTRAP", "1").output().expect("run ferros")
+        };
+        assert!(assert_ran(&session("test quick -c continue")).contains("1 passed"));
+        assert!(assert_ran(&session("test quick -c continue -- --bench")).contains("1 measured"));
+        let (stderr, _) = assert_offers(&session("test plain -c continue -- --bench"));
+        assert!(
+            stderr.contains("no test binary has a test that matches `plain` (with `--bench`)"),
+            "{stderr}"
+        );
+    });
+}
+
+/// A project with its own Cargo runner is refused before any test binary is asked, with the
+/// command for each (#1533).
+#[test]
+fn a_projects_own_runner_refuses_the_question_too()
+{
+    run(|t| {
+        let dir = project_with_code_before_main(t);
+        write(
+            &dir.join(".cargo/config.toml"),
+            "[target.aarch64-apple-darwin]\nrunner = \"/usr/bin/false\"\n",
+        );
+        let stderr = assert_refused(&ferros_in(&dir, "test chosen -c continue"));
+        assert!(stderr.contains("did not ask the test binaries for their tests"), "{stderr}");
+        for name in ["it", "odd"] {
+            let way_out = format!(
+                "\n  cargo test --test {name} --config 'target.aarch64-apple-darwin.runner=\"ferros launch\"' -- chosen \
+                 --nocapture"
+            );
+            assert!(stderr.contains(&way_out), "{stderr}");
+        }
+        assert_eq!(started_in(&dir), Vec::<String>::new());
     });
 }

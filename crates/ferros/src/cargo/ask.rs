@@ -1,0 +1,511 @@
+//! Ask one built test binary which of its tests a command line selects (#1533).
+//!
+//! The libtest harness answers `--list` with one `NAME: test` line per test its other
+//! arguments select, and a last line such as `2 tests, 0 benchmarks`. [`ask`] starts the binary
+//! for that as a plain child process, without the debugger: in its own process group, with
+//! stdin closed, its output captured up to [`MAX_OUTPUT`], and ended with its children after
+//! [`TIME_LIMIT`].
+//!
+//! Two things can go wrong, and neither may look like "has no such test":
+//!
+//! - A program without the libtest harness ignores `--list` and does its real work.
+//!   [`harness`] finds that out without starting it.
+//! - Code that runs before `main` can hang, crash, exit, or print lines of its own. Only a
+//!   successful exit with the line of counts last, and as many tests before it as it says, is
+//!   an answer ([`parse`]).
+
+use std::io::Read;
+use std::process::{ChildStderr, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::{Executable, Start};
+use crate::launch_options::LaunchOptions;
+use crate::platform::{self, EndingSignals};
+
+/// How long a test binary may take to list its tests. The first start of a new program can
+/// take a second while macOS checks it, more on a busy machine.
+pub const TIME_LIMIT: Duration = Duration::from_secs(10);
+
+/// How much a test binary may print. A test takes about 60 bytes.
+const MAX_OUTPUT: usize = 16 << 20;
+
+/// How much of stderr is kept to say why a binary did not answer.
+const MAX_ERROR_OUTPUT: usize = 64 << 10;
+
+/// What is known about a target's `main` before it is started.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Harness
+{
+    /// It is libtest's, which answers `--list`.
+    Libtest,
+    /// `harness = false` in Cargo.toml: the program's own.
+    Off,
+    /// Nothing proves that it is libtest's.
+    Unknown(String),
+}
+
+/// Whether `executable`, which Cargo's `flag` selects (`--test`, `--lib`, ...), has libtest's
+/// `main`. Cargo's messages do not say. Its manifest does, except for a crate with a nightly
+/// `#![test_runner]`, so the program must also hold libtest's entry point.
+pub fn harness(executable: &Executable, flag: &str) -> Harness
+{
+    let manifest = match std::fs::read_to_string(&executable.manifest)
+        .map_err(|error| error.to_string())
+        .and_then(|text| text.parse::<toml::Table>().map_err(|error| error.message().to_owned()))
+    {
+        Ok(manifest) => manifest,
+        Err(error) => return Harness::Unknown(format!("cannot read {}: {error}", executable.manifest.display())),
+    };
+    if harness_is_off(&manifest, flag, &executable.name) {
+        return Harness::Off;
+    }
+    match platform::has_symbol(&executable.path, is_libtest_main) {
+        Ok(true) => Harness::Libtest,
+        Ok(false) => Harness::Unknown(
+            "it does not show that it uses Rust's test harness (its symbols are stripped, or it has a harness of its own)"
+                .to_owned(),
+        ),
+        Err(error) => Harness::Unknown(format!("cannot read its symbols: {error}")),
+    }
+}
+
+/// Whether `manifest` sets `harness = false` for the target `name` that `flag` selects.
+fn harness_is_off(manifest: &toml::Table, flag: &str, name: &str) -> bool
+{
+    let table = flag.trim_start_matches("--");
+    let off = |target: &toml::Value| target.get("harness").and_then(toml::Value::as_bool) == Some(false);
+    match manifest.get(table) {
+        Some(toml::Value::Array(targets)) => targets
+            .iter()
+            .any(|target| target.get("name").and_then(toml::Value::as_str) == Some(name) && off(target)),
+        // `[lib]`, of which there is one.
+        Some(target) => off(target),
+        None => false,
+    }
+}
+
+/// Whether the mangled `symbol` is a function `test::test_main..`, which rustc makes the
+/// `main` of a test program call: `test_main_static`, or `test_main_env_args` in newer ones.
+/// Both manglings write a name as its length and text: `4test18test_main_env_args`.
+fn is_libtest_main(symbol: &str) -> bool
+{
+    symbol.split("4test").skip(1).any(|rest| {
+        let name = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        name.len() < rest.len() && name.starts_with("test_main")
+    })
+}
+
+/// One test a binary listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Test
+{
+    /// Its name, as libtest prints it, without control characters.
+    pub name: String,
+    /// The run reports it as ignored instead of running it.
+    pub ignored: bool,
+}
+
+/// Why a test binary gave no answer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Silence
+{
+    /// What it did instead of listing its tests.
+    Failed(String),
+    /// A signal is ending ferros.
+    Ending,
+}
+
+/// The tests of the libtest program `start` that its arguments select, started as Cargo
+/// starts it with the working directory and variables of `options` on top.
+pub fn ask(
+    start: &Start,
+    options: &LaunchOptions,
+    signals: &EndingSignals,
+    time_limit: Duration,
+) -> Result<Vec<Test>, Silence>
+{
+    let list = |more: Option<&str>| {
+        let output = run(start, &list_args(&start.args, more), options, signals, time_limit)?;
+        parse(&output)
+            .map(|listed| {
+                listed
+                    .into_iter()
+                    .filter(|entry| runs(&start.args, entry))
+                    .collect::<Vec<_>>()
+            })
+            .ok_or_else(|| Silence::Failed("it printed something else than a list of its tests".to_owned()))
+    };
+    let listed = list(None)?;
+    // The list does not mark ignored tests, so ask which they are, unless the command line
+    // runs them.
+    let options = own_options(&start.args);
+    let ignored = if listed.is_empty() || options.iter().any(|o| *o == "--ignored" || *o == "--include-ignored") {
+        Vec::new()
+    } else {
+        list(Some("--ignored"))?
+    };
+    Ok(listed
+        .into_iter()
+        .map(|entry| Test {
+            ignored: ignored.iter().any(|other| other.name == entry.name),
+            name: entry.name,
+        })
+        .collect())
+}
+
+/// One line of a list.
+#[derive(Debug, PartialEq, Eq)]
+struct Entry
+{
+    name: String,
+    benchmark: bool,
+}
+
+/// Whether a run with `args` runs `entry`. Without `--bench` libtest runs each benchmark once,
+/// as a test. With it, only benchmarks run, unless `--test` is there too.
+fn runs(args: &[String], entry: &Entry) -> bool
+{
+    let options = own_options(args);
+    entry.benchmark || !options.contains(&"--bench") || options.contains(&"--test")
+}
+
+/// The list in what a libtest program printed for `--list`; `None` when there is none, or when
+/// it is not whole.
+fn parse(output: &str) -> Option<Vec<Entry>>
+{
+    let lines: Vec<&str> = output.lines().collect();
+    let (end, count) = lines
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, line)| Some((index, counts(line)?)))?;
+    let mut entries: Vec<Entry> = lines
+        .into_iter()
+        .take(end)
+        .filter_map(|line| {
+            let (name, benchmark) = match line.strip_suffix(": test") {
+                Some(name) => (name, false),
+                None => (line.strip_suffix(": benchmark")?, true),
+            };
+            Some(Entry {
+                name: printable(name),
+                benchmark,
+            })
+        })
+        .collect();
+    // Code that ran before `main` may have printed such a line too: libtest's are the last.
+    let extra = entries.len().checked_sub(count)?;
+    entries.drain(..extra);
+    Some(entries)
+}
+
+/// The sum of libtest's last line, `2 tests, 1 benchmark`; `None` for any other line.
+fn counts(line: &str) -> Option<usize>
+{
+    let (tests, benchmarks) = line.split_once(", ")?;
+    let number = |text: &str, noun: &str| {
+        text.trim_end_matches('s')
+            .strip_suffix(noun)?
+            .trim_end()
+            .parse::<usize>()
+            .ok()
+    };
+    number(tests, "test")?.checked_add(number(benchmarks, "benchmark")?)
+}
+
+/// `text` without control characters, which could change the user's terminal.
+fn printable(text: &str) -> String
+{
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// Whether the libtest option `arg` takes the next argument as its value.
+fn takes_a_value(arg: &str) -> bool
+{
+    const WITH_VALUE: [&str; 6] = [
+        "--skip",
+        "--test-threads",
+        "--color",
+        "--shuffle-seed",
+        "--format",
+        "--logfile",
+    ];
+    WITH_VALUE.contains(&arg) || arg == "-Z"
+}
+
+/// The options among libtest's arguments `args`: no value of an option, and nothing after `--`.
+fn own_options(args: &[String]) -> Vec<&str>
+{
+    let mut options = Vec::new();
+    let mut args = args.iter().map(String::as_str).take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        if takes_a_value(arg) {
+            args.next();
+        } else if arg.starts_with('-') {
+            options.push(arg);
+        }
+    }
+    options
+}
+
+/// The arguments that make a libtest program list what it would run with `args`, and `more`.
+/// Only those that change the form of the list, or would write a file, are left out.
+fn list_args(args: &[String], more: Option<&str>) -> Vec<String>
+{
+    let mut list: Vec<String> = ["--list"].into_iter().chain(more).map(str::to_owned).collect();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let dropped = match arg.as_str() {
+            "--" => {
+                list.push(arg.clone());
+                list.extend(args.cloned());
+                break;
+            }
+            "--list" | "-q" | "--quiet" | "-h" | "--help" | "--format" | "--logfile" => true,
+            other => other.starts_with("--format=") || other.starts_with("--logfile="),
+        };
+        let value = takes_a_value(arg).then(|| args.next()).flatten();
+        if !dropped {
+            list.push(arg.clone());
+            list.extend(value.cloned());
+        }
+    }
+    list
+}
+
+/// What `start`'s program prints on stdout with `args`, when it exits successfully in time.
+fn run(
+    start: &Start,
+    args: &[String],
+    options: &LaunchOptions,
+    signals: &EndingSignals,
+    time_limit: Duration,
+) -> Result<String, Silence>
+{
+    let mut command = Command::new(&start.program);
+    command
+        .args(args)
+        .current_dir(options.cwd.as_deref().unwrap_or(&start.cwd))
+        .envs(start.env.iter().map(|(name, value)| (name, value)))
+        .envs(options.env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let deadline = Instant::now() + time_limit;
+    let mut child = platform::start_helper(&mut command)
+        .map_err(|error| Silence::Failed(format!("it could not be started: {error}")))?;
+    let stdout = child.stdout.take().map(|pipe: ChildStdout| Captured::start(pipe, MAX_OUTPUT));
+    let stderr = child
+        .stderr
+        .take()
+        .map(|pipe: ChildStderr| Captured::start(pipe, MAX_ERROR_OUTPUT));
+    let too_much = || stdout.as_ref().is_some_and(|stdout| stdout.len() > MAX_OUTPUT);
+
+    let ended = loop {
+        // Before the deadline: ferros may have been suspended meanwhile.
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(error) => break Err(Silence::Failed(format!("its end could not be awaited: {error}"))),
+        }
+        if signals.arrived() {
+            break Err(Silence::Ending);
+        }
+        if too_much() {
+            break Err(Silence::Failed(format!("it printed more than {} MiB", MAX_OUTPUT >> 20)));
+        }
+        if Instant::now() >= deadline {
+            break Err(Silence::Failed(format!("no answer within {} s", time_limit.as_secs_f32())));
+        }
+        thread::sleep(Duration::from_millis(2));
+    };
+    // Also after an answer: it may have left a process behind, which would hold the pipes.
+    platform::end_helper(&mut child);
+    let status = ended?;
+    let text = |captured: Option<&Captured>| captured.map_or_else(String::new, Captured::text);
+    if !status.success() {
+        let stderr = text(stderr.as_ref());
+        let said = stderr.lines().map(printable).find(|line| !line.trim().is_empty());
+        let said = said.map_or_else(String::new, |line| {
+            format!(": {}", line.chars().take(300).collect::<String>())
+        });
+        return Err(Silence::Failed(format!("it ended with {status}{said}")));
+    }
+    let stdout = text(stdout.as_ref());
+    if stdout.len() > MAX_OUTPUT {
+        return Err(Silence::Failed(format!("it printed more than {} MiB", MAX_OUTPUT >> 20)));
+    }
+    Ok(stdout)
+}
+
+/// A pipe read on a thread of its own, so the child never blocks on a full one.
+struct Captured
+{
+    bytes: Arc<Mutex<Vec<u8>>>,
+    /// Closed at the end of the pipe.
+    end: Receiver<()>,
+}
+
+impl Captured
+{
+    /// Read `pipe` to its end and keep a little more than `limit` bytes of it.
+    fn start(mut pipe: impl Read + Send + 'static, limit: usize) -> Self
+    {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (open, end) = mpsc::channel::<()>();
+        let kept = Arc::clone(&bytes);
+        thread::spawn(move || {
+            let _open = open;
+            let mut buffer = [0; 8192];
+            while let Ok(read @ 1..) = pipe.read(&mut buffer) {
+                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                if kept.len() <= limit {
+                    kept.extend_from_slice(buffer.get(..read).unwrap_or_default());
+                }
+            }
+        });
+        Self { bytes, end }
+    }
+
+    fn len(&self) -> usize
+    {
+        self.bytes.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    /// Everything read. The child is gone, so the pipe ends now, unless a process that left
+    /// its group still holds it: that one is not waited for.
+    fn text(&self) -> String
+    {
+        let _ = self.end.recv_timeout(Duration::from_secs(1));
+        String::from_utf8_lossy(&self.bytes.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    fn words(line: &str) -> Vec<String>
+    {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// The names in the list `output`, a benchmark with a `*`.
+    fn listed(output: &str) -> Option<Vec<String>>
+    {
+        let entries = parse(output)?.into_iter();
+        Some(
+            entries
+                .map(|e| if e.benchmark { format!("{}*", e.name) } else { e.name })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_list_is_the_lines_its_last_line_counts()
+    {
+        let names = |output| listed(output).expect("a list");
+        assert_eq!(names("a::b: test\nc: benchmark\n\n1 test, 1 benchmark\n"), ["a::b", "c*"]);
+        assert!(names("0 tests, 0 benchmarks\n").is_empty());
+        assert!(
+            names("early: test\n0 tests, 0 benchmarks\n").is_empty(),
+            "printed before the list"
+        );
+        assert_eq!(names("early: test\na: test\n\n1 test, 0 benchmarks\nbye\n"), ["a"]);
+        assert_eq!(
+            names("7 tests, 0 benchmarks\n\x1b[1ma: test\n\n1 test, 0 benchmarks\n"),
+            ["[1ma"]
+        );
+    }
+
+    #[test]
+    fn anything_else_is_no_list()
+    {
+        for output in [
+            "",
+            "a: test\n",
+            "a: test\n\n2 tests, 0 benchmarks\n",
+            "running 1 test\ntest a ... ok\n",
+            "two tests, 0 benchmarks\n",
+            "1 test\n",
+            "18446744073709551615 tests, 1 benchmark\n",
+        ] {
+            assert_eq!(listed(output), None, "{output:?}");
+        }
+    }
+
+    #[test]
+    fn the_question_keeps_what_selects_tests()
+    {
+        for (given, asked) in [
+            ("f --nocapture --exact --skip x", "--list f --nocapture --exact --skip x"),
+            (
+                "f --format json -q --quiet --logfile l -Z unstable-options",
+                "--list f -Z unstable-options",
+            ),
+            (
+                "f --format=terse --logfile=l --list -h --help --ignored",
+                "--list f --ignored",
+            ),
+            ("--skip --list f -- -q --format", "--list --skip --list f -- -q --format"),
+            ("f --skip", "--list f --skip"),
+        ] {
+            assert_eq!(list_args(&words(given), None), words(asked), "{given}");
+        }
+        assert_eq!(list_args(&words("f"), Some("--ignored")), words("--list --ignored f"));
+    }
+
+    #[test]
+    fn a_value_is_no_option()
+    {
+        assert_eq!(own_options(&words("f --skip --bench --exact -Z --x -- --test")), ["--exact"]);
+    }
+
+    #[test]
+    fn benchmarks_run_as_tests_and_alone_with_bench()
+    {
+        let runs = |args: &str, benchmark| {
+            let name = String::new();
+            runs(&words(args), &Entry { name, benchmark })
+        };
+        assert!(runs("f", true) && runs("f", false));
+        assert!(runs("--bench", true) && !runs("--bench", false));
+        assert!(runs("--bench --test", true) && runs("--bench --test", false));
+    }
+
+    #[test]
+    fn harness_false_is_read_for_the_target_of_that_kind_and_name()
+    {
+        let manifest: toml::Table = "[lib]\nharness = false\n[[test]]\nname = \"a\"\nharness = false\n[[test]]\nname = \
+                                     \"b\"\nharness = true\n[[bin]]\nname = \"b\"\nharness = false\n"
+            .parse()
+            .expect("TOML");
+        let off = |flag, name| harness_is_off(&manifest, flag, name);
+        assert!(off("--lib", "any") && off("--test", "a") && off("--bin", "b"));
+        assert!(!off("--test", "b") && !off("--test", "c") && !off("--bin", "a") && !off("--example", "a"));
+    }
+
+    #[test]
+    fn libtests_entry_point_is_known_in_both_manglings()
+    {
+        for symbol in [
+            "__RNvCshDgNKWcpqTV_4test18test_main_env_args",
+            "__ZN4test16test_main_static17h0123456789abcdefE",
+        ] {
+            assert!(is_libtest_main(symbol), "{symbol}");
+        }
+        for symbol in [
+            "_main",
+            "__ZN4test4main17h0E",
+            "__ZN3app9test_main17h0E",
+            "4testtest_main",
+            "4test",
+        ] {
+            assert!(!is_libtest_main(symbol), "{symbol}");
+        }
+    }
+}

@@ -146,7 +146,7 @@ ferros launch --json -c 'break my_crate::handler' -c continue -c 'tasks --chains
 ferros test --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 --view agent' -c quit test_name
 ```
 
-`ferros test` runs `cargo test --no-run`, launches the test binary with `test_name --nocapture`, and with several test binaries prints the `--lib` / `--bin` / `--test` flag that picks each. `catch panic` stops at a failing `assert!` with the assertion message in `detail`; use `break` instead to stop earlier. Without `ferros test`, find the binary yourself:
+`ferros test` runs `cargo test --no-run`, picks the test binary that has `test_name` (a `note:` on stderr says which), and launches it with `test_name --nocapture`. When no binary or several have a match, the error lists a ready command for each, with its `--lib` / `--bin` / `--test` flag (in ferros 0.1.0 and older: always, when there are several test binaries). `catch panic` stops at a failing `assert!` with the assertion message in `detail`; use `break` instead to stop earlier. Without `ferros test`, find the binary yourself:
 
 ```sh
 cargo test --no-run --message-format=json | jq -r 'select(.executable != null) | .target.name + " " + .executable'

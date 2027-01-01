@@ -136,6 +136,33 @@ pub struct ProcessEntry
     pub attachability: Attachability,
 }
 
+/// End every process of the group that `leader` leads with `SIGKILL`. A group that is already
+/// gone is fine.
+///
+/// For a helper process started in a group of its own, to end it with the processes it
+/// started. A process that moved to another group is not reached.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::InvalidInput`] for a pid that names no group of its own (0 and 1 would
+/// mean the caller's group and every process), or the OS error of `kill`.
+pub fn kill_process_group(leader: ProcessId) -> io::Result<()>
+{
+    let group = libc::pid_t::try_from(leader.raw())
+        .ok()
+        .filter(|group| *group > 1)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not the leader of a process group"))?;
+    // SAFETY: `kill` takes plain integers; a negative pid below -1 names a process group.
+    if unsafe { libc::kill(-group, libc::SIGKILL) } == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => Ok(()),
+        _ => Err(error),
+    }
+}
+
 /// List running processes on this macOS host, sorted by PID ascending.
 ///
 /// System and other-user processes are included and marked with

@@ -241,6 +241,7 @@ pub mod memory;
 #[cfg(not(feature = "test-util"))]
 pub(crate) mod memory;
 pub mod processes;
+pub mod programs;
 pub mod pty;
 #[cfg(feature = "test-util")]
 pub mod registers;

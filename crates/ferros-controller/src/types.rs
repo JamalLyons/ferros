@@ -572,6 +572,9 @@ pub enum Request
     ///
     /// - A stop or exit that comes first, or wins against the interrupt, is published as
     ///   itself. The deadline then ends with the run and cannot stop a later one.
+    /// - An `exec` is such a stop ([`StopEvent::Exec`]): it ends the run and its deadline. The
+    ///   new program runs under a limit only when the next resume sets one, such as the time
+    ///   that is left.
     /// - The program is interrupted once. When [`Request::Interrupt`] also asked for the
     ///   stop, before the deadline or after, it is published as
     ///   [`ControllerEvent::Stopped`].
@@ -1325,15 +1328,21 @@ pub enum ControllerEvent
     /// The program stopped because the deadline of its run passed
     /// ([`Request::ResumeWithDeadline`]), in place of [`Stopped`](Self::Stopped): the
     /// interrupt the controller sent stopped it, and nobody else asked for one. The event is a
-    /// [`StopEvent::Interrupted`]. The program is stopped as after any other stop. What
-    /// another thread ran into at that same moment is queued: the next resume publishes it,
-    /// and [`Request::Threads`] names it until then.
+    /// [`StopEvent::Interrupted`]. The program is stopped as after any other stop.
+    ///
+    /// What threads ran into at that same moment is queued, and published by the next
+    /// resumes, one stop each. Until then [`Request::Threads`] names it, except for the thread
+    /// this event names: that one has [`StopEvent::Interrupted`] as its reason, also when a
+    /// stop of its own is queued, which may be the first to be published.
     TimedOut(StopEvent),
     /// The deadline of the program's run passed, and it still runs: interrupting it failed
     /// with this error, or it did not stop within
     /// [`ControllerOptions::deadline_stop_timeout`]. Published once. The run is not over: a
-    /// stop or exit that still comes is published as usual, and `kill` and shutting down
-    /// still work.
+    /// stop or exit that still comes is published as usual.
+    ///
+    /// Only [`Request::Kill`] is certain to end it. When the interrupt was sent and its stop
+    /// did not come, a [`Request::Interrupt`] is answered with [`Response::Done`] but sends
+    /// no second one: it waits for the same stop, which may never come.
     TimedOutRunning(DebuggerError),
     /// Waiting for the running program failed repeatedly and the program can no longer
     /// be followed. The session is still running; `kill` and shutting down still work.

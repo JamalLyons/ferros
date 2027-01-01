@@ -313,6 +313,9 @@ impl Controller
     /// `BreakpointChanged`) are skipped; use [`Requester::resume`] and
     /// [`next_event`](Self::next_event) if you need to observe them.
     ///
+    /// Use it while no other thread resumes the program: when a [`Requester`]'s resume is
+    /// served just before this one, this can return the stop of that run.
+    ///
     /// # Errors
     ///
     /// The session's resume or step error, a [`ControllerEvent::WaitFailed`] or
@@ -338,6 +341,13 @@ impl Controller
     /// that blocks (at most [`STEP_OVER_TIMEOUT`](ferros_core::session::STEP_OVER_TIMEOUT)).
     /// The call then also waits for the program to stop, at most
     /// [`ControllerOptions::deadline_stop_timeout`].
+    ///
+    /// The run ends with its first stop, and its deadline with it. That includes the stop at
+    /// an `exec` ([`StopEvent::Exec`]), which a caller may not think of as one: to hold the
+    /// old and the new program to one limit, resume again with the time that is left.
+    ///
+    /// Use it while no other thread resumes the program: when a [`Requester`]'s resume is
+    /// served just before this one, this can return the outcome of that run.
     ///
     /// The run's other events (output, logpoints) are skipped. To see them, send
     /// [`resume_with_deadline`](Requester::resume_with_deadline) and read
@@ -1973,32 +1983,69 @@ impl Requester
 mod tests
 {
     use super::*;
+    use crate::LaunchSpec;
+    use crate::mock::{MockBackend, MockObjectFormat, MockStop, arm64_registers};
 
-    /// A program that still ran when `resume_and_wait` was called can stop just before the
-    /// resume is served. Its stop is then queued ahead of the new run's `Continued`.
-    #[test]
-    fn a_stop_from_before_the_resume_is_not_taken_for_the_new_runs()
+    const THREAD: ThreadId = ThreadId::new(1);
+    /// Long enough for anything here; a hang fails instead of blocking.
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// The program runs when `call` is made, and stops with a signal once the
+    /// unread events were discarded and before the resume is served. Returns what `call`
+    /// makes of it; the run it starts ends with exit code 9.
+    fn called_as_an_earlier_run_stops<T>(call: impl FnOnce(&Controller) -> T) -> T
     {
-        let (requests, _inbox) = mpsc::channel();
-        let (publish, events) = events::channel(1024, None);
-        let worker = std::thread::current().id();
-        let controller = Controller {
-            requester: Requester {
-                requests,
-                worker_id: worker,
-            },
-            events,
-            worker: None,
-        };
-        for event in [
-            ControllerEvent::Stopped(StopEvent::Interrupted { thread: None }),
-            ControllerEvent::Continued { thread: None },
-            ControllerEvent::Exited(StopEvent::Exited { code: 0 }),
-        ] {
-            assert!(publish.send(event), "the controller reads events");
-        }
-        controller.skip_earlier_runs().expect("the run started");
-        let stop = controller.wait_for_stop(None).expect("a stop");
-        assert_eq!(stop, Some(StopEvent::Exited { code: 0 }));
+        let mock = MockBackend::new().with_thread(THREAD, arm64_registers());
+        let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        let controller = Arc::new(Controller::spawn(session, ControllerOptions::default()).expect("spawn"));
+        controller
+            .start(Target::Launch(LaunchSpec::new("/bin/prog")))
+            .expect("launch");
+        // Leaves this run's `Continued` unread, for the hook to see it discarded.
+        controller.resume(ResumeMode::Continue).expect("resume");
+
+        let handle = Arc::downgrade(&controller);
+        let script = mock.clone();
+        let (waits, waiting) = mpsc::channel();
+        mock.before_next_wait(move || {
+            waits.send(()).expect("say that the worker waits");
+            let started = Instant::now();
+            while handle.upgrade().is_some_and(|controller| !controller.events.is_empty()) {
+                assert!(started.elapsed() < LONG, "the events were not discarded");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // This wait returns the signal. The resume is served after it.
+            script.script(MockStop::new(StopEvent::Signal {
+                thread: THREAD,
+                signal: 5,
+            }));
+            script.script(MockStop::new(StopEvent::Exited { code: 9 }));
+        });
+        // Between two waits the worker would serve the resume at once, and refuse it.
+        waiting.recv_timeout(LONG).expect("the worker waits");
+        call(&controller)
+    }
+
+    #[test]
+    fn resume_and_wait_does_not_return_the_stop_of_an_earlier_run()
+    {
+        let stop = called_as_an_earlier_run_stops(|controller| {
+            controller.resume_and_wait(ResumeMode::Continue, Some(LONG)).expect("a stop")
+        });
+        assert_eq!(stop, Some(StopEvent::Exited { code: 9 }));
+    }
+
+    #[test]
+    fn a_run_with_a_deadline_does_not_return_the_stop_of_an_earlier_run()
+    {
+        let outcome = called_as_an_earlier_run_stops(|controller| {
+            controller
+                .run_until_stop_or_deadline(ResumeMode::Continue, LONG)
+                .expect("the run ends")
+        });
+        assert!(
+            matches!(outcome, RunOutcome::Exited(StopEvent::Exited { code: 9 })),
+            "{outcome:?}"
+        );
     }
 }

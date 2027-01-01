@@ -264,6 +264,13 @@ pub(super) struct EventReceiver
 
 impl EventReceiver
 {
+    /// Whether every event published so far was read or discarded.
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool
+    {
+        self.shared.lock().queue.is_empty()
+    }
+
     pub(super) fn recv(&self) -> Option<ControllerEvent>
     {
         let mut state = self.shared.lock();

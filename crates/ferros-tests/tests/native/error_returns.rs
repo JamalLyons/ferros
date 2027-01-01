@@ -6,8 +6,8 @@ use std::fs;
 use std::time::Duration;
 
 use ferros_core::{
-    BreakpointLocation, ErrorCatchMode, ErrorChain, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, Path, Session, StopEvent,
-    WatchAccess,
+    BreakpointLocation, ErrorCatchMode, ErrorChain, HitCondition, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, Path, Session,
+    StopEvent, WatchAccess,
 };
 use ferros_tests::harness::{self, Debuggee, TestContext};
 use ferros_tests::question_marks::QuestionMarks;
@@ -472,6 +472,63 @@ fn steps_are_the_same_while_recording_at_opt_level_0()
 fn steps_are_the_same_while_recording_at_opt_level_1()
 {
     steps_are_the_same_while_recording("1", "before");
+}
+
+#[test]
+fn steps_through_an_inlined_error_are_the_same_while_recording()
+{
+    steps_are_the_same_while_recording("1", "open");
+}
+
+/// An optimized build has the code of `?` on the line that is stepped.
+#[test]
+fn a_step_over_an_inlined_error_stops_at_it()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &["-Copt-level=1"]);
+        let mut d = t.launch_with_args(&program.fixture, &["steps"]);
+        let (file, line) = program.location("open");
+        d.set_breakpoint(BreakpointLocation::Line { file, line }).expect("break");
+        assert!(matches!(run_on(&mut d), StopEvent::Breakpoint { .. }));
+        d.set_error_catch(ErrorCatchMode::Stop).expect("catch errors");
+        let mut stop = StopEvent::SingleStep { thread: 0.into() };
+        for _ in 0..8 {
+            d.step_over().expect("next");
+            stop = d.wait(Some(TIMEOUT)).expect("wait").expect("a stop");
+            if !matches!(stop, StopEvent::SingleStep { .. }) {
+                break;
+            }
+        }
+        assert!(matches!(stop, StopEvent::ErrorPropagated { .. }), "{stop:?}");
+        let origin = d.error_propagation().and_then(|found| found.origin.clone());
+        assert_eq!(
+            origin.and_then(|(_, position)| position.function).as_deref(),
+            Some("app::open")
+        );
+    });
+}
+
+/// Two errors at one address, and a breakpoint there that never stops.
+#[test]
+fn each_stop_has_its_own_error_and_counts_once()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let mut d = t.launch_with_args(&program.fixture, &["many"]);
+        d.set_error_catch(ErrorCatchMode::Stop).expect("catch errors");
+        let never = Some(HitCondition::Equal(1_000_000));
+        let id = d
+            .set_breakpoint_with_condition(BreakpointLocation::Function(FROM_RESIDUAL.to_owned()), never)
+            .expect("break on from_residual");
+        for count in 1..=3 {
+            let stop = run_on(&mut d);
+            let StopEvent::ErrorPropagated { error, .. } = &stop else {
+                panic!("{stop:?}");
+            };
+            assert_eq!(error.as_deref(), Some(format!("app::Low({count})").as_str()));
+            assert_eq!(d.breakpoint(id).expect("breakpoint").hit_count, count);
+        }
+    });
 }
 
 #[test]

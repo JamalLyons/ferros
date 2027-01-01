@@ -615,7 +615,7 @@ impl Session
             origin: frame.origin(),
         });
         let stack = stack.collect();
-        let is_user = |frame: &StackFrame| frame.origin() == FrameOrigin::User;
+        let is_user = |frame: &StackFrame| frame.index > function && frame.origin() == FrameOrigin::User;
         let certain = self.certain_frames(thread, MAX_FRAMES, is_user)?;
         let user = match certain.last() {
             Some(frame) if is_user(frame) => UserFrame::At(frame.index, frame_position(frame)),

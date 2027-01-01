@@ -223,6 +223,28 @@ fn after_holding(n: u32) -> Result<(u64, u64), Low>
     Ok((value, value))
 }
 
+/// Handles the error, whose address is not its first argument.
+#[inline(never)]
+fn reset(n: u32, result: &mut Result<u64, Low>)
+{
+    *result = Err(Low(n));
+}
+
+#[inline(never)]
+fn replaced_by_call(n: u32) -> Result<u64, Low>
+{
+    let mut result = insert(n);
+    reset(n, &mut result);
+    result
+}
+
+#[inline(never)]
+fn after_resetting(n: u32) -> Result<(u64, u64), Low>
+{
+    let value = replaced_by_call(n)?; // BREAK: after_resetting
+    Ok((value, value))
+}
+
 /// Changes the error and hands it on without `?`.
 #[inline(never)]
 fn raised(n: u32) -> Result<u64, Low>
@@ -253,6 +275,7 @@ fn cleanups()
     let _ = black_box(after_replacing(11));
     let _ = black_box(after_holding(12));
     let _ = black_box(after_raising(13));
+    let _ = black_box(after_resetting(14));
 }
 
 // ---- Large errors ----

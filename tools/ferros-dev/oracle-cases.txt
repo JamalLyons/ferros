@@ -35,6 +35,13 @@ exec_program call_exec -- exec /usr/bin/true
 exec_program in_tick -- thread /no/such/program
 exec_program old_program -- exec /no/such/program
 
+# A program that never ends by itself (#1530). The two locks block: both debuggers stop before.
+hangs first_waits -- deadlock
+hangs in_spin -- loop
+hangs in_tick -- calls
+hangs passes_on -- errors
+hangs second_waits -- deadlock
+
 # A library a dlopen call loads: markers in fixtures/dlopen_lib/main.rs and lib.rs.
 dlopen_lib after_dlopen
 dlopen_lib before_dlopen

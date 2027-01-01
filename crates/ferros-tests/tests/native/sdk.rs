@@ -8,7 +8,8 @@
 use std::time::Duration;
 
 use ferros_sdk::{
-    BreakpointLocation, ControllerEvent, ControllerOptions, LaunchSpec, OutputStream, ResumeMode, StopEvent, Target,
+    BreakpointLocation, ControllerEvent, ControllerOptions, LaunchSpec, OutputStream, ResumeMode, RunOutcome, StopEvent,
+    Target,
 };
 use ferros_tests::{fixture, harness};
 
@@ -54,6 +55,28 @@ fn native_controller_launches_breaks_steps_and_prints_locals()
         assert_eq!(by_name("int_arg"), Some("37"), "locals: {locals:?}");
         assert_eq!(by_name("int_local"), Some("-17"), "locals: {locals:?}");
         assert_eq!(by_name("bool_local"), Some("false"), "locals: {locals:?}");
+    });
+}
+
+#[test]
+fn a_program_that_hangs_is_stopped_at_its_deadline()
+{
+    harness::run(|t| {
+        let fixture = fixture!("hangs");
+        let tag = t.tag();
+        let controller = ferros_sdk::native().expect("ferros_sdk::native");
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("loop").arg(tag.as_str())))
+            .expect("launch");
+        let outcome = controller
+            .run_until_stop_or_deadline(ResumeMode::Continue, Duration::from_millis(100))
+            .expect("the run ends");
+        assert!(
+            matches!(outcome, RunOutcome::TimedOut(StopEvent::Interrupted { .. })),
+            "{outcome:?}"
+        );
+        let (threads, _) = controller.threads().expect("threads of a stopped program");
+        assert_eq!(threads.len(), 1);
     });
 }
 

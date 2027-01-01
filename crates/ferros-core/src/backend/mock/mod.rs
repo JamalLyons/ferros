@@ -185,6 +185,21 @@ struct Inner
     debug_slots: usize,
     calls: Vec<MockCall>,
     failures: VecDeque<(MockCallKind, usize, BackendError)>,
+    /// What to run before the next `wait` or `interrupt` (see
+    /// [`MockBackend::before_next_wait`]).
+    before_wait: Option<Hook>,
+    before_interrupt: Option<Hook>,
+}
+
+/// Something a test does in the middle of the engine's work.
+struct Hook(Box<dyn FnOnce() + Send>);
+
+impl std::fmt::Debug for Hook
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.write_str("Hook")
+    }
 }
 
 /// In-memory, scripted implementation of [`Backend`]. See the [module documentation](self).
@@ -306,6 +321,8 @@ impl MockBackend
                 debug_slots: 0,
                 calls: Vec::new(),
                 failures: VecDeque::new(),
+                before_wait: None,
+                before_interrupt: None,
             })),
         }
     }
@@ -474,6 +491,21 @@ impl MockBackend
     pub fn hold_scripted_stops(&self, count: usize)
     {
         self.lock().holds = count;
+    }
+
+    /// Run `hook` on the engine's thread when it next calls [`Backend::wait`], before the
+    /// mock does anything for that call. It can script a stop, send a request or block, so a
+    /// test fixes the order of two things that race instead of waiting for it. Used once; a
+    /// second hook replaces one that has not run.
+    pub fn before_next_wait(&self, hook: impl FnOnce() + Send + 'static)
+    {
+        self.lock().before_wait = Some(Hook(Box::new(hook)));
+    }
+
+    /// [`before_next_wait`](Self::before_next_wait), for [`Backend::interrupt`].
+    pub fn before_next_interrupt(&self, hook: impl FnOnce() + Send + 'static)
+    {
+        self.lock().before_interrupt = Some(Hook(Box::new(hook)));
     }
 
     /// Each [`Backend::interrupt`] while running queues its own

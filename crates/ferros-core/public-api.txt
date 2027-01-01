@@ -178,6 +178,8 @@ pub ferros_core::backend::mock::MockState::Running
 pub ferros_core::backend::mock::MockState::Stopped
 pub struct ferros_core::backend::mock::MockBackend
 impl ferros_core::backend::mock::MockBackend
+pub fn ferros_core::backend::mock::MockBackend::before_next_interrupt(&self, impl core::ops::function::FnOnce() + core::marker::Send + 'static)
+pub fn ferros_core::backend::mock::MockBackend::before_next_wait(&self, impl core::ops::function::FnOnce() + core::marker::Send + 'static)
 pub fn ferros_core::backend::mock::MockBackend::calls(&self) -> alloc::vec::Vec<ferros_core::backend::mock::MockCall>
 pub fn ferros_core::backend::mock::MockBackend::clear_failures(&self)
 pub fn ferros_core::backend::mock::MockBackend::die(&self, ferros_core::StopEvent)

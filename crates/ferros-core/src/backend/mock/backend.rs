@@ -78,6 +78,11 @@ impl Backend for MockBackend
     /// Never sleeps: with nothing to report, a finite timeout returns `Ok(None)` at once.
     fn wait(&mut self, timeout: Option<Duration>) -> BackendResult<Option<StopEvent>>
     {
+        // Run without the lock: the hook may use the mock.
+        let hook = self.lock().before_wait.take();
+        if let Some(hook) = hook {
+            hook.0();
+        }
         let mut inner = self.lock();
         inner.begin(MockCall::Wait(timeout))?;
         if let Some((event, due)) = inner.dying.take() {
@@ -207,6 +212,10 @@ impl Backend for MockBackend
 
     fn interrupt(&mut self) -> BackendResult<()>
     {
+        let hook = self.lock().before_interrupt.take();
+        if let Some(hook) = hook {
+            hook.0();
+        }
         let mut inner = self.lock();
         inner.begin(MockCall::Interrupt)?;
         match inner.state {

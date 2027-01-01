@@ -113,7 +113,7 @@ integration tests to verify debugger functionality against real processes.
 ## Fixtures
 
 The separate `ferros-fixtures` package (`crates/ferros-tests/fixtures/Cargo.toml`) defines the
-49 Cargo-built fixture binaries as `[[bin]]` targets with `[profile.dev.package.ferros-fixtures]`
+52 Cargo-built fixture binaries as `[[bin]]` targets with `[profile.dev.package.ferros-fixtures]`
 (`debug = "full"`, `split-debuginfo = "packed"`), so `ferros-tests` test binaries skip `dsymutil`
 and editing `ferros-core` or `ferros-macos` relinks no fixture. `crates/ferros-tests/build.rs`
 also compiles `values_packed`, `inlined_calls`, `shared_lib`, `dlopen_lib`, `async_dylib`, and
@@ -207,6 +207,13 @@ in its own directory, so the table does not list it).
   With `--count`, prints how many of each signal its handlers got (macOS, issue #1391).
 - `ferros-fixture-crashes`: Overflows its stack in `recurse` (marker `recurse`) on the main thread
   (`--overflow`) or on a thread it starts (`--overflow-thread`), or calls `abort` (`--abort`).
+- `ferros-fixture-hangs`: Never ends by itself. The first argument says how: `loop` (spins in
+  `spin`, marker `in_spin`), `read` (waits in a system call for a pipe nobody writes to),
+  `deadlock` (two threads, each waiting for the mutex the other holds, markers `first_waits` and
+  `second_waits`), `calls` (calls `tick`, marker `in_tick`, as fast as it can), `errors` (every
+  round passes an `Err` on with `?`, marker `passes_on`) or `signals` (raises SIGURG and SIGWINCH
+  without a pause). With a file as the second argument, every one but `deadlock` exits with
+  status 0 once that file exists. Used for runs with a deadline (issue #1530).
 - `ferros-fixture-signal_handler`: Installs a SIGCONT observer and reports when it runs (macOS).
   With `--step-resume`, raises SIGUSR1 at itself and stops after the handler (marker `after_signal`).
   With `--interrupt`, `main` (marker `call_spin`) calls `spin`, which loops forever on marker

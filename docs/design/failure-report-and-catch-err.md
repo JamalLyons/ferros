@@ -161,7 +161,7 @@ On `"outcome": "passed"`, optional empty fields (`stop`, `error_chain`, `threads
 
 ### 2. `ferros-controller`
 
-- **Deadline-bounded execution:** Add a deadline-aware run primitive on the controller worker (`run_until_stop_or_deadline` / timeout parameter on resume-and-wait) that polls/waits up to `Instant::now() + deadline`, calls the existing interrupt path when the deadline expires, waits for the interrupted stop, and distinguishes an explicit caller interrupt from a deadline timeout.
+- **Deadline-bounded execution** (built, #1530): `Controller::run_until_stop_or_deadline(mode, timeout)` returns a `RunOutcome`: `Stopped`, `Exited`, `TimedOut` (the deadline's own interrupt stopped the program) or `TimedOutRunning` (it could not be stopped). `Requester::resume_with_deadline(mode, timeout)` is the same without waiting: the run's other events (output, logpoints) can then be read, and a timeout is the event `ControllerEvent::TimedOut`. An interrupt a caller asked for stays `Stopped`. Details: [Interface Layer Design](interface-layer.md), "Deadlines".
 - **Error-chain retrieval:** Expose typed controller requests to configure `catch err` mode (`off | stop | record`) and read the recorded per-thread error chains after a stop or exit.
 
 ### 3. `ferros-protocol`

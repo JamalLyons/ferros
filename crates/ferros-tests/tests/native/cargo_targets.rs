@@ -1094,6 +1094,12 @@ fn offered_commands_keep_the_features_and_the_one_target()
             assert!(command.contains(" --package n "), "{command}");
             assert!(assert_ran(&ferros_in(&dir, &format!("{command} -c continue"))).contains("1 passed"));
         }
+        // Without `m` in the build the flag is enough, and the selection stays.
+        for flags in ["--workspace --exclude m", "--package n"] {
+            let (stderr, commands) = assert_offers(&ferros_in(&dir, &format!("test in_ {flags} -c continue")));
+            assert!(!stderr.contains(CAUTION), "{stderr}");
+            assert!(commands.contains(&format!("test --lib {flags} in_")), "{commands:?}");
+        }
         // In the member's own directory only that member is selected, and its flags are enough.
         let (stderr, commands) = assert_offers(&ferros_in(&dir.join("n"), "test in_ -c continue"));
         assert!(!stderr.contains("--package"), "{stderr}");

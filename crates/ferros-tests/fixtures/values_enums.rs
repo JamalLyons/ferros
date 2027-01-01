@@ -1,5 +1,6 @@
 //! Active enum variants for the value formatter integration tests.
 
+use std::convert::Infallible;
 use std::hint::black_box;
 use std::num::NonZeroU32;
 
@@ -34,6 +35,36 @@ pub struct Niche
     pub value: NonZeroU32,
 }
 
+/// Shares a name with the standard library's type, but has a value.
+mod lookalike
+{
+    pub enum Infallible
+    {
+        Value,
+    }
+}
+
+pub enum Void {}
+
+/// One variant can hold a value, so rustc stores no discriminant.
+pub enum Partial
+{
+    Gone(Void),
+    Nested((Infallible, Private)),
+    Left(u32),
+}
+
+pub struct Private(Void);
+
+/// `Gone` gets the tag 0, which is also `Flag(false)`.
+pub enum Niched
+{
+    Gone(Infallible),
+    Flag(bool),
+    Low,
+    High,
+}
+
 fn main()
 {
     let code_error = Code::Error;
@@ -60,8 +91,31 @@ fn main()
     let success: Result<u16, i32> = Ok(61);
     let failure: Result<u16, i32> = Err(-71);
 
+    let residual_code: Result<Infallible, u32> = Err(5);
+    let residual_enum: Result<Infallible, Shape> = Err(Shape::Circle(4));
+    let residual_text: Result<Infallible, String> = Err("no such file".to_owned());
+    let residual_unit: Result<Infallible, ()> = Err(());
+    let infallible: Result<u32, Infallible> = Ok(6);
+    let never_some: Option<Infallible> = None;
+    let partial = Partial::Left(8);
+    let flag_false = Niched::Flag(false);
+    let flag_true = Niched::Flag(true);
+    let niched_high = Niched::High;
+    let lookalike: Result<lookalike::Infallible, u32> = Ok(lookalike::Infallible::Value);
+    let residuals: [Result<Infallible, u32>; 2] = [Err(1), Err(2)];
+
     black_box(&circle); // BREAK: inspect
     black_box((&code_error, &code_ready, &point, &rect, &single));
     black_box((&tagged_some, &tagged_none, &ref_some, &ref_none, &box_some, &box_none));
     black_box((&nonzero_some, &nonzero_none, &offset_some, &offset_none, &success, &failure));
+    black_box((&residual_code, &residual_enum, &residual_text, &residual_unit, &infallible));
+    black_box((
+        &never_some,
+        &partial,
+        &flag_false,
+        &flag_true,
+        &niched_high,
+        &lookalike,
+        &residuals,
+    ));
 }

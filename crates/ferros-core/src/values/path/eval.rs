@@ -327,7 +327,7 @@ impl Evaluator<'_>
             Some(tag) => Some(self.load(expr, &tag)?),
             None => None,
         };
-        let variant = variant_for_tag(layout, tag.as_deref(), self.endian)
+        let variant = variant_for_tag(layout, tag.as_deref(), self.types, self.endian)
             .map_err(|error| PathError::at(expr, format!("cannot read the variant of {}: {error}", self.type_name(ty))))?;
         let enum_name = self.types.get(ty).and_then(|ty| ty.name.clone());
         let enum_name = enum_name.as_deref();
@@ -416,7 +416,7 @@ impl Evaluator<'_>
             Some(tag) => Some(self.load(expr, &tag)?),
             None => None,
         };
-        let variant = variant_for_tag(&layout, tag.as_deref(), self.endian)
+        let variant = variant_for_tag(&layout, tag.as_deref(), self.types, self.endian)
             .map_err(|error| PathError::at(expr, format!("cannot read the variant of {}: {error}", self.type_name(ty))))?;
         let borrowed = variant.name.as_deref() == Some("Borrowed");
         let enum_name = self.types.get(ty).and_then(|ty| ty.name.clone());

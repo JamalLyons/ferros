@@ -470,7 +470,7 @@ fn variant_at<'l>(place: &Place, layout: &'l RustEnum, formatter: &mut ValueForm
         }
         None => None,
     };
-    variant_for_tag(layout, tag.as_deref(), formatter.endian()).ok()
+    variant_for_tag(layout, tag.as_deref(), formatter.types(), formatter.endian()).ok()
 }
 
 /// What each of `members`, the fields of a coroutine's state at `base` bytes into the

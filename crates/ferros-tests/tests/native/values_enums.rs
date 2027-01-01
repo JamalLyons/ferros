@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use ferros_core::values::{FormatOptions, ValueLocation};
 use ferros_core::{BreakpointLocation, StopEvent};
+use ferros_tests::residual::Residual;
 use ferros_tests::{fixture, golden, harness, transcript};
 
 #[test]
@@ -30,6 +31,20 @@ fn print_shows_active_variants_and_their_fields()
         "offset_none",
         "success",
         "failure",
+        "residual_code",
+        "residual_code.0",
+        "residual_enum",
+        "residual_enum.0.0",
+        "residual_text",
+        "residual_unit",
+        "infallible",
+        "never_some",
+        "partial",
+        "flag_false",
+        "flag_true",
+        "niched_high",
+        "lookalike",
+        "residuals",
     ];
     let _ = transcript::ferros_bin();
     harness::run(|t| {
@@ -38,7 +53,7 @@ fn print_shows_active_variants_and_their_fields()
         let prints: Vec<_> = NAMES.iter().map(|name| format!("print {name}")).collect();
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(prints.iter().map(String::as_str));
-        commands.push("quit");
+        commands.extend(["query residuals | variants", "query residuals | where is Err | count", "quit"]);
         let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         let normalized = golden::normalize_transcript(&run.stdout);
@@ -52,6 +67,13 @@ fn print_shows_active_variants_and_their_fields()
             let _ = writeln!(rendered, "{name} = {value}");
         }
         golden::assert_golden("values/enums.txt", &rendered);
+        // A query decides an enum's variant on its own.
+        assert!(run.stdout.contains("query residuals | variants\nErr: 2\n"), "{}", run.stdout);
+        assert!(
+            run.stdout.contains("query residuals | where is Err | count\n2\n"),
+            "{}",
+            run.stdout
+        );
     });
 }
 
@@ -89,4 +111,78 @@ fn invalid_tags_report_the_raw_discriminant()
             assert_eq!(d.format_variable(variable, FormatOptions::default()).text, expected);
         }
     });
+}
+
+/// Issue #1528: `?` hands an error to `Result::from_residual` as a `Result<Infallible, E>`, which
+/// has no discriminant. It reads as its `Err`, in that argument and behind a reference.
+fn residuals_show_their_error(opt_level: &'static str)
+{
+    const LOOK: &[(&str, &str)] = &[
+        ("*code", "Err(Code(7))"),
+        ("code.0", "Code(7)"),
+        ("*text", r#"Err(Text("no such file"))"#),
+        ("text.0.0", r#""no such file""#),
+        ("*gone", "Err(Gone)"),
+        ("*number", "Err(9)"),
+        ("*boxed", "Err(11)"),
+        ("*nothing", "Err(app::Nothing {})"),
+        ("*low", "Low"),
+        ("*flag", "Flag(false)"),
+    ];
+    let _ = transcript::ferros_bin();
+    harness::run(move |t| {
+        let program = Residual::build(t, opt_level);
+        let (file, line) = program.location("look");
+        let break_look = format!("break {file}:{line}");
+        let prints: Vec<_> = LOOK.iter().map(|(path, _)| format!("print {path}")).collect();
+        let mut commands = vec![
+            "break core::result::Result::from_residual",
+            &break_look,
+            "continue",
+            "print residual",
+            "print residual.0",
+            "continue",
+            "locals",
+            "continue",
+        ];
+        commands.extend(prints.iter().map(String::as_str));
+        commands.push("quit");
+        let run = transcript::launch_batch(&t.tag(), &program.fixture, &[], &commands).without_value_handles();
+        assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
+        let show = |path: &str, value: &str| {
+            let (start, end) = (format!("{path}: "), format!(" = {value}"));
+            let shown = run
+                .stdout
+                .lines()
+                .any(|line| line.starts_with(&start) && line.ends_with(&end));
+            assert!(shown, "no `{path}` = {value}:\n{}", run.stdout);
+        };
+        show("residual", "Err(5)");
+        show("residual.0", "5");
+        // At level 2 the debug information can leave out a part of the larger error.
+        if opt_level != "2" {
+            show("residual", "Err(Code(7))");
+        }
+        for &(path, value) in LOOK {
+            show(path, value);
+        }
+    });
+}
+
+#[test]
+fn residuals_show_their_error_without_optimization()
+{
+    residuals_show_their_error("0");
+}
+
+#[test]
+fn residuals_show_their_error_at_opt_level_1()
+{
+    residuals_show_their_error("1");
+}
+
+#[test]
+fn residuals_show_their_error_at_opt_level_2()
+{
+    residuals_show_their_error("2");
 }

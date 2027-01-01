@@ -455,7 +455,7 @@ fn variant_name(place: &Place, types: &TypeTable, formatter: &mut ValueFormatter
                     None => None,
                 };
                 let variant =
-                    variant_for_tag(layout, tag.as_deref(), formatter.endian()).map_err(|error| error.to_string())?;
+                    variant_for_tag(layout, tag.as_deref(), types, formatter.endian()).map_err(|error| error.to_string())?;
                 return Ok(variant_label(variant, ty.name.as_deref(), types));
             }
             TypeKind::Enumeration(layout) => {

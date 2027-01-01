@@ -571,9 +571,9 @@ fn a_program_that_takes_a_while_to_stop_still_timed_out()
 fn a_program_that_cannot_be_waited_for_ends_the_run_with_the_error()
 {
     let mock = mock();
-    // As many failures in a row as the worker puts up with.
-    for _ in 0..5 {
-        mock.fail_next(MockCallKind::Wait, BackendError::Unsupported("wait failed".to_owned()));
+    // As many failures in a row as the worker puts up with. The first wait is the resume's.
+    for nth in [2, 1, 1, 1, 1] {
+        mock.fail_on_nth(MockCallKind::Wait, nth, BackendError::Unsupported("wait failed".to_owned()));
     }
     let controller = launched(&mock);
     let outcome = controller.run_until_stop_or_deadline(ResumeMode::Continue, FAR);
@@ -581,6 +581,7 @@ fn a_program_that_cannot_be_waited_for_ends_the_run_with_the_error()
         matches!(&outcome, Err(error) if error.to_string().contains("wait failed")),
         "{outcome:?}"
     );
+    assert!(controller.status().expect("status").running, "the run had started");
 }
 
 // ---- Durations, and requests that start no run ----

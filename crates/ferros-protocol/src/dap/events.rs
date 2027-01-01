@@ -33,7 +33,7 @@ pub enum StoppedReason
     Step,
     /// A breakpoint trapped.
     Breakpoint,
-    /// A panic, signal or fault.
+    /// A panic, signal or fault, or an error passed up with `?`.
     Exception,
     /// The debuggee was paused (or stopped for a reason DAP has no name for).
     Pause,
@@ -90,8 +90,8 @@ impl StoppedEventBody
 
     /// The `stopped` body for a non-terminal `event`, or `None` for `Exited` and `Killed`
     /// (those end the session: `exited` and `terminated`). The mapping is the one in
-    /// `docs/design/interface-layer.md`: a signal or fault is an `exception` whose `text`
-    /// names it, an interrupt is a `pause`, a replaced program is `exec`, and any other stop is a `pause` carrying the
+    /// `docs/design/interface-layer.md`: a signal, a fault or an error passed up is an
+    /// `exception` whose `text` names it, an interrupt is a `pause`, a replaced program is `exec`, and any other stop is a `pause` carrying the
     /// raw reason. `signals` names the signal, and
     /// `pc` is the thread's.
     #[must_use]
@@ -104,6 +104,13 @@ impl StoppedEventBody
                 Some(match message.as_deref().filter(|msg| !msg.is_empty()) {
                     Some(msg) => format!("panic: {msg}"),
                     None => "panic".to_owned(),
+                }),
+            ),
+            StopEvent::ErrorPropagated { error, .. } => (
+                StoppedReason::Exception,
+                Some(match error {
+                    Some(error) => format!("error passed up with ?: {error}"),
+                    None => "error passed up with ?".to_owned(),
                 }),
             ),
             StopEvent::SingleStep { .. } => (StoppedReason::Step, None),

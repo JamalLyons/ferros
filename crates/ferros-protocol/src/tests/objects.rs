@@ -7,7 +7,7 @@ use crate::error::{ErrorCode, ErrorDetail, ErrorObject};
 use crate::frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
 use crate::hex::{HexAddress, HexFrameId};
 use crate::payloads::{Output, OutputStream};
-use crate::stop::{FaultCause, FaultKind, SourcePosition, Stop, StopReason};
+use crate::stop::{FaultCause, FaultKind, PropagatedError, SourcePosition, Stop, StopReason};
 use crate::variable::{Variable, VariableScope};
 
 #[test]
@@ -75,6 +75,19 @@ fn stop_signal_fault_exit()
         &overflow,
         r#"{"reason":"fault","terminal":false,"thread_id":7,"pc":"0x10","breakpoint_id":null,"signal":null,"suppressed":null,"fault_kind":"memory_access","exit_code":null,"detail":"bad access","location":null,"source_line":null,"fault_address":"0x4000","fault_cause":"not_permitted","stack_overflow":true}"#,
     );
+    let error = Stop {
+        error: Some(Box::new(PropagatedError {
+            value: "Low(5)".into(),
+            type_name: Some("app::Low".into()),
+            unavailable_reason: None,
+        })),
+        detail: Some("Low(5)".into()),
+        ..Stop::new(StopReason::ErrorPropagated)
+    };
+    golden(
+        &error,
+        r#"{"reason":"error_propagated","terminal":false,"thread_id":null,"pc":null,"breakpoint_id":null,"signal":null,"suppressed":null,"fault_kind":null,"exit_code":null,"detail":"Low(5)","location":null,"source_line":null,"error":{"value":"Low(5)","type_name":"app::Low"}}"#,
+    );
     let exited = Stop {
         exit_code: Some(3),
         ..Stop::new(StopReason::Exited)
@@ -97,6 +110,7 @@ fn stop_reason_and_fault_kind_names()
         (StopReason::Fault, "fault"),
         (StopReason::Interrupted, "interrupted"),
         (StopReason::Exec, "exec"),
+        (StopReason::ErrorPropagated, "error_propagated"),
         (StopReason::Exited, "exited"),
         (StopReason::Killed, "killed"),
         (StopReason::Other, "other"),

@@ -201,6 +201,14 @@ fn each_stop_reason_is_in_words()
             },
             "STOPPED  panic",
         ),
+        (
+            StopEvent::ErrorPropagated {
+                thread,
+                pc,
+                error: Some("Low(5)".to_owned()),
+            },
+            "STOPPED  error passed up",
+        ),
         (StopEvent::Signal { thread, signal: 11 }, "STOPPED  signal SIGSEGV"),
         (StopEvent::Signal { thread, signal: 40 }, "STOPPED  signal 40"),
         (StopEvent::Interrupted { thread: Some(thread) }, "STOPPED  interrupted"),

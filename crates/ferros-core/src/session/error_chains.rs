@@ -144,6 +144,8 @@ pub struct ErrorChain
     /// The variables of the function the chain started in, at its `?`: at most
     /// [`MAX_ERROR_LOCALS`]. That function is `frames[0]`, unless `omitted` is not zero.
     pub locals: Vec<ErrorLocal>,
+    /// How many more variables it has.
+    pub omitted_locals: usize,
 }
 
 /// A function of the program that passed an error on.
@@ -304,18 +306,18 @@ impl Session
         // Only when none is sure to be the one.
         let goes_on = goes_on.or_else(|| open.iter().rposition(|last| self.comes_out_of_std(last, &hit, user.as_ref())));
         let chain = goes_on.map(|index| open[index].chain);
-        let (position, key, locals) = match &hit.user {
+        let (position, key, (locals, omitted_locals)) = match &hit.user {
             UserFrame::At(index, position) => {
                 let locals = if chain.is_none() {
                     self.error_locals(thread, *index)
                 } else {
-                    Vec::new()
+                    (Vec::new(), 0)
                 };
                 (position.clone(), user, locals)
             }
             _ => {
                 let position = hit.stack.first().map(Place::position);
-                (position.unwrap_or_default(), None, Vec::new())
+                (position.unwrap_or_default(), None, (Vec::new(), 0))
             }
         };
         let frame = ErrorChainFrame {
@@ -344,6 +346,7 @@ impl Session
                     frames: vec![frame],
                     omitted: 0,
                     locals,
+                    omitted_locals,
                 });
                 chains.len() - 1
             }
@@ -472,21 +475,25 @@ impl Session
         self.frame_scope(place.pc, place.kind, place.symbol.as_ref())
     }
 
-    fn error_locals(&mut self, thread: ThreadId, frame: usize) -> Vec<ErrorLocal>
+    /// The first [`MAX_ERROR_LOCALS`] variables of a frame, and how many more it has.
+    fn error_locals(&mut self, thread: ThreadId, frame: usize) -> (Vec<ErrorLocal>, usize)
     {
         let variables = self.frame_variables_for(thread, frame).unwrap_or_else(|error| {
             tracing::debug!("no variables where an error was passed up: {error}");
             Vec::new()
         });
         let shown = variables.iter().filter(|variable| !is_made_by_question_mark(variable));
-        let shown = shown.take(MAX_ERROR_LOCALS).collect::<Vec<_>>();
-        shown
+        let mut shown = shown.collect::<Vec<_>>();
+        let omitted = shown.len().saturating_sub(MAX_ERROR_LOCALS);
+        shown.truncate(MAX_ERROR_LOCALS);
+        let locals = shown
             .into_iter()
             .map(|variable| ErrorLocal {
                 name: variable.name.clone(),
                 value: self.format_variable(variable, LOCAL_OPTIONS),
             })
-            .collect()
+            .collect();
+        (locals, omitted)
     }
 }
 

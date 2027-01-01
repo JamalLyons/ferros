@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
-use ferros_core::session::{Session, SourcePosition};
+use ferros_core::session::{ErrorCatchStatus, Session, SourcePosition};
 use ferros_core::types::{Address, ThreadId};
 
 /// A warning about what a message says. [`Display`](fmt::Display) is the line a text front
@@ -37,6 +37,58 @@ impl Notice
             code,
             message: message.into(),
         }
+    }
+
+    /// What `status` says that [`Requester::error_chains`](crate::Requester::error_chains) may
+    /// not have: errors after the recording ended ([`NoticeCode::ErrorCaptureCapped`]) and
+    /// errors at places without a trap ([`NoticeCode::ErrorSitesUntrapped`]).
+    #[must_use]
+    pub fn for_error_catch(status: &ErrorCatchStatus) -> Vec<Self>
+    {
+        let mut notices = Vec::new();
+        if status.truncated {
+            notices.push(Self::new(
+                NoticeCode::ErrorCaptureCapped,
+                format!(
+                    "ferros stopped recording errors passed up with `?` (recorded: {}): a later one is not in the error \
+                     chain",
+                    status.recorded
+                ),
+            ));
+        }
+        if status.untrapped > 0 {
+            notices.push(Self::new(
+                NoticeCode::ErrorSitesUntrapped,
+                format!(
+                    "ferros does not watch every place where `?` can pass an error up (not watched: up to {}), because \
+                     there are too many or a trap could not be set: an error passed up there is not seen",
+                    status.untrapped
+                ),
+            ));
+        }
+        notices
+    }
+
+    /// The [`NoticeCode::ErrorChainUncertain`] notice for a short or empty error chain of a
+    /// program for which [`Requester::is_own_code_optimized`](crate::Requester::is_own_code_optimized)
+    /// answered `optimized`; `None` for one that was not optimized.
+    ///
+    /// It never says that a `?` was removed: that looks the same as an error returned without one.
+    #[must_use]
+    pub fn for_short_error_chain(optimized: Option<bool>) -> Option<Self>
+    {
+        let message = match optimized {
+            Some(false) => return None,
+            Some(true) => {
+                "the program's own code was built with optimization, where the compiler can remove a `?`: a short or \
+                 missing error chain does not prove that no error was passed up"
+            }
+            None => {
+                "ferros cannot tell whether the program's own code was built with optimization. The compiler can remove a \
+                 `?` in such a build, so a short or missing error chain does not prove that no error was passed up"
+            }
+        };
+        Some(Self::new(NoticeCode::ErrorChainUncertain, message))
     }
 }
 
@@ -63,6 +115,13 @@ pub enum NoticeCode
     UnverifiedCompiler,
     /// The build recorded the source file without its directory, and no file was found for it.
     SourceNotFound,
+    /// The recording of errors passed up with `?` ended early, so later ones are missing.
+    ErrorCaptureCapped,
+    /// Some places where `?` can pass an error up have no trap, so errors there are not seen.
+    ErrorSitesUntrapped,
+    /// The program was, or may have been, built with optimization: a short or empty error chain
+    /// does not prove that no error was passed up.
+    ErrorChainUncertain,
     /// A code this build does not know, as a protocol client received it. This crate never
     /// makes one.
     Unrecognized(String),
@@ -71,11 +130,14 @@ pub enum NoticeCode
 impl NoticeCode
 {
     /// Every code this build knows, in contract order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 7] = [
         Self::SourceStale,
         Self::NoVariableInfo,
         Self::UnverifiedCompiler,
         Self::SourceNotFound,
+        Self::ErrorCaptureCapped,
+        Self::ErrorSitesUntrapped,
+        Self::ErrorChainUncertain,
     ];
 
     /// The code's stable name (`source_stale`), or an unrecognized one's text.
@@ -87,6 +149,9 @@ impl NoticeCode
             Self::NoVariableInfo => "no_variable_info",
             Self::UnverifiedCompiler => "unverified_compiler",
             Self::SourceNotFound => "source_not_found",
+            Self::ErrorCaptureCapped => "error_capture_capped",
+            Self::ErrorSitesUntrapped => "error_sites_untrapped",
+            Self::ErrorChainUncertain => "error_chain_uncertain",
             Self::Unrecognized(name) => name,
         }
     }
@@ -292,6 +357,8 @@ impl Notices
 #[cfg(test)]
 mod tests
 {
+    use ferros_core::session::ErrorCatchStatus;
+
     use super::{Notice, NoticeCode};
 
     #[test]
@@ -310,5 +377,38 @@ mod tests
     {
         let notice = Notice::new(NoticeCode::SourceStale, "main.rs changed after the build");
         assert_eq!(notice.to_string(), "note: main.rs changed after the build");
+    }
+
+    #[test]
+    fn a_recording_that_lacks_nothing_has_no_notice()
+    {
+        let mut status = ErrorCatchStatus::default();
+        status.recorded = 3;
+        assert_eq!(Notice::for_error_catch(&status), []);
+        status.truncated = true;
+        let [capped] = Notice::for_error_catch(&status).try_into().unwrap();
+        assert_eq!(capped.code, NoticeCode::ErrorCaptureCapped);
+        assert!(capped.message.contains("recorded: 3"), "{capped}");
+        status.truncated = false;
+        status.untrapped = 12;
+        let [untrapped] = Notice::for_error_catch(&status).try_into().unwrap();
+        assert_eq!(untrapped.code, NoticeCode::ErrorSitesUntrapped);
+        assert!(untrapped.message.contains("not watched: up to 12"), "{untrapped}");
+    }
+
+    /// It is a warning about what cannot be known, in both wordings.
+    #[test]
+    fn a_short_chain_is_uncertain_unless_the_build_has_no_optimization()
+    {
+        assert_eq!(Notice::for_short_error_chain(Some(false)), None);
+        let optimized = Notice::for_short_error_chain(Some(true)).unwrap();
+        let unknown = Notice::for_short_error_chain(None).unwrap();
+        assert_ne!(optimized, unknown);
+        for notice in [optimized, unknown] {
+            assert_eq!(notice.code, NoticeCode::ErrorChainUncertain);
+            assert!(notice.message.contains("compiler can remove a `?`"), "{notice}");
+            assert!(notice.message.contains("does not prove"), "{notice}");
+            assert!(!notice.message.contains("removed"), "{notice}");
+        }
     }
 }

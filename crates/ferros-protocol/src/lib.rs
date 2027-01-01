@@ -16,6 +16,7 @@
 //! - [`error`]: the `error` object and its stable [`ErrorCode`]s.
 //! - [`breakpoint`], [`frame`], [`variable`], [`async_task`]: the other core object shapes.
 //! - [`payloads`]: every other response and event payload.
+//! - [`failure_report`]: the record of one test run, bounded in size.
 //! - [`notice`]: the `notices` list, the warnings that go with a message.
 //! - [`params`]: the structured request arguments commands take in place of their CLI
 //!   argument string.
@@ -83,6 +84,7 @@ pub mod dap;
 pub mod disassembly;
 pub mod envelope;
 pub mod error;
+pub mod failure_report;
 pub mod frame;
 pub mod hex;
 pub mod notice;
@@ -107,10 +109,11 @@ pub use envelope::{
     ResponseKind,
 };
 pub use error::{ErrorCode, ErrorDetail, ErrorObject};
+pub use failure_report::{BlockedThread, ErrorFrame, ErrorPropagation, FailureReport, TestOutcome};
 pub use frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
 pub use hex::{HexAddress, HexFrameId};
 pub use notice::{Notice, NoticeCode};
-pub use stop::{FaultCause, FaultKind, SourcePosition, Stop, StopBundle, StopReason};
+pub use stop::{FaultCause, FaultKind, PropagatedError, SourcePosition, Stop, StopBundle, StopReason};
 pub use variable::{Variable, VariableScope};
 pub use watchpoint::{Watchpoint, WatchpointDeleted, WatchpointHit, WatchpointsList};
 

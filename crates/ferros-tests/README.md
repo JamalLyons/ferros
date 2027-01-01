@@ -716,8 +716,10 @@ fn resume_runs_hello()
 
 ## Tests without a real process
 
-`tests/portable/` (`backend_mock/`, `unwind_eh_frame.rs`, `public_enums.rs`, and
-`error_code_page.rs`) launches no process and does not use the harness.
+`tests/portable/` (`backend_mock/`, `unwind_eh_frame.rs`, `public_enums.rs`,
+`error_code_page.rs`, and `failure_report.rs`) launches no process and does not use the harness.
+`tests/portable/failure_report.rs` counts the tokens of the largest `failure_report` lines with the
+tokenizer of `token_budget` and checks them against the limit `ferros-protocol` keeps.
 `tests/portable/unwind_eh_frame.rs` runs the stack unwinder over a synthetic `MockObjectFormat`
 image and fake stack memory, pinning that `__eh_frame` FDEs are matched by runtime address.
 `tests/portable/backend_mock/` drives `ferros_core::backend::mock::MockBackend`, an in-memory,

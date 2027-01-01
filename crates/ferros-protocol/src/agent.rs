@@ -305,7 +305,8 @@ pub struct AgentStop
     /// For `exited`: the exit status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
-    /// The panic message, fault description or condition error.
+    /// The panic message, fault description or condition error, or the error that was passed up
+    /// (`error_propagated`; its type is in the v1 `stop` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// The function, without the program's crate prefix.
@@ -577,7 +578,7 @@ fn split_agent_delta(
 }
 
 /// `frame` in the agent view.
-fn agent_frame(frame: &Frame, prefix: Option<&str>, base: Option<&str>) -> AgentFrame
+pub(crate) fn agent_frame(frame: &Frame, prefix: Option<&str>, base: Option<&str>) -> AgentFrame
 {
     AgentFrame {
         index: frame.index,

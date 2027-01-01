@@ -214,7 +214,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 
 **These lists are closed** within v1:
 
-- `kind`: `"response"`, `"event"` and `"error"`.
+- `kind`: `"response"`, `"event"` and `"error"`, in the output of a session. A [failure report](#failure-report-1532) is a record of its own, with the `kind` `"failure_report"`, and never among those lines.
 - The reasons that end the program: `"exited"` and `"killed"`. A new reason is never terminal, so a reader of the agent view, which has no `terminal` field, can rely on these two.
 
 **`"other"` may become specific.** A stop or fault reported as `"other"` can get its own value in a later release.
@@ -319,7 +319,7 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 
 | Field | Type | Description |
 |---|---|---|
-| `reason` | `string` | One of `"breakpoint"`, `"panic"`, `"single_step"`, `"watchpoint"`, `"signal"`, `"fault"`, `"interrupted"`, `"exec"`, `"exited"`, `"killed"`, `"other"`. |
+| `reason` | `string` | One of `"breakpoint"`, `"panic"`, `"single_step"`, `"watchpoint"`, `"signal"`, `"fault"`, `"interrupted"`, `"exec"`, `"error_propagated"`, `"exited"`, `"killed"`, `"other"`. |
 | `terminal` | `bool` | `true` for `"exited"` and `"killed"` (`StopEvent::is_terminal()`), `false` otherwise. |
 | `thread_id` | `u64 \| null` | Stopping thread (`StopEvent::thread()`), if any. |
 | `pc` | `string \| null` | Hex PC at stop. For `Breakpoint` and `Panic` this is the trap address `Session::wait` returns after `Arch::pc_after_trap` (the address `breakpoint_hit` matches), not the raw `Backend::wait` value; for `SingleStep`/`Fault`, the thread's PC when available. |
@@ -328,8 +328,8 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `suppressed` | `bool \| null` | Present on `"signal"` when terminal job-control policy suppresses delivery on continue. |
 | `fault_kind` | `string \| null` | For `"fault"`: `"memory_access"`, `"illegal_instruction"`, `"arithmetic"`, or `"other"` (`FaultKind`). |
 | `exit_code` | `i32 \| null` | Process exit status for `"exited"`. |
-| `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`), or the decoded panic message for `"panic"`. The new program's path for `"exec"`. For `"killed"`, why, when ferros knows more than the signal. |
-| `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. For `"panic"`, `"interrupted"` and `"fault"`, the innermost frame in the program's own code when `pc` is not in it. When a step to that frame rests on a frame-pointer chain that neither unwind information nor the instructions confirm, that frame is not used: `location` is then the innermost certain frame with a source line, else with a name (`file` and `line` `null`), else `null`. Exceptions that can make it wrong: hand-written assembly that breaks the calling rules or describes itself wrongly, and a C `goto *p` to a bad address after a call through a pointer. |
+| `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`), or the decoded panic message for `"panic"`. The new program's path for `"exec"`. The error for `"error_propagated"`, as in `error.value`. For `"killed"`, why, when ferros knows more than the signal. |
+| `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. For `"panic"`, `"interrupted"`, `"fault"` and `"error_propagated"`, the innermost frame in the program's own code when `pc` is not in it. When a step to that frame rests on a frame-pointer chain that neither unwind information nor the instructions confirm, that frame is not used: `location` is then the innermost certain frame with a source line, else with a name (`file` and `line` `null`), else `null`. Exceptions that can make it wrong: hand-written assembly that breaks the calling rules or describes itself wrongly, and a C `goto *p` to a bad address after a call through a pointer. |
 | `source_line` | `string \| null` | The raw source line text, trailing whitespace trimmed, when `location.file` is absolute and readable; `null` otherwise. Unlike the REPL, JSON does not prefix the line number. |
 | `watchpoint` | `object` | For `"watchpoint"`: `{ "id": u64, "expression": string, "hit_count": u64, "old": string, "new": string }`, the watchpoint and the value before and after the access. Absent otherwise. |
 | `stop` | `u64` | The session's number for this stop. Absent when unknown. |
@@ -337,6 +337,7 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `fault_address` | `string` | For `"fault"`: hex address the program tried to use, when the hardware reported one. `pc` is the address of the code that did it. Absent otherwise. Added after v1 shipped. |
 | `fault_cause` | `string` | For `"fault"` with a `fault_address`: `"unmapped"` (no memory there), `"not_permitted"` (the memory does not allow this access) or `"misaligned"` (`FaultCause`). Absent when the operating system did not say. Added after v1 shipped. |
 | `stack_overflow` | `bool` | For `"fault"`: `true` when the thread ran out of stack; `fault_kind` stays `"memory_access"`. Absent otherwise, which also covers "ferros cannot tell". Added after v1 shipped. |
+| `error` | `object` | For `"error_propagated"`: the error passed up with `?`, `{ "value": string, "type_name"?: string, "unavailable_reason"?: string }`. When it could not be read, `value` is `<unavailable: reason>` and `unavailable_reason` says why. Absent otherwise. Added after v1 shipped. |
 | `notices` | `Notice[]` | Warnings about this stop and the variables it brings along ([Notices](#notices-1452)). Absent when there is nothing to say. |
 
 ```json
@@ -378,7 +379,7 @@ In the v1 view the bundle adds `operands` (`Variable[]`, each named by its path)
 
 A warning that goes with a message instead of failing it is an entry of one list, `notices`, whatever it is about: `[{ "code": string, "message": string }]`. The list is on `launched` and `attached` (about the process), on a `stop` in the v1 and the agent view (about the stop, and about its variables when it brings `locals` or a `delta`), and on the `locals` reply. A warning about the process that is found later is on the next `stop` or `locals` reply. It is absent when there is nothing to say, and was added after v1 shipped. A new warning gets a code here, never a field of its own.
 
-- `code`: one of `"source_stale"`, `"no_variable_info"`, `"unverified_compiler"`, `"source_not_found"`. The list is open: a client accepts a code it does not know and shows its `message`.
+- `code`: one of `"source_stale"`, `"no_variable_info"`, `"unverified_compiler"`, `"source_not_found"`, `"error_capture_capped"`, `"error_sites_untrapped"`, `"error_chain_uncertain"`. The list is open: a client accepts a code it does not know and shows its `message`.
 - `message`: one line of text for a person, complete without the code. Its wording may change; the code does not.
 
 | `code` | On | Meaning |
@@ -387,6 +388,9 @@ A warning that goes with a message instead of failing it is an entry of one list
 | `no_variable_info` | `locals`, `stop` | The build of the frame's function has no variable information: an empty list does not mean that the function has no variables. |
 | `unverified_compiler` | `launched`, `attached`, `stop`, `locals` | The program or a library has code from a Rust release newer than the last one ferros was verified with, so a standard library value may show as raw fields. |
 | `source_not_found` | `stop` | The build recorded the source file without its directory (Cargo's `trim-paths`), and no file was found for it, so `source_line` is `null`. |
+| `error_capture_capped` | `failure_report` | The recording of errors passed up with `?` ended (at 256, after many errors inside libraries, or at one that could not be read): a later one is not in `error_chain`. |
+| `error_sites_untrapped` | `failure_report` | Ferros does not watch every place where `?` can pass an error up, because there are too many or a trap could not be set: an error passed up at one of the others is not seen. |
+| `error_chain_uncertain` | `failure_report` | The program's own code was built with optimization, or ferros cannot tell, and the error chain is short or empty. The compiler can remove a `?` in such a build, so that does not prove that no error was passed up. It does not say that one was removed: that looks the same as `return Err(..)`. |
 
 `source_stale` compares modification times: the file of the stop's position against the image (program or library) that holds its code, as that image was when ferros read its symbols. Its message names both files. A file saved without a change therefore counts as changed, and an edit made before the image file was last written (a program copied or signed again after the edit) is not seen. A stop without a source position, or in a file recorded under a relative path that no source map leads from, has no `source_line` and no such notice. The terminal UI's Source pane also makes its own check, for the frame selected.
 
@@ -397,6 +401,8 @@ A warning that goes with a message instead of failing it is an entry of one list
 `source_not_found` ([#1406](https://github.com/JamalLyons/ferros/issues/1406)) comes with the first stop in a file, once per process. Its message names every local path tried, or says that there is none to try, and why the map beside the program was not used. It is about paths a build replaced: a relative path, one under `/cargo/`, or one that a source map matches. A missing file under any other absolute path has no notice, because `location.file` is already the path tried. When a source map leads to a file that exists, every `file` ferros sends is that file, and `source_stale` is about it (`ferros_core::symbols::SourceMap`; the map is applied where a path leaves the debug info, not in a front end). The same place resolves `..` in a recorded path with the file system, so every `file` is spelled without it when the directories in the path exist. The terminal UI leaves the notice out when its Source pane finds the file under the program's own directories.
 
 It comes once per process, for the first such image: again after a relaunch, never again for another image, value or stop. Ferros looks at an image once it has read that image's debug information for another reason, since no value prints without it, so the check adds no work to a start. That is why the message that carries it varies: `launched` when a breakpoint was set before the start, as after a relaunch or in an editor, else the first stop in the program's code; after an attach, the first `locals` or stop. A library loaded later is looked at when a breakpoint, a stack trace or a value first needs its debug information. `print` carries no notices, so after an attach a `print` does not show it.
+
+The three `error_` codes ([#1532](https://github.com/JamalLyons/ferros/issues/1532)) come from `Notice::for_error_catch` (what `Requester::error_catch_status` says) and `Notice::for_short_error_chain` (what `Requester::is_own_code_optimized` says). Nothing sends them yet: they are for the [failure report](#failure-report-1532).
 
 Every front end shows the same text. The REPL prints a line `note: <message>` after the message it goes with. The terminal UI logs that line in its Console, and `ferros dap` sends it as an `output` event of the `console` category: before `stopped`, and after the response to `launch`, `attach` or the `variables` of a `Locals` scope. Those two are transcripts that read every stop on their own, so they show each notice once per session. `ferros-mcp` passes the JSON on.
 
@@ -643,6 +649,47 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`async_task_chains` (for `tasks --chains`, or `tasks` with `{"chains": true}`):** `{ "runtime": string | null, "groups": [{ "ids": [u64], "state": string, "function"?: string, "at"?: "file:line", "root"?: string }], "diagnostic"?: string, "stop"?: u64 }`. Tasks with the same state, root future type and await chain (coroutine type, state and `.await` position of every frame) form one group, ordered by lowest id. `function` and `at` describe the innermost `.await` in the program's own code (else the innermost frame); `at` is relative to the directory `ferros` runs in when the file is inside it; `root` is the root future's function when it differs from `function`.
 - **`async_backtrace` (for `async_backtrace`, `task`, and `bt --async`):** `{ "task_id": u64, "frames": [{ "index": usize, "function": string, "coroutine_type": string, "state": { "kind": "unresumed" | "returned" | "panicked" | "other" } | { "kind": "suspended", "index": u32 }, "await_location"?: { "file": string, "line": u32 | null, "column": u32 | null }, "address"?: string, "polling"?: true }] }`. `await_location` is omitted when unknown, `address` is omitted when the coroutine is held in registers, and `polling` is omitted when `false`.
 
+### Failure report ([#1532](https://github.com/JamalLyons/ferros/issues/1532))
+
+`failure_report` is what one run of a test came to, in one line (`ferros_protocol::FailureReport`; the design is [failure-report-and-catch-err.md](failure-report-and-catch-err.md)). No command writes one yet: `ferros test --report` will ([#1534](https://github.com/JamalLyons/ferros/issues/1534)). It grows as the rest of v1 does: ignore an unknown field, and treat an unknown `outcome` as a test that is not known to have passed.
+
+| Field | Type | Description |
+|---|---|---|
+| `version`, `kind` | `1`, `"failure_report"` | |
+| `test` | `string` | The test's name; for `no_test_matched`, the filter. |
+| `outcome` | `string` | `"passed"`, `"panicked"`, `"returned_err"`, `"timed_out"`, `"crashed"` or `"no_test_matched"`. |
+| `exit_code` | `i32 \| null` | The status the test program exited with. `null` when it did not exit by itself (a signal, a timeout) or that is not known. It is not the status of `ferros` itself, which is `124` after a timeout. |
+| `duration_ms` | `u64 \| null` | How long the program ran; `null` when not measured. |
+| `attempts` | `u32` | Reserved for repeated runs. |
+| `stop` | agent `stop` | Where the program stopped: the record of `view: agent`, unchanged. |
+| `error_chain` | `object[]` | The last error passed up with `?`, outwards from the first place that is proven to have passed on the same one. That is where the error is from only as far as it is proven: in optimized code each `?` is a chain of its own, so the chain can start at an outer function, and a `match` starts a new one. `{ "error": string, "type"?: string, "frames": [{ "omitted_before"?: n, "function"?: string, "at"?: "file:line" }], "locals"?: AgentValue[] }`. Where a `?` converted the error, a new entry starts. `omitted_before` is how many functions are left out before that frame; on the very first frame it means that the error is from further in, and there are no `locals`. `locals` are the variables of the function in the first frame. |
+| `threads` | `object[]` | `{ "thread_id": u64, "name"?: string, "frames": AgentFrame[] \| null, "bt_hidden"?: object }`: the program's own frames, `null` when the stack could not be read. What a thread waits for, or who holds a lock, is not known and has no field. |
+| `task_chains` | `async_task_chains` | As the answer to `tasks --chains`. |
+| `output_tail` | `string` | The end of the program's output, at most 4 KiB. Absent when there was none or it was not captured. |
+| `notices` | `Notice[]` | [Notices](#notices-1452). |
+| `omitted` | `object` | What was left out to keep the report small: `output` (`true` when the start of the output is missing) and a count for each list: `chain_locals`, `threads`, `thread_frames`, `task_groups`, `tasks`, `stop_frames`, `stop_values`, `notices`. `chain_locals` counts those that were not recorded too. |
+| `truncated` | `bool` | `true` when anything is missing or shortened, here or already when it was recorded. |
+
+`exit_code` and `duration_ms` are always there. Every other field after them is absent when it is empty, so a passing report is one short line:
+
+```json
+{"version":1,"kind":"failure_report","test":"storage::tests::ok_case","outcome":"passed","exit_code":0,"duration_ms":38}
+```
+
+A value that could not be read is `<unavailable: reason>`, as in a `Variable`. A text that is too long loses its middle, and `[<n> bytes cut]` stands there, with the number of bytes that are missing from the whole text. A reader that cuts a report once more with `FailureReport::truncate` does not know that number any more where the earlier mark goes as well, and `[some bytes cut]` stands there. Two operands or changes whose paths a cut made equal would be one key of their object, so the later one is left out and counted in `stop_values`.
+
+**Size.** `FailureReport::to_line` never writes more than 2,000 tokens (`o200k_base`), whatever the values are. Each list and text has a limit: 8 frames in the error chain (the first one and the last seven), 16 threads, 8 frames of a thread, 12 groups of tasks with 16 ids, 12 frames and 24 entries of each list of variables in `stop`, 16 `locals`, 8 notices. If the report is still too long, things go in this order until it fits:
+
+1. The start of the output, down to about 500 tokens, then the middle of long texts.
+2. The variables of `stop`, then those of the error chain.
+3. Outer frames of threads and groups of tasks, down to three each, then the other frames of a thread but the innermost one. Only then whole threads, down to three: the one that is missing can be the one that holds the lock.
+4. The rest of the output, then the rest of the tasks and threads.
+5. The outer frames of `stop`, and the frames of the error chain between the first and the last one.
+6. The middle of every other text, and the notices of `stop`.
+7. Only if that is not enough, the middle of: the notices, then the error at the start of the chain and the `detail` of `stop` (a panic's message), then the test's name. The `outcome` stays.
+
+`ferros-protocol` has no tokenizer. It counts with an upper bound that follows from how the tokenizer works (`failure_report::estimated_tokens`), about 2.5 times the real number for plain text. So a report can lose something although it has fewer than 2,000 tokens: of plain output, about 2.5 KiB stay when there is little else. `crates/ferros-tests/tests/portable/failure_report.rs` checks the bound and the limit with the tokenizer itself.
+
 ### Cross-surface consistency ([#669](https://github.com/JamalLyons/ferros/issues/669))
 
 The REPL, batch `--json`, interactive JSON lines, `ferros rpc` and `ferros dap` agree on four points:
@@ -726,7 +773,7 @@ Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` ho
 | `supportsReadMemoryRequest` | `false` | Not implemented (`memory` in the other front ends). |
 | `supportsWriteMemoryRequest` | `false` | Not implemented. |
 | `supportsSteppingGranularity` | `false` | DAP stepping is by source line (`stepi` in the other front ends). |
-| `supportsExceptionInfoRequest` | `true` | Describes the current stop's panic (`exceptionId: "rust-panic"`, `breakMode: "always"`), signal or fault (`"signal"`/`"fault"`, `breakMode: "unhandled"`), with the `stopped` event's `text` as `description` ([#592](https://github.com/JamalLyons/ferros/issues/592)). |
+| `supportsExceptionInfoRequest` | `true` | Describes the current stop's panic (`exceptionId: "rust-panic"`, `breakMode: "always"`), error passed up with `?` (`"error_propagated"`, `breakMode: "always"`), signal or fault (`"signal"`/`"fault"`, `breakMode: "unhandled"`), with the `stopped` event's `text` as `description` ([#592](https://github.com/JamalLyons/ferros/issues/592)). |
 | `supportSuspendDebuggee` | `true` | `disconnect` with `suspendDebuggee` detaches the process and leaves it job-control stopped ([#531](https://github.com/JamalLyons/ferros/issues/531)). A launched one too ([#535](https://github.com/JamalLyons/ferros/issues/535)): `launch` starts it in a session of its own (`ProcessGroup::NewSession`), so the adapter's exit does not orphan its group and the kernel sends it no `SIGHUP`. |
 | `exceptionBreakpointFilters` | `[{"filter": "rust-panic", "label": "Rust panic"}]` | Maps to `Controller::set_break_on_panic` ([#592](https://github.com/JamalLyons/ferros/issues/592)). |
 | `breakpointModes` | `[{"mode": "hardware", "label": "Hardware", "description": "...", "appliesTo": ["source"]}]` | A source or function breakpoint with `mode: "hardware"` is a hardware execution breakpoint (`Session::set_hardware_breakpoint`, [#1088](https://github.com/JamalLyons/ferros/issues/1088)); an unknown mode is reported unverified. |
@@ -775,6 +822,7 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#452](https:/
   - `StopEvent::Interrupted` → `"pause"`
   - `StopEvent::Signal` / `StopEvent::Fault` → `"exception"` (with `text` naming the signal, `"signal 11 (SIGSEGV)"`, or saying what the fault could not access or that the stack is used up)
   - `StopEvent::Panic` → `"exception"` (with `text` `"panic: <message>"`, or `"panic"` without a decoded message)
+  - `StopEvent::ErrorPropagated` → `"exception"` (with `text` `"error passed up with ?: <error>"`, or without the error when it could not be read). No DAP request turns these stops on.
   - `StopEvent::Watchpoint` → `"data breakpoint"` (an editor cannot set a watchpoint, so this server does not reach it)
   - `StopEvent::Exec` → `"exec"` (with `text` `"new program <path>"` when the path is known)
   - Initial `stopOnEntry` stop → `"entry"`

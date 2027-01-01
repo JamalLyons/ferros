@@ -702,7 +702,7 @@ fn set_exception_breakpoints(server: &mut Server, request: &Request) -> Reply
 }
 
 /// Describe the exception the program stopped at on `threadId`: a panic (with its
-/// message), a signal or a fault. Fails when the current stop is not one of those on that
+/// message), a signal, a fault or an error passed up with `?`. Fails when the current stop is not one of those on that
 /// thread.
 fn exception_info(server: &mut Server, request: &Request) -> Reply
 {
@@ -717,6 +717,7 @@ fn exception_info(server: &mut Server, request: &Request) -> Reply
         Some(StopEvent::Panic { .. }) => (RUST_PANIC_FILTER, ExceptionBreakMode::Always),
         Some(StopEvent::Signal { .. }) => ("signal", ExceptionBreakMode::Unhandled),
         Some(StopEvent::Fault { .. }) => ("fault", ExceptionBreakMode::Unhandled),
+        Some(StopEvent::ErrorPropagated { .. }) => ("error_propagated", ExceptionBreakMode::Always),
         _ => return Err(format!("thread {} is not stopped at an exception", arguments.thread_id)),
     };
     let description = stop

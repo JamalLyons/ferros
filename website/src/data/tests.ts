@@ -46,6 +46,7 @@ const areas: { label: string; match: RegExp }[] = [
       'native/(?:cargo_targets|setup|mcp|token_budget)',
       'portable/error_code_page',
       'portable/public_enums',
+      'portable/failure_report',
     ),
   },
   {

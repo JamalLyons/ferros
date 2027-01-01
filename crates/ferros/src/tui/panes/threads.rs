@@ -598,6 +598,7 @@ fn stop_mark(view: &View<'_>, event: &StopEvent, breakpoint: Option<LogicalBreak
             None => "trap".to_owned(),
         },
         StopEvent::Panic { .. } => "panic".to_owned(),
+        StopEvent::ErrorPropagated { .. } => "error".to_owned(),
         StopEvent::SingleStep { .. } => "step".to_owned(),
         StopEvent::Watchpoint { .. } => "watchpoint".to_owned(),
         StopEvent::Signal { signal, .. } => match (view.signals)(*signal) {

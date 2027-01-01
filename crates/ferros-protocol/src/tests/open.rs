@@ -14,6 +14,7 @@ use crate::breakpoint::{BreakpointLocation, HitCondition};
 use crate::dap::requests::{AttachArguments, LaunchArguments};
 use crate::envelope::{ErrorEnvelope, Event, EventData, Message, Response, ResponseData};
 use crate::error::ErrorCode;
+use crate::failure_report::TestOutcome;
 use crate::frame::{FrameKind, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
 use crate::notice::{Notice, NoticeCode};
 use crate::params::{BacktraceParams, BreakParams, decode};
@@ -277,6 +278,7 @@ fn every_open_list_keeps_an_unknown_name()
     open_name(&SignalAction::Unrecognized(text()));
     open_name(&ImageRole::Unrecognized(text()));
     open_name(&DeltaFallback::Unrecognized(text()));
+    open_name(&TestOutcome::Unrecognized(text()));
 
     // `unknown` is a name of these lists, not a value this build does not know.
     assert_eq!(read::<FrameOrigin>(&json!("unknown")).unwrap(), FrameOrigin::Unknown);

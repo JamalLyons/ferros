@@ -198,10 +198,20 @@ fn a_stop_has_the_error_in_its_details()
     assert_eq!(stop, expected);
     let details = controller.stop_details(stop.clone()).expect("details");
     assert_eq!(details.pc, Some(pc));
-    let error = details.error.expect("the error");
+    let error = details.error.clone().expect("the error");
     assert_eq!((error.thread, error.origin), (THREAD, None));
     assert_eq!(error.error.unavailable.as_deref(), Some("no variable information"));
     assert_eq!(details.position, SourcePosition::default());
+    // And so do the JSON stop and its agent view.
+    let wire = ferros_protocol::Stop::from(&stop).with_details(&details);
+    let json = serde_json::to_value(&wire).expect("JSON");
+    assert_eq!(json["reason"], "error_propagated");
+    assert_eq!(json["detail"], json["error"]["value"]);
+    assert_eq!(json["error"]["value"], "<unavailable: no variable information>");
+    assert_eq!(json["error"]["unavailable_reason"], "no variable information");
+    let agent = wire.into_agent_view(&ferros_protocol::agent::AgentViewOptions::default());
+    let agent = serde_json::to_value(&agent).expect("JSON");
+    assert_eq!(agent["detail"], json["detail"]);
 
     // It is the error of that stop only.
     let other = StopEvent::ErrorPropagated {

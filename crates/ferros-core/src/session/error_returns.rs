@@ -102,8 +102,9 @@ pub struct ErrorCatchStatus
     /// Places with a trap now: none without a process, without debug information, or once a
     /// recording is full.
     pub sites: usize,
-    /// Places that have no trap because there are too many ([`MAX_ERROR_SITES`]). Errors
-    /// passed up there are not seen. While recording, and for the recording afterwards, the most
+    /// Places that may have no trap, because there are too many ([`MAX_ERROR_SITES`]) or one could
+    /// not be set. They are counted by image, so after a trap that failed some of them can have one.
+    /// Errors passed up at the others are not seen. While recording, and for the recording afterwards, the most
     /// there were at a time. Kept once the program has ended.
     pub untrapped: usize,
     /// Errors recorded in this run, at most [`MAX_ERROR_HITS`].
@@ -341,7 +342,8 @@ impl Session
 
     /// How much of the program [`set_error_catch`](Self::set_error_catch) covers, and what was
     /// left out of the recording that [`error_chains`](Self::error_chains) has. At a
-    /// [`StopEvent::Exec`] that is the old program's, and `sites` are those in the new one.
+    /// [`StopEvent::Exec`] the recording is the old program's. `sites`, and in
+    /// [`ErrorCatchMode::Stop`] also `untrapped`, are of the new one.
     #[must_use]
     pub fn error_catch_status(&self) -> ErrorCatchStatus
     {

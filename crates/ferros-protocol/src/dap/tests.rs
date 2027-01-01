@@ -126,6 +126,26 @@ fn capabilities_state_every_flag()
     assert_eq!(json.as_object().unwrap().len(), 21, "{json}");
 }
 
+/// An error passed up with `?` is an exception, with the error when it is known.
+#[test]
+fn an_error_passed_up_is_an_exception()
+{
+    let thread = ThreadId::new(259);
+    let body = |event: StopEvent| StoppedEventBody::from_stop(&event, |_| None, None).unwrap();
+    let error = |error: Option<&str>| {
+        body(StopEvent::ErrorPropagated {
+            thread,
+            pc: Address::new(0x2000),
+            error: error.map(str::to_owned),
+        })
+    };
+    golden(
+        &error(Some("Low(5)")),
+        r#"{"reason":"exception","threadId":259,"allThreadsStopped":true,"text":"error passed up with ?: Low(5)"}"#,
+    );
+    assert_eq!(error(None).text.as_deref(), Some("error passed up with ?"));
+}
+
 #[test]
 fn stopped_bodies_follow_the_design_mapping()
 {

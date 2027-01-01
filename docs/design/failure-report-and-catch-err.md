@@ -26,7 +26,7 @@ Make Ferros a **one-call diagnostic test runner** that can replace `cargo test <
 1. **`ferros test --report` (CLI) and `debug_test` (MCP):** Run a Cargo test under Ferros with a deadline.
    - If the test passes, emit a single compact passing record and exit `0`.
    - If the test panics, returns `Err`, crashes, times out, or matches no test, emit one token-bounded `failure_report` JSON record (carrying the unchanged `AgentStop`, `?` propagation chain, blocked thread frames, Tokio `task_chains`, output tail, notices, and truncation flags) and exit with `cargo test`'s exit code (or a dedicated timeout exit code).
-2. **`catch err` (engine, CLI/RPC, and internal report recorder):** Trap `core::result::Result::from_residual` in `ferros-core` so `?` error propagations can either pause execution (`stop` mode, reason `error_propagated`) or record bounded per-thread propagation chains (`record` mode) while the test continues—preserving the exact origin frame, error value, and user call chain for `failure_report`.
+2. **`catch err` (engine, CLI/RPC, and internal report recorder):** Trap `core::result::Result::from_residual` in `ferros-core` so `?` error propagations can either pause execution (`stop` mode, reason `error_propagated`) or record bounded per-thread propagation chains (`record` mode) while the test continues—preserving the exact origin frame, error value, and user call chain for `failure_report`, in full only without optimization.
 
 ---
 
@@ -51,10 +51,10 @@ All criteria below are **Accepted** under [ADR 0005](../adr/0005-failure-report-
 
 ### `catch err` (`?` propagation capture)
 
-- **C2 (`catch err` stop mode):** Given `catch err` enabled in `stop` mode on a debuggee with debug info, when user code propagates a `Result::Err` via `?` (in sync or `async fn`), the session stops with `StopReason::ErrorPropagated` (`"error_propagated"`), selects the innermost user frame that invoked `?`, and includes the formatted residual error value when readable. The `Ok` path never triggers a stop.
+- **C2 (`catch err` stop mode):** Given `catch err` enabled in `stop` mode on a debuggee with debug info, when user code propagates a `Result::Err` via `?` (in sync or `async fn`), and the build still has the call of `from_residual` (every one does without optimization, see [ADR 0005](../adr/0005-failure-report-and-catch-err.md)), the session stops with `StopReason::ErrorPropagated` (`"error_propagated"`), selects the innermost user frame that invoked `?`, and includes the formatted residual error value when readable. The `Ok` path never triggers a stop.
 - **C3 (`catch err` record mode and chain linking):** Given `catch err` enabled in `record` mode, `?` propagations do not stop execution; instead, each hit is stored in a bounded per-thread buffer and linked into propagation chains using [ADR 0004](../adr/0004-delta-identity.md)'s `FrameKey`. When the per-session hit cap is reached, recording stops cleanly without failing the run and sets `truncated: true` with a diagnostic notice.
 - **C4 (No site-list explosion on the wire):** Enabling `catch err` on a binary with hundreds or thousands of monomorphized `from_residual` instantiations never enumerates individual trap addresses in protocol responses or events, and cleans up all private traps on disable, detach, or session end (preserving any shared user breakpoints via `SiteOwner`).
-- **C5 (Documented scope boundary):** `catch err` documents and reports that it observes `?` propagation (`Result::from_residual`), not bare `return Err(...)` or manual `match` returns; when a test returns `Err` without using `?`, `failure_report` reports `outcome: "returned_err"` with an empty `error_chain` rather than misclassifying or failing.
+- **C5 (Documented scope boundary):** `catch err` documents and reports that it observes `?` propagation (`Result::from_residual`), not bare `return Err(...)` or manual `match` returns; when a test returns `Err` without using `?`, `failure_report` reports `outcome: "returned_err"` with an empty `error_chain` rather than misclassifying or failing. In an optimized build an empty or short `error_chain` can also mean that the compiler removed the call for a `?`.
 
 ### Controller deadline & hang capture
 

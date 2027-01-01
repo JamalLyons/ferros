@@ -278,6 +278,7 @@ impl fmt::Display for CargoError
 }
 
 /// One executable a build produced.
+#[allow(clippy::large_stack_arrays, reason = "the derived `Debug` lists the fields")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Executable
 {
@@ -476,7 +477,7 @@ pub fn start(build: &Build, words: &Words, options: &LaunchOptions) -> Result<St
         && words.filter.is_some()
         && candidates.len() > 1
     {
-        return choose::start(&cargo, target, candidates, &metadata, words, options);
+        return choose::start(&cargo, target, &candidates, &metadata, words, options);
     }
     let chosen = pick(build, candidates, |package| default_run_in(&metadata, package))?;
     runner::start(&cargo, build, &chosen, &metadata, &words.program_args(build))

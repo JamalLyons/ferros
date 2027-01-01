@@ -101,10 +101,10 @@ pub(super) fn start(
 ) -> Result<Start, CargoError>
 {
     let run_args = build.run_args(chosen);
-    let reports = reports(cargo, build, std::slice::from_ref(chosen), metadata, &run_args, args, || {
+    let started = reports(cargo, build, std::slice::from_ref(chosen), metadata, &run_args, args, || {
         vec![run_args.clone()]
     })?;
-    reports.start_of(build, &chosen.path)
+    started.start_of(build, &chosen.path)
 }
 
 /// What Cargo says it starts.
@@ -141,19 +141,22 @@ impl Reports
 /// Run `cargo` with `run_args`, then the programs' `args`, and return what it starts. Nothing
 /// is started, and Cargo has nothing to compile when `run_args` selects what was built.
 ///
-/// `built` is the executables this may start. `ways_out` is the Cargo arguments that run each
+/// `programs` is the executables this may start. `ways_out` is the Cargo arguments that run each
 /// of them alone, for the refusal of a project with a runner of its own.
 pub(super) fn reports(
     cargo: &OsString,
     build: &Build,
-    built: &[Executable],
+    programs: &[Executable],
     metadata: &Value,
     run_args: &[OsString],
     args: &[String],
     ways_out: impl Fn() -> Vec<Vec<OsString>>,
 ) -> Result<Reports, CargoError>
 {
-    let mut triples: Vec<Option<String>> = built.iter().map(|executable| triple_in(metadata, &executable.path)).collect();
+    let mut triples: Vec<Option<String>> = programs
+        .iter()
+        .map(|executable| triple_in(metadata, &executable.path))
+        .collect();
     triples.dedup();
     for triple in &mut triples {
         if triple.is_none() {
@@ -319,12 +322,17 @@ fn refuse(build: &Build, triple: &str, own: &OwnRunner, ways_out: &[Vec<OsString
     } else {
         ""
     };
-    CargoError::OwnRunner(format!(
-        "{}: Cargo already starts this project's programs with another runner, {}. Ferros does not replace it by \
-         itself{which}. To debug without it, replace it for one command (Ferros's options go after `launch`):{commands}",
+    let mut text = format!(
+        "{}: Cargo already starts this project's programs with another runner, {}.",
         build.command_name(),
         own.setting,
-    ))
+    );
+    let _ = write!(text, " Ferros does not replace it by itself{which}.");
+    let _ = write!(
+        text,
+        " To debug without it, replace it for one command (Ferros's options go after `launch`):{commands}"
+    );
+    CargoError::OwnRunner(text)
 }
 
 /// The triple `executable` was built for, when Cargo was told one (`--target`,

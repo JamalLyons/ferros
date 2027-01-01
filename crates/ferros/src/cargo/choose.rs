@@ -45,7 +45,7 @@ enum Answer
 pub(super) fn start(
     cargo: &OsString,
     target: &TestTarget,
-    candidates: Vec<Executable>,
+    candidates: &[Executable],
     metadata: &Value,
     words: &Words,
     options: &LaunchOptions,
@@ -61,7 +61,7 @@ pub(super) fn start(
     let reports = runner::reports(
         cargo,
         build,
-        &candidates,
+        candidates,
         metadata,
         &build.run_all_args(),
         &words.program_args(build),
@@ -73,7 +73,7 @@ pub(super) fn start(
 
     let signals = EndingSignals::hold();
     let mut answers = Vec::new();
-    for candidate in &candidates {
+    for candidate in candidates {
         let (flag, _) = candidate.selector(build);
         let answer = match (ask::harness(candidate, flag), reports.find(&candidate.path)) {
             (Harness::Off, _) => Answer::OwnHarness,
@@ -210,13 +210,10 @@ impl Question<'_>
     /// The lines for stderr when `chosen` is the only binary with `tests` for the filter.
     fn notes(&self, chosen: &Executable, tests: &[Test], answers: &[(&Executable, Answer)]) -> String
     {
-        let mut text = format!(
-            "note: ferros test: debugging `{}`, the only one of {} test binaries with {}: {}",
-            self.command(chosen, None),
-            answers.len(),
-            self.wanted(),
-            names(tests)
-        );
+        let (command, count, wanted) = (self.command(chosen, None), answers.len(), self.wanted());
+        let mut text =
+            format!("note: ferros test: debugging `{command}`, the only one of {count} test binaries with {wanted}");
+        let _ = write!(text, ": {}", names(tests));
         if tests.iter().all(|test| test.ignored) {
             let _ = write!(
                 text,

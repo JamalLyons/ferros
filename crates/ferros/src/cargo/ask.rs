@@ -225,15 +225,10 @@ fn printable(text: &str) -> String
 /// Whether the libtest option `arg` takes the next argument as its value.
 fn takes_a_value(arg: &str) -> bool
 {
-    const WITH_VALUE: [&str; 6] = [
-        "--skip",
-        "--test-threads",
-        "--color",
-        "--shuffle-seed",
-        "--format",
-        "--logfile",
-    ];
-    WITH_VALUE.contains(&arg) || arg == "-Z"
+    matches!(
+        arg,
+        "--skip" | "--test-threads" | "--color" | "--shuffle-seed" | "--format" | "--logfile" | "-Z"
+    )
 }
 
 /// The options among libtest's arguments `args`: no value of an option, and nothing after `--`.
@@ -359,7 +354,7 @@ impl Captured
         let kept = Arc::clone(&bytes);
         thread::spawn(move || {
             let _open = open;
-            let mut buffer = [0; 8192];
+            let mut buffer = vec![0; 8192];
             while let Ok(read @ 1..) = pipe.read(&mut buffer) {
                 let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
                 if kept.len() <= limit {
@@ -385,6 +380,7 @@ impl Captured
 }
 
 #[cfg(test)]
+#[allow(clippy::large_stack_arrays, reason = "short lists of cases")]
 mod tests
 {
     use super::*;
@@ -410,7 +406,7 @@ mod tests
     {
         let names = |output| listed(output).expect("a list");
         assert_eq!(names("a::b: test\nc: benchmark\n\n1 test, 1 benchmark\n"), ["a::b", "c*"]);
-        assert!(names("0 tests, 0 benchmarks\n").is_empty());
+        assert_eq!(names("0 tests, 0 benchmarks\n"), Vec::<String>::new());
         assert!(
             names("early: test\n0 tests, 0 benchmarks\n").is_empty(),
             "printed before the list"

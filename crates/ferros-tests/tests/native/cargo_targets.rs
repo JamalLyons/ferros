@@ -6,6 +6,7 @@
 //! With a filter, `ferros test` asks several test binaries which has the test (#1533).
 //! The other way round, Cargo and nextest start `ferros launch` themselves (#1395).
 #![cfg(target_os = "macos")]
+#![allow(clippy::large_stack_arrays, reason = "short lists of files and cases")]
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -1080,8 +1081,8 @@ fn a_signal_while_asking_leaves_nothing_running()
 fn a_benchmark_counts_when_the_run_would_run_it()
 {
     run(|t| {
-        let speed = "#![feature(test)]\nextern crate test;\n#[bench]\nfn quick(b: &mut test::Bencher) { b.iter(|| 1); \
-                     }\n#[test]\nfn plain() {}\n";
+        let speed =
+            "#![feature(test)]\nextern crate test;\n#[bench]\nfn quick(_: &mut test::Bencher) {}\n#[test]\nfn plain() {}\n";
         let dir = workspace(t, &[("tests/speed.rs", speed), ("tests/it.rs", "#[test]\nfn other() {}\n")]);
         // `#[bench]` is unstable, and the pinned toolchain is a stable one.
         let session = |args: &str| {

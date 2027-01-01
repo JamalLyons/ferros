@@ -5,6 +5,23 @@
 //! checks, trace recording, terminal signals, and job control) live here. Host session
 //! and stdio-capture construction delegate to `ferros-sdk` (ADR 0002). This module is the
 //! only place in the `ferros` CLI crate that switches on the target operating system.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Permission, session and launch ----`: the entitlement warning, `sign_self`,
+//!   `slow_start_reminder`, `create_session`, `stdio_capture`, `pty_capture`, and the
+//!   re-signed copies.
+//! - `---- Terminal, job control and signals ----`: `terminal_signals`, `job_control`,
+//!   `SignalWatch`, `restore_terminal`, `wait_for_terminal_input`, `suspend_self`.
+//! - `---- Helper processes and program files ----`: `EndingSignals`, `start_helper`,
+//!   `end_helper`, `has_symbol`.
+//! - `---- Signal names ----`: `signal_name`, `parse_signal`.
+//! - `---- Process list and report ----`: `list_processes` and its types, and the
+//!   `ferros report` probes.
+//! - `---- macOS job control ----`: `macos::Jobs`.
+//! - `---- Tests ----`: unit tests.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -19,6 +36,8 @@ use crate::repl::TerminalSignals;
 use crate::repl::jobs::JobControl;
 use crate::tui::input::TerminalInput;
 use crate::tui::signals::Signal;
+
+// ---- Permission, session and launch ----
 
 /// Print one stderr line when this process lacks the debugger entitlement and is not
 /// root ([`missing_debugger_entitlement`]). `ferros dap` calls this before any `task_for_pid`.
@@ -293,6 +312,8 @@ pub fn resigned_copy(program: &Path) -> io::Result<PathBuf>
     }
 }
 
+// ---- Terminal, job control and signals ----
+
 /// Classify the current operating system's terminal signals for the command loop.
 pub fn terminal_signals() -> TerminalSignals
 {
@@ -477,6 +498,57 @@ impl Drop for SignalWatch
     }
 }
 
+/// Wait up to `timeout` for input on the terminal on stdin, for the TUI's input thread; a
+/// hung-up terminal (its window closed) is [`TerminalInput::HungUp`]. An OS without the check
+/// returns [`TerminalInput::Unknown`] at once.
+///
+/// # Errors
+///
+/// The OS could not wait on the terminal.
+pub fn wait_for_terminal_input(timeout: std::time::Duration) -> io::Result<TerminalInput>
+{
+    #[cfg(target_os = "macos")]
+    {
+        use ferros_macos::terminal::{TerminalInput as Seen, wait_for_input};
+
+        Ok(match wait_for_input(timeout)? {
+            Seen::Ready => TerminalInput::Ready,
+            Seen::Idle => TerminalInput::Idle,
+            Seen::HungUp => TerminalInput::HungUp,
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        drop(timeout);
+        Ok(TerminalInput::Unknown)
+    }
+}
+
+/// Stop ferros's process group as terminal `Ctrl-Z` would (the TUI's `Ctrl-Z`, after the
+/// terminal is restored); returns once it is continued (`fg`).
+///
+/// # Errors
+///
+/// The OS refused the signal, or the OS has no job control support in ferros yet.
+pub fn suspend_self() -> io::Result<()>
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::terminal::suspend_process_group()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(io::Error::other(format!(
+            "suspending is not supported on {}",
+            std::env::consts::OS
+        )))
+    }
+}
+
+// ---- Helper processes and program files ----
+
 /// Holds back the signals that end ferros (Ctrl-C, `SIGTERM`, `SIGHUP`) while helper
 /// processes run that must be ended first ([`EndingSignals::arrived`]). Dropping it lets a
 /// held signal end ferros. On an OS without support nothing is held back.
@@ -566,54 +638,7 @@ pub fn has_symbol(path: &Path, wanted: impl Fn(&str) -> bool) -> io::Result<bool
     }
 }
 
-/// Wait up to `timeout` for input on the terminal on stdin, for the TUI's input thread; a
-/// hung-up terminal (its window closed) is [`TerminalInput::HungUp`]. An OS without the check
-/// returns [`TerminalInput::Unknown`] at once.
-///
-/// # Errors
-///
-/// The OS could not wait on the terminal.
-pub fn wait_for_terminal_input(timeout: std::time::Duration) -> io::Result<TerminalInput>
-{
-    #[cfg(target_os = "macos")]
-    {
-        use ferros_macos::terminal::{TerminalInput as Seen, wait_for_input};
-
-        Ok(match wait_for_input(timeout)? {
-            Seen::Ready => TerminalInput::Ready,
-            Seen::Idle => TerminalInput::Idle,
-            Seen::HungUp => TerminalInput::HungUp,
-        })
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        drop(timeout);
-        Ok(TerminalInput::Unknown)
-    }
-}
-
-/// Stop ferros's process group as terminal `Ctrl-Z` would (the TUI's `Ctrl-Z`, after the
-/// terminal is restored); returns once it is continued (`fg`).
-///
-/// # Errors
-///
-/// The OS refused the signal, or the OS has no job control support in ferros yet.
-pub fn suspend_self() -> io::Result<()>
-{
-    #[cfg(target_os = "macos")]
-    {
-        ferros_macos::terminal::suspend_process_group()
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        Err(io::Error::other(format!(
-            "suspending is not supported on {}",
-            std::env::consts::OS
-        )))
-    }
-}
+// ---- Signal names ----
 
 /// The host's signal names, by number from 1. `<sys/signal.h>` on Darwin.
 #[cfg(target_os = "macos")]
@@ -719,6 +744,8 @@ pub fn parse_signal(text: &str) -> Result<i32, String>
         .map(|(number, _)| number)
         .ok_or_else(|| format!("unknown signal '{text}': use a name such as SIGCHLD, or its number"))
 }
+
+// ---- Process list and report ----
 
 /// Whether the current user can attach to a process, or why attaching is blocked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -914,6 +941,8 @@ pub fn inspect_report_target(path: &Path) -> TargetInfo
     }
 }
 
+// ---- macOS job control ----
+
 #[cfg(target_os = "macos")]
 mod macos
 {
@@ -972,6 +1001,8 @@ mod macos
         }
     }
 }
+
+// ---- Tests ----
 
 #[cfg(test)]
 mod tests

@@ -194,6 +194,17 @@ fn errors_that_were_handled_are_not_joined_to_later_ones()
         &[("read", "read", "app::Low(8)")],
         &[("replaced", "replaced", "app::Low(9)")],
         &[("read", "read", "app::Low(9)"), ("through", "through", "app::Low(9)")],
+        &[("read", "read", "app::Low(30)")],
+        &[("instead_of", "instead_of", "app::Low(31)")],
+        &[("read", "read", "app::Low(40)")],
+        &[("instead_of_mapped", "instead_of_mapped", "app::Low(141)")],
+        &[("read", "read", "app::Low(45)")],
+        &[("recovered", "recovered", "app::Low(150)")],
+        &[
+            ("by_turns", "by_turns_first", "app::Low(60)"),
+            ("by_turns", "by_turns", "app::Low(60)"),
+            ("by_turns", "by_turns", "app::Low(60)"),
+        ],
     ];
     harness::run(|t| {
         let program = QuestionMarks::build(t, &[]);
@@ -247,6 +258,9 @@ fn a_full_record_lets_the_program_run_on_without_traps()
         assert_eq!(d.address_traps().len(), 1, "only the breakpoint is left");
         assert_eq!(d.error_chains().len(), MAX_ERROR_HITS);
         assert_eq!(d.error_chains()[255].frames[0].error.text, "app::Low(256)");
+        // Asked for what it does already, it keeps what it has.
+        d.set_error_catch(ErrorCatchMode::Record).expect("record on");
+        assert_eq!(d.error_chains().len(), MAX_ERROR_HITS);
         // A new recording starts with room again.
         d.set_error_catch(ErrorCatchMode::Off).expect("off");
         d.set_error_catch(ErrorCatchMode::Record).expect("record again");
@@ -627,5 +641,15 @@ fn a_program_with_line_tables_only_shows_the_place_and_the_type()
         assert_eq!(found.error.unavailable.as_deref(), Some("no variable information"));
         let (_, position) = found.origin.expect("the program's frame");
         assert_eq!(position.line, Some(QuestionMarks::line("read")));
+
+        // Errors that cannot be read are not known to be the same one. `map_err` and `From` say.
+        let d = record(t, &program, "steps");
+        let functions: Vec<Vec<_>> = d
+            .error_chains()
+            .iter()
+            .map(|chain| chain.frames.iter().filter_map(|frame| frame.position.line).collect())
+            .collect();
+        let line = QuestionMarks::line;
+        assert_eq!(functions, [vec![line("read")], vec![line("load"), line("open")]]);
     });
 }

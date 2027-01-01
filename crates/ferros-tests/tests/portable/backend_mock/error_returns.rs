@@ -212,6 +212,34 @@ fn a_hit_without_a_frame_of_the_programs_is_passed_over()
     }
 }
 
+/// Errors inside libraries are not recorded, but each one stops the program for a moment.
+#[test]
+fn a_record_gives_up_on_a_program_with_too_many_errors_of_others()
+{
+    const ALLOWED: usize = 1024;
+    let program = Image::new(BASE, RESULT, 2);
+    let (mock, mut session) = process(&program);
+    launch(&mut session);
+    session.set_error_catch(ErrorCatchMode::Record).expect("record");
+    session.resume().expect("resume");
+    for _ in 0..ALLOWED {
+        mock.script(hit(place(BASE, 1)));
+        mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }).set_pc(THREAD, place(BASE, 2)));
+    }
+    while mock.script_len() > 0 {
+        assert_eq!(session.wait(Some(Duration::from_millis(1))).expect("wait"), None);
+    }
+    assert!(!session.error_catch_status().truncated);
+    assert!(is_trapped(&mock, place(BASE, 1)));
+    // One more, and the program runs on without a trap to step over.
+    mock.script(hit(place(BASE, 1)));
+    assert_eq!(session.wait(Some(Duration::from_millis(1))).expect("wait"), None);
+    assert_eq!(session.state(), SessionState::Running);
+    let status = session.error_catch_status();
+    assert_eq!((status.truncated, status.recorded, status.sites), (true, 0, 0));
+    assert!(!is_trapped(&mock, place(BASE, 1)));
+}
+
 #[test]
 fn a_trap_that_cannot_be_set_leaves_none_and_turns_it_off()
 {

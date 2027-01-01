@@ -344,9 +344,9 @@ impl Session
             tracing::debug!("no traps for errors: listing images: {error}");
             return Ok(());
         }
-        let gone = self.scan_error_targets();
-        if !gone.is_empty() {
-            self.forget_error_sites(|image| gone.contains(&image));
+        if let Some(gone) = self.scan_error_targets() {
+            let mapped = self.mapped_addresses();
+            self.forget_error_sites(|image| gone.contains(&image) || !mapped.contains(&image));
         }
         for index in 0..self.error_returns.scanned.len() {
             let image = &self.error_returns.scanned[index];
@@ -367,9 +367,10 @@ impl Session
         Ok(())
     }
 
-    /// Find the places in every image that was not read yet. Returns the load addresses of those
-    /// that are gone, one that another image has taken included.
-    fn scan_error_targets(&mut self) -> Vec<u64>
+    /// Find the places in every image that was not read yet. `None` when nothing has changed,
+    /// else the load addresses of known images that are gone, one that another image has taken
+    /// included.
+    fn scan_error_targets(&mut self) -> Option<Vec<u64>>
     {
         let listed: Vec<(u64, BuildIdentity)> = self
             .loaded_images
@@ -397,7 +398,7 @@ impl Session
             .filter(|listed| !self.error_returns.scanned.iter().any(|image| known(image, listed)));
         let new: HashMap<u64, BuildIdentity> = new.copied().collect();
         if new.is_empty() {
-            return gone;
+            return (!gone.is_empty()).then_some(gone);
         }
         let main = self.main_image_path();
         let libraries = self.library_images();
@@ -425,7 +426,15 @@ impl Session
                 targets,
             });
         }
-        gone
+        Some(gone)
+    }
+
+    fn mapped_addresses(&self) -> HashSet<u64>
+    {
+        self.loaded_images
+            .iter()
+            .map(|image| image.descriptor_load_address())
+            .collect()
     }
 
     /// Drop the traps of images that are `gone`, by load address, without a write to memory that
@@ -453,8 +462,7 @@ impl Session
             return Ok(());
         }
         if self.load_images().is_ok() {
-            let images = self.loaded_images.iter();
-            let mapped: HashSet<u64> = images.map(|image| image.descriptor_load_address()).collect();
+            let mapped = self.mapped_addresses();
             self.forget_error_sites(|image| !mapped.contains(&image));
         }
         let mut result = Ok(());

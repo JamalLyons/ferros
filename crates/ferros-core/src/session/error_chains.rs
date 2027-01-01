@@ -19,10 +19,15 @@
 //! when that did not convert it, it has to read the same. Without this, an error that `or_else`
 //! handled could be taken for the one of the next time round a loop. An expression that changes
 //! the error on the way (`map_err`, or `context` as `anyhow` has it) is known by the calls in
-//! it, and is let off if no function of the program is between the two.
+//! it, and is let off if no function of the program is between the two and nothing it calls
+//! can replace the error.
 //!
 //! An error passed on inside `std` has no value to compare, as `std` comes without variable
 //! information. Its type is enough, and the chain shows the program's call of `std` only once.
+//!
+//! When the error cannot be read, in an optimized build or one without variable information, a
+//! new chain starts. An error that went up through several functions is then several chains,
+//! one after the other, and never one chain of two errors.
 //!
 //! What is left is an error that was handled, and another of the same type from the same
 //! expression: one that reads the same, or after a conversion with `From`, whose result is not
@@ -35,7 +40,7 @@ use super::ErrorCatchMode;
 use super::error_returns::is_made_by_question_mark;
 use super::{FrameKey, FrameScopeId, Session, SourcePosition};
 use crate::symbols::functions::normalize;
-use crate::types::origin::normalize_path;
+use crate::types::origin::{is_std_symbol, normalize_path};
 use crate::types::{Address, FrameKind, FrameOrigin, SymbolName, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue};
 
@@ -54,6 +59,9 @@ const MAX_FOREIGN_HITS: usize = 1024;
 
 /// What turns one error into another, and never an `Ok` into an error.
 const MAPPERS: &[&str] = &["map_err", "context", "with_context", "wrap_err", "wrap_err_with"];
+
+/// What can put another error in the place of one.
+const RECOVERERS: &[&str] = &["or", "or_else"];
 
 /// Most code looked through for one of [`MAPPERS`].
 const MAX_EXPRESSION_CODE: usize = 1024;
@@ -298,7 +306,9 @@ impl Session
         same_error || (between.iter().all(|place| place.origin == FrameOrigin::Std) && self.maps_error(call.pc, question.pc))
     }
 
-    /// Whether the code from the call at `call` to the `?` at `question` changes the error.
+    /// Whether the code after the call at `call`, up to the `?` at `question`, changes the error
+    /// and cannot put another one in its place: it calls one of [`MAPPERS`], and nothing else
+    /// but code of `std` that is none of [`RECOVERERS`].
     fn maps_error(&mut self, call: Address, question: Address) -> bool
     {
         let size = question.value().checked_sub(call.value());
@@ -309,34 +319,44 @@ impl Session
         let (Ok(arch), Ok(code)) = (self.arch(), self.read_memory(call, size)) else {
             return false;
         };
-        let is_mapper = |name: &str| {
-            let name = normalize(name);
-            name.is_some_and(|name| name.last().is_some_and(|last| MAPPERS.contains(&last.as_str())))
+        let Some(own) = self.symbols.symbolicate(call).map(|found| found.frames.len()) else {
+            return false;
         };
+        let mut maps = false;
         let mut offset = 0;
         while let Some(rest) = code.get(offset..).filter(|rest| !rest.is_empty()) {
             let at = call + offset as u64;
             let Ok(instruction) = arch.decode_instruction(at, rest) else {
                 return false;
             };
-            let call = rest
-                .get(..instruction.length)
-                .and_then(|bytes| arch.call_return_address(at, bytes));
-            let target = call.and(instruction.branch_target);
-            let called = target.and_then(|target| self.symbols.symbolicate(target));
-            let inline = self.symbols.symbolicate(at);
+            let length = instruction.length.max(1);
+            let is_call = rest
+                .get(..length)
+                .is_some_and(|bytes| arch.call_return_address(at, bytes).is_some());
             // The frame of a called function is its own, and an inlined one has a frame here.
-            let named = called
-                .iter()
-                .flat_map(|found| found.frames.last())
-                .chain(inline.iter().flat_map(|found| &found.frames))
-                .any(|frame| is_mapper(frame.symbol.display_name()));
-            if named {
-                return true;
+            let mut names = Vec::new();
+            if is_call && offset > 0 {
+                let called = instruction.branch_target.and_then(|target| self.symbols.symbolicate(target));
+                let Some(called) = called.and_then(|found| found.frames.into_iter().next_back()) else {
+                    return false;
+                };
+                names.push(called.symbol);
             }
-            offset += instruction.length.max(1);
+            let here = self.symbols.symbolicate(at).map(|found| found.frames).unwrap_or_default();
+            let inlined = here.len().saturating_sub(own);
+            names.extend(here.into_iter().take(inlined).map(|frame| frame.symbol));
+            for name in &names {
+                let path = normalize(name.display_name()).unwrap_or_default();
+                let last = path.last().map(String::as_str).unwrap_or_default();
+                let is_mapper = MAPPERS.contains(&last);
+                if RECOVERERS.contains(&last) || !(is_mapper || is_std_symbol(name.display_name())) {
+                    return false;
+                }
+                maps |= is_mapper;
+            }
+            offset += length;
         }
-        false
+        maps
     }
 
     fn place_scope(&self, place: &Place) -> Option<FrameScopeId>
@@ -386,5 +406,20 @@ mod tests
         assert_eq!((position.file.as_deref(), position.line), (Some("/w/main.rs"), Some(7)));
         place.at = None;
         assert_eq!(place.position().line, None);
+
+        // A thread that has ended goes on with nothing, whoever has its id next.
+        let hit = Hit {
+            error: FormattedValue::unavailable(None, "gone"),
+            types: None,
+            stack: vec![place],
+            user: UserFrame::Unknown,
+        };
+        let (ended, alive) = (ThreadId::new(1), ThreadId::new(2));
+        let mut record = ErrorRecord::default();
+        record.last.insert(ended, LastHit { chain: 0, hit });
+        record.retain_threads(&[ended, alive]);
+        assert_eq!(record.last.len(), 1);
+        record.retain_threads(&[alive]);
+        assert_eq!(record.last.len(), 0);
     }
 }

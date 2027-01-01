@@ -261,6 +261,52 @@ fn through(n: u32) -> Result<u32, Low>
     Ok(value + black_box(1))
 }
 
+/// The error that fails the expression is not the one that was handled in it.
+#[inline(never)]
+fn instead_of(n: u32) -> Result<u32, Low>
+{
+    let value = read(n).or_else(|_| fail(n + 1))?; // BREAK: instead_of
+    Ok(value + black_box(1))
+}
+
+#[inline(never)]
+fn instead_of_mapped(n: u32) -> Result<u32, Low>
+{
+    let value = read(n) // BREAK: instead_of_mapped
+        .or_else(|_| fail(n + 1))
+        .map_err(|low| Low(low.0 + 100))?;
+    Ok(value + black_box(1))
+}
+
+/// Handles the error of its argument and fails on its own.
+#[inline(never)]
+fn recover(result: Result<u32, Low>) -> Result<u32, Low>
+{
+    result.or(Err(Low(50)))
+}
+
+#[inline(never)]
+fn recovered(n: u32) -> Result<u32, Low>
+{
+    let value = recover(read(n)).map_err(|low| Low(low.0 + 100))?; // BREAK: recovered
+    Ok(value + black_box(1))
+}
+
+/// Every second call passes the error on without `?`.
+#[inline(never)]
+fn by_turns(depth: u32, n: u32) -> Result<u32, Low>
+{
+    if depth == 0 {
+        let value = fail(n)?; // BREAK: by_turns_first
+        return Ok(value + black_box(1));
+    }
+    if depth % 2 == 1 {
+        return by_turns(depth - 1, n);
+    }
+    let value = by_turns(depth - 1, n)?; // BREAK: by_turns
+    Ok(value + black_box(1))
+}
+
 fn apart()
 {
     for n in 20..22 {
@@ -272,6 +318,10 @@ fn apart()
     }
     let _ = black_box(replaced(8));
     let _ = black_box(through(9));
+    let _ = black_box(instead_of(30));
+    let _ = black_box(instead_of_mapped(40));
+    let _ = black_box(recovered(45));
+    let _ = black_box(by_turns(4, 60));
 }
 
 // ---- Library code ----

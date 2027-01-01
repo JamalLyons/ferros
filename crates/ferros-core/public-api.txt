@@ -1589,6 +1589,7 @@ pub ferros_core::objfile::DebugSections::debug_frame: core::option::Option<ferro
 pub ferros_core::objfile::DebugSections::dwarf: std::collections::hash::map::HashMap<ferros_core::objfile::DwarfSection, alloc::sync::Arc<[u8]>>
 pub ferros_core::objfile::DebugSections::incomplete: core::option::Option<alloc::string::String>
 pub ferros_core::objfile::DebugSections::linker_names: core::option::Option<alloc::sync::Arc<dyn ferros_core::objfile::LinkerNames>>
+pub ferros_core::objfile::DebugSections::marks_optimized: bool
 pub ferros_core::objfile::DebugSections::own_code: bool
 impl core::fmt::Debug for ferros_core::objfile::DebugSections
 pub fn ferros_core::objfile::DebugSections::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

@@ -460,6 +460,45 @@ fn optimized_errors_are_not_joined()
     });
 }
 
+/// An optimized function between two that are not returns an error that is not the last one it
+/// was returned: the one it had first. The registers of both look the same but for the payload.
+#[test]
+fn an_optimized_function_in_between_is_not_trusted()
+{
+    const CHAINS: &[&[Frame]] = &[
+        &[("store::decimal", "decimal", "store::Digit(1)")],
+        &[("store::hexadecimal", "hexadecimal", "store::Digit(2)")],
+        &[("price", "price", "store::ParseError { offset: 1 }")],
+        &[("store::decimal", "decimal", "store::Digit(1)")],
+        &[
+            ("plain", "plain", "store::ParseError { offset: 1 }"),
+            ("total", "total", "app::Shop(store::ParseError { offset: 1 })"),
+        ],
+    ];
+    for opt_level in ["1", "3", "s"] {
+        harness::run(move |t| {
+            let program = QuestionMarks::build_with_optimized_library(t, opt_level);
+            let d = record(t, &program, "");
+            assert_chains(&d, CHAINS);
+        });
+    }
+}
+
+#[test]
+fn errors_without_a_size_stay_in_one_chain()
+{
+    const CHAINS: &[&[Frame]] = &[&[
+        ("empty", "empty", "app::Empty {}"),
+        ("after_empty", "after_empty", "app::Empty {}"),
+        ("after_unit", "after_unit", "app::Empty {}"),
+    ]];
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let d = record(t, &program, "small");
+        assert_chains(&d, CHAINS);
+    });
+}
+
 /// The compiler copies a large error with calls of `memcpy`.
 #[test]
 fn large_errors_stay_in_one_chain()

@@ -2,6 +2,7 @@
 //! loads that does too (issue #1529).
 
 mod cleanups;
+mod mixed;
 
 use std::fs;
 use std::path::PathBuf;
@@ -787,6 +788,7 @@ fn main()
         "inlined" => inlined(),
         "widened" => widened(),
         "cleanups" => cleanups(),
+        "small" => small(),
         "large" => large(),
         "unrolled" => unrolled(black_box(7)),
         "inline_ends" => println!("{}", inline_ends(1, 0) + inline_ends(1, 1)),
@@ -822,15 +824,44 @@ impl QuestionMarks
     #[must_use]
     pub fn build(t: &TestContext, flags: &[&str]) -> Self
     {
+        Self::build_crates(t, vec![("app", &PROGRAM, "bin", flags)])
+    }
+
+    /// Build a program without optimization, and the library it calls at `opt_level`. Its
+    /// functions are in the crate `store`.
+    ///
+    /// # Panics
+    /// Panics if a file cannot be written or `rustc` fails.
+    #[must_use]
+    pub fn build_with_optimized_library(t: &TestContext, opt_level: &str) -> Self
+    {
+        let level = format!("-Copt-level={opt_level}");
+        let store = ("store", mixed::STORE, "rlib", &[level.as_str()][..]);
+        let shop = ("app", mixed::SHOP, "bin", &["--extern=store=libstore.rlib"][..]);
+        Self::build_crates(t, vec![store, shop])
+    }
+
+    /// Build a program with an error that is not where the debug information says.
+    ///
+    /// # Panics
+    /// Panics if a file cannot be written or `rustc` fails.
+    #[must_use]
+    pub fn build_with_stale_slot(t: &TestContext) -> Self
+    {
+        Self::build_crates(t, vec![("app", mixed::STALE, "bin", &["-Copt-level=s"])])
+    }
+
+    /// Each crate as its name, source, kind and flags. `app` is the program.
+    fn build_crates(t: &TestContext, crates: Vec<(&str, &str, &str, &[&str])>) -> Self
+    {
         let directory = scratch::create_dir("ferros-question-marks");
         t.remove_on_cleanup(directory.clone());
         let directory = directory.canonicalize().expect("resolve the scratch directory");
-        let build = |name: &str, text: &str, kind: &str, flags: &[&str]| {
+        for (name, text, kind, flags) in crates {
             let path = directory.join(format!("{name}.rs"));
             write(&path, text);
             rustc(&directory, name, path.to_str().expect("UTF-8 path"), kind, flags);
-        };
-        build("app", &PROGRAM, "bin", flags);
+        }
         let app = directory.join("app").to_str().expect("UTF-8 path").to_owned();
         Self {
             directory,
@@ -875,7 +906,7 @@ impl QuestionMarks
         (path.to_str().expect("UTF-8 path").to_owned(), Self::line(marker))
     }
 
-    /// The line of `marker` in the program, or in the library if it is only there.
+    /// The line of `marker` in the program, or in the first of the others that has it.
     ///
     /// # Panics
     /// Panics if the marker does not exist.
@@ -884,6 +915,8 @@ impl QuestionMarks
     {
         find_marker(&PROGRAM, marker)
             .or_else(|_| find_marker(LIBRARY, marker))
+            .or_else(|_| find_marker(mixed::STORE, marker))
+            .or_else(|_| find_marker(mixed::SHOP, marker))
             .unwrap_or_else(|error| panic!("{marker}: {error:?}"))
     }
 }

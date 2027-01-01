@@ -24,13 +24,15 @@
 //!
 //! # What is not proven
 //!
-//! - Optimized code does not show what becomes of a returned value, so each `?` in it is a
-//!   chain of its own.
+//! - Optimized code does not show what becomes of a returned value. So both functions with a `?`
+//!   and every one between have to be known not to be optimized: an unoptimized program can call
+//!   an optimized library.
 //! - A choice between the call and the `?`, as in `match` or `if let`, also when it only takes
 //!   the error out and returns it again.
 //! - A function between that does more with the error than the methods of `Result` do.
 //! - Without variable information there are no types. An error that goes straight to the
 //!   next `?` still goes on. One that a function without `?` or a method hands on does not.
+//! - An awaited error without a size (issue #1574).
 //! - Instruction sets other than arm64.
 //!
 //! # `std`
@@ -45,8 +47,11 @@
 //!
 //! # What can still be wrong
 //!
-//! An error that a method made of another counts as the same one, whatever it says. And the
-//! proof takes no notice of `unsafe` code that writes to a `Result` through a raw pointer.
+//! - An error that a method made of another counts as the same one, whatever it says. With
+//!   `second().map_err(|_| first)` the origin is that of `second`.
+//! - The proof is that the value gets to the `?` if the call returns. After a panic that was
+//!   caught it did not, and the same call can be made again (issue #1572).
+//! - The proof takes no notice of `unsafe` code that writes to a `Result` through a raw pointer.
 
 use std::collections::HashMap;
 
@@ -108,16 +113,22 @@ const LOCAL_OPTIONS: FormatOptions = FormatOptions {
 /// as a new chain, so the first place of a chain is where the error was first passed up *as far as
 /// that is proven*, and the chain before it can be the same error:
 ///
-/// - In optimized code there is no proof. Every `?` is a chain with one place.
+/// - Optimized code proves nothing. A `?` in it is a chain of its own, also when a program that is
+///   not optimized calls it. The same goes for code of which that cannot be told.
 /// - Without optimization, an error starts a new chain after a `match`, an `if let` or a function
 ///   of the program's own took it, even if it was returned unchanged. It goes on through calls,
 ///   `.await`, `collect`, and methods of `Result` such as `map_err`. With line tables only it
 ///   goes on from a call straight to the next `?`, and not through methods.
 ///
-/// Two errors that have nothing to do with each other are not in one chain, also when they read
-/// the same, as those of an operation and its cleanup. There is one exception: `unsafe` code that
-/// writes another error over a `Result` through a raw pointer. An error that a method made from
-/// another (`map_err(|_| Other)`) counts as the same error.
+/// Two errors that read the same, as those of an operation and its cleanup, are not joined for
+/// that. These cases can still join two errors:
+///
+/// - An error that a method made from another counts as the same one, as in `map_err(|_| Other)`.
+///   That is so as well when it returns an error from before: the origin of
+///   `second().map_err(|_| first)` is that of `second`.
+/// - A panic that was caught ended the first error, and the same call from the same place then
+///   returns another that was made without `?` (issue #1572).
+/// - `unsafe` code writes another error over a `Result` through a raw pointer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ErrorChain
@@ -350,10 +361,11 @@ impl Session
         let Some((between, call, question)) = self.call_between(last, next) else {
             return false;
         };
-        if next.is_optimized {
+        let function = &last.stack[0];
+        let mut places = between.iter().chain([function, question]);
+        if next.is_optimized || !places.all(|place| self.is_plain_code(place)) {
             return false;
         }
-        let function = &last.stack[0];
         let mut is_changed = false;
         let mut callee = function;
         for place in between {

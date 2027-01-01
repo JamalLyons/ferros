@@ -278,6 +278,44 @@ fn cleanups()
     let _ = black_box(after_resetting(14));
 }
 
+// ---- Small errors ----
+
+/// An error without a size.
+#[derive(Debug)]
+pub struct Empty;
+
+#[inline(never)]
+fn fail_empty(n: u32) -> Result<u8, Empty>
+{
+    if black_box(n) > 0 { Err(Empty) } else { Ok(0) }
+}
+
+#[inline(never)]
+fn empty(n: u32) -> Result<u8, Empty>
+{
+    let value = fail_empty(n)?; // BREAK: empty
+    Ok(value + black_box(1))
+}
+
+#[inline(never)]
+fn after_empty(n: u32) -> Result<(), Empty>
+{
+    black_box(empty(n)?); // BREAK: after_empty
+    Ok(())
+}
+
+#[inline(never)]
+fn after_unit(n: u32) -> Result<u8, Empty>
+{
+    after_empty(n)?; // BREAK: after_unit
+    Ok(black_box(1))
+}
+
+fn small()
+{
+    let _ = black_box(after_unit(1));
+}
+
 // ---- Large errors ----
 
 /// More than the compiler copies with a few instructions.

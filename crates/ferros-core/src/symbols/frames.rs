@@ -827,6 +827,20 @@ impl DwarfFrames<'_>
         offset.to_debug_info_offset(&self.unit.header).map(|offset| offset.0 as u64)
     }
 
+    /// Whether the unit says that it is optimized. `None` for one that does not say either way:
+    /// Cranelift never does.
+    pub(crate) fn says_optimized(&self) -> Option<bool>
+    {
+        let mut entries = self.unit.entries();
+        let (_, root) = entries.next_dfs().ok()??;
+        let says = root.attr_value(gimli::DW_AT_APPLE_optimized).ok()?;
+        match says {
+            Some(AttributeValue::Flag(optimized)) => Some(optimized),
+            Some(_) => None,
+            None => (!self.record.is_cranelift(self.unit.dwarf)).then_some(false),
+        }
+    }
+
     /// Whether the scope DIE at the `.debug_info` offset `scope` is one of the frames.
     pub(crate) fn has_scope(&self, scope: u64) -> bool
     {

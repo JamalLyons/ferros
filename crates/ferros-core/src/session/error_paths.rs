@@ -15,6 +15,9 @@
 //! The value can be inside another one, as in `Ok(first())`. That has another type, so the types
 //! have to be the same wherever the value is handed on.
 //!
+//! Each byte of the value has to get there, in its place. What a call left in the registers can be
+//! the tag of one error with the payload of another.
+//!
 //! Only code that is not optimized is that plain: there the compiler calls `branch` for a `?`.
 
 use std::collections::HashMap;
@@ -140,6 +143,14 @@ impl Session
         })
     }
 
+    /// Whether the code at `place` is known not to be optimized.
+    pub(super) fn is_plain_code(&self, place: &Place) -> bool
+    {
+        let image = self.symbols.image_for_address(place.pc);
+        let optimized = image.and_then(|image| image.is_optimized(image.file_address(place.pc)?));
+        optimized == Some(false)
+    }
+
     /// Whether the error that the call at `call` of the function at `callee` returned is sure to
     /// get to `goal`, and how. `None` when the code does not show it.
     pub(super) fn keeps_error(&mut self, callee: &Place, call: &Place, goal: Goal<'_>) -> Option<Kept>
@@ -188,8 +199,9 @@ impl Session
                     // Without types there is no harm: this `?` has an error, so the value is no `Ok`
                     // with the callee's error in it.
                     let takes = self.argument_type(called_address(way.at, insn)?);
-                    let is_whole = way.ty.is_none() || takes.is_none() || way.ty == takes;
-                    if !is_whole || !way.values.passes_result() {
+                    let (takes, size) = takes.unzip();
+                    let is_it = way.ty.is_none() || takes.is_none() || way.ty == takes;
+                    if !is_it || !way.values.passes_result(size) {
                         return None;
                     }
                     if !self.leads_to(&layout, way.at + LENGTH, question) {
@@ -203,8 +215,9 @@ impl Session
                 Called::Method(name) if PASSES_ON.contains(&name.as_str()) => {
                     let method = called_address(way.at, insn)?;
                     let takes = self.argument_type(method);
+                    let (takes, size) = takes.unzip();
                     let made = self.result_of(method)?;
-                    if takes.is_none() || way.ty != takes || !way.values.call_with_result(made.convention) {
+                    if takes.is_none() || way.ty != takes || !way.values.call_with_result(&layout, size, made.convention) {
                         return None;
                     }
                     way.ty = made.ty;
@@ -233,7 +246,7 @@ impl Session
             let next = arm64_flow::successors(way.at, insn)?;
             match next.as_slice() {
                 [] => match &own {
-                    Some(own) if way.values.is_returned(own.convention) => {
+                    Some(own) if way.values.is_returned(own.size, own.convention) => {
                         kept = Some(Kept {
                             is_changed: way.is_changed,
                         });
@@ -333,15 +346,16 @@ impl Session
         }
         Some(Returned {
             convention,
+            size: result.as_ref().map(|(_, size)| *size),
             ty: result.map(|(name, _)| result_name(&name)),
         })
     }
 
-    /// The type of the first argument of the function that contains `address`.
-    fn argument_type(&self, address: Address) -> Option<String>
+    /// The type and the size of the first argument of the function that contains `address`.
+    fn argument_type(&self, address: Address) -> Option<(String, u64)>
     {
-        let (name, _) = self.type_in(address, first_parameter_type)?;
-        Some(result_name(&name))
+        let (name, size) = self.type_in(address, first_parameter_type)?;
+        Some((result_name(&name), size))
     }
 
     /// The size of the value that the drop glue at `address` drops, which it is given the
@@ -430,6 +444,7 @@ impl Session
 struct Returned
 {
     convention: Convention,
+    size: Option<u64>,
     /// The type, without the `Poll` around it, if the debug information says it.
     ty: Option<String>,
 }

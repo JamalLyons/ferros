@@ -28,7 +28,11 @@ fn run(before: &[u32], convention: Convention, after: &[u32]) -> (Layout, Values
 
 fn passes(before: &[u32], convention: Convention, after: &[u32]) -> bool
 {
-    run(before, convention, after).1.passes_result()
+    let size = match convention {
+        Convention::Registers => Some(8),
+        Convention::Memory(size) => size,
+    };
+    run(before, convention, after).1.passes_result(size)
 }
 
 #[test]
@@ -38,32 +42,83 @@ fn a_result_in_registers_is_followed_through_stack_slots_and_moves()
         0xb900_0be0, // str w0, [sp, #0x8]
         0xb81f_83a1, // stur w1, [x29, #-0x8]
     ];
-    const RELOAD: u32 = 0xb940_0be0; // ldr w0, [sp, #0x8]
+    const RELOADS: [u32; 2] = [
+        0xb940_0be0, // ldr w0, [sp, #0x8]
+        0xb85f_83a1, // ldur w1, [x29, #-0x8]
+    ];
+    const RELOAD: u32 = RELOADS[0];
     let registers = Convention::Registers;
     assert!(passes(&[], registers, &[]));
-    assert!(passes(&[], registers, &[SPILL[0], SPILL[1], RELOAD]));
+    assert!(passes(&[], registers, &[SPILL[0], SPILL[1], RELOADS[0], RELOADS[1]]));
     let moved = [
-        SPILL[1],
+        0xaa00_03e2, // mov x2, x0
         0x5280_0000, // mov w0, #0
-        0xb85f_83a1, // ldur w1, [x29, #-0x8]
-        0xaa01_03e2, // mov x2, x1
         0xaa02_03e0, // mov x0, x2
     ];
     assert!(passes(&[], registers, &moved));
 
     // Something else took its place, in the slot or in the register.
     let overwritten = 0xb900_0bff; // str wzr, [sp, #0x8]
-    assert!(!passes(&[], registers, &[SPILL[0], overwritten, RELOAD]));
+    assert!(!passes(
+        &[],
+        registers,
+        &[SPILL[0], SPILL[1], overwritten, RELOADS[0], RELOADS[1]]
+    ));
     let a_byte = 0x3900_23e3; // strb w3, [sp, #0x8]
-    assert!(!passes(&[], registers, &[SPILL[0], a_byte, RELOAD]));
+    assert!(!passes(&[], registers, &[SPILL[0], SPILL[1], a_byte, RELOADS[0], RELOADS[1]]));
     assert!(!passes(&[], registers, &[RELOAD]));
     assert!(!passes(&[], registers, &[0x1100_0420])); // add w0, w1, #1
-    // Another call returned since.
-    let (layout, mut values) = run(&[], registers, &[SPILL[0], 0x5280_0000]); // mov w0, #0
-    assert!(values.call_without_result(&layout, Some(8)));
-    assert!(!values.passes_result());
-    values.step(&layout, RELOAD);
-    assert!(values.passes_result());
+}
+
+#[test]
+fn a_result_in_two_registers_needs_both()
+{
+    const PAIR: u32 = 0x2901_07e0; // stp w0, w1, [sp, #0x8]
+    const PAIR_BACK: u32 = 0x2941_07e0; // ldp w0, w1, [sp, #0x8]
+    let registers = Convention::Registers;
+    assert!(passes(&[], registers, &[PAIR, PAIR_BACK]));
+    for (name, code) in [
+        ("another payload", &[0x2a03_03e1][..]),                             // mov w1, w3
+        ("the payload is not read back", &[PAIR, 0x2a03_03e1, 0xb940_0be0]), // ldr w0, [sp, #0x8]
+        ("the tag twice", &[PAIR, PAIR_BACK, 0xb940_0be1]),                  // ldr w1, [sp, #0x8]
+        ("in the other order", &[0x2901_03e1, PAIR_BACK]),                   // stp w1, w0, [sp, #0x8]
+        ("the payload for the tag", &[0xaa01_03e0]),                         // mov x0, x1
+        ("one byte of the tag is another", &[PAIR, 0x3900_2fe3, PAIR_BACK]), // strb w3, [sp, #0xb]
+    ] {
+        assert!(!passes(&[], registers, code), "{name}");
+    }
+    // A result that the function never took a second register of has none.
+    let (layout, mut values) = run(&[], registers, &[0xb900_0be0]); // str w0, [sp, #0x8]
+    values.step(&layout, 0xb100_0508); // adds x8, x8, #1: that is no register
+    values.step(&layout, 0x1400_0001); // b +4: nor is that
+    values.forget_for_call();
+    values.step(&layout, 0xb940_0be0); // ldr w0, [sp, #0x8]
+    assert!(values.passes_result(Some(4)));
+    assert!(!values.passes_result(Some(8)));
+    // One without a value is one bit.
+    let bit = [0x1200_0008, 0x2a08_03e0]; // and w8, w0, #1; mov w0, w8
+    assert!(run(&[], registers, &bit[..1]).1.passes_result(Some(8)));
+    let mut values = run(&[], registers, &bit).1;
+    values.set(X1, Value::Unknown);
+    assert!(values.passes_result(Some(1)));
+    assert!(!values.passes_result(Some(2)));
+}
+
+#[test]
+fn a_call_leaves_only_the_registers_it_has_to()
+{
+    let registers = Convention::Registers;
+    for (keep, back, is_kept) in [
+        (0xaa00_03f3, 0xaa13_03e0, true),  // mov x19, x0; mov x0, x19
+        (0xaa00_03f2, 0xaa12_03e0, false), // mov x18, x0; mov x0, x18
+        (0xaa00_03e2, 0xaa02_03e0, false), // mov x2, x0; mov x0, x2
+    ] {
+        let (layout, mut values) = run(&[], registers, &[keep, 0x5280_0000]); // mov w0, #0
+        assert!(values.call_without_result(&layout, Some(8)));
+        assert!(!values.passes_result(Some(8)));
+        values.step(&layout, back);
+        assert_eq!(values.passes_result(Some(8)), is_kept, "{keep:#x}");
+    }
 }
 
 #[test]
@@ -73,26 +128,40 @@ fn a_result_in_memory_is_followed_to_where_the_caller_wants_it()
         0xf900_07e8, // str x8, [sp, #0x8]
         RESULT_AT_0X10,
     ];
-    const COPY: [u32; 3] = [
+    const COPY: [u32; 5] = [
         0xf940_07e9, // ldr x9, [sp, #0x8]
-        0x3dc0_07e0, // ldr q0, [sp, #0x10]
-        0x3d80_0120, // str q0, [x9]
+        0x3dc0_07e5, // ldr q5, [sp, #0x10]
+        0x3d80_0125, // str q5, [x9]
+        0xf940_13e5, // ldr x5, [sp, #0x20]
+        0xf900_0925, // str x5, [x9, #0x10]
     ];
-    let memory = Convention::Memory(24);
+    let memory = Convention::Memory(Some(24));
     assert!(passes(&BEFORE, memory, &[ARGUMENT_AT_0X10]));
     assert!(!passes(&BEFORE, memory, &[0x9100_c3e0])); // add x0, sp, #0x30
-    assert!(run(&BEFORE, memory, &COPY).1.is_returned(memory));
-    assert!(!run(&BEFORE, memory, &COPY[..2]).1.is_returned(memory));
-    // `q0` has something else, or goes somewhere else.
-    assert!(
-        !run(&BEFORE, memory, &[COPY[0], COPY[1], 0x3dc0_0040, COPY[2]])
-            .1
-            .is_returned(memory)
-    ); // ldr q0, [x2]
-    assert!(!run(&BEFORE, memory, &[COPY[0], COPY[1], 0x3d80_0040]).1.is_returned(memory)); // str q0, [x2]
+    let returned = |after: &[u32]| run(&BEFORE, memory, after).1.is_returned(Some(24), memory);
+    assert!(returned(&COPY));
+    for (name, code) in [
+        ("only the first bytes", &COPY[..3]),
+        ("only the last bytes", &[COPY[0], COPY[3], COPY[4]]),
+        (
+            "not the last byte",
+            &[0x3900_9fe3, COPY[0], COPY[1], COPY[2], COPY[3], COPY[4]],
+        ), // strb w3, [sp, #0x27]
+        ("loaded over", &[COPY[0], COPY[1], 0x3dc0_0045, COPY[2], COPY[3], COPY[4]]), // ldr q5, [x2]
+        ("moved over", &[COPY[0], COPY[1], 0x9e67_0065, COPY[2], COPY[3], COPY[4]]),  // fmov d5, x3
+        ("to somewhere else", &[COPY[0], COPY[1], 0x3d80_0045, COPY[3], COPY[4]]),    // str q5, [x2]
+    ] {
+        assert!(!returned(code), "{name}");
+    }
+    // A call keeps no vector register.
+    let (layout, mut values) = run(&BEFORE, memory, &[COPY[0], COPY[1], COPY[3], COPY[4], 0xaa13_03e0]); // mov x0, x19
+    assert!(values.call_without_result(&layout, Some(8)));
+    values.step(&layout, COPY[0]);
+    values.step(&layout, COPY[2]);
+    assert!(!values.is_returned(Some(24), memory));
     // The address of the result itself was passed on.
     let (layout, values) = run(&[], memory, &[]);
-    assert!(values.is_returned(memory));
+    assert!(values.is_returned(Some(24), memory));
     assert_eq!(layout.hands_address_to(), Some(START + 12));
     assert_eq!(run(&BEFORE, memory, &[]).0.hands_address_to(), None);
 }
@@ -104,7 +173,7 @@ fn a_call_can_get_at_the_result_through_an_address()
         RESULT_AT_0X10,
         0xf900_23e8, // str x8, [sp, #0x40]
     ];
-    let memory = Convention::Memory(24);
+    let memory = Convention::Memory(Some(24));
     for (argument, is_apart) in [
         (0x9101_03e0, false), // add x0, sp, #0x40: where its address is
         (ARGUMENT_AT_0X10, false),
@@ -115,11 +184,11 @@ fn a_call_can_get_at_the_result_through_an_address()
     }
     // A method takes the value and returns one in registers, which is followed from there on.
     let (layout, mut values) = run(&BEFORE[..1], memory, &[ARGUMENT_AT_0X10]);
-    assert!(values.call_with_result(Convention::Registers));
-    assert!(values.passes_result());
+    assert!(values.call_with_result(&layout, Some(24), Convention::Registers));
+    assert!(values.passes_result(Some(8)));
     values.step(&layout, ARGUMENT_AT_0X10);
-    assert!(!values.passes_result());
-    assert!(!values.call_with_result(Convention::Registers));
+    assert!(!values.passes_result(Some(8)));
+    assert!(!values.call_with_result(&layout, Some(8), Convention::Registers));
 }
 
 #[test]
@@ -127,7 +196,7 @@ fn an_address_of_the_result_counts_wherever_it_went()
 {
     const ARGUMENT_AT_0X48: u32 = 0x9101_23e0; // add x0, sp, #0x48
     const ARGUMENT_AT_0X30: u32 = 0x9100_c3e0; // add x0, sp, #0x30
-    let memory = Convention::Memory(24);
+    let memory = Convention::Memory(Some(24));
     let lends = |after: &[u32], size| {
         let (layout, mut values) = run(&[RESULT_AT_0X10], memory, after);
         !values.call_without_result(&layout, size)
@@ -180,12 +249,12 @@ fn a_copy_of_memory_moves_the_result()
         0x5280_0302, // mov w2, #0x18
     ];
     const ARGUMENT_AT_0X30: u32 = ARGUMENTS[0];
-    let memory = Convention::Memory(24);
+    let memory = Convention::Memory(Some(24));
     let copied = |arguments: &[u32], argument| {
         let (layout, mut values) = run(&[RESULT_AT_0X10], memory, arguments);
         values.copy(&layout);
         values.step(&layout, argument);
-        values.passes_result()
+        values.passes_result(Some(24))
     };
     assert!(copied(&ARGUMENTS, ARGUMENT_AT_0X30));
     assert!(copied(&ARGUMENTS, ARGUMENT_AT_0X10));
@@ -202,9 +271,27 @@ fn a_slot_with_two_addresses_says_nothing()
 {
     // `x8` is stored, and later the address of something else in the same slot.
     let before = [0xf900_07e8, 0x9100_c3e9, 0xf900_07e9, RESULT_AT_0X10]; // str x8; add x9, sp, #0x30; str x9
-    let after = [0xf940_07e9, 0x3dc0_07e0, 0x3d80_0120];
-    let memory = Convention::Memory(24);
-    assert!(!run(&before, memory, &after).1.is_returned(memory));
+    let after = [0xf940_07e9, 0x3dc0_07e0, 0x3d80_0120, 0xf940_13e5, 0xf900_0925];
+    let memory = Convention::Memory(Some(24));
+    assert!(!run(&before, memory, &after).1.is_returned(Some(24), memory));
+}
+
+/// `mem::swap` of two references, or a method that changes one in a struct.
+#[test]
+fn an_address_that_a_call_can_change_is_not_trusted()
+{
+    const STORE_ADDRESS: [u32; 2] = [
+        0x9100_43e9, // add x9, sp, #0x10
+        0xf900_1fe9, // str x9, [sp, #0x38]
+    ];
+    const LOAD_ADDRESS: u32 = 0xf940_1fe8; // ldr x8, [sp, #0x38]
+    let memory = Convention::Memory(Some(24));
+    let with = |give: &[u32]| [&STORE_ADDRESS[..], give, &[LOAD_ADDRESS]].concat();
+    assert!(passes(&with(&[]), memory, &[ARGUMENT_AT_0X10]));
+    // `add x0, sp, #0x38` and a call before the address is used.
+    assert!(!passes(&with(&[0x9100_e3e0, BL]), memory, &[ARGUMENT_AT_0X10]));
+    // Of something before it, which can have it in it.
+    assert!(!passes(&with(&[0x9100_c3e0, BL]), memory, &[ARGUMENT_AT_0X10]));
 }
 
 #[test]
@@ -214,9 +301,9 @@ fn the_size_or_the_use_of_x8_tells_how_a_function_returns()
     let leaves = Layout::new(START, [&PROLOGUE[..], &[0x5280_0008, 0xf900_07e8, RET]].concat()); // mov w8, #0
     for (size, used, left) in [
         (Some(8), Convention::Registers, Convention::Registers),
-        (Some(16), Convention::Memory(16), Convention::Registers),
-        (Some(17), Convention::Memory(17), Convention::Memory(17)),
-        (None, Convention::Memory(9), Convention::Registers),
+        (Some(16), Convention::Memory(Some(16)), Convention::Registers),
+        (Some(17), Convention::Memory(Some(17)), Convention::Memory(Some(17))),
+        (None, Convention::Memory(None), Convention::Registers),
     ] {
         assert_eq!((uses.convention(size), leaves.convention(size)), (used, left), "{size:?}");
     }

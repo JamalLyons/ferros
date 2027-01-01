@@ -365,6 +365,9 @@ pub struct DebugSections
     /// information, besides libraries: `dwarf` without any then lost it on the way. `false`
     /// when the format does not know.
     pub own_code: bool,
+    /// Whether the compilers for this format note in `dwarf` which units they optimized, so that
+    /// one without the note was not. `false` when a missing note says nothing.
+    pub marks_optimized: bool,
     /// The names the linker recorded for the same code, for functions `dwarf` names without
     /// their path. `None` when the format has none to offer.
     pub linker_names: Option<Arc<dyn LinkerNames>>,
@@ -379,6 +382,7 @@ impl std::fmt::Debug for DebugSections
             .field("debug_frame", &self.debug_frame.is_some())
             .field("incomplete", &self.incomplete)
             .field("own_code", &self.own_code)
+            .field("marks_optimized", &self.marks_optimized)
             .field("linker_names", &self.linker_names.is_some())
             .finish()
     }

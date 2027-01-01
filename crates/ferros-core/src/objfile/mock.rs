@@ -577,6 +577,7 @@ impl MockObjectFile
                 debug_frame,
                 incomplete: None,
                 own_code: false,
+                marks_optimized: false,
                 linker_names: None,
             })
         } else {

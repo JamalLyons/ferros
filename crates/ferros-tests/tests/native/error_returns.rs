@@ -8,7 +8,7 @@ use std::time::Duration;
 use ferros_controller::{Controller, ControllerOptions, ResumeMode, RunOutcome, Target};
 use ferros_core::{
     BreakpointLocation, ErrorCatchMode, ErrorChain, HitCondition, LaunchSpec, LogMessage, MAX_ERROR_CHAIN_FRAMES,
-    MAX_ERROR_HITS, Path, Session, StopEvent, WatchAccess,
+    MAX_ERROR_HITS, MAX_ERROR_LOCALS, Path, Session, StopEvent, WatchAccess,
 };
 use ferros_protocol::agent::AgentViewOptions;
 use ferros_protocol::{FailureReport, Stop, TestOutcome};
@@ -723,7 +723,42 @@ fn a_long_chain_keeps_its_last_frames_and_its_first_variables()
         assert_eq!(entry.frames[0].omitted_before, chain.omitted);
         assert!(entry.frames[1..].iter().all(|frame| frame.omitted_before == 0));
         assert_eq!((entry.locals.len(), report.omitted.chain_locals), (0, chain.locals.len()));
+        report.truncate();
         assert!(report.truncated);
+    });
+}
+
+/// Issue #1532: what is not recorded is counted.
+#[test]
+fn a_function_with_many_variables_says_how_many_are_missing()
+{
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let d = record(t, &program, "crowded");
+        let [chain] = d.error_chains() else {
+            panic!("{:#?}", d.error_chains());
+        };
+        // `n` and 40 more, in the order in which they are declared.
+        assert_eq!(
+            (chain.locals.len(), chain.omitted_locals),
+            (MAX_ERROR_LOCALS, 41 - MAX_ERROR_LOCALS)
+        );
+        assert_eq!(chain.locals[0].name, "n");
+        let crowded = chain.clone();
+        let mut report = FailureReport::new("crowded", TestOutcome::ReturnedErr);
+        report.set_error_chain(chain, &AgentViewOptions::default());
+        assert_eq!(report.omitted.chain_locals, chain.omitted_locals);
+        report.truncate();
+        let shown = report.error_chain[0].locals.len();
+        assert_eq!(shown + report.omitted.chain_locals, 41);
+        assert!(report.truncated);
+
+        // Another chain takes its place, with nothing missing.
+        let d = record(t, &program, "steps");
+        report = FailureReport::new("steps", TestOutcome::ReturnedErr);
+        report.set_error_chain(&crowded, &AgentViewOptions::default());
+        report.set_error_chain(&d.error_chains()[0], &AgentViewOptions::default());
+        assert!(report.omitted.is_empty());
     });
 }
 

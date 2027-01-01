@@ -7,12 +7,35 @@
 //! are together a token of the vocabulary. So where two bytes together are a token, they cannot
 //! both be left as tokens of their own. It remains to count the most tokens that allows.
 //!
-//! The pairs in [`joins`] are facts about the vocabulary. `ferros-tests`
-//! (`tests/portable/failure_report.rs`) compares the bound with the tokenizer for every three
-//! ASCII characters and for random text.
+//! # What it rests on
+//!
+//! The tokenizer first splits a text into pieces by a pattern, then encodes each alone. So the
+//! bound needs two facts for each pair in [`joins`]: that the two are a token, and that no piece
+//! ends between them. The pattern asks for Unicode classes, and this crate has no tables of them.
+//! So every byte of a character that is not ASCII counts as a token, and where such a character
+//! could decide how the text is split, nothing is said about its neighbours:
+//!
+//! - Digits (`\p{N}{1,3}`): all numerals of Unicode are grouped in threes from the first one on.
+//!   Every group of ASCII digits is a token. After a character that is not ASCII, and may be a
+//!   numeral, it is not known where a group starts, so each digit counts.
+//! - A word is `\p{L}` and `\p{M}`, with one sign or space before it. So a space goes with a letter
+//!   or sign after it, a sign with the word after it when a word or number ends before it, and
+//!   nothing splits two lower-case letters but the next point.
+//! - After a word, `'s`, `'t`, `'re`, `'ve`, `'m`, `'ll` and `'d` end a piece, in any case, `\u{17f}`
+//!   for `s` included. So nothing is said about two letters behind an apostrophe.
+//! - Signs (`[^\s\p{L}\p{N}]+`) stay together, and take line breaks and `/` after them along. Two
+//!   signs are then not split, unless the first is a `/` after a line break. **A JSON line has no
+//!   line breaks**, and the bound is for such a line only: `"!\r/\""` has one token more.
+//! - White space of Unicode ends a piece before the last space of a run, which goes with what comes
+//!   after it.
+//!
+//! `ferros-tests` (`tests/portable/failure_report.rs`) compares the bound with the tokenizer for
+//! every three ASCII characters, for every character of Unicode between ASCII ones, and for random
+//! text.
 
-/// The most `o200k_base` tokens that `text` can have. English prose and Rust output have less than
-/// half as many.
+/// The most `o200k_base` tokens that `text` can have, if it is a line: with a line break (`\r` or
+/// `\n`) in it, it can have more. JSON has none, as they are escaped. English prose and Rust
+/// output have less than half as many.
 #[must_use]
 pub fn estimated_tokens(text: &str) -> usize
 {
@@ -21,11 +44,16 @@ pub fn estimated_tokens(text: &str) -> usize
     // than one byte.
     let (mut best, mut before, mut joined) = (0_usize, 0_usize, 0_usize);
     let mut digits = 0_usize;
+    // Whether a group of digits starts with the first of them.
+    let mut is_group_known = true;
     for (index, byte) in bytes.iter().enumerate() {
         if byte.is_ascii_digit() {
+            if digits == 0 {
+                is_group_known = index.checked_sub(1).and_then(|last| bytes.get(last)).is_none_or(u8::is_ascii);
+            }
             // Digits are split into groups of three, and every group is a token.
             before = best;
-            best += usize::from(digits.is_multiple_of(3));
+            best += usize::from(!is_group_known || digits.is_multiple_of(3));
             joined = best;
             digits += 1;
             continue;
@@ -108,6 +136,8 @@ mod tests
             ("qqq", 3),
             ("123", 1),
             ("1234", 2),
+            ("\u{7c0}34", 4),
+            ("1\u{7c0}34a567", 7),
             (" a", 1),
             ("\u{e9}", 2),
             ("\u{1f980}", 4),

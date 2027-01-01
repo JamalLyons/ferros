@@ -270,8 +270,28 @@ fn the_output_is_its_last_bytes_and_whole_characters()
         report.set_output(output.as_bytes());
         assert_eq!(report.output_tail, tail);
         let is_cut = output.len() > tail.len();
-        assert_eq!((report.omitted.output, report.truncated), (is_cut, is_cut));
+        assert_eq!(report.omitted.output, is_cut);
+        assert!(truncated(report).truncated || !is_cut);
     }
+}
+
+/// The last one counts, and what another part says stays.
+#[test]
+fn a_new_output_takes_the_place_of_the_old_one()
+{
+    let mut report = failed();
+    report.set_output(&[b'a'; 9000]);
+    assert!(report.omitted.output);
+    report.set_output(b"short");
+    assert!(report.omitted.is_empty());
+    assert!(!truncated(report.clone()).truncated);
+    // As after a recording that ended early.
+    report.truncated = true;
+    report.omitted.threads = 2;
+    report.set_output(&[b'a'; 9000]);
+    report.set_output(b"short");
+    assert!(report.truncated && !report.omitted.output);
+    assert_eq!(report.omitted.threads, 2);
 }
 
 /// Bytes that are not UTF-8 are replaced, which makes them longer. The limit holds for the result.
@@ -285,7 +305,7 @@ fn output_that_is_not_utf8_is_marked_and_stays_within_the_limit()
     report.set_output(&[0xff; MAX_OUTPUT_TAIL_BYTES]);
     assert_eq!(report.output_tail.len(), MAX_OUTPUT_TAIL_BYTES / 3 * 3);
     assert!(report.output_tail.chars().all(|letter| letter == '\u{fffd}'));
-    assert!(report.truncated, "1,365 of 4,096");
+    assert!(report.omitted.output, "1,365 of 4,096");
     // The rest of a character before the window is no invalid byte.
     let mut output = "\u{1f980}".repeat(2000).into_bytes();
     output.extend(b"ab");
@@ -571,6 +591,225 @@ fn a_long_text_loses_its_middle_and_says_so()
     assert!(estimated_tokens(&report.to_line()) < MAX_REPORT_TOKENS);
 }
 
+/// The one mark in `text` that says how many bytes of `original` are missing there, or `None` when
+/// it does not say. Everything else of `text` is from `original`.
+#[track_caller]
+fn missing(text: &str, original: &str) -> Option<usize>
+{
+    let fits = |start: &str, mark: &str| {
+        let end = text.strip_prefix(start)?.strip_prefix(mark)?;
+        (original.starts_with(start) && original.ends_with(end)).then(|| original.len() - start.len() - end.len())
+    };
+    for (at, _) in text.match_indices(" [") {
+        let start = &text[..at];
+        if fits(start, " [some bytes cut] ").is_some() {
+            return None;
+        }
+        let digits: String = text[at + 2..].chars().take_while(char::is_ascii_digit).collect();
+        let Some(gone) = fits(start, &format!(" [{digits} bytes cut] ")) else {
+            continue;
+        };
+        if digits.parse() == Ok(gone) {
+            return Some(gone);
+        }
+    }
+    panic!("no true mark in {text:?}");
+}
+
+/// A text that is cut to one limit and then to a smaller one says what is missing of the whole.
+#[test]
+fn a_text_that_is_cut_twice_has_the_true_number()
+{
+    let long = "a word and ".repeat(1100);
+    let name = "module::".repeat(900);
+    let mut report = failed();
+    report.error_chain = vec![ErrorPropagation::new(&error(&long), (0..8).map(place).collect())];
+    for frame in &mut report.error_chain[0].frames {
+        (frame.function, frame.at) = (Some(name.clone()), Some(name.clone()));
+    }
+    report.stop = Some(Box::new(AgentStop {
+        detail: Some(long.clone()),
+        source_line: Some(long.clone()),
+        locals: Some(
+            (0..24)
+                .map(|index| AgentValue {
+                    value: long.clone(),
+                    ..local(format!("v{index}"))
+                })
+                .collect(),
+        ),
+        ..agent_stop()
+    }));
+    report.notices = vec![Notice::new(NoticeCode::SourceStale, long.clone()); 8];
+    let report = truncated(report);
+    let stop = report.stop.as_deref().unwrap();
+    let frames = report.error_chain.iter().flat_map(|entry| &entry.frames);
+    let names: Vec<_> = frames
+        .flat_map(|frame| [frame.function.as_ref().unwrap(), frame.at.as_ref().unwrap()])
+        .collect();
+    assert!(names.len() >= 4);
+    for text in names {
+        assert!(missing(text, &name).unwrap() > 7000, "{text}");
+    }
+    let notices = report.notices.iter().map(|notice| &notice.message);
+    let texts = notices.chain([
+        stop.detail.as_ref().unwrap(),
+        stop.source_line.as_ref().unwrap(),
+        &report.error_chain[0].error,
+    ]);
+    for text in texts {
+        assert!(missing(text, &long).unwrap() > 11_000, "{text}");
+    }
+}
+
+#[test]
+fn a_variable_that_is_cut_twice_has_the_true_number()
+{
+    let long = "some words ".repeat(1091);
+    let mut report = failed();
+    let mut stop = agent_stop();
+    stop.locals = Some(vec![
+        AgentValue {
+            value: long.clone(),
+            ..local("x")
+        };
+        20
+    ]);
+    report.stop = Some(Box::new(stop));
+    let report = truncated(report);
+    let locals = report.stop.as_deref().unwrap().locals.as_ref().unwrap();
+    assert!(!locals.is_empty());
+    for local in locals {
+        assert!(local.value.len() < 100, "cut to the second limit: {}", local.value);
+        assert!(missing(&local.value, &long).unwrap() > 11_900, "{}", local.value);
+    }
+}
+
+/// A program can write what looks like a mark. Wherever it is, the number is true or there is none,
+/// and no half of it is left that reads as another number.
+#[test]
+fn a_text_with_a_mark_of_its_own_claims_no_wrong_number()
+{
+    let own = "[1234567 bytes cut]";
+    let mut counted = 0;
+    for before in 0..320 {
+        let original = format!("{}{own}{}", "ab ".repeat(before), "cd ".repeat(320 - before));
+        let report = truncated(FailureReport::new(original.clone(), TestOutcome::Panicked));
+        let number = missing(&report.test, &original);
+        counted += usize::from(number.is_some());
+        // It is whole there, or gone and not counted.
+        assert_eq!(report.test.contains(own), number.is_some(), "{}", report.test);
+        let rest = report.test.replace(own, "").replace("[some bytes cut]", "");
+        let marks = rest.matches("bytes cut]").count();
+        assert_eq!(marks, usize::from(number.is_some()), "{}", report.test);
+    }
+    assert!((40..300).contains(&counted), "{counted}");
+    // Not a mark, so it counts as any text.
+    for text in ["[ bytes cut]", "[5 bytes cut", "[5bytes cut]", "[x5 bytes cut]", "["] {
+        let original = format!("{}{text}{}", "ab ".repeat(160), "cd ".repeat(160));
+        let report = truncated(FailureReport::new(original.clone(), TestOutcome::Panicked));
+        assert!(missing(&report.test, &original).is_some(), "{}", report.test);
+    }
+}
+
+/// Read from JSON, the whole text is gone. What is cut out again has an unknown number.
+#[test]
+fn a_report_that_was_read_and_is_cut_again_claims_no_wrong_number()
+{
+    let long = "some words ".repeat(1091);
+    let row = |name: String| AgentValue {
+        value: long.clone(),
+        ..local(name)
+    };
+    let mut report = failed();
+    report.stop = Some(Box::new(AgentStop {
+        locals: Some(vec![row("first".into())]),
+        ..agent_stop()
+    }));
+    let mut report: FailureReport = serde_json::from_str(&report.to_line()).unwrap();
+    let locals = stop_of(&mut report).locals.as_mut().unwrap();
+    assert!(missing(&locals[0].value, &long).is_some());
+    locals.extend((0..20).map(|index| row(format!("v{index}"))));
+    let report = truncated(report);
+    let locals = report.stop.as_deref().unwrap().locals.as_ref().unwrap();
+    assert!(locals[0].value.len() < 100, "{}", locals[0].value);
+    assert_eq!(missing(&locals[0].value, &long), None, "{}", locals[0].value);
+    assert!(missing(&locals[1].value, &long).is_some(), "this one was whole");
+}
+
+/// As keys of an object, of two equal ones a reader would see one.
+#[test]
+fn paths_that_a_cut_makes_equal_are_counted()
+{
+    let path = |middle: &str| format!("{}{middle}{}", "a.".repeat(1000), ".b".repeat(1000));
+    let change = |path: String| AgentDeltaChange {
+        path,
+        old: "1".into(),
+        new: "2".into(),
+        h: None,
+    };
+    let paths = ["x", "y", "z"].map(path);
+    let mut report = failed();
+    report.stop = Some(Box::new(AgentStop {
+        operands: Some(AgentOperands(
+            paths.iter().map(|path| (path.clone(), path[1998..2003].to_owned())).collect(),
+        )),
+        changed: Some(AgentDeltaChanges(paths.iter().cloned().map(change).collect())),
+        ..agent_stop()
+    }));
+    stop_of(&mut report)
+        .operands
+        .as_mut()
+        .unwrap()
+        .0
+        .push(("short".into(), "1".into()));
+    let report = truncated(report);
+    let stop = report.stop.as_deref().unwrap();
+    let operands = &stop.operands.as_ref().unwrap().0;
+    let values: Vec<&str> = operands.iter().map(|(_, value)| value.as_str()).collect();
+    assert_eq!(values, [&paths[0][1998..2003], "1"]);
+    assert_eq!(missing(&operands[0].0, &paths[0]), missing(&operands[0].0, &paths[1]));
+    assert_eq!(stop.changed.as_ref().unwrap().0.len(), 1);
+    assert_eq!(report.omitted.stop_values, 4);
+
+    // The same path twice is the program's line, and no cut made it so.
+    let mut report = failed();
+    report.stop = Some(Box::new(AgentStop {
+        operands: Some(AgentOperands(vec![("a".into(), "1".into()); 2])),
+        detail: Some(path("x")),
+        ..agent_stop()
+    }));
+    let report = truncated(report);
+    assert_eq!(report.stop.as_deref().unwrap().operands.as_ref().unwrap().0.len(), 2);
+}
+
+#[test]
+fn a_long_function_or_path_of_a_frame_is_cut()
+{
+    let long = "module::".repeat(900);
+    let frame = || AgentFrame {
+        index: 0,
+        function: Some(long.clone()),
+        at: Some(long.clone()),
+    };
+    let mut report = failed();
+    let mut thread = BlockedThread::new(1, None);
+    thread.frames = Some(vec![frame()]);
+    report.threads = vec![thread];
+    report.stop = Some(Box::new(AgentStop {
+        frames: Some(vec![frame()]),
+        ..agent_stop()
+    }));
+    let report = truncated(report);
+    let of_stop = report.stop.as_deref().unwrap().frames.as_ref().unwrap();
+    let of_thread = report.threads[0].frames.as_ref().unwrap();
+    for frame in [&of_stop[0], &of_thread[0]] {
+        for text in [&frame.function, &frame.at] {
+            assert!(missing(text.as_ref().unwrap(), &long).is_some());
+        }
+    }
+}
+
 #[test]
 fn a_cut_never_splits_a_character()
 {
@@ -632,9 +871,13 @@ fn a_crowded_report_loses_output_then_variables_then_callers()
     assert_eq!((&stop.same, &stop.locals, &stop.operands), (&None, &None, &None));
     assert_eq!(report.omitted.stop_values, 24 + 24 + 10);
     assert_eq!((report.error_chain[0].locals.len(), report.omitted.chain_locals), (0, 16));
-    let first = report.threads.first().unwrap();
-    assert!(first.frames.as_ref().unwrap().len() >= 3);
+    // Sixteen threads are too many, also with nothing but their innermost frame.
+    assert!(report.threads.len() >= 3);
     assert_eq!(report.threads.len() + report.omitted.threads, 16);
+    for thread in &report.threads {
+        let frames = thread.frames.as_ref().unwrap();
+        assert_eq!((frames.len(), frames[0].index), (1, 0));
+    }
     assert_eq!(stop.frames.as_ref().unwrap().len(), 12, "before those of the stop");
     assert_eq!(shown(&report)[0].len(), 8);
     assert_eq!(report.error_chain[0].error, "the error");

@@ -107,9 +107,11 @@ pub struct FailureReport
     /// Where the program stopped, for a panic or a crash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<Box<AgentStop>>,
-    /// The way of the last error that was passed up with `?`, from where it is from outwards
-    /// ([`set_error_chain`](Self::set_error_chain)). Empty also when an error was returned
-    /// without a `?`.
+    /// The way of the last error that was passed up with `?`, outwards from the first place that is
+    /// proven to have passed on the same one ([`set_error_chain`](Self::set_error_chain)). That need
+    /// not be where the error is from: in optimized code every `?` is a chain of its own, and a
+    /// `match` starts a new one ([`ErrorChain`]). Empty also when an error was returned without a
+    /// `?`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub error_chain: Vec<ErrorPropagation>,
     /// The program's threads, when it was stopped while it hung.
@@ -129,7 +131,11 @@ pub struct FailureReport
     #[serde(default, skip_serializing_if = "Omitted::is_empty")]
     pub omitted: Omitted,
     /// Something is missing or was shortened: here (`omitted`, `omitted_before`, or a text with
-    /// `[<n> bytes cut]`), or already when it was recorded (a notice says so).
+    /// `[<n> bytes cut]`), or already when it was recorded (a notice says so). [`truncate`] and
+    /// [`to_line`] set it.
+    ///
+    /// [`truncate`]: Self::truncate
+    /// [`to_line`]: Self::to_line
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
 }
@@ -144,7 +150,8 @@ pub struct Omitted
     /// The start of the output is missing from `output_tail`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub output: bool,
-    /// Variables left out of `locals` in `error_chain`.
+    /// Variables left out of `locals` in `error_chain`, those that were not recorded included
+    /// ([`ErrorChain::omitted_locals`]).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub chain_locals: usize,
     /// Entries left out of `threads`.
@@ -189,8 +196,8 @@ fn is_zero(count: &usize) -> bool
     *count == 0
 }
 
-/// An error on its way up (`error_chain[]`): one value and the functions that passed it on. Where
-/// a `?` converted the error, the next entry has what it became.
+/// An error on its way up (`error_chain[]`): one value and the functions that passed it on, as far
+/// as that is proven. Where a `?` converted the error, the next entry has what it became.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ErrorPropagation
@@ -202,8 +209,9 @@ pub struct ErrorPropagation
     pub type_name: Option<String>,
     /// The functions that passed it on, the first one first.
     pub frames: Vec<ErrorFrame>,
-    /// The variables of the function the error is from. On the first entry only, and only when
-    /// its first frame is that function.
+    /// The variables of the function in the first frame of the chain, at its `?`. That is where the
+    /// error is from only as far as that is proven. On the first entry only, and absent when the
+    /// function the recording began in is not shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locals: Vec<AgentValue>,
 }
@@ -230,7 +238,7 @@ impl ErrorPropagation
 pub struct ErrorFrame
 {
     /// How many functions between the frame before this one and this one are left out. On the
-    /// first frame of the chain: how many came before it, so the error is not from there.
+    /// first frame of the chain: how many came before it, so the error is from further in.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub omitted_before: usize,
     /// The function's name, when known.
@@ -330,9 +338,12 @@ impl FailureReport
     /// The engine keeps the last frames of a long chain. Then the first frame here says how many
     /// came before it, and the variables, which are of the function the chain started in, are left
     /// out, because that function is not shown.
+    ///
+    /// Takes the place of a chain that was set before, with its count in `omitted`.
     pub fn set_error_chain(&mut self, chain: &ErrorChain, options: &AgentViewOptions)
     {
         self.error_chain.clear();
+        self.omitted.chain_locals = chain.omitted_locals;
         let mut last: Option<&FormattedValue> = None;
         for frame in &chain.frames {
             let place = ErrorFrame::new(
@@ -356,8 +367,7 @@ impl FailureReport
             if let Some(frame) = first.frames.first_mut() {
                 frame.omitted_before = chain.omitted;
             }
-            self.omitted.chain_locals = chain.locals.len();
-            self.truncated = true;
+            self.omitted.chain_locals += chain.locals.len();
             return;
         }
         let types: Vec<&str> = chain
@@ -381,12 +391,14 @@ impl FailureReport
     }
 
     /// Set `output_tail` to the end of `output`: at most [`MAX_OUTPUT_TAIL_BYTES`] of text. A
-    /// character is never split, and bytes that are not UTF-8 become U+FFFD.
+    /// character is never split, and bytes that are not UTF-8 become U+FFFD. Takes the place of an
+    /// output that was set before.
     pub fn set_output(&mut self, output: &[u8])
     {
         // Decode a little more than is kept: the first bytes can be the rest of a character.
         let start = output.len().saturating_sub(MAX_OUTPUT_TAIL_BYTES + 3);
         self.output_tail = String::from_utf8_lossy(output.get(start..).unwrap_or_default()).into_owned();
+        self.omitted.output = start > 0;
         self.cap_output();
     }
 

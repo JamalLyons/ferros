@@ -55,6 +55,9 @@ const HOSTILE: &[&str] = &[
     "1a!2b@3c#",
     " \t\n\r",
     "a",
+    // Numerals, of which only some are ASCII.
+    "1\u{7c0}23",
+    "4\u{b2}5\u{2167}",
 ];
 
 /// Letters that the rules of the token bound treat differently.
@@ -66,7 +69,30 @@ const ALPHABETS: &[&str] = &[
     "\u{e9}\u{4e2d}\u{1f980}\u{301}a b_\u{2028}",
     "'sl rexd",
     "ABCDEFGHIabc",
-    "\n\r\t /a.-",
+    "\n\t /a.-",
+    "0123\u{7c0}\u{661}\u{b2}\u{2167}\u{1d7d8}a ",
+    "ab'\u{17f}\u{212a}stlS ",
+    "a \u{a0}\u{85}\u{2003}.1",
+];
+
+/// What to put around a character that could decide how a text is split.
+const MORE_AROUND: &[[&str; 2]] = &[
+    ["", "1"],
+    ["", "1234"],
+    ["12", "345"],
+    ["123", "4567"],
+    ["a", "12a34"],
+    [" ", " 12"],
+    ["a", "b"],
+    ["a'", "ab"],
+    ["ab'", " ab"],
+    ["'", "ll"],
+    [" ", " a"],
+    ["  ", "a  b"],
+    ["::", "::"],
+    ["a_", "_b"],
+    ["\"", "\",\""],
+    ["/", "/a"],
 ];
 
 const HIDDEN: HiddenFrames = HiddenFrames {
@@ -375,6 +401,56 @@ fn generated_reports_are_within_the_limit()
     assert!((30..140).contains(&cut), "{cut} of 150 were cut: some fit and some do not");
 }
 
+/// Each text of a report, one at a time: a long one is cut and says so, and nothing else goes.
+#[test]
+fn every_text_has_a_limit_of_its_own()
+{
+    const LONG: &str = "module::";
+    let mut random = Random(0x5bd1_e995_9d4c_3b2f);
+    let mut report = filled(&mut random, TestOutcome::Unrecognized("x".to_owned()), "ab", 3, 1);
+    report.output_tail = "x".to_owned();
+    report.omitted = ferros_protocol::failure_report::Omitted::default();
+    report.truncate();
+    assert!(!report.truncated || report.error_chain[0].frames[0].omitted_before > 0);
+    let whole = serde_json::to_value(&report).expect("JSON");
+    let mut places = Vec::new();
+    texts(&whole, "", &mut places);
+    assert!(places.len() > 50, "{places:?}");
+    for place in places {
+        let mut value = whole.clone();
+        *value.pointer_mut(&place).expect("a text") = LONG.repeat(2000).into();
+        let mut report: FailureReport = serde_json::from_value(value).expect("a report");
+        report.truncate();
+        let cut = serde_json::to_value(&report).expect("JSON");
+        let text = cut.pointer(&place).and_then(serde_json::Value::as_str).unwrap_or_default();
+        assert!(text.contains(" bytes cut] ") && text.len() < 500, "{place}: {text}");
+        assert!(report.truncated, "{place}");
+    }
+}
+
+/// The place of each text in `value`, but those with values of their own or another limit.
+fn texts(value: &serde_json::Value, at: &str, found: &mut Vec<String>)
+{
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (name, value) in fields {
+                // Addresses, and a change as `old->new`, are no free text.
+                let is_fixed = ["kind", "output_tail", "address", "pc", "fault_address"].contains(&name.as_str());
+                if !is_fixed {
+                    texts(value, &format!("{at}/{name}"), found);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                texts(item, &format!("{at}/{index}"), found);
+            }
+        }
+        serde_json::Value::String(_) => found.push(at.to_owned()),
+        _ => {}
+    }
+}
+
 /// What the reports of ordinary failures cost. Exact, as the values never change: a new number
 /// here is a change of every report, to be made on purpose.
 #[test]
@@ -442,6 +518,277 @@ fn ordinary_reports_keep_their_size()
         count
     });
     assert_eq!(sizes, [36, 166, 332]);
+}
+
+// ---- Reports as they are ----
+
+fn place(function: &str, at: &str) -> ErrorFrame
+{
+    ErrorFrame::new(Some(function.to_owned()), Some(at.to_owned()))
+}
+
+fn own_frame(index: usize, function: &str, at: &str) -> AgentFrame
+{
+    AgentFrame {
+        index,
+        function: Some(function.to_owned()),
+        at: Some(at.to_owned()),
+    }
+}
+
+fn variable(name: &str, type_name: &str, value: &str) -> AgentValue
+{
+    AgentValue {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        type_name: Some(type_name.to_owned()),
+        h: None,
+        address: None,
+        scope: None,
+    }
+}
+
+/// At least 4 KiB of `lines`, each with its number.
+fn output(line: impl Fn(usize) -> String) -> String
+{
+    let mut output = String::new();
+    for number in 0.. {
+        if output.len() > 5000 {
+            break;
+        }
+        output.push_str(&line(number));
+        output.push('\n');
+    }
+    output
+}
+
+fn log(number: usize) -> String
+{
+    format!(
+        "2027-01-01T12:00:{:02}.{:06}Z DEBUG queue::worker: polled shard={} pending={} waited={}us",
+        number % 60,
+        number * 7919 % 1_000_000,
+        number % 8,
+        number * 31 % 977,
+        number * 53 % 5003
+    )
+}
+
+/// Eight threads that wait for each other, and the tasks they run.
+fn hung(log_lines: bool) -> FailureReport
+{
+    let mut report = FailureReport::new("queue::tests::drains_all_shards", TestOutcome::TimedOut);
+    report.duration_ms = Some(30_004);
+    for id in 0..8 {
+        let mut thread = BlockedThread::new(4_242_117 + id, Some(format!("worker-{id}")));
+        thread.frames = Some(vec![
+            own_frame(6, "my_crate::queue::Shard::lock", "src/queue.rs:61"),
+            own_frame(7, "my_crate::queue::Queue::pop", "src/queue.rs:104"),
+            own_frame(8, "my_crate::worker::Worker::next_job", "src/worker.rs:48"),
+            own_frame(9, "my_crate::worker::Worker::run", "src/worker.rs:88"),
+            own_frame(12, "my_crate::worker::spawn::{closure#0}", "src/worker.rs:31"),
+        ]);
+        thread.bt_hidden = Some(HiddenFrames {
+            std: 14,
+            ..HiddenFrames::default()
+        });
+        report.threads.push(thread);
+    }
+    let group = |index: u64| AsyncTaskGroup {
+        ids: vec![index + 3, index + 11],
+        state: AsyncTaskState::Idle,
+        function: Some(format!("my_crate::server::handle_{index}")),
+        at: Some(format!("src/server.rs:{}", 40 + index)),
+        root: Some("my_crate::server::serve".to_owned()),
+    };
+    report.task_chains = Some(AsyncTaskChains {
+        runtime: Some("tokio".to_owned()),
+        groups: (0..6).map(group).collect(),
+        diagnostic: None,
+        stop: Some(3),
+    });
+    if log_lines {
+        report.set_output(output(log).as_bytes());
+    } else {
+        report.set_output(b"running 1 test\n");
+    }
+    report
+}
+
+fn panicked() -> FailureReport
+{
+    let mut report = FailureReport::new("storage::tests::commit_writes_all_pages", TestOutcome::Panicked);
+    report.exit_code = Some(101);
+    report.duration_ms = Some(412);
+    let mut stop = Stop::new(StopReason::Panic);
+    stop.detail = Some("assertion `left == right` failed: page was not written\n  left: 8192\n right: 4096".to_owned());
+    stop.source_line = Some("assert_eq!(written, page.len(), \"page was not written\");".to_owned());
+    let mut stop = *stop.into_agent_view(&AgentViewOptions::default()).agent.expect("a record");
+    stop.function = Some("storage::Storage::commit".to_owned());
+    stop.at = Some("src/storage.rs:184".to_owned());
+    stop.operands = Some(AgentOperands(vec![
+        ("written".to_owned(), "8192".to_owned()),
+        ("page".to_owned(), "Page { id: 7, dirty: true }".to_owned()),
+    ]));
+    stop.locals = Some(vec![
+        variable("written", "usize", "8192"),
+        variable("page", "&Page", "Page { id: 7, dirty: true }"),
+        variable("self", "&mut Storage", "Storage { pages: [..], limit: 4096 }"),
+        variable("retries", "u32", "3"),
+    ]);
+    stop.frames = Some(vec![
+        own_frame(5, "storage::Storage::commit", "src/storage.rs:184"),
+        own_frame(6, "storage::tests::write_pages", "src/storage.rs:402"),
+        own_frame(7, "storage::tests::commit_writes_all_pages", "src/storage.rs:431"),
+    ]);
+    stop.bt_hidden = Some(HiddenFrames {
+        std: 21,
+        ..HiddenFrames::default()
+    });
+    report.stop = Some(Box::new(stop));
+    let backtrace = |number: usize| {
+        format!(
+            "  {number:>2}: core::ops::function::FnOnce::call_once::<{{closure#{number}}}>\n             at \
+             /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:{}:5",
+            250 + number
+        )
+    };
+    report.set_output(output(backtrace).as_bytes());
+    report
+}
+
+fn chained() -> FailureReport
+{
+    let mut report = FailureReport::new("config::tests::loads_the_profile", TestOutcome::ReturnedErr);
+    report.exit_code = Some(101);
+    report.duration_ms = Some(38);
+    let error = |ty: &str, text: &str| ferros_core::FormattedValue::new(Some(ty.to_owned()), text.to_owned());
+    let mut origin = ErrorPropagation::new(
+        &error("core::num::error::ParseIntError", "ParseIntError { kind: InvalidDigit }"),
+        vec![
+            place("my_crate::config::parse_limit", "src/config.rs:31"),
+            place("my_crate::config::parse_entry", "src/config.rs:58"),
+        ],
+    );
+    origin.locals = (0..10)
+        .map(|index| variable(&format!("field_{index}"), "&str", &format!("\"value of field {index}\"")))
+        .collect();
+    let names = [
+        "parse_table",
+        "parse_file",
+        "load",
+        "load_profile",
+        "Profile::open",
+        "loads_the_profile",
+    ];
+    let outer = names.iter().enumerate();
+    let outer = outer.map(|(index, name)| {
+        place(
+            &format!("my_crate::config::{name}"),
+            &format!("src/config.rs:{}", 90 + index * 23),
+        )
+    });
+    let outer = ErrorPropagation::new(
+        &error(
+            "my_crate::config::ConfigError",
+            "BadLimit { line: 14, source: ParseIntError { kind: InvalidDigit } }",
+        ),
+        outer.collect(),
+    );
+    report.error_chain = vec![origin, outer];
+    report.set_output(b"running 1 test\nError: BadLimit { line: 14, source: ParseIntError { kind: InvalidDigit } }\n");
+    report
+}
+
+/// A hang with eight threads fits in real tokens, so no thread is lost: one that is missing can be
+/// the one that holds the lock.
+#[test]
+fn a_hang_keeps_its_threads()
+{
+    let report = hung(false);
+    checked(&report, "hung");
+    let mut cut = report.clone();
+    cut.truncate();
+    assert_eq!((cut.threads.len(), cut.omitted.threads), (8, 0));
+    for (thread, whole) in cut.threads.iter().zip(&report.threads) {
+        let (frames, whole) = (
+            thread.frames.as_ref().expect("frames"),
+            whole.frames.as_ref().expect("frames"),
+        );
+        assert_eq!(frames.first(), whole.first(), "the innermost one");
+    }
+    assert!(cut.task_chains.expect("tasks").groups.len() >= 3);
+
+    // A log takes some of the room, and is cut first.
+    let mut cut = hung(true);
+    cut.truncate();
+    assert!(cut.threads.len() >= 7, "{}", cut.threads.len());
+    assert!(
+        cut.threads
+            .iter()
+            .all(|thread| !thread.frames.as_ref().expect("frames").is_empty())
+    );
+    assert!(cut.output_tail.len() > 300, "{}", cut.output_tail);
+}
+
+/// With `--no-capture`: the table of the pull request.
+#[test]
+fn realistic_reports_lose_little()
+{
+    for (name, report) in [
+        ("panic, 4 KiB backtrace", Box::new(panicked())),
+        ("hang, 8 threads", Box::new(hung(false))),
+        ("hang, 8 threads, 4 KiB log", Box::new(hung(true))),
+        ("error chain, 8 frames, 10 variables", Box::new(chained())),
+    ] {
+        let before = tokens(&serde_json::to_string(&*report).expect("JSON"));
+        let after = checked(&report, name);
+        let mut cut = report.clone();
+        cut.truncate();
+        println!(
+            "{name}: {before} -> {after}, output {} -> {} bytes, {:?}",
+            report.output_tail.len(),
+            cut.output_tail.len(),
+            cut.omitted
+        );
+        // What failed is there as it was.
+        assert_eq!(cut.test, report.test);
+        assert_eq!(
+            cut.stop.as_ref().map(|stop| &stop.detail),
+            report.stop.as_ref().map(|stop| &stop.detail)
+        );
+        assert_eq!(cut.error_chain.len(), report.error_chain.len());
+        assert_eq!(cut.stop, report.stop, "{name}");
+    }
+}
+
+/// Every character that is not ASCII, in every place where the class of a neighbour could change how
+/// ASCII ones are split: numerals, white space, marks, letters whose lower case is ASCII, and all
+/// others.
+#[test]
+fn the_token_bound_holds_beside_every_character()
+{
+    const AROUND: &[[&str; 2]] = &[["1", "34"], ["a'", "bc"], ["a ", "::a_b"]];
+    let parts = 4;
+    std::thread::scope(|scope| {
+        for part in 0..parts {
+            scope.spawn(move || {
+                let mut text = String::new();
+                for letter in ('\u{80}'..=char::MAX).skip(part).step_by(parts) {
+                    // Above are ideographs, tags and what has no character yet.
+                    let more: &[[&str; 2]] = if letter <= '\u{1ffff}' { MORE_AROUND } else { &[] };
+                    for [before, after] in AROUND.iter().chain(more) {
+                        text.clear();
+                        text.push_str(before);
+                        text.push(letter);
+                        text.push_str(after);
+                        let (bound, count) = (estimated_tokens(&text), tokens(&text));
+                        assert!(count <= bound, "{text:?} has {count} tokens, not {bound}");
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// The bound is never below the count: for all three ASCII characters in a row, and for random

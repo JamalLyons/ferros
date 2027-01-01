@@ -389,7 +389,7 @@ A warning that goes with a message instead of failing it is an entry of one list
 | `unverified_compiler` | `launched`, `attached`, `stop`, `locals` | The program or a library has code from a Rust release newer than the last one ferros was verified with, so a standard library value may show as raw fields. |
 | `source_not_found` | `stop` | The build recorded the source file without its directory (Cargo's `trim-paths`), and no file was found for it, so `source_line` is `null`. |
 | `error_capture_capped` | `failure_report` | The recording of errors passed up with `?` ended (at 256, after many errors inside libraries, or at one that could not be read): a later one is not in `error_chain`. |
-| `error_sites_untrapped` | `failure_report` | The program has more places where `?` can pass an error up than ferros watches: an error passed up at one of the others is not seen. |
+| `error_sites_untrapped` | `failure_report` | Ferros does not watch every place where `?` can pass an error up, because there are too many or a trap could not be set: an error passed up at one of the others is not seen. |
 | `error_chain_uncertain` | `failure_report` | The program's own code was built with optimization, or ferros cannot tell, and the error chain is short or empty. The compiler can remove a `?` in such a build, so that does not prove that no error was passed up. It does not say that one was removed: that looks the same as `return Err(..)`. |
 
 `source_stale` compares modification times: the file of the stop's position against the image (program or library) that holds its code, as that image was when ferros read its symbols. Its message names both files. A file saved without a change therefore counts as changed, and an edit made before the image file was last written (a program copied or signed again after the edit) is not seen. A stop without a source position, or in a file recorded under a relative path that no source map leads from, has no `source_line` and no such notice. The terminal UI's Source pane also makes its own check, for the frame selected.
@@ -662,12 +662,12 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 | `duration_ms` | `u64 \| null` | How long the program ran; `null` when not measured. |
 | `attempts` | `u32` | Reserved for repeated runs. |
 | `stop` | agent `stop` | Where the program stopped: the record of `view: agent`, unchanged. |
-| `error_chain` | `object[]` | The last error passed up with `?`, from where it is from outwards: `{ "error": string, "type"?: string, "frames": [{ "omitted_before"?: n, "function"?: string, "at"?: "file:line" }], "locals"?: AgentValue[] }`. Where a `?` converted the error, a new entry starts. `omitted_before` is how many functions are left out before that frame; on the very first frame it means that the error is from further in, and there are no `locals`. |
+| `error_chain` | `object[]` | The last error passed up with `?`, outwards from the first place that is proven to have passed on the same one. That is where the error is from only as far as it is proven: in optimized code each `?` is a chain of its own, so the chain can start at an outer function, and a `match` starts a new one. `{ "error": string, "type"?: string, "frames": [{ "omitted_before"?: n, "function"?: string, "at"?: "file:line" }], "locals"?: AgentValue[] }`. Where a `?` converted the error, a new entry starts. `omitted_before` is how many functions are left out before that frame; on the very first frame it means that the error is from further in, and there are no `locals`. `locals` are the variables of the function in the first frame. |
 | `threads` | `object[]` | `{ "thread_id": u64, "name"?: string, "frames": AgentFrame[] \| null, "bt_hidden"?: object }`: the program's own frames, `null` when the stack could not be read. What a thread waits for, or who holds a lock, is not known and has no field. |
 | `task_chains` | `async_task_chains` | As the answer to `tasks --chains`. |
 | `output_tail` | `string` | The end of the program's output, at most 4 KiB. Absent when there was none or it was not captured. |
 | `notices` | `Notice[]` | [Notices](#notices-1452). |
-| `omitted` | `object` | What was left out to keep the report small: `output` (`true` when the start of the output is missing) and a count for each list: `chain_locals`, `threads`, `thread_frames`, `task_groups`, `tasks`, `stop_frames`, `stop_values`, `notices`. |
+| `omitted` | `object` | What was left out to keep the report small: `output` (`true` when the start of the output is missing) and a count for each list: `chain_locals`, `threads`, `thread_frames`, `task_groups`, `tasks`, `stop_frames`, `stop_values`, `notices`. `chain_locals` counts those that were not recorded too. |
 | `truncated` | `bool` | `true` when anything is missing or shortened, here or already when it was recorded. |
 
 `exit_code` and `duration_ms` are always there. Every other field after them is absent when it is empty, so a passing report is one short line:
@@ -676,14 +676,14 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 {"version":1,"kind":"failure_report","test":"storage::tests::ok_case","outcome":"passed","exit_code":0,"duration_ms":38}
 ```
 
-A value that could not be read is `<unavailable: reason>`, as in a `Variable`. A text that is too long loses its middle, and `[<n> bytes cut]` stands there.
+A value that could not be read is `<unavailable: reason>`, as in a `Variable`. A text that is too long loses its middle, and `[<n> bytes cut]` stands there, with the number of bytes that are missing from the whole text. A reader that cuts a report once more with `FailureReport::truncate` does not know that number any more where the earlier mark goes as well, and `[some bytes cut]` stands there. Two operands or changes whose paths a cut made equal would be one key of their object, so the later one is left out and counted in `stop_values`.
 
 **Size.** `FailureReport::to_line` never writes more than 2,000 tokens (`o200k_base`), whatever the values are. Each list and text has a limit: 8 frames in the error chain (the first one and the last seven), 16 threads, 8 frames of a thread, 12 groups of tasks with 16 ids, 12 frames and 24 entries of each list of variables in `stop`, 16 `locals`, 8 notices. If the report is still too long, things go in this order until it fits:
 
 1. The start of the output, down to about 500 tokens, then the middle of long texts.
 2. The variables of `stop`, then those of the error chain.
-3. Outer frames of threads, groups of tasks and threads, down to three of each.
-4. The rest of the output, then the rest of those.
+3. Outer frames of threads and groups of tasks, down to three each, then the other frames of a thread but the innermost one. Only then whole threads, down to three: the one that is missing can be the one that holds the lock.
+4. The rest of the output, then the rest of the tasks and threads.
 5. The outer frames of `stop`, and the frames of the error chain between the first and the last one.
 6. The middle of every other text, and the notices of `stop`.
 7. Only if that is not enough, the middle of: the notices, then the error at the start of the chain and the `detail` of `stop` (a panic's message), then the test's name. The `outcome` stays.

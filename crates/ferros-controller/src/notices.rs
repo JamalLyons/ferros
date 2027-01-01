@@ -60,8 +60,8 @@ impl Notice
             notices.push(Self::new(
                 NoticeCode::ErrorSitesUntrapped,
                 format!(
-                    "the program has too many places where `?` can pass an error up (not watched: {}): an error passed up \
-                     there is not seen",
+                    "ferros does not watch every place where `?` can pass an error up (not watched: up to {}), because \
+                     there are too many or a trap could not be set: an error passed up there is not seen",
                     status.untrapped
                 ),
             ));
@@ -393,7 +393,7 @@ mod tests
         status.untrapped = 12;
         let [untrapped] = Notice::for_error_catch(&status).try_into().unwrap();
         assert_eq!(untrapped.code, NoticeCode::ErrorSitesUntrapped);
-        assert!(untrapped.message.contains("not watched: 12"), "{untrapped}");
+        assert!(untrapped.message.contains("not watched: up to 12"), "{untrapped}");
     }
 
     /// It is a warning about what cannot be known, in both wordings.

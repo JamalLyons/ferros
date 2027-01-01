@@ -7,7 +7,9 @@
 //!   last ones stay. The frame after the gap says how many are missing.
 //! - Every other list: its first entries ([`Lists`]). [`Omitted`](super::Omitted) has the rest.
 //! - Every text: [`FULL`]. A longer one loses its middle, and `[<n> bytes cut]` stands there: a
-//!   path keeps its file and line, and a function its name.
+//!   path keeps its file and line, and a function its name. One that is cut again is cut from the
+//!   whole text, so the number is that of all that is missing. Where it cannot be known, in a report
+//!   that was cut before it was read from JSON, [`UNCOUNTED`] stands there.
 //!
 //! # The whole
 //!
@@ -17,6 +19,8 @@
 //!
 //! Every choice depends on the report alone, and nothing happens to one that is within the
 //! limits. So the same report gives the same bytes, and doing it twice changes nothing more.
+
+use std::ops::Range;
 
 use ferros_controller::NoticeCode;
 use serde::Serialize;
@@ -124,33 +128,48 @@ const UNKNOWN: usize = usize::MAX;
 /// Signs around an entry, and the name of its list, that can go with it.
 const AROUND_AN_ENTRY: usize = 8;
 
+/// One way to make a report smaller.
+#[derive(Clone, Copy)]
+enum Step
+{
+    /// Drop the start of the output, but keep an end of so many tokens.
+    Output(usize),
+    /// Cut every text to its limit.
+    Texts(Limits),
+    /// Drop something else. What, depends on the lengths of the lists alone. The answer is the
+    /// tokens this may have freed, so that the whole need not be counted after each entry, or
+    /// `None` when there was nothing to drop.
+    Drop(fn(&mut FailureReport) -> Option<usize>),
+}
+
 /// What goes when the report is too long, in this order. Each step is repeated until the report
-/// fits or the step has nothing more to take. It answers with the tokens it may have freed, so that
-/// the whole need not be counted after each entry, or `None` when it took nothing.
-static STEPS: [fn(&mut FailureReport) -> Option<usize>; 17] = [
+/// fits or the step has nothing more to take.
+static STEPS: [Step; 18] = [
     // The start of the output, and the middle of long texts.
-    |report| report.cut_output(OUTPUT_FLOOR),
-    |report| report.shorten(COMPACT).then_some(UNKNOWN),
+    Step::Output(OUTPUT_FLOOR),
+    Step::Texts(COMPACT),
     // Variables, the last ones first: those on the stopped line come first.
-    FailureReport::drop_stop_value,
-    FailureReport::drop_chain_local,
-    // Callers, tasks and threads, but not all.
-    |report| report.drop_thread_frame(FEW),
-    |report| report.drop_task_group(FEW),
-    |report| report.drop_thread(FEW),
+    Step::Drop(FailureReport::drop_stop_value),
+    Step::Drop(FailureReport::drop_chain_local),
+    // Callers and tasks. Every thread keeps its innermost frame before any thread goes: the one
+    // that is missing can be the one that holds the lock.
+    Step::Drop(|report| report.drop_thread_frame(FEW)),
+    Step::Drop(|report| report.drop_task_group(FEW)),
+    Step::Drop(|report| report.drop_thread_frame(1)),
+    Step::Drop(|report| report.drop_thread(FEW)),
     // The rest of the output, then of those.
-    |report| report.cut_output(0),
-    |report| report.drop_thread_frame(1),
-    |report| report.drop_task_group(0),
-    |report| report.drop_thread(0),
-    FailureReport::drop_stop_frame,
+    Step::Output(0),
+    Step::Drop(|report| report.drop_task_group(0)),
+    Step::Drop(|report| report.drop_thread(0)),
+    Step::Drop(FailureReport::drop_stop_frame),
     // The way of the error between its ends, and what is said about the stop.
-    |report| report.thin_error_chain(2).then_some(UNKNOWN),
-    |report| (report.shorten(TINY_DETAILS) | report.drop_stop_notices(0)).then_some(UNKNOWN),
+    Step::Drop(|report| report.thin_error_chain(2).then_some(UNKNOWN)),
+    Step::Drop(|report| report.drop_stop_notices(0).then_some(UNKNOWN)),
+    Step::Texts(TINY_DETAILS),
     // What goes last: notices, the error and the stop's message, the test's name. The outcome stays.
-    |report| report.shorten(TINY_NOTICES).then_some(UNKNOWN),
-    |report| report.shorten(TINY_ORIGIN).then_some(UNKNOWN),
-    |report| report.shorten(TINY_TEST).then_some(UNKNOWN),
+    Step::Texts(TINY_NOTICES),
+    Step::Texts(TINY_ORIGIN),
+    Step::Texts(TINY_TEST),
 ];
 
 impl FailureReport
@@ -158,7 +177,8 @@ impl FailureReport
     /// Cut the report to its limits (see the [module](super)): every list and text to its own,
     /// then the whole to [`MAX_REPORT_TOKENS`].
     ///
-    /// Sets `truncated` and counts in `omitted` if it takes anything, and never clears either.
+    /// Counts in `omitted` what it takes, and sets `truncated` when anything is missing, here or
+    /// before. It never clears either.
     /// What goes first is the output, then long texts, variables, outer frames, tasks and threads.
     /// The notices, then the error at the start of the chain and the stop's message, then the
     /// test's name go last.
@@ -172,12 +192,26 @@ impl FailureReport
         }
         self.cap_output();
         self.cap_lists();
-        let shortened = self.shorten(FULL);
-        self.truncated |= shortened;
+        // The same lists with every text whole. A text that is cut again is cut from there, so its
+        // mark always has the true number.
+        let mut whole = Self {
+            output_tail: String::new(),
+            ..self.clone()
+        };
+        let is_cut = self.shorten(&mut whole, FULL);
+        self.truncated |= is_cut || self.has_gap();
         for step in STEPS {
             let mut excess = self.excess();
             while excess > 0 {
-                let Some(freed) = step(self) else {
+                let freed = match step {
+                    Step::Output(floor) => self.cut_output(floor).then_some(UNKNOWN),
+                    Step::Texts(limits) => self.shorten(&mut whole, limits).then_some(UNKNOWN),
+                    Step::Drop(drop) => {
+                        drop(&mut whole);
+                        drop(self)
+                    }
+                };
+                let Some(freed) = freed else {
                     break;
                 };
                 self.truncated = true;
@@ -187,6 +221,13 @@ impl FailureReport
                 }
             }
         }
+    }
+
+    /// Whether a count says that something was left out.
+    fn has_gap(&self) -> bool
+    {
+        let mut frames = self.error_chain.iter().flat_map(|entry| &entry.frames);
+        !self.omitted.is_empty() || frames.any(|frame| frame.omitted_before > 0)
     }
 
     /// How many tokens the line, with its newline, has too many.
@@ -212,16 +253,15 @@ impl FailureReport
         let start = self.output_tail.ceil_char_boundary(start);
         self.output_tail.drain(..start);
         self.omitted.output = true;
-        self.truncated = true;
     }
 
     /// Drop as much of the start of the output as makes the report fit, but keep an end of `floor`
-    /// tokens.
-    fn cut_output(&mut self, floor: usize) -> Option<usize>
+    /// tokens. Whether there was something to drop.
+    fn cut_output(&mut self, floor: usize) -> bool
     {
         let tokens = json_tokens(&self.output_tail);
         if self.output_tail.is_empty() || tokens <= floor {
-            return None;
+            return false;
         }
         // At least one character goes, so that the step makes progress.
         let most = tokens.saturating_sub(self.excess() + AROUND_AN_ENTRY).max(floor);
@@ -236,7 +276,7 @@ impl FailureReport
             }
         }
         self.drop_output_before(low);
-        Some(UNKNOWN)
+        true
     }
 
     // ---- Lists ----
@@ -244,45 +284,42 @@ impl FailureReport
     /// Cut every list to its own limit.
     fn cap_lists(&mut self)
     {
-        let mut is_cut = self.thin_error_chain(MAX_CHAIN_FRAMES);
+        self.thin_error_chain(MAX_CHAIN_FRAMES);
         for entry in &mut self.error_chain {
-            is_cut |= cap(&mut entry.locals, Lists::CHAIN_LOCALS, &mut self.omitted.chain_locals);
+            cap(&mut entry.locals, Lists::CHAIN_LOCALS, &mut self.omitted.chain_locals);
         }
-        is_cut |= cap(&mut self.threads, Lists::THREADS, &mut self.omitted.threads);
+        cap(&mut self.threads, Lists::THREADS, &mut self.omitted.threads);
         for frames in self.threads.iter_mut().filter_map(|thread| thread.frames.as_mut()) {
-            is_cut |= cap(frames, Lists::THREAD_FRAMES, &mut self.omitted.thread_frames);
+            cap(frames, Lists::THREAD_FRAMES, &mut self.omitted.thread_frames);
         }
-        while self.drop_task_group(Lists::TASK_GROUPS).is_some() {
-            is_cut = true;
-        }
+        while self.drop_task_group(Lists::TASK_GROUPS).is_some() {}
         for group in self.task_chains.iter_mut().flat_map(|chains| &mut chains.groups) {
-            is_cut |= cap(&mut group.ids, Lists::TASKS, &mut self.omitted.tasks);
+            cap(&mut group.ids, Lists::TASKS, &mut self.omitted.tasks);
         }
-        is_cut |= cap(&mut self.notices, Lists::NOTICES, &mut self.omitted.notices);
-        is_cut |= self.drop_stop_notices(Lists::NOTICES);
+        cap(&mut self.notices, Lists::NOTICES, &mut self.omitted.notices);
+        self.drop_stop_notices(Lists::NOTICES);
         if let Some(stop) = self.stop.as_deref_mut() {
             let omitted = &mut self.omitted;
             if let Some(frames) = &mut stop.frames {
-                is_cut |= cap(frames, Lists::STOP_FRAMES, &mut omitted.stop_frames);
+                cap(frames, Lists::STOP_FRAMES, &mut omitted.stop_frames);
             }
             let (most, omitted) = (Lists::STOP_VALUES, &mut omitted.stop_values);
             for values in [&mut stop.locals, &mut stop.new].into_iter().flatten() {
-                is_cut |= cap(values, most, omitted);
+                cap(values, most, omitted);
             }
             for names in [&mut stop.hidden, &mut stop.gone, &mut stop.same].into_iter().flatten() {
-                is_cut |= cap(names, most, omitted);
+                cap(names, most, omitted);
             }
             if let Some(operands) = &mut stop.operands {
-                is_cut |= cap(&mut operands.0, most, omitted);
+                cap(&mut operands.0, most, omitted);
             }
             if let Some(changes) = &mut stop.changed {
-                is_cut |= cap(&mut changes.0, most, omitted);
+                cap(&mut changes.0, most, omitted);
             }
             if let Some(pins) = &mut stop.pins {
-                is_cut |= cap(pins, most, omitted);
+                cap(pins, most, omitted);
             }
         }
-        self.truncated |= is_cut;
     }
 
     /// Keep `most` frames of the error chain: the first and the last ones.
@@ -387,12 +424,42 @@ impl FailureReport
 
     // ---- Texts ----
 
-    /// Cut every text to its limit in `limits`.
-    fn shorten(&mut self, limits: Limits) -> bool
+    /// Cut every text to its limit in `limits`, each from the one in `whole`. Whether any was too
+    /// long.
+    fn shorten(&mut self, whole: &mut Self, limits: Limits) -> bool
     {
+        // Both have the same lists, so the texts come in the same order.
+        let mut originals = Vec::new();
+        whole.for_each_text(&mut |_, text| originals.push(std::mem::take(text)));
+        let mut from = originals.iter();
         let mut is_cut = false;
-        self.for_each_text(&mut |kind, text| is_cut |= shorten(text, limits(kind)));
+        self.for_each_text(&mut |kind, text| {
+            if let Some(original) = from.next() {
+                is_cut |= shorten(text, original, limits(kind));
+            }
+        });
+        let mut back = originals.into_iter();
+        whole.for_each_text(&mut |_, text| *text = back.next().unwrap_or_default());
+        if is_cut {
+            self.drop_equal_keys(whole);
+        }
         is_cut
+    }
+
+    /// Operands and changes are an object in JSON, where a reader sees one value for a key. Two
+    /// paths that became the same by a cut would hide one, so the later one goes.
+    fn drop_equal_keys(&mut self, whole: &mut Self)
+    {
+        let (Some(stop), Some(whole)) = (self.stop.as_deref_mut(), whole.stop.as_deref_mut()) else {
+            return;
+        };
+        let omitted = &mut self.omitted.stop_values;
+        if let (Some(operands), Some(whole)) = (&mut stop.operands, &mut whole.operands) {
+            drop_equal(&mut operands.0, &mut whole.0, |(path, _)| path, omitted);
+        }
+        if let (Some(changes), Some(whole)) = (&mut stop.changed, &mut whole.changed) {
+            drop_equal(&mut changes.0, &mut whole.0, |change| &change.path, omitted);
+        }
     }
 
     /// Every text of the report but its output.
@@ -556,25 +623,77 @@ fn json_tokens<T: Serialize + ?Sized>(value: &T) -> usize
     serde_json::to_string(value).map_or(usize::MAX, |json| estimated_tokens(&json))
 }
 
-/// Cut the middle out of `text` if it costs more than `most` tokens as JSON.
-fn shorten(text: &mut String, most: usize) -> bool
+/// Drop the entries of `list`, and of `whole` with them, whose key a cut made equal to an earlier
+/// one.
+fn drop_equal<T>(list: &mut Vec<T>, whole: &mut Vec<T>, key: fn(&T) -> &str, omitted: &mut usize)
+{
+    let mut index = 0;
+    while let (Some(entry), Some(original)) = (list.get(index), whole.get(index)) {
+        let is_cut = key(entry) != key(original);
+        let mut earlier = list.iter().zip(whole.iter()).take(index);
+        if earlier.any(|(other, original)| key(other) == key(entry) && (is_cut || key(other) != key(original))) {
+            list.remove(index);
+            whole.remove(index);
+            *omitted = omitted.saturating_add(1);
+        } else {
+            index += 1;
+        }
+    }
+}
+
+/// The marks of earlier cuts in `text`: `[<n> bytes cut]` and [`UNCOUNTED`]. The program's own text
+/// can look like one.
+fn marks(text: &str) -> Vec<Range<usize>>
+{
+    let mark = |(start, rest): (usize, &str)| {
+        let number = rest.strip_prefix('[')?;
+        let end = number
+            .strip_prefix("some")
+            .or_else(|| Some(number.trim_start_matches(|letter: char| letter.is_ascii_digit())))
+            .filter(|end| end.len() < number.len())?;
+        let end = end.strip_prefix(" bytes cut]")?;
+        Some(start..start + rest.len() - end.len())
+    };
+    let starts = text.match_indices('[').map(|(start, _)| start);
+    starts.filter_map(|start| mark((start, text.get(start..)?))).collect()
+}
+
+/// What stands for the middle of a text when it is not known how much is missing.
+const UNCOUNTED: &str = "[some bytes cut]";
+
+/// If `text` costs more than `most` tokens as JSON, make it `original` without its middle.
+///
+/// The mark has the number of bytes that are missing. If they have the mark of an earlier cut in
+/// them, as when a report that was read from JSON is cut again, that number is not known, and the
+/// mark has none. A mark is never cut itself: half a number would be a wrong one.
+fn shorten(text: &mut String, original: &str, most: usize) -> bool
 {
     if json_tokens(text) <= most {
         return false;
     }
+    let marks = marks(original);
     let keep = |kept: usize| {
-        let head = text.floor_char_boundary(kept * 2 / 3);
-        let tail = text.ceil_char_boundary(text.len() - kept / 3).max(head);
-        let (head_text, tail_text) = (text.get(..head), text.get(tail..));
-        format!(
-            "{} [{} bytes cut] {}",
-            head_text.unwrap_or_default(),
-            tail - head,
-            tail_text.unwrap_or_default()
-        )
+        let mut head = original.floor_char_boundary(kept * 2 / 3);
+        let mut tail = original.ceil_char_boundary(original.len() - kept / 3).max(head);
+        for mark in &marks {
+            if mark.contains(&head) {
+                head = mark.start;
+            }
+            if mark.start < tail && tail < mark.end {
+                tail = mark.end;
+            }
+        }
+        let is_counted = !marks.iter().any(|mark| head <= mark.start && mark.end <= tail);
+        let mark = if is_counted {
+            format!("[{} bytes cut]", tail - head)
+        } else {
+            UNCOUNTED.to_owned()
+        };
+        let (head, tail) = (original.get(..head), original.get(tail..));
+        format!("{} {mark} {}", head.unwrap_or_default(), tail.unwrap_or_default())
     };
     // No token has more than three digits, and nothing is cheaper.
-    let (mut low, mut high) = (0, text.len().min(3 * most));
+    let (mut low, mut high) = (0, original.len().min(3 * most));
     while low < high {
         let middle = (low + high).div_ceil(2);
         if json_tokens(&keep(middle)) <= most {

@@ -774,6 +774,24 @@ fn forked()
     println!("child {status:#x}, parent {}", read(12).is_err());
 }
 
+/// Has more variables than are recorded.
+#[inline(never)]
+fn crowded(n: u32) -> Result<(), Low>
+{
+    let (v0, v1, v2, v3, v4, v5, v6, v7) = (n + 0, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7);
+    let (v8, v9, v10, v11, v12, v13, v14, v15) = (n + 8, n + 9, n + 10, n + 11, n + 12, n + 13, n + 14, n + 15);
+    let (v16, v17, v18, v19, v20, v21, v22, v23) = (n + 16, n + 17, n + 18, n + 19, n + 20, n + 21, n + 22, n + 23);
+    let (v24, v25, v26, v27, v28, v29, v30, v31) = (n + 24, n + 25, n + 26, n + 27, n + 28, n + 29, n + 30, n + 31);
+    let (v32, v33, v34, v35, v36, v37, v38, v39) = (n + 32, n + 33, n + 34, n + 35, n + 36, n + 37, n + 38, n + 39);
+    fail(n)?; // BREAK: crowded
+    black_box((v0, v1, v2, v3, v4, v5, v6, v7));
+    black_box((v8, v9, v10, v11, v12, v13, v14, v15));
+    black_box((v16, v17, v18, v19, v20, v21, v22, v23));
+    black_box((v24, v25, v26, v27, v28, v29, v30, v31));
+    black_box((v32, v33, v34, v35, v36, v37, v38, v39));
+    Ok(())
+}
+
 /// Fails for as long as the file named first is there.
 fn busy()
 {
@@ -813,6 +831,7 @@ fn main()
         "plugin" => plugin(),
         "forked" => forked(),
         "busy" => busy(),
+        "crowded" => println!("{}", crowded(3).is_err()),
         _ => unreachable!("{mode}"),
     }
 }

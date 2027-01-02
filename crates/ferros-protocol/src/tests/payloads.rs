@@ -1,14 +1,18 @@
 //! Every other response and event payload.
 
+use ferros_core::{ErrorCatchMode, ErrorCatchStatus, ErrorRecording as Engine, OwnCode};
+
 use super::golden;
 use super::objects::{SAMPLE_FRAME_JSON, VARIABLE_JSON, frame, variable};
 use crate::breakpoint::{Breakpoint, BreakpointLocation};
 use crate::hex::HexAddress;
+use crate::notice::NoticeCode;
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointEventReason, BreakpointToggled, BreakpointsList, BuildIdInfo,
-    Continued, ExitReason, Exited, FrameSelected, Globals, Help, HelpEntry, HiddenFrames, Image, ImageRole, ImagesList,
-    Locals, Memory, Ownership, Print, Quit, QuitAction, RegisterSet, RegisterValue, Started, State, StaticEntry, Status,
-    ThreadEntry, ThreadSelected, ThreadStop, ThreadsList, ValueChildrenPage,
+    Catch, Continued, ErrorCatch, ErrorChains, ErrorRecording, ExitReason, Exited, FrameSelected, Globals, Help, HelpEntry,
+    HiddenFrames, Image, ImageRole, ImagesList, Locals, Memory, Ownership, Print, Quit, QuitAction, RegisterSet,
+    RegisterValue, Started, State, StaticEntry, Status, ThreadEntry, ThreadSelected, ThreadStop, ThreadsList,
+    ValueChildrenPage,
 };
 use crate::stop::{Stop, StopReason};
 
@@ -408,4 +412,88 @@ fn values()
         },
         &format!(r#"{{"handle":4,"start":0,"total":3,"children":[{VARIABLE_JSON}],"stop":2}}"#),
     );
+}
+
+/// The answer of a ferros from before `catch err`, and what an older reader finds in a new one.
+#[test]
+fn catch_settings_are_additive()
+{
+    let old: Catch = serde_json::from_str(r#"{"panic":true}"#).unwrap();
+    assert_eq!((old.panic, &old.err, old.notices.len()), (true, &None, 0));
+    golden(&old, r#"{"panic":true}"#);
+    for (mode, err, json) in [
+        (ErrorCatchMode::Off, ErrorCatch::Off, r#"{"panic":false,"err":"off"}"#),
+        (ErrorCatchMode::Stop, ErrorCatch::On, r#"{"panic":false,"err":"on"}"#),
+        (
+            ErrorCatchMode::Record,
+            ErrorCatch::Record,
+            r#"{"panic":false,"err":"record"}"#,
+        ),
+    ] {
+        assert_eq!(ErrorCatch::from(mode), err);
+        let settings = Catch {
+            panic: false,
+            err: Some(err),
+            discarded_chains: None,
+            notices: Vec::new(),
+        };
+        golden(&settings, json);
+    }
+    golden_from::<Catch>(r#"{"panic":false,"err":"record","discarded_chains":2}"#);
+}
+
+#[test]
+fn error_chains()
+{
+    let list: ErrorChains = golden_from(
+        r#"{"recording":"ended","total":9,"chains":[{"number":9,"thread_id":5,"error_chain":[{"error":"Low(1)","frames":[{"omitted_before":2,"function":"app::read","at":"src/main.rs:4"}]}],"omitted_locals":3}],"notices":[{"code":"error_capture_capped","message":"m"}]}"#,
+    );
+    assert_eq!(list.recording, ErrorRecording::Ended);
+    golden_from::<ErrorChains>(r#"{"recording":"never","total":0,"chains":[],"empty_reason":"r"}"#);
+}
+
+fn golden_from<T: serde::Serialize + serde::de::DeserializeOwned>(json: &str) -> T
+{
+    let value: T = serde_json::from_str(json).unwrap();
+    assert_eq!(serde_json::to_string(&value).unwrap(), json);
+    value
+}
+
+/// An empty list never reads as "there was no error".
+#[test]
+fn an_empty_list_of_error_chains_says_what_became_of_the_recording()
+{
+    let list = |recording, mode, truncated| {
+        let mut status = ErrorCatchStatus::default();
+        (status.recording, status.mode, status.truncated) = (recording, mode, truncated);
+        status.own_code = Some(OwnCode::Optimized);
+        let list = ErrorChains::new(&status, &[], 5, &crate::agent::AgentViewOptions::default());
+        assert_eq!((list.total, list.chains.len()), (0, 0));
+        let codes: Vec<_> = list.notices.into_iter().map(|notice| notice.code).collect();
+        (list.recording, list.empty_reason.expect("a reason"), codes)
+    };
+    let (off, on, record) = (ErrorCatchMode::Off, ErrorCatchMode::Stop, ErrorCatchMode::Record);
+    let mut reasons = Vec::new();
+    for (engine, mode, expected) in [
+        (Engine::Never, off, ErrorRecording::Never),
+        (Engine::Never, on, ErrorRecording::Never),
+        (Engine::NotRun, record, ErrorRecording::NotRun),
+        (Engine::NotRun, off, ErrorRecording::Off),
+        (Engine::Ran, record, ErrorRecording::On),
+        (Engine::Ran, on, ErrorRecording::Off),
+    ] {
+        let (recording, reason, codes) = list(engine, mode, false);
+        assert_eq!(recording, expected, "{engine:?} {mode:?}");
+        let warns = codes == [NoticeCode::ErrorChainUncertain];
+        assert_eq!(warns, engine == Engine::Ran, "{engine:?} {mode:?}");
+        reasons.push(reason);
+    }
+    let (recording, reason, _) = list(Engine::Ran, record, true);
+    assert_eq!(recording, ErrorRecording::Ended);
+    assert!(reason.contains("ended before"), "{reason}");
+    assert_eq!(reasons[0], reasons[1]);
+    reasons.push(reason);
+    reasons.sort();
+    reasons.dedup();
+    assert_eq!(reasons.len(), 6);
 }

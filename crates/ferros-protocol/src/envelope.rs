@@ -14,10 +14,10 @@ use crate::breakpoint::Breakpoint;
 use crate::disassembly::Disassembly;
 use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
-    Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
-    FrameSelected, Globals, Help, ImagesList, Locals, Log, LogReport, Memory, Output, OutputDropped, Pin, PinDeleted,
-    PinsList, Print, QueryResult, Quit, RegisterSet, Signals, Started, Status, StepFilter, ThreadSelected, ThreadsList,
-    ValueChildrenPage,
+    Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, ErrorChains,
+    Exited, FrameSelected, Globals, Help, ImagesList, Locals, Log, LogReport, Memory, Output, OutputDropped, Pin,
+    PinDeleted, PinsList, Print, QueryResult, Quit, RegisterSet, Signals, Started, Status, StepFilter, ThreadSelected,
+    ThreadsList, ValueChildrenPage,
 };
 use crate::stop::{SignalNames, Stop};
 use crate::watchpoint::{Watchpoint, WatchpointDeleted, WatchpointsList};
@@ -186,6 +186,8 @@ pub enum ResponseData
     BreakpointsList(BreakpointsList),
     /// Catchpoint settings.
     Catch(Catch),
+    /// The errors recorded with `catch err record` (added after v1 shipped).
+    ErrorChains(ErrorChains),
     /// The step filter.
     StepFilter(StepFilter),
     /// What signals do (added after v1 shipped).
@@ -252,7 +254,7 @@ pub enum ResponseData
 impl ResponseData
 {
     /// Every `type` this build knows, in contract order.
-    pub const NAMES: [&str; 34] = [
+    pub const NAMES: [&str; 35] = [
         "stop",
         "launched",
         "status",
@@ -262,6 +264,7 @@ impl ResponseData
         "breakpoint_toggled",
         "breakpoints_list",
         "catch",
+        "error_chains",
         "step_filter",
         "signals",
         "registers",

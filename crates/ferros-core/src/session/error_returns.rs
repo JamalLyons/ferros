@@ -49,6 +49,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::error_catch::{ErrorCatchMode, ErrorCatchStatus, ErrorRecording, OwnCode, Side, Sides};
 use super::error_chains::{ErrorRecord, Hit, Place, UserFrame};
 use super::error_paths::is_from_residual;
 use super::exits::SiteOwner;
@@ -57,7 +58,7 @@ use super::{FrameScopeId, Session, SessionState, SourcePosition};
 use super::{MAX_ERROR_HITS, error_chains::ErrorChain};
 use crate::backend::StopEvent;
 use crate::breakpoints::BreakpointKind;
-use crate::error::Result;
+use crate::error::{DebuggerError, Result};
 use crate::symbols::functions::{find_top, group_end};
 use crate::types::origin::normalize_path;
 use crate::types::{Address, BuildIdentity, FrameKind, FrameOrigin, FrameRegisters, StackFrame, SymbolName, ThreadId};
@@ -76,44 +77,6 @@ pub const MAX_ERROR_SITES: usize = 50_000;
 
 /// Frames read to find the program's own code.
 const MAX_FRAMES: usize = 64;
-
-/// What a session does when the program passes an error up with `?`. More may come.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[non_exhaustive]
-pub enum ErrorCatchMode
-{
-    /// Nothing. The default.
-    #[default]
-    Off,
-    /// Stop with [`StopEvent::ErrorPropagated`].
-    Stop,
-    /// Note it for [`Session::error_chains`] and run on.
-    Record,
-}
-
-/// How far [`Session::set_error_catch`] reaches in the current process, and whether it still
-/// does. A count of places and never the list, which can have thousands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub struct ErrorCatchStatus
-{
-    /// What is done with an error.
-    pub mode: ErrorCatchMode,
-    /// Places with a trap now: none without a process, without debug information, or once a
-    /// recording is full.
-    pub sites: usize,
-    /// Places that may have no trap, because there are too many ([`MAX_ERROR_SITES`]) or one could
-    /// not be set. They are counted by image, so after a trap that failed some of them can have one.
-    /// Errors passed up at the others are not seen. While recording, and for the recording afterwards, the most
-    /// there were at a time. Kept once the program has ended.
-    pub untrapped: usize,
-    /// Errors recorded in this run, at most [`MAX_ERROR_HITS`].
-    pub recorded: usize,
-    /// The program passed up more errors than were recorded, and the recording has ended: no
-    /// later error is in it. That can be so with fewer than [`MAX_ERROR_HITS`] of them, after
-    /// many errors inside libraries or one that could not be read.
-    pub truncated: bool,
-}
 
 /// The error of a [`StopEvent::ErrorPropagated`] stop.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +183,9 @@ impl ErrorReturns
     {
         self.untrapped = 0;
         self.record = ErrorRecord::default();
+        if self.mode == ErrorCatchMode::Record {
+            self.record.recording = ErrorRecording::NotRun;
+        }
         self.replaced = None;
     }
 
@@ -233,9 +199,12 @@ impl ErrorReturns
     }
 
     /// The program runs.
-    pub(super) fn forget_replaced(&mut self)
+    pub(super) fn note_run(&mut self)
     {
         self.replaced = None;
+        if self.mode == ErrorCatchMode::Record {
+            self.record.recording = ErrorRecording::Ran;
+        }
     }
 
     /// The recording to show.
@@ -304,7 +273,7 @@ impl Session
     ///
     /// # Errors
     ///
-    /// [`DebuggerError::NotStopped`](crate::DebuggerError::NotStopped) while the process runs, or
+    /// [`DebuggerError::NotStopped`] while the process runs, or
     /// an error setting or removing a trap. If setting one fails, those already set are removed
     /// and the mode is [`ErrorCatchMode::Off`].
     pub fn set_error_catch(&mut self, mode: ErrorCatchMode) -> Result<()>
@@ -313,6 +282,7 @@ impl Session
         let changed = self.error_returns.mode != mode;
         if changed && mode == ErrorCatchMode::Record {
             self.error_returns.clear_record();
+            self.error_returns.record.recording = ErrorRecording::NotRun;
         }
         if changed {
             // Errors may have gone unseen in between.
@@ -334,6 +304,7 @@ impl Session
             }
             if self.error_returns.active() {
                 self.error_returns.note_untrapped();
+                self.note_own_code();
             }
             self.sync_image_load_hook();
         }
@@ -343,21 +314,39 @@ impl Session
     /// How much of the program [`set_error_catch`](Self::set_error_catch) covers, and what was
     /// left out of the recording that [`error_chains`](Self::error_chains) has. At a
     /// [`StopEvent::Exec`] the recording is the old program's. `sites`, and in
-    /// [`ErrorCatchMode::Stop`] also `untrapped`, are of the new one.
+    /// [`ErrorCatchMode::Stop`] also `untrapped` and `own_code`, are of the new one.
+    /// [`ErrorCatchStatus::of_program`] and [`ErrorCatchStatus::of_recording`] are about one only.
     #[must_use]
     pub fn error_catch_status(&self) -> ErrorCatchStatus
     {
         let state = &self.error_returns;
         let record = state.shown();
+        let side = |record: &ErrorRecord| Side {
+            untrapped: record.untrapped,
+            own_code: record.own_code,
+        };
+        let recording = side(record);
+        let mut program = side(&state.record);
+        if state.mode == ErrorCatchMode::Stop {
+            program.untrapped = state.untrapped;
+        }
+        let shown = match state.mode {
+            ErrorCatchMode::Stop => program,
+            ErrorCatchMode::Off | ErrorCatchMode::Record => recording,
+        };
         ErrorCatchStatus {
             mode: state.mode,
             sites: state.sites.len(),
-            untrapped: match state.mode {
-                ErrorCatchMode::Stop => state.untrapped,
-                ErrorCatchMode::Off | ErrorCatchMode::Record => record.untrapped,
-            },
+            untrapped: shown.untrapped,
             recorded: record.recorded,
             truncated: record.truncated,
+            recording: record.recording,
+            own_code: shown.own_code,
+            sides: Some(Sides {
+                program,
+                recording,
+                is_replaced: state.replaced.is_some(),
+            }),
         }
     }
 
@@ -375,8 +364,8 @@ impl Session
     ///
     /// # Errors
     ///
-    /// [`DebuggerError::NotAttached`](crate::DebuggerError::NotAttached) without a process, so ask
-    /// before it ends, [`DebuggerError::NotStopped`](crate::DebuggerError::NotStopped) while it
+    /// [`DebuggerError::NotAttached`] without a process, so ask
+    /// before it ends, [`DebuggerError::NotStopped`] while it
     /// runs, or an error reading the main executable.
     pub fn is_own_code_optimized(&mut self) -> Result<Option<bool>>
     {
@@ -435,6 +424,7 @@ impl Session
         let synced = if self.error_returns.active() {
             let armed = self.arm_error_sites();
             self.error_returns.note_untrapped();
+            self.note_own_code();
             armed
         } else {
             self.release_error_sites()
@@ -454,6 +444,25 @@ impl Session
         let state = std::mem::replace(&mut self.state, SessionState::Stopped);
         self.sync_error_sites();
         self.state = state;
+    }
+
+    /// Note what the program's debug information tells about its own code, for when it has ended.
+    fn note_own_code(&mut self)
+    {
+        if self.error_returns.record.own_code.is_some() {
+            return;
+        }
+        let own_code = match self.main_image() {
+            Ok(image) => match image.is_own_code_optimized() {
+                Some(true) => OwnCode::Optimized,
+                Some(false) => OwnCode::Unoptimized,
+                None if image.lacks_own_debug_info() => OwnCode::NoDebugInfo,
+                None => OwnCode::Unknown,
+            },
+            Err(DebuggerError::NoDebugInfo { .. }) => OwnCode::NoDebugInfo,
+            Err(_) => OwnCode::Unknown,
+        };
+        self.error_returns.record.own_code = Some(own_code);
     }
 
     fn arm_error_sites(&mut self) -> Result<()>

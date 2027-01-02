@@ -30,6 +30,7 @@ pub use ferros_controller::ErrorChain
 pub use ferros_controller::ErrorChainFrame
 pub use ferros_controller::ErrorLocal
 pub use ferros_controller::ErrorPropagation
+pub use ferros_controller::ErrorRecording
 pub use ferros_controller::FaultCause
 pub use ferros_controller::FaultKind
 pub use ferros_controller::FerrosInfo
@@ -69,6 +70,7 @@ pub use ferros_controller::MemoryRegion
 pub use ferros_controller::MemoryRegionId
 pub use ferros_controller::NEW_ISSUE_URL
 pub use ferros_controller::OutputHandoff
+pub use ferros_controller::OwnCode
 pub use ferros_controller::Path
 pub use ferros_controller::PathError
 pub use ferros_controller::ProcessGroup
@@ -322,7 +324,7 @@ pub ferros_controller::Request::SetBreakpointWithConditions::condition: core::op
 pub ferros_controller::Request::SetBreakpointWithConditions::hit_condition: core::option::Option<ferros_core::session::breakpoints::HitCondition>
 pub ferros_controller::Request::SetBreakpointWithConditions::location: ferros_core::session::location::BreakpointLocation
 pub ferros_controller::Request::SetBreakpointWithConditions::log_message: core::option::Option<ferros_core::values::condition::LogMessage>
-pub ferros_controller::Request::SetErrorCatch(ferros_core::session::error_returns::ErrorCatchMode)
+pub ferros_controller::Request::SetErrorCatch(ferros_core::session::error_catch::ErrorCatchMode)
 pub ferros_controller::Request::SetSchedulerLocking(bool)
 pub ferros_controller::Request::SetSignalPass
 pub ferros_controller::Request::SetSignalPass::pass: bool
@@ -377,7 +379,7 @@ pub ferros_controller::Response::BreakpointEdits(ferros_controller::BreakpointEd
 pub ferros_controller::Response::Breakpoints(alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpoint>)
 pub ferros_controller::Response::Delta(alloc::boxed::Box<ferros_controller::DeltaObservation>)
 pub ferros_controller::Response::Done
-pub ferros_controller::Response::ErrorCatchStatus(ferros_core::session::error_returns::ErrorCatchStatus)
+pub ferros_controller::Response::ErrorCatchStatus(ferros_core::session::error_catch::ErrorCatchStatus)
 pub ferros_controller::Response::ErrorChains
 pub ferros_controller::Response::ErrorChains::chains: alloc::vec::Vec<ferros_core::session::error_chains::ErrorChain>
 pub ferros_controller::Response::ErrorChains::total: usize
@@ -550,7 +552,8 @@ pub struct ferros_controller::Notice
 pub ferros_controller::Notice::code: ferros_controller::NoticeCode
 pub ferros_controller::Notice::message: alloc::string::String
 impl ferros_controller::Notice
-pub fn ferros_controller::Notice::for_error_catch(&ferros_core::session::error_returns::ErrorCatchStatus) -> alloc::vec::Vec<Self>
+pub fn ferros_controller::Notice::for_error_catch(&ferros_core::session::error_catch::ErrorCatchStatus) -> alloc::vec::Vec<Self>
+pub fn ferros_controller::Notice::for_error_chains(&ferros_core::session::error_catch::ErrorCatchStatus) -> alloc::vec::Vec<Self>
 pub fn ferros_controller::Notice::for_short_error_chain(core::option::Option<bool>) -> core::option::Option<Self>
 pub fn ferros_controller::Notice::new(ferros_controller::NoticeCode, impl core::convert::Into<alloc::string::String>) -> Self
 impl core::fmt::Display for ferros_controller::Notice
@@ -601,7 +604,7 @@ pub fn ferros_controller::Requester::disassemble(&self, ferros_core::types::addr
 pub fn ferros_controller::Requester::edit_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_core::session::location::BreakpointLocation>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
 pub fn ferros_controller::Requester::edit_conditional_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_controller::BreakpointSpec>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
 pub fn ferros_controller::Requester::enable_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_controller::Requester::error_catch_status(&self) -> ferros_core::error::Result<ferros_core::session::error_returns::ErrorCatchStatus>
+pub fn ferros_controller::Requester::error_catch_status(&self) -> ferros_core::error::Result<ferros_core::session::error_catch::ErrorCatchStatus>
 pub fn ferros_controller::Requester::error_chains(&self, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::session::error_chains::ErrorChain>)>
 pub fn ferros_controller::Requester::evaluate(&self, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::Evaluation>
 pub fn ferros_controller::Requester::evaluate_node(&self, ferros_core::types::process::ThreadId, usize, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::NodeEvaluation>
@@ -658,7 +661,7 @@ pub fn ferros_controller::Requester::set_breakpoint_log_collect(&self, ferros_co
 pub fn ferros_controller::Requester::set_breakpoint_log_message(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_breakpoint_with_condition(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_conditional_breakpoint(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>, core::option::Option<ferros_core::values::condition::ValueCondition>, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
-pub fn ferros_controller::Requester::set_error_catch(&self, ferros_core::session::error_returns::ErrorCatchMode) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::set_error_catch(&self, ferros_core::session::error_catch::ErrorCatchMode) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::set_scheduler_locking(&self, bool) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::set_signal_pass(&self, i32, bool) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::set_step_filter(&self, ferros_core::types::origin::StepFilter) -> ferros_core::error::Result<()>

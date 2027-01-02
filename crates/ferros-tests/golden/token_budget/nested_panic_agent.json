@@ -2,10 +2,10 @@
   "max_delta_percent": 10,
   "observations": [
     {
-      "bytes": 96,
+      "bytes": 108,
       "command": "catch panic",
       "index": 0,
-      "tokens": 27
+      "tokens": 31
     },
     {
       "bytes": 969,
@@ -16,6 +16,6 @@
   ],
   "session": "nested_panic_agent",
   "tokenizer": "o200k_base",
-  "total_bytes": 1065,
-  "total_tokens": 296
+  "total_bytes": 1077,
+  "total_tokens": 300
 }

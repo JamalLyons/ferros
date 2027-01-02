@@ -89,6 +89,7 @@ mod async_tasks;
 mod breakpoints;
 mod conditions;
 mod disassemble;
+mod error_catch;
 mod error_chains;
 mod error_paths;
 mod error_returns;
@@ -130,10 +131,11 @@ pub use self::conditions::{
     MAX_COLLECT_SAMPLES,
 };
 pub use self::disassemble::{DisassembledInstruction, MAX_DISASSEMBLY};
+pub use self::error_catch::{ErrorCatchMode, ErrorCatchStatus, ErrorRecording, OwnCode};
 pub use self::error_chains::{
     ErrorChain, ErrorChainFrame, ErrorLocal, MAX_ERROR_CHAIN_FRAMES, MAX_ERROR_HITS, MAX_ERROR_LOCALS,
 };
-pub use self::error_returns::{ErrorCatchMode, ErrorCatchStatus, ErrorPropagation, MAX_ERROR_SITES};
+pub use self::error_returns::{ErrorPropagation, MAX_ERROR_SITES};
 pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
 pub use self::thread_stops::ThreadStopReason;
 pub use self::unverified_compiler::UnverifiedCompiler;

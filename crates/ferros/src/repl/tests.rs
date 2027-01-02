@@ -803,6 +803,7 @@ impl Drop for RemoveOnDrop
 #[allow(clippy::too_many_lines, reason = "one walk through every command of the registry")]
 fn every_command_returns_its_structured_payload()
 {
+    use ferros_protocol::payloads::{ErrorCatch, ErrorRecording};
     use ferros_protocol::{ErrorCode, ResponseData as Data, StopReason};
 
     let (session, mock, _image) = dwarf_session();
@@ -916,6 +917,18 @@ fn every_command_returns_its_structured_payload()
     assert!(matches!(ok(run("catch")), Data::Catch(catch) if !catch.panic));
     assert!(matches!(ok(run("catch panic")), Data::Catch(catch) if catch.panic));
     assert!(matches!(ok(run("catch panic off")), Data::Catch(catch) if !catch.panic));
+    let err = |data| match data {
+        Data::Catch(catch) => catch.err,
+        other => panic!("not the catch settings: {other:?}"),
+    };
+    assert_eq!(err(ok(run("catch err"))), Some(ErrorCatch::On));
+    assert_eq!(err(ok(run("catch err record"))), Some(ErrorCatch::Record));
+    assert_eq!(err(ok(run("catch err off"))), Some(ErrorCatch::Off));
+    assert!(run("catch err stop").is_err());
+    assert!(matches!(
+        ok(run("catch err chains")),
+        Data::ErrorChains(list) if list.total == 0 && list.recording == ErrorRecording::Off && list.empty_reason.is_some()
+    ));
     let level = |data| match data {
         Data::StepFilter(filter) => filter.step_filter,
         other => panic!("not a step filter: {other:?}"),

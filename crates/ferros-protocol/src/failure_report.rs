@@ -229,6 +229,61 @@ impl ErrorPropagation
             locals: Vec::new(),
         }
     }
+
+    /// The entries of a recorded `chain`, and how many of its variables they lack. Frames with the
+    /// same error are one entry.
+    ///
+    /// The engine keeps the last frames of a long chain. Then the first frame here says how many
+    /// came before it, and the variables, which are of the function the chain started in, are left
+    /// out, because that function is not shown.
+    pub(crate) fn from_chain(chain: &ErrorChain, options: &AgentViewOptions) -> (Vec<Self>, usize)
+    {
+        let mut entries: Vec<Self> = Vec::new();
+        let mut last: Option<&FormattedValue> = None;
+        for frame in &chain.frames {
+            let place = ErrorFrame::new(
+                frame.position.function.clone(),
+                position(
+                    options.base_dir.as_deref(),
+                    frame.position.file.as_deref(),
+                    frame.position.line,
+                ),
+            );
+            match entries.last_mut() {
+                Some(entry) if last == Some(&frame.error) => entry.frames.push(place),
+                _ => entries.push(Self::new(&frame.error, vec![place])),
+            }
+            last = Some(&frame.error);
+        }
+        let Some(first) = entries.first_mut() else {
+            return (entries, chain.omitted_locals);
+        };
+        if chain.omitted > 0 {
+            if let Some(frame) = first.frames.first_mut() {
+                frame.omitted_before = chain.omitted;
+            }
+            return (entries, chain.omitted_locals + chain.locals.len());
+        }
+        let types: Vec<&str> = chain
+            .locals
+            .iter()
+            .map(|local| local.value.type_name.as_deref().unwrap_or_default())
+            .collect();
+        first.locals = chain
+            .locals
+            .iter()
+            .zip(format_rust_type_names(&types, None))
+            .map(|(local, type_name)| AgentValue {
+                name: local.name.clone(),
+                value: local.value.text.clone(),
+                type_name: Some(type_name).filter(|name| !name.is_empty()),
+                h: None,
+                address: None,
+                scope: None,
+            })
+            .collect();
+        (entries, chain.omitted_locals)
+    }
 }
 
 /// A function that passed an error on (`error_chain[].frames[]`). One without `function` and `at`
@@ -342,52 +397,7 @@ impl FailureReport
     /// Takes the place of a chain that was set before, with its count in `omitted`.
     pub fn set_error_chain(&mut self, chain: &ErrorChain, options: &AgentViewOptions)
     {
-        self.error_chain.clear();
-        self.omitted.chain_locals = chain.omitted_locals;
-        let mut last: Option<&FormattedValue> = None;
-        for frame in &chain.frames {
-            let place = ErrorFrame::new(
-                frame.position.function.clone(),
-                position(
-                    options.base_dir.as_deref(),
-                    frame.position.file.as_deref(),
-                    frame.position.line,
-                ),
-            );
-            match self.error_chain.last_mut() {
-                Some(entry) if last == Some(&frame.error) => entry.frames.push(place),
-                _ => self.error_chain.push(ErrorPropagation::new(&frame.error, vec![place])),
-            }
-            last = Some(&frame.error);
-        }
-        let Some(first) = self.error_chain.first_mut() else {
-            return;
-        };
-        if chain.omitted > 0 {
-            if let Some(frame) = first.frames.first_mut() {
-                frame.omitted_before = chain.omitted;
-            }
-            self.omitted.chain_locals += chain.locals.len();
-            return;
-        }
-        let types: Vec<&str> = chain
-            .locals
-            .iter()
-            .map(|local| local.value.type_name.as_deref().unwrap_or_default())
-            .collect();
-        first.locals = chain
-            .locals
-            .iter()
-            .zip(format_rust_type_names(&types, None))
-            .map(|(local, type_name)| AgentValue {
-                name: local.name.clone(),
-                value: local.value.text.clone(),
-                type_name: Some(type_name).filter(|name| !name.is_empty()),
-                h: None,
-                address: None,
-                scope: None,
-            })
-            .collect();
+        (self.error_chain, self.omitted.chain_locals) = ErrorPropagation::from_chain(chain, options);
     }
 
     /// Set `output_tail` to the end of `output`: at most [`MAX_OUTPUT_TAIL_BYTES`] of text. A

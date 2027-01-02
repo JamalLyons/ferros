@@ -280,9 +280,14 @@ fn every_response_type()
         ),
         (
             "catch",
-            ResponseData::Catch(crate::payloads::Catch { panic: true }),
+            ResponseData::Catch(crate::payloads::Catch {
+                panic: true,
+                err: Some(crate::payloads::ErrorCatch::On),
+                discarded_chains: None,
+                notices: Vec::new(),
+            }),
             "catch",
-            r#"{"panic":true}"#.into(),
+            r#"{"panic":true,"err":"on"}"#.into(),
         ),
         (
             "step-filter",

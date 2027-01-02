@@ -76,6 +76,8 @@ breakpoint <id>: <n> locations
 | `enable <id>` | Re-arm every location of a disabled breakpoint. |
 | `condition <id> ...` | Set or clear a hit-count condition, value condition, or logpoint message (alias `cond`). See [Conditions, logpoints and panics](#conditions-logpoints-and-panics). |
 | `catch [panic [on\|off]]` | Show, or turn on or off, stopping when a Rust panic begins. |
+| `catch err [on\|off\|record]` | Stop where the program passes an error up with `?`, or record those errors without stopping. See [Follow an error up the call stack](#follow-an-error-up-the-call-stack). |
+| `catch err chains [N]` | Show the last `N` recorded errors (5 without a number) with the functions each went through. |
 | `delete <id>` (alias `d`) | Remove the breakpoint and all its locations, restoring the original instructions. |
 
 `info-breakpoints` is an alias of `breakpoints`. Enabling an enabled breakpoint, or disabling a disabled one, does nothing.
@@ -153,6 +155,59 @@ catch panic: on
 ```
 
 With `catch panic` on, the program stops as soon as a Rust panic begins, before it unwinds, so you can look at the stack and values at the point of failure. It catches panics that `catch_unwind` would recover from as well as ones that would end the program. `catch panic off` turns it off again, and `catch` alone shows the current setting. The setting persists across relaunches.
+
+### Follow an error up the call stack
+
+<Aside>`catch err` comes in Ferros 0.1.1. Ferros 0.1.0 and older answer with `usage: catch [panic [on|off]]`.</Aside>
+
+An `Err` that a function returns is often printed far from where it began. `catch err` stops at each `?` that passes one up:
+
+```ferros
+(ferros) catch err
+catch err: on
+(ferros) continue
+stopped: error passed up with ?: core::num::error::ParseIntError { kind: InvalidDigit } (thread 4611)
+  app::parse_port at /work/app/src/main.rs:16
+  16      let port = trimmed.parse::<u16>()?;
+```
+
+The stop shows the error and selects the function with the `?`, so `locals` and `print` read its variables. `continue` goes on to the next `?`, which is usually the one in the caller. It also stops for an error that the program handles later. `finish` returns to the caller. `next` and `step` first go through the standard library function that `?` calls.
+
+`catch err record` does not stop. It keeps each error and the functions it went through, and `catch err chains` shows them, also after the program has exited:
+
+```ferros
+(ferros) catch err record
+catch err: record
+(ferros) continue
+bad config: BadPort(ParseIntError { kind: InvalidDigit })
+process exited with status 0
+(ferros) catch err chains
+error chains: 1, the newest last
+chain 1 (thread 5379)
+  error: core::num::error::ParseIntError { kind: InvalidDigit } (core::num::error::ParseIntError)
+    app::parse_port at src/main.rs:16
+      text: &str = " 80a"
+      trimmed: &str = "80a"
+  error: BadPort(core::num::error::ParseIntError { kind: InvalidDigit }) (app::ConfigError)
+    app::load at src/main.rs:22
+```
+
+A chain is one error on its way up, from the first `?` outwards, with the variables of that first function. Where a `?` converts the error, the new error follows. The chain that started last comes last; `catch err chains 20` shows the last 20, of all threads.
+
+- **Settings.** `catch` shows both settings. `catch err` and `catch panic` do not depend on each other. Both can change at any stop or while the program runs under `ferros rpc`, and persist across relaunches. `catch err off` turns either mode off and keeps what was recorded. `catch err record` after `off` or `on` begins a new recording, and says how many chains it discarded.
+- **When a recording ends.** Each launch, and each program that `exec` starts, begins a new recording. At an `exec` stop, the list is still the old program's until you continue. At most 256 passes through `?` are recorded in a run, and one error uses one for each function that passes it on. A note says when there were more.
+- **An empty list** says why it is empty: recording was never on, is off, the program has not run since, or nothing was recorded. None of these means that the program had no error.
+
+**What it does not see.** `catch err` watches the function that `?` calls for an `Err`. So it misses:
+
+- an error returned without `?`: `return Err(..)`, a `match` that returns it, or a `Result` as the last expression;
+- `?` on an `Option`, and `?` in a function that does not return a `Result`, such as a hand-written `poll` (an `async fn` works);
+- a `?` that the compiler removed in an optimized build. `catch err chains` adds a note for such a build, because a short or empty list proves nothing there;
+- your own code when it was built without debug information, as Cargo's release profile does by default. A note says when the main executable has none for Rust code of its own. That is also so for a host in C that loads a Rust library, whose `?` are seen all the same.
+
+**The first function of a chain** is where the error began only as far as the code proves it. After a `match` or an `if let` that returns the error again, and at every `?` in optimized code, the error goes on as a new chain. So look at the chains before the last one too.
+
+**Libraries.** `?` inside the standard library and dependencies counts when your code called them, if they have debug information. The stop names your function and the line of its call. One failing call can therefore stop several times at one line, once for each `?` inside.
 
 ## Watchpoints
 

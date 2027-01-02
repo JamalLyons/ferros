@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use ferros_tests::newer_compiler::{Newer, NewerCompiler};
+use ferros_tests::question_marks::QuestionMarks;
 use ferros_tests::stale_source::StaleSource;
 use ferros_tests::transcript::{self, COMMAND_TIMEOUT};
 use ferros_tests::variable_info::VariableInfo;
@@ -519,6 +520,47 @@ fn mcp_resume_tools_support_delta_and_pins()
         drop(client.stdin.take());
         let status = client.child.wait().expect("wait for ferros-mcp");
         assert!(status.success(), "ferros-mcp exited with {status}");
+    });
+}
+
+/// Issue #1534: `catch err` through the `command` tool: a stop that `continue` brings, and the
+/// recorded errors after the program has exited.
+#[test]
+fn an_mcp_client_sees_the_errors_a_program_passed_up()
+{
+    let _ = transcript::ferros_bin();
+    let _ = transcript::ferros_mcp_bin();
+    harness::run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let path = program.fixture.path().display().to_string();
+        let tag = t.tag();
+        let mut client = Client::start();
+        client.request("initialize", &json!({"protocolVersion": "2025-06-18", "capabilities": {}}));
+        client.call_ok("launch", &json!({"program": path, "args": ["steps", tag.as_str()]}));
+        let set = client.call_ok("command", &json!({"command": "catch", "args": "err on"}));
+        assert_eq!(set["data"]["err"], "on", "{set}");
+        let stop = client.call_ok("continue", &json!({"view": "agent"}));
+        assert_eq!(
+            (&stop["stopped"]["reason"], &stop["stopped"]["detail"]),
+            (&json!("error_propagated"), &json!("app::Low(5)")),
+            "{stop}"
+        );
+        client.call_ok("command", &json!({"command": "kill"}));
+        client.call_ok("command", &json!({"command": "run"}));
+        client.call_ok("command", &json!({"command": "catch", "args": "err record"}));
+        let exit = client.call_ok("continue", &json!({}));
+        assert!(exit.to_string().contains("exited"), "{exit}");
+        let chains = client.call_ok("command", &json!({"command": "catch", "args": "err chains"}));
+        assert_eq!(
+            (&chains["type"], &chains["data"]["total"]),
+            (&json!("error_chains"), &json!(1)),
+            "{chains}"
+        );
+        let first = &chains["data"]["chains"][0]["error_chain"][0];
+        assert_eq!(
+            (&first["error"], &first["frames"][0]["function"]),
+            (&json!("app::Low(5)"), &json!("app::read"))
+        );
     });
 }
 

@@ -545,7 +545,10 @@ pub fn list() -> Value
         ),
         (
             "continue",
-            resume("Resume the program and wait until it stops (breakpoint, panic, signal) or exits."),
+            resume(
+                "Resume the program and wait until it stops (breakpoint, panic, an error passed up with `?` under `catch \
+                 err on`, signal) or exits.",
+            ),
         ),
         (
             "step_over",
@@ -636,7 +639,7 @@ pub fn list() -> Value
         (
             "command",
             json!({
-                "description": "Run any other ferros command (for example `pin acc`, `unpin 1`, `pins`, `breakpoints`, `delete 1`, `frame 2`, `threads`, `catch panic`, `memory`, `disassemble`) with its arguments in CLI syntax. Resume commands answer `state: running` at once; call `wait` for the stop.",
+                "description": "Run any other ferros command (for example `pin acc`, `unpin 1`, `pins`, `breakpoints`, `delete 1`, `frame 2`, `threads`, `catch panic`, `memory`, `disassemble`) with its arguments in CLI syntax. `catch` with args `err on` stops at each `?` that passes an `Err` up; `err record` keeps them without a stop, and `err chains` then lists the functions each error went through, also after the program has exited. Resume commands answer `state: running` at once; call `wait` for the stop.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

@@ -3,34 +3,17 @@
 
 mod cleanups;
 mod mixed;
+mod plugin;
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::LazyLock;
 
+use self::plugin::{C_HOST, LIBRARY};
 use crate::harness::TestContext;
 use crate::relative_paths::{rustc, write};
 use crate::{Fixture, find_marker, scratch};
-
-const LIBRARY: &str = r#"#[inline(never)]
-fn refuse(n: u32) -> Result<u32, String>
-{
-    if n > 0 { Err(format!("library refuses {n}")) } else { Ok(0) }
-}
-
-#[inline(never)]
-fn relay(n: u32) -> Result<u32, String>
-{
-    let value = refuse(n)?; // BREAK: relay
-    Ok(value + 1)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn plugin_entry(n: u32) -> u32
-{
-    relay(n).unwrap_or(77)
-}
-"#;
 
 /// The program.
 static PROGRAM: LazyLock<String> = LazyLock::new(|| [MAIN, cleanups::CLEANUPS].concat());
@@ -102,6 +85,17 @@ fn replace_program()
     let _ = black_box(read(1));
     let program = std::env::current_exe().expect("the program's path");
     let error = std::process::Command::new(program).arg("steps").args(std::env::args().skip(2)).exec();
+    panic!("{error}");
+}
+
+/// Passes an error up and becomes the program named first, with `steps`.
+fn become_another()
+{
+    use std::os::unix::process::CommandExt;
+
+    let _ = black_box(read(1));
+    let mut next = std::process::Command::new(std::env::args().nth(2).unwrap()); // BREAK: next
+    let error = next.arg("steps").args(std::env::args().skip(3)).exec();
     panic!("{error}");
 }
 
@@ -810,6 +804,7 @@ fn main()
     match mode.as_str() {
         "steps" => steps(),
         "replaced" => replace_program(),
+        "become" => become_another(),
         "fine" => fine(),
         "async" => println!("{:?}", run(serve(4)).is_err()),
         "apart" => apart(),
@@ -912,6 +907,27 @@ impl QuestionMarks
         write(&path, LIBRARY);
         rustc(&self.directory, "plugin", path.to_str().expect("UTF-8 path"), "cdylib", &[]);
         self.directory.to_str().expect("UTF-8 path").to_owned()
+    }
+
+    /// Build a program in C with `flags`. It calls the library whose path is its first argument,
+    /// if that is one.
+    ///
+    /// # Panics
+    /// Panics if the file cannot be written or `cc` fails.
+    #[must_use]
+    pub fn build_c_host(&self, flags: &[&str]) -> Fixture
+    {
+        write(&self.directory.join("host.c"), C_HOST);
+        let name = format!("host{}", flags.concat());
+        let status = Command::new("cc")
+            .current_dir(&self.directory)
+            .args(flags)
+            .args(["host.c", "-o", &name])
+            .status()
+            .expect("run cc");
+        assert!(status.success(), "cc: {status}");
+        let path = self.directory.join(name).to_str().expect("UTF-8 path").to_owned();
+        Fixture::from_built("question_marks_host", Box::leak(path.into_boxed_str()))
     }
 
     /// A file for `busy` to watch, and its path.

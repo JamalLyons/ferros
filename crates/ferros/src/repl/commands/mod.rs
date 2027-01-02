@@ -202,8 +202,8 @@ pub fn repeats(name: &str) -> bool
 
 /// Commands that still run in JSON batch mode after a terminal stop (`exited` or `killed`)
 /// because they do not need a live process: relaunch (`run`, `start`), session inspection
-/// (`status`), help (`help`), and exit (`quit`).
-pub const RUNS_WITHOUT_PROCESS: &[&str] = &["run", "start", "status", "quit", "help"];
+/// (`status`), the `catch` settings and recorded errors (`catch`), help (`help`), and exit (`quit`).
+pub const RUNS_WITHOUT_PROCESS: &[&str] = &["run", "start", "status", "catch", "quit", "help"];
 
 /// Whether the command named `name` (or with that alias) can run without a live process.
 #[must_use]

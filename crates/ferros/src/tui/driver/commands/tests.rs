@@ -177,8 +177,13 @@ fn a_breakpoint_edit_prints_and_refreshes_the_breakpoints()
     };
     assert_eq!(breakpoints.len(), 1);
 
+    // It is no setting of the panes (issue #1534): the next update is that of `catch panic`.
+    let entry = console(&driver, &rx, "catch err record");
+    assert!(entry.output.starts_with("catch err: record\n"), "{:?}", entry.output);
+    let entry = console(&driver, &rx, "catch err chains");
+    assert!(entry.output.starts_with("no error chains: "), "{:?}", entry.output);
     let entry = console(&driver, &rx, "catch panic");
-    assert_eq!(entry.error, None);
+    assert_eq!((entry.output.as_str(), entry.error), ("catch panic: on\n", None));
     let Update::BreakOnPanic(true) = next(&rx) else {
         panic!("catch panic reaches the panes")
     };

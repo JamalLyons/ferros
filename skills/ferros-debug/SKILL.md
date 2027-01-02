@@ -37,11 +37,12 @@ ferros launch --json -c 'break my_crate::parse' -c 'continue --show operands,loc
 - `break` takes a function path (`my_crate::module::func`), `file:line` (`src/parse.rs:42`), or either with `if <path> <op> <literal>` and `hits <op> <n>`. A breakpoint response whose `data.sites` is empty and whose `data.pending` is a string did not resolve: fix the function path or file name before continuing, or the program runs to the end.
 - At a stop, `print <path>` (`print config.items[0]`, `print *node`), `bt --user`, `frame <n>`, `next`, `step` and `finish` work as usual.
 
-Output: a `launched` event, then one `response` or `error` line per command, with the program's stdout and stderr as `output` events in between. `data.reason` is `breakpoint`, `watchpoint`, `panic`, `single_step`, `signal`, `fault`, `interrupted`, `exited`, `killed` or `other`. A `fault` has the address the program could not access in `fault_address` (`pc` is the code that tried), and `stack_overflow: true` when the thread ran out of stack; `signal_name` names a `signal`. A newer ferros may send others: only `exited` and `killed` mean the program ended. After an `exited` or `killed` stop, remaining commands that need a live process are skipped together with one `not_attached` error (`error.detail.skipped`). The exit status is 0 when every command succeeded and 1 otherwise.
+Output: a `launched` event, then one `response` or `error` line per command, with the program's stdout and stderr as `output` events in between. `data.reason` is `breakpoint`, `watchpoint`, `panic`, `error_propagated` (with `catch err on`), `single_step`, `signal`, `fault`, `interrupted`, `exited`, `killed` or `other`. A `fault` has the address the program could not access in `fault_address` (`pc` is the code that tried), and `stack_overflow: true` when the thread ran out of stack; `signal_name` names a `signal`. A newer ferros may send others: only `exited` and `killed` mean the program ended. After an `exited` or `killed` stop, remaining commands that need a live process (`catch err chains` does not) are skipped together with one `not_attached` error (`error.detail.skipped`). The exit status is 0 when every command succeeded and 1 otherwise.
 
 Then pick the recipe that fits the question, so you do not stop or print once per item:
 
 - Which entries of a big `Vec` or map are wrong? `query <path> | where <op> <literal>`.
+- Where does an `Err` come from? `catch err record`, then `catch err chains`.
 - When does a value go wrong over many iterations? A logpoint with `collect`, or `break ... if` on the bad value.
 - Which step changes a variable it should not? `--delta` on every resume.
 - What is a hang waiting for? `tasks --chains` (Tokio), or `threads` and `bt --user`.
@@ -53,6 +54,22 @@ ferros launch --json -c 'catch panic' -c 'continue --show operands,locals,bt:8 -
 ```
 
 The stop has `"reason":"panic"` and the panic message in `detail`. `function` and `at` name the first frame in your code, which is selected, so `locals` are the values that caused it, and `frames` is the call chain that led there.
+
+## Recipe: find where an `Err` comes from
+
+Needs ferros 0.1.1 or newer; an older one answers `usage: catch [panic [on|off]]`.
+
+```sh
+ferros launch --json -c 'catch err record' -c continue -c 'catch err chains' ./target/debug/my_app
+```
+
+Works for `ferros test` too. Nothing stops; the last command answers after the program has exited. Each entry of `data.chains` is one error on its way up through `?`, the newest chain last:
+
+- `error_chain[0].frames[0]` is the first `?` known to have passed it on, with that function's variables in `locals`; the frames after it are its callers. Where a `?` converted the error, a new entry starts.
+- The error can have begun further in: after a `match`, or in optimized code, it goes on as a new chain. Read the chains before it, then set a breakpoint in the first function.
+- `catch err chains 20` shows more than the last 5; `total` counts all. A run records 256 passes through `?` at most, one for each function an error goes through. `catch err record` after `off` or `on` discards what was recorded.
+- An empty list does not mean that there was no error: read `empty_reason` and `notices`. `return Err(..)`, a `match` that returns the error, `?` on an `Option` and a `?` that the compiler removed are not seen. For those, `break` on the function that returns the error.
+- To stop instead, use `catch err on`: each `continue` stops with `"reason":"error_propagated"`, the error in `detail` (agent view) or `error.value`, and the function with the `?` selected. It also stops for errors that are handled later, and several times at one line when a library's own `?` passed the error on.
 
 ## Recipe: check an invariant in a loop or hot path
 

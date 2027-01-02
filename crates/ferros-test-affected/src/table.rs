@@ -63,6 +63,7 @@ const DAP_AREAS: &[&str] = &[
 const RPC_AREAS: &[&str] = &[
     "backtrace",
     "cargo_targets",
+    "catch_err",
     "cli",
     "cli_json",
     "cli_rpc",

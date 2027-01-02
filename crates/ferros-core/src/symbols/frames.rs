@@ -192,6 +192,14 @@ impl FrameIndex
         all_say_no.then_some(false)
     }
 
+    /// Whether a Rust crate of the program itself has a unit, or may have one that is not
+    /// recognized: Cranelift's units lose their names when linked.
+    pub(crate) fn may_have_own_code(&self, dwarf: &OwnedDwarf) -> bool
+    {
+        let is_own = |record: &FrameUnit| record.is_own_crate() || record.is_cranelift(dwarf);
+        self.skipped || self.units.iter().any(is_own)
+    }
+
     /// The frames of the function whose code holds `pc`. `symbols` names the functions that
     /// the debug info names without a path (see `full_names`).
     pub(crate) fn lookup<'a>(

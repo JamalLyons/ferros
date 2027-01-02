@@ -42,7 +42,8 @@ impl Notice
     /// What `status` says that [`Requester::error_chains`](crate::Requester::error_chains) may
     /// not have: errors after the recording ended ([`NoticeCode::ErrorCaptureCapped`]) and
     /// errors at places without a trap ([`NoticeCode::ErrorSitesUntrapped`]), which are all of the
-    /// program's own when it has no debug information ([`OwnCode::NoDebugInfo`]).
+    /// program's own when it has no debug information ([`OwnCode::NoDebugInfo`]). For a warning about
+    /// the setting and not the list, give it [`ErrorCatchStatus::of_program`].
     #[must_use]
     pub fn for_error_catch(status: &ErrorCatchStatus) -> Vec<Self>
     {
@@ -51,8 +52,8 @@ impl Notice
             notices.push(Self::new(
                 NoticeCode::ErrorCaptureCapped,
                 format!(
-                    "ferros stopped recording errors passed up with `?` (recorded: {}): a later one is not in the error \
-                     chain",
+                    "ferros stopped recording errors passed up with `?` (passes recorded: {}): a later one is not in the \
+                     error chain",
                     status.recorded
                 ),
             ));
@@ -70,8 +71,9 @@ impl Notice
         if status.own_code == Some(OwnCode::NoDebugInfo) {
             notices.push(Self::new(
                 NoticeCode::ErrorSitesUntrapped,
-                "the program has no debug information for its own code, so ferros does not see its `?`. If its Cargo \
-                 profile sets less than `debug = \"line-tables-only\"`, set that and build it again",
+                "the main executable has no debug information for Rust code of its own. If it has such code, ferros does \
+                 not see a `?` there: build it with `debug = \"line-tables-only\"` or more and without `strip` in its \
+                 Cargo profile",
             ));
         }
         notices
@@ -83,7 +85,8 @@ impl Notice
     #[must_use]
     pub fn for_error_chains(status: &ErrorCatchStatus) -> Vec<Self>
     {
-        let mut notices = Self::for_error_catch(status);
+        let status = status.of_recording();
+        let mut notices = Self::for_error_catch(&status);
         if status.recording == ErrorRecording::Ran
             && let Some(own_code) = status.own_code.filter(|own_code| *own_code != OwnCode::NoDebugInfo)
         {
@@ -411,7 +414,7 @@ mod tests
         status.truncated = true;
         let [capped] = Notice::for_error_catch(&status).try_into().unwrap();
         assert_eq!(capped.code, NoticeCode::ErrorCaptureCapped);
-        assert!(capped.message.contains("recorded: 3"), "{capped}");
+        assert!(capped.message.contains("passes recorded: 3"), "{capped}");
         status.truncated = false;
         status.untrapped = 12;
         let [untrapped] = Notice::for_error_catch(&status).try_into().unwrap();

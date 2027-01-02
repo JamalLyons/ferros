@@ -67,7 +67,7 @@ Works for `ferros test` too. Nothing stops; the last command answers after the p
 
 - `error_chain[0].frames[0]` is the first `?` known to have passed it on, with that function's variables in `locals`; the frames after it are its callers. Where a `?` converted the error, a new entry starts.
 - The error can have begun further in: after a `match`, or in optimized code, it goes on as a new chain. Read the chains before it, then set a breakpoint in the first function.
-- `catch err chains 20` shows more than the last 5; `total` counts all.
+- `catch err chains 20` shows more than the last 5; `total` counts all. A run records 256 passes through `?` at most, one for each function an error goes through. `catch err record` after `off` or `on` discards what was recorded.
 - An empty list does not mean that there was no error: read `empty_reason` and `notices`. `return Err(..)`, a `match` that returns the error, `?` on an `Option` and a `?` that the compiler removed are not seen. For those, `break` on the function that returns the error.
 - To stop instead, use `catch err on`: each `continue` stops with `"reason":"error_propagated"`, the error in `detail` (agent view) or `error.value`, and the function with the `?` selected. It also stops for errors that are handled later, and several times at one line when a library's own `?` passed the error on.
 

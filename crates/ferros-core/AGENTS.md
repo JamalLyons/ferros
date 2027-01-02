@@ -42,6 +42,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `replaced_program.rs`: the process replaced its program (`StopEvent::Exec`): forgetting the old one without writing to the new one, also in the middle of a step.
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `error_returns.rs`: `catch err` (`Session::set_error_catch`): traps on every copy of `Result::from_residual`, which `?` calls for an `Err`; the stop, the error's value and the program's frame it is from; whether the program's own code is optimized (`Session::is_own_code_optimized`).
+- `error_catch.rs`: the types of the setting (`ErrorCatchMode`) and of what is told about it (`ErrorCatchStatus`, `ErrorRecording`, `OwnCode`), for the current program and for the recording.
 - `error_chains.rs`: what `ErrorCatchMode::Record` keeps (`Session::error_chains`): which `?` goes on with an earlier one, by frame and by what the code proves.
 - `error_paths.rs`: what the code proves about an error's way: whether the `Err` a call returned is the one a `?` passes on, and whether two places are one `?`.
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.

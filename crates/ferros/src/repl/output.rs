@@ -255,6 +255,13 @@ fn catch(text: &mut String, args: &str, settings: &Catch)
         };
         line(text, format_args!("catch err: {state}"));
     }
+    if let Some(count) = settings.discarded_chains {
+        let (chains, were) = if count == 1 { ("chain", "was") } else { ("chains", "were") };
+        line(
+            text,
+            format_args!("a new recording begins: {count} recorded error {chains} {were} discarded"),
+        );
+    }
     text.push_str(&notices::lines(&settings.notices));
 }
 
@@ -1741,6 +1748,9 @@ mod tests
         );
         assert_eq!(text.render("catch", "panic on", &both), "catch panic: on\nnote: m\n");
         assert_eq!(text.render("catch", "err record", &both), "catch err: record\nnote: m\n");
+        let discarded = data(r#"{"panic":false,"err":"record","discarded_chains":2}"#);
+        let expected = "catch err: record\na new recording begins: 2 recorded error chains were discarded\n";
+        assert_eq!(text.render("catch", "err record", &discarded), expected);
         let old = data(r#"{"panic":false}"#);
         assert_eq!(text.render("catch", "", &old), "catch panic: off\n");
     }

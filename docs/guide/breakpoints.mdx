@@ -194,8 +194,8 @@ chain 1 (thread 5379)
 
 A chain is one error on its way up, from the first `?` outwards, with the variables of that first function. Where a `?` converts the error, the new error follows. The chain that started last comes last; `catch err chains 20` shows the last 20, of all threads.
 
-- **Settings.** `catch` shows both settings. `catch err` and `catch panic` do not depend on each other. Both can change at any stop or while the program runs under `ferros rpc`, and persist across relaunches. `catch err off` turns either mode off and keeps what was recorded.
-- **When a recording ends.** Each launch, and each program that `exec` starts, begins a new recording. At an `exec` stop, the list is still the old program's until you continue. At most 256 errors are recorded in a run, and a note says when there were more.
+- **Settings.** `catch` shows both settings. `catch err` and `catch panic` do not depend on each other. Both can change at any stop or while the program runs under `ferros rpc`, and persist across relaunches. `catch err off` turns either mode off and keeps what was recorded. `catch err record` after `off` or `on` begins a new recording, and says how many chains it discarded.
+- **When a recording ends.** Each launch, and each program that `exec` starts, begins a new recording. At an `exec` stop, the list is still the old program's until you continue. At most 256 passes through `?` are recorded in a run, and one error uses one for each function that passes it on. A note says when there were more.
 - **An empty list** says why it is empty: recording was never on, is off, the program has not run since, or nothing was recorded. None of these means that the program had no error.
 
 **What it does not see.** `catch err` watches the function that `?` calls for an `Err`. So it misses:
@@ -203,7 +203,7 @@ A chain is one error on its way up, from the first `?` outwards, with the variab
 - an error returned without `?`: `return Err(..)`, a `match` that returns it, or a `Result` as the last expression;
 - `?` on an `Option`, and `?` in a function that does not return a `Result`, such as a hand-written `poll` (an `async fn` works);
 - a `?` that the compiler removed in an optimized build. `catch err chains` adds a note for such a build, because a short or empty list proves nothing there;
-- your own code when it was built without debug information, as Cargo's release profile does by default. A note says so.
+- your own code when it was built without debug information, as Cargo's release profile does by default. A note says when the main executable has none for Rust code of its own. That is also so for a host in C that loads a Rust library, whose `?` are seen all the same.
 
 **The first function of a chain** is where the error began only as far as the code proves it. After a `match` or an `if let` that returns the error again, and at every `?` in optimized code, the error goes on as a new chain. So look at the chains before the last one too.
 

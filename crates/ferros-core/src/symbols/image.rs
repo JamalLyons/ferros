@@ -647,8 +647,10 @@ impl BinaryImage
         (optimized || knows_all).then_some(optimized)
     }
 
-    /// Whether the image is known to have no debug information for the program's own Rust crates,
+    /// Whether the image is known to have no debug information for Rust crates of the program's own,
     /// as one that Cargo's release profile built. The toolchain's `std` can have some all the same.
+    /// So has an image without such crates, as one in C. Without debug information nothing tells
+    /// the two apart, and with that of C only, Rust code without any can be linked to it.
     pub(crate) fn lacks_own_debug_info(&self) -> bool
     {
         if let Some(error) = self.debug_error() {

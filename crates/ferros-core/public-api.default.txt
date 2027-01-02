@@ -758,6 +758,9 @@ pub ferros_core::session::ErrorCatchStatus::recording: ferros_core::ErrorRecordi
 pub ferros_core::session::ErrorCatchStatus::sites: usize
 pub ferros_core::session::ErrorCatchStatus::truncated: bool
 pub ferros_core::session::ErrorCatchStatus::untrapped: usize
+impl ferros_core::ErrorCatchStatus
+pub fn ferros_core::ErrorCatchStatus::of_program(self) -> Self
+pub fn ferros_core::ErrorCatchStatus::of_recording(self) -> Self
 #[non_exhaustive] pub struct ferros_core::session::ErrorChain
 pub ferros_core::session::ErrorChain::frames: alloc::vec::Vec<ferros_core::ErrorChainFrame>
 pub ferros_core::session::ErrorChain::locals: alloc::vec::Vec<ferros_core::ErrorLocal>
@@ -2191,6 +2194,9 @@ pub ferros_core::ErrorCatchStatus::recording: ferros_core::ErrorRecording
 pub ferros_core::ErrorCatchStatus::sites: usize
 pub ferros_core::ErrorCatchStatus::truncated: bool
 pub ferros_core::ErrorCatchStatus::untrapped: usize
+impl ferros_core::ErrorCatchStatus
+pub fn ferros_core::ErrorCatchStatus::of_program(self) -> Self
+pub fn ferros_core::ErrorCatchStatus::of_recording(self) -> Self
 #[non_exhaustive] pub struct ferros_core::ErrorChain
 pub ferros_core::ErrorChain::frames: alloc::vec::Vec<ferros_core::ErrorChainFrame>
 pub ferros_core::ErrorChain::locals: alloc::vec::Vec<ferros_core::ErrorLocal>

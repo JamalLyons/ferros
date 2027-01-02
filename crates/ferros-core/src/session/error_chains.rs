@@ -57,15 +57,17 @@ use std::collections::HashMap;
 
 #[cfg(doc)]
 use super::ErrorCatchMode;
+use super::error_catch::{ErrorRecording, OwnCode};
 use super::error_paths::Goal;
-use super::error_returns::{ErrorRecording, OwnCode, is_made_by_question_mark};
+use super::error_returns::is_made_by_question_mark;
 use super::{FrameKey, FrameScopeId, Session, SourcePosition};
 use crate::symbols::functions::normalized_path;
 use crate::types::origin::normalize_path;
 use crate::types::{Address, FrameKind, FrameOrigin, SymbolName, ThreadId};
 use crate::values::format::{FormatOptions, FormattedValue};
 
-/// Most errors recorded in one run of a program.
+/// Most passes through `?` recorded in one run of a program. An error takes one for each function
+/// that passes it on, so this is also the most chains there can be.
 pub const MAX_ERROR_HITS: usize = 256;
 
 /// Most frames an [`ErrorChain`] keeps: the last ones.

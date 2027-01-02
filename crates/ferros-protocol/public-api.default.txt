@@ -1218,8 +1218,8 @@ pub ferros_protocol::payloads::ErrorCatch::Off
 pub ferros_protocol::payloads::ErrorCatch::On
 pub ferros_protocol::payloads::ErrorCatch::Record
 pub ferros_protocol::payloads::ErrorCatch::Unrecognized(alloc::string::String)
-impl core::convert::From<ferros_core::session::error_returns::ErrorCatchMode> for ferros_protocol::payloads::ErrorCatch
-pub fn ferros_protocol::payloads::ErrorCatch::from(ferros_core::session::error_returns::ErrorCatchMode) -> Self
+impl core::convert::From<ferros_core::session::error_catch::ErrorCatchMode> for ferros_protocol::payloads::ErrorCatch
+pub fn ferros_protocol::payloads::ErrorCatch::from(ferros_core::session::error_catch::ErrorCatchMode) -> Self
 pub enum ferros_protocol::payloads::ErrorRecording
 pub ferros_protocol::payloads::ErrorRecording::Ended
 pub ferros_protocol::payloads::ErrorRecording::Never
@@ -1227,8 +1227,8 @@ pub ferros_protocol::payloads::ErrorRecording::NotRun
 pub ferros_protocol::payloads::ErrorRecording::Off
 pub ferros_protocol::payloads::ErrorRecording::On
 pub ferros_protocol::payloads::ErrorRecording::Unrecognized(alloc::string::String)
-impl core::convert::From<&ferros_core::session::error_returns::ErrorCatchStatus> for ferros_protocol::payloads::ErrorRecording
-pub fn ferros_protocol::payloads::ErrorRecording::from(&ferros_core::session::error_returns::ErrorCatchStatus) -> Self
+impl core::convert::From<&ferros_core::session::error_catch::ErrorCatchStatus> for ferros_protocol::payloads::ErrorRecording
+pub fn ferros_protocol::payloads::ErrorRecording::from(&ferros_core::session::error_catch::ErrorCatchStatus) -> Self
 pub enum ferros_protocol::payloads::ExitReason
 pub ferros_protocol::payloads::ExitReason::Exited
 pub ferros_protocol::payloads::ExitReason::Killed
@@ -1317,6 +1317,7 @@ pub ferros_protocol::payloads::BreakpointsList::breakpoints: alloc::vec::Vec<fer
 impl core::convert::From<&[ferros_core::session::breakpoints::LogicalBreakpoint]> for ferros_protocol::payloads::BreakpointsList
 pub fn ferros_protocol::payloads::BreakpointsList::from(&[ferros_core::session::breakpoints::LogicalBreakpoint]) -> Self
 pub struct ferros_protocol::payloads::Catch
+pub ferros_protocol::payloads::Catch::discarded_chains: core::option::Option<usize>
 pub ferros_protocol::payloads::Catch::err: core::option::Option<ferros_protocol::payloads::ErrorCatch>
 pub ferros_protocol::payloads::Catch::notices: alloc::vec::Vec<ferros_controller::notices::Notice>
 pub ferros_protocol::payloads::Catch::panic: bool
@@ -1338,7 +1339,7 @@ pub ferros_protocol::payloads::ErrorChains::notices: alloc::vec::Vec<ferros_cont
 pub ferros_protocol::payloads::ErrorChains::recording: ferros_protocol::payloads::ErrorRecording
 pub ferros_protocol::payloads::ErrorChains::total: usize
 impl ferros_protocol::payloads::ErrorChains
-pub fn ferros_protocol::payloads::ErrorChains::new(&ferros_core::session::error_returns::ErrorCatchStatus, &[ferros_core::session::error_chains::ErrorChain], usize, &ferros_protocol::agent::AgentViewOptions) -> Self
+pub fn ferros_protocol::payloads::ErrorChains::new(&ferros_core::session::error_catch::ErrorCatchStatus, &[ferros_core::session::error_chains::ErrorChain], usize, &ferros_protocol::agent::AgentViewOptions) -> Self
 pub struct ferros_protocol::payloads::Exited
 pub ferros_protocol::payloads::Exited::detail: core::option::Option<alloc::string::String>
 pub ferros_protocol::payloads::Exited::exit_code: core::option::Option<i32>

@@ -434,10 +434,12 @@ fn catch_settings_are_additive()
         let settings = Catch {
             panic: false,
             err: Some(err),
+            discarded_chains: None,
             notices: Vec::new(),
         };
         golden(&settings, json);
     }
+    golden_from::<Catch>(r#"{"panic":false,"err":"record","discarded_chains":2}"#);
 }
 
 #[test]

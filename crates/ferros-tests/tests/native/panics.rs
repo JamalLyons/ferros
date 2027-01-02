@@ -366,6 +366,7 @@ fn json_mode_reports_panic_stop_reason_and_detail()
             Some(&ResponseData::Catch(Catch {
                 panic: true,
                 err: Some(ErrorCatch::Off),
+                discarded_chains: None,
                 notices: Vec::new()
             }))
         );

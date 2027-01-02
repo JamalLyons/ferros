@@ -642,6 +642,10 @@ pub struct Catch
     /// (added after v1 shipped; readers of v1 ignore it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub err: Option<ErrorCatch>,
+    /// How many recorded error chains this `catch err record` discarded, because it began a new
+    /// recording; absent for none (added after v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded_chains: Option<usize>,
     /// What `err` does not see in this program; empty when there is nothing to say (added after
     /// v1 shipped; readers of v1 ignore it).
     #[serde(default, with = "crate::notice", skip_serializing_if = "Vec::is_empty")]
@@ -659,7 +663,7 @@ pub enum ErrorRecording
     NotRun,
     /// It is on. If the program has ended, it was on to the end.
     On,
-    /// There were too many errors, or one could not be read: later ones are not in it.
+    /// Errors were passed up too often, or one could not be read: later ones are not in it.
     Ended,
     /// It was turned off. Later errors are not in it.
     Off,

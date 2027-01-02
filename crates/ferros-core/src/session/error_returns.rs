@@ -49,6 +49,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::error_catch::{ErrorCatchMode, ErrorCatchStatus, ErrorRecording, OwnCode, Side, Sides};
 use super::error_chains::{ErrorRecord, Hit, Place, UserFrame};
 use super::error_paths::is_from_residual;
 use super::exits::SiteOwner;
@@ -76,94 +77,6 @@ pub const MAX_ERROR_SITES: usize = 50_000;
 
 /// Frames read to find the program's own code.
 const MAX_FRAMES: usize = 64;
-
-/// What a session does when the program passes an error up with `?`. More may come.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[non_exhaustive]
-pub enum ErrorCatchMode
-{
-    /// Nothing. The default.
-    #[default]
-    Off,
-    /// Stop with [`StopEvent::ErrorPropagated`].
-    Stop,
-    /// Note it for [`Session::error_chains`] and run on.
-    Record,
-}
-
-/// Whether the errors of a program are being recorded, or were.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[non_exhaustive]
-pub enum ErrorRecording
-{
-    /// [`ErrorCatchMode::Record`] was not set in this run of the program.
-    #[default]
-    Never,
-    /// It was set, and the program has not run since.
-    NotRun,
-    /// The program ran while it was set. It may have ended since, and the mode may have changed.
-    Ran,
-}
-
-/// What a program's debug information tells about its own code, for errors that are not seen
-/// ([`Session::is_own_code_optimized`] has what counts as its own).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum OwnCode
-{
-    /// There is none for it, as in a release build that does not ask for any. No `?` in it is
-    /// seen, also when there are traps in `std`.
-    NoDebugInfo,
-    /// None of it was compiled with optimization, as far as it has debug information.
-    Unoptimized,
-    /// At least a part was compiled with optimization, where the compiler may have removed a `?`.
-    Optimized,
-    /// It cannot be told whether it was optimized.
-    Unknown,
-}
-
-impl OwnCode
-{
-    /// As [`Session::is_own_code_optimized`] answers.
-    #[must_use]
-    pub const fn is_optimized(self) -> Option<bool>
-    {
-        match self {
-            Self::Optimized => Some(true),
-            Self::Unoptimized => Some(false),
-            Self::NoDebugInfo | Self::Unknown => None,
-        }
-    }
-}
-
-/// How far [`Session::set_error_catch`] reaches in the current process, and whether it still
-/// does. A count of places and never the list, which can have thousands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub struct ErrorCatchStatus
-{
-    /// What is done with an error.
-    pub mode: ErrorCatchMode,
-    /// Places with a trap now: none without a process, without debug information, or once a
-    /// recording is full.
-    pub sites: usize,
-    /// Places that may have no trap, because there are too many ([`MAX_ERROR_SITES`]) or one could
-    /// not be set. They are counted by image, so after a trap that failed some of them can have one.
-    /// Errors passed up at the others are not seen. While recording, and for the recording afterwards, the most
-    /// there were at a time. Kept once the program has ended.
-    pub untrapped: usize,
-    /// Errors recorded in this run, at most [`MAX_ERROR_HITS`].
-    pub recorded: usize,
-    /// The program passed up more errors than were recorded, and the recording has ended: no
-    /// later error is in it. That can be so with fewer than [`MAX_ERROR_HITS`] of them, after
-    /// many errors inside libraries or one that could not be read.
-    pub truncated: bool,
-    /// Whether there is a recording, which tells an empty one from none.
-    pub recording: ErrorRecording,
-    /// What is known about the program's own code; `None` until there was a process with
-    /// [`mode`](Self::mode) on. Kept once the program has ended.
-    pub own_code: Option<OwnCode>,
-}
 
 /// The error of a [`StopEvent::ErrorPropagated`] stop.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,25 +315,38 @@ impl Session
     /// left out of the recording that [`error_chains`](Self::error_chains) has. At a
     /// [`StopEvent::Exec`] the recording is the old program's. `sites`, and in
     /// [`ErrorCatchMode::Stop`] also `untrapped` and `own_code`, are of the new one.
+    /// [`ErrorCatchStatus::of_program`] and [`ErrorCatchStatus::of_recording`] are about one only.
     #[must_use]
     pub fn error_catch_status(&self) -> ErrorCatchStatus
     {
         let state = &self.error_returns;
         let record = state.shown();
+        let side = |record: &ErrorRecord| Side {
+            untrapped: record.untrapped,
+            own_code: record.own_code,
+        };
+        let recording = side(record);
+        let mut program = side(&state.record);
+        if state.mode == ErrorCatchMode::Stop {
+            program.untrapped = state.untrapped;
+        }
+        let shown = match state.mode {
+            ErrorCatchMode::Stop => program,
+            ErrorCatchMode::Off | ErrorCatchMode::Record => recording,
+        };
         ErrorCatchStatus {
             mode: state.mode,
             sites: state.sites.len(),
-            untrapped: match state.mode {
-                ErrorCatchMode::Stop => state.untrapped,
-                ErrorCatchMode::Off | ErrorCatchMode::Record => record.untrapped,
-            },
+            untrapped: shown.untrapped,
             recorded: record.recorded,
             truncated: record.truncated,
             recording: record.recording,
-            own_code: match state.mode {
-                ErrorCatchMode::Stop => state.record.own_code,
-                ErrorCatchMode::Off | ErrorCatchMode::Record => record.own_code,
-            },
+            own_code: shown.own_code,
+            sides: Some(Sides {
+                program,
+                recording,
+                is_replaced: state.replaced.is_some(),
+            }),
         }
     }
 

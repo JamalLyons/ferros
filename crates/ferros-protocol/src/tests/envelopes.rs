@@ -283,6 +283,7 @@ fn every_response_type()
             ResponseData::Catch(crate::payloads::Catch {
                 panic: true,
                 err: Some(crate::payloads::ErrorCatch::On),
+                discarded_chains: None,
                 notices: Vec::new(),
             }),
             "catch",

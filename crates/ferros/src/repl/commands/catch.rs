@@ -48,7 +48,8 @@ fn parse_args(args: &str) -> Result<CatchAction, CommandError>
 fn settings(controller: &Controller, about_errors: bool) -> Result<CatchData, CommandError>
 {
     let panic = controller.break_on_panic()?;
-    let mut status = controller.error_catch_status()?;
+    // At an `exec` stop the recording is still the old program's.
+    let mut status = controller.error_catch_status()?.of_program();
     let notices = if about_errors && status.mode != ErrorCatchMode::Off {
         // Only a recording can end, and `on` can have one from before.
         status.truncated &= status.mode == ErrorCatchMode::Record;
@@ -59,8 +60,18 @@ fn settings(controller: &Controller, about_errors: bool) -> Result<CatchData, Co
     Ok(CatchData {
         panic,
         err: Some(ErrorCatch::from(status.mode)),
+        discarded_chains: None,
         notices,
     })
+}
+
+/// Set what is done with an error. Gives how many chains are gone because a new recording began.
+fn set_error_catch(controller: &Controller, mode: ErrorCatchMode) -> Result<Option<usize>, CommandError>
+{
+    let begins = mode == ErrorCatchMode::Record && controller.error_catch_status()?.mode != mode;
+    let before = if begins { controller.error_chains(0, 0)?.0 } else { 0 };
+    controller.set_error_catch(mode)?;
+    Ok((before > 0).then_some(before))
 }
 
 /// The last `count` recorded chains.
@@ -105,8 +116,10 @@ impl ReplCommand for Catch
          or whose call failed inside a library. It stops at every `?` on the way up, also for an error that is handled \
          later.\n\nA chain is one error on its way up, from the first `?` outwards; the newest chain comes last. It shows \
          only what the code proves: after a `match` or in optimized code the error goes on as a new chain, so the first \
-         function shown need not be where the error began. Each launch starts a new recording. Chains can be read until \
-         then, also after the program has exited. At most 256 errors are recorded in a run.\n\nNot seen:\n  an error \
+         function shown need not be where the error began. Chains can be read until a new recording starts, also after \
+         the program has exited. Each launch starts one, and so does `catch err record` after `catch err off` or `on`: \
+         the chains from before are then gone. At most 256 passes through `?` are recorded in a run; an error takes one \
+         for each function that passes it on.\n\nNot seen:\n  an error \
          returned without `?`, as with `return Err(..)`, a `match` that returns it, or as the last expression\n  `?` on an \
          `Option`, and `?` in a function that does not return a `Result`\n  a `?` that the compiler removed in an optimized \
          build\n  a `?` in code without debug information, as in Cargo's release profile by default"
@@ -115,6 +128,7 @@ impl ReplCommand for Catch
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let controller = ctx.controller();
+        let mut discarded_chains = None;
         let about_errors = match parse_args(args)? {
             CatchAction::Chains(count) => return error_chains(controller, count).map(ResponseData::ErrorChains),
             CatchAction::Status => true,
@@ -123,11 +137,15 @@ impl ReplCommand for Catch
                 false
             }
             CatchAction::SetErr(mode) => {
-                controller.set_error_catch(mode)?;
+                discarded_chains = set_error_catch(controller, mode)?;
                 true
             }
         };
-        settings(controller, about_errors).map(ResponseData::Catch)
+        let settings = settings(controller, about_errors)?;
+        Ok(ResponseData::Catch(CatchData {
+            discarded_chains,
+            ..settings
+        }))
     }
 }
 

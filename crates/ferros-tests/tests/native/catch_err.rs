@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use ferros_tests::Fixture;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::question_marks::QuestionMarks;
 use ferros_tests::transcript::{self, JsonSession};
@@ -37,8 +38,14 @@ fn text(t: &TestContext, program: &QuestionMarks, args: &[&str], commands: &str)
 /// The `data` of the answer to each of `commands`, separated by `; `, in `--json` batch mode. Every command has to succeed.
 fn answers(t: &TestContext, program: &QuestionMarks, args: &[&str], commands: &str) -> Vec<Value>
 {
+    answers_of(t, &program.fixture, args, commands)
+}
+
+/// [`answers`] for any program.
+fn answers_of(t: &TestContext, program: &Fixture, args: &[&str], commands: &str) -> Vec<Value>
+{
     let commands: Vec<&str> = commands.split("; ").collect();
-    let out = transcript::launch_batch_with(&t.tag(), &program.fixture, &["--json"], args, &commands, None);
+    let out = transcript::launch_batch_with(&t.tag(), program, &["--json"], args, &commands, None);
     assert!(out.status.success(), "{out:?}");
     let lines = out
         .stdout
@@ -344,7 +351,7 @@ fn what_is_left_out_of_a_recording_is_said()
         let replies = text(t, &program, &["many"], commands);
         let head = "error chains: the last 5 of 256, the newest last (the recording has ended)\n";
         assert!(replies[2].starts_with(head), "{}", replies[2]);
-        assert!(replies[2].contains("note: ferros stopped recording errors passed up with `?` (recorded: 256)"));
+        assert!(replies[2].contains("note: ferros stopped recording errors passed up with `?` (passes recorded: 256)"));
     });
 }
 
@@ -460,6 +467,121 @@ fn a_recording_is_read_on_both_sides_of_an_exec()
     });
 }
 
+/// What a recording lacks is told of the program it is of, and what the setting covers of the
+/// one that is there now. They are not the same at an `exec` stop.
+#[test]
+fn the_answers_at_an_exec_are_about_the_right_program()
+{
+    const UNTRAPPED: &[&str] = &["error_sites_untrapped"];
+    run(|t| {
+        let clear = QuestionMarks::build(t, &[]);
+        let blind = QuestionMarks::build(t, &["-Cdebuginfo=0"]);
+        let path = |program: &QuestionMarks| program.fixture.path().display().to_string();
+        let commands = "catch err record; continue; catch; catch err record; catch err chains; continue; catch err chains";
+        for is_old_blind in [true, false] {
+            let lacks = |is_blind: bool| if is_blind { UNTRAPPED } else { &[] };
+            let (old_lacks, new_lacks) = (lacks(is_old_blind), lacks(!is_old_blind));
+            let (old, new) = if is_old_blind { (&blind, &clear) } else { (&clear, &blind) };
+            let data = answers(t, old, &["become", &path(new)], commands);
+            assert_eq!(codes(&data[0]), old_lacks, "{}", data[0]);
+            assert_eq!(data[1]["reason"], "exec", "{}", data[1]);
+            for setting in [&data[2], &data[3]] {
+                assert_eq!(codes(setting), new_lacks, "the setting is of the new program: {setting}");
+                assert_eq!(setting.get("discarded_chains"), None, "{setting}");
+            }
+            assert_eq!(codes(&data[4]), old_lacks, "the list is of the old program: {}", data[4]);
+            assert_eq!(data[4]["total"], usize::from(old_lacks.is_empty()), "{}", data[4]);
+            assert_eq!(codes(&data[6]), new_lacks, "{}", data[6]);
+            assert_eq!(data[6]["total"], usize::from(new_lacks.is_empty()), "{}", data[6]);
+        }
+
+        // Also when the mode has changed since.
+        let commands = format!(
+            "break app.rs:{}; catch err record; continue; catch err on; continue; catch; catch err chains",
+            QuestionMarks::line("next")
+        );
+        let data = answers(t, &clear, &["become", &path(&blind)], &commands);
+        assert_eq!(data[4]["reason"], "exec", "{}", data[4]);
+        assert_eq!(codes(&data[5]), UNTRAPPED, "{}", data[5]);
+        assert_eq!((&data[6]["total"], codes(&data[6])), (&json!(1), Vec::new()), "{}", data[6]);
+    });
+}
+
+/// A program in C looks like a Rust one without debug information when it is stripped. What is
+/// said is true for both: the library's errors are seen, and only Rust code that the main
+/// executable may have is not.
+#[test]
+fn a_program_that_is_not_rust_is_not_said_to_hide_its_errors()
+{
+    run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let library = format!("{}/libplugin.dylib", program.build_library());
+        let commands = "catch err record; continue; catch err chains";
+        for flags in [&["-g"][..], &[]] {
+            let host = program.build_c_host(flags);
+            for (args, total) in [(&[library.as_str()][..], 1), (&[], 0)] {
+                let data = answers_of(t, &host, args, commands);
+                assert_eq!(data[2]["total"], total, "{flags:?}: {}", data[2]);
+                if total == 1 {
+                    assert_eq!(functions(&data[2]["chains"][0]), [["plugin::relay"]]);
+                }
+                for answer in [&data[0], &data[2]] {
+                    for notice in answer["notices"].as_array().into_iter().flatten() {
+                        let message = notice["message"].as_str().expect("a message");
+                        assert!(message.contains("If it has such code"), "{flags:?}: {message}");
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// The debug information of one of the program's crates is gone with its object files, so nothing
+/// tells whether that one was optimized. The other one was not.
+#[test]
+fn a_list_says_that_it_cannot_tell_how_a_part_was_built()
+{
+    run(|t| {
+        let program = QuestionMarks::build_with_optimized_library(t, "0");
+        let directory = program.fixture.path().parent().expect("a directory");
+        let files = std::fs::read_dir(directory).expect("list the directory");
+        let objects = files.map(|entry| entry.expect("an entry").path()).filter(|path| {
+            let name = path.file_name().expect("a name").to_string_lossy();
+            name.starts_with("app.") && name.ends_with(".o")
+        });
+        let objects: Vec<_> = objects.collect();
+        assert!(!objects.is_empty(), "no object file of `app`");
+        for object in objects {
+            std::fs::remove_file(object).expect("remove an object file");
+        }
+        let data = answers(t, &program, &["steps"], "catch err record; continue; catch err chains");
+        assert_eq!(codes(&data[2]), ["error_chain_uncertain"], "{}", data[2]);
+        let message = data[2]["notices"][0]["message"].as_str().expect("a message");
+        assert!(message.starts_with("ferros cannot tell whether"), "{message}");
+    });
+}
+
+/// `catch err record` after another mode begins a new recording, and says what that costs.
+#[test]
+fn a_new_recording_says_that_the_earlier_one_is_gone()
+{
+    run(|t| {
+        let program = QuestionMarks::build(t, &[]);
+        let commands = "catch err record; continue; catch err record; catch err off; catch err record; catch err chains; \
+                        catch err record";
+        let data = answers(t, &program, &["steps"], commands);
+        let discarded: Vec<_> = data.iter().map(|answer| answer["discarded_chains"].as_u64()).collect();
+        let said: Vec<_> = discarded.iter().enumerate().filter(|(_, count)| count.is_some()).collect();
+        assert_eq!(said, [(4, &Some(1))]);
+        assert_eq!((&data[5]["total"], &data[5]["recording"]), (&json!(0), &json!("not_run")));
+        let replies = text(t, &program, &["steps"], commands);
+        assert_eq!(
+            replies[4],
+            "catch err: record\na new recording begins: 1 recorded error chain was discarded\n"
+        );
+    });
+}
+
 /// A client of `ferros rpc`.
 struct Rpc
 {
@@ -498,6 +620,20 @@ impl Rpc
         answer["result"]["data"].take()
     }
 
+    /// Wait until the running program has at least `count` recorded chains, and give the last two.
+    fn recorded(&mut self, count: u64) -> Value
+    {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let chains = self.ok("catch", "err chains 2");
+            if chains["total"].as_u64() >= Some(count) {
+                return chains;
+            }
+            assert!(Instant::now() < deadline, "{chains}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// The next event called `name`.
     fn event(&mut self, name: &str) -> Value
     {
@@ -522,15 +658,7 @@ fn an_rpc_client_sets_the_mode_and_reads_chains_while_the_program_runs()
         let mut rpc = Rpc { session, id: 0 };
         rpc.ok("continue", "");
         assert_eq!(rpc.ok("catch", "err record"), json!({"panic": false, "err": "record"}));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let running = loop {
-            let chains = rpc.ok("catch", "err chains 2");
-            if chains["total"].as_u64() > Some(2) {
-                break chains;
-            }
-            assert!(Instant::now() < deadline, "{chains}");
-            std::thread::sleep(Duration::from_millis(5));
-        };
+        let running = rpc.recorded(3);
         assert_eq!(running["chains"].as_array().map(Vec::len), Some(2), "{running}");
         assert_eq!(rpc.ok("status", "")["state"], "running");
         assert_eq!(rpc.ok("interrupt", "")["reason"], "interrupted");
@@ -577,9 +705,8 @@ fn a_detach_leaves_an_attached_program_running_well()
             if mode == "err on" {
                 assert_eq!(rpc.event("stopped")["reason"], "error_propagated");
             } else {
-                std::thread::sleep(Duration::from_millis(100));
+                rpc.recorded(1);
                 rpc.ok("interrupt", "");
-                assert_ne!(rpc.ok("catch", "err chains 1")["total"], 0);
             }
             assert_eq!(rpc.ok("detach", "")["action"], "detached");
             std::fs::remove_file(&gate).expect("open the gate");

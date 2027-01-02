@@ -523,9 +523,6 @@ fn mcp_resume_tools_support_delta_and_pins()
     });
 }
 
-/// Issue #1438: `ferros-mcp` does not catch `SIGTERM`. Its death closes the stdin of its
-/// `ferros rpc` child, which then releases the program as `quit` does: an attached one runs on
-/// with no trap left in it, whether it ran or was stopped at a breakpoint.
 /// Issue #1534: `catch err` through the `command` tool: a stop that `continue` brings, and the
 /// recorded errors after the program has exited.
 #[test]
@@ -567,6 +564,9 @@ fn an_mcp_client_sees_the_errors_a_program_passed_up()
     });
 }
 
+/// Issue #1438: `ferros-mcp` does not catch `SIGTERM`. Its death closes the stdin of its
+/// `ferros rpc` child, which then releases the program as `quit` does: an attached one runs on
+/// with no trap left in it, whether it ran or was stopped at a breakpoint.
 #[test]
 fn an_attached_program_survives_sigterm_to_ferros_mcp()
 {

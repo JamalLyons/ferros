@@ -123,7 +123,7 @@ The last command answers with `"type":"error_chains"`:
 - `error_chain` goes outwards from the first `?` known to have passed on that error. Where a `?` converted it, a new entry starts. `locals` are the variables of the first function. `omitted_before` on a frame counts functions left out before it.
 - **The first function need not be where the error began.** After a `match`, and at every `?` in optimized code, the error goes on as a new chain: read the chains before it too.
 - **An empty list never means that there was no error.** `empty_reason` says why it is empty. `catch err` sees `?` on a `Result`, not `return Err(..)`, a `match` that returns the error, `?` on an `Option`, or a `?` that the compiler removed.
-- `notices` says what can be missing: `error_capture_capped` (only the first errors of the run were recorded), `error_sites_untrapped` (some code is not watched, such as your own when it has no debug information) and `error_chain_uncertain` (an optimized build, or one where Ferros cannot tell).
+- `notices` says what can be missing: `error_capture_capped` (the recording ended early: it holds 256 passes through `?`, and an error uses one for each function that passes it on), `error_sites_untrapped` (some code is not watched, such as your own when it has no debug information; a main executable that is not Rust has this one too) and `error_chain_uncertain` (an optimized build, or one where Ferros cannot tell).
 
 `catch err on` stops at each `?` instead, with the function that has it selected. An error that is handled later stops the program too, so prefer `record` when you do not know the code. [Breakpoints](/docs/breakpoints/#follow-an-error-up-the-call-stack) has the details.
 

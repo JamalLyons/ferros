@@ -70,8 +70,8 @@ impl Notice
         if status.own_code == Some(OwnCode::NoDebugInfo) {
             notices.push(Self::new(
                 NoticeCode::ErrorSitesUntrapped,
-                "the program has no debug information for its own code, so ferros does not see its `?`: build it with \
-                 `debug = \"line-tables-only\"` or more in its Cargo profile",
+                "the program has no debug information for its own code, so ferros does not see its `?`. If its Cargo \
+                 profile sets less than `debug = \"line-tables-only\"`, set that and build it again",
             ));
         }
         notices

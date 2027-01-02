@@ -922,6 +922,12 @@ mod tests
 
     fn is_own_code_optimized(units: &[Vec<u8>], marks_optimized: bool, incomplete: bool) -> Option<bool>
     {
+        own_code(units, marks_optimized, incomplete).0
+    }
+
+    /// Whether the program's own code is optimized, and whether it lacks debug information.
+    fn own_code(units: &[Vec<u8>], marks_optimized: bool, incomplete: bool) -> (Option<bool>, bool)
+    {
         // DW_AT_name, DW_AT_comp_dir and DW_AT_producer (string), and in the first of the two
         // DW_AT_APPLE_optimized (flag).
         let abbrev = b"\x01\x11\x00\x03\x08\x1b\x08\x25\x08\xe1\x7f\x0c\x00\x00\
@@ -937,7 +943,24 @@ mod tests
             ..DebugSections::default()
         };
         let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
-        image.is_own_code_optimized()
+        (image.is_own_code_optimized(), image.lacks_own_debug_info())
+    }
+
+    /// Issue #1534: `std` has debug information in a program whose own code has none.
+    #[test]
+    fn a_program_lacks_debug_information_only_when_none_of_its_code_has_any()
+    {
+        let of = |directory, producer, table| unit("src/main.rs/@/app.0123-cgu.0", directory, producer, None, table);
+        let std = of("/rustc/0ef1bc38", "rustc", 0);
+        let own = of("/work/app", "rustc", 0);
+        let lacks = |units: &[Vec<u8>]| own_code(units, false, false).1;
+        assert!(lacks(std::slice::from_ref(&std)));
+        assert!(lacks(&[std.clone(), unit("native.c", "/work/app", "clang", None, 0)]));
+        assert!(!lacks(&[std.clone(), own]));
+        // Cranelift's units lose their names, and what cannot be read can be anything.
+        let nameless = unit("", "", "rustc version 1.100.0 with cranelift 0.138.0", None, 0);
+        assert!(!lacks(&[std.clone(), nameless]));
+        assert!(!lacks(&[std, of("/work/app", "rustc", 200)]));
     }
 
     /// Issue #1531: `std` and its dependencies are optimized in every program, and others can be.
